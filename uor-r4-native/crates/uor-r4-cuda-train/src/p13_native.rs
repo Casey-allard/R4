@@ -1,0 +1,2128 @@
+//! Pillars 1 & 3 Native SM 8.9 Kernel Loader, Training State, and `--verify-p13-native` Suite.
+//!
+//! Zero edits to legacy kernels; all verification uses pure-integer/analytical references
+//! from `uor_r4_core::s3_harmonics`.
+
+use crate::cuda_driver::{CUdeviceptr, CUfunction, CUmodule, CudaDriver, DeviceBuf};
+use std::ffi::c_void;
+use std::time::Instant;
+use uor_r4_core::hopf2i::Hopf2IGroupAlgebra;
+use uor_r4_core::s3_harmonics::{
+    encode_gain_shape_int, extract_kuramoto_quadrant_2bit, kuramoto_phase_coupling_q15,
+    lie_rotor_step_q30, rotor_sequence_forward_backward_f64, score_gain_shape_forward_backward_f64,
+    score_gain_shape_int, NullControlLut, S3HarmonicTable, Z256BitPlaneVec, Z256TernaryMatrix,
+    NUM_2I_CLASSES,
+};
+use uor_r4_core::weight_codes::{Hopf2ICodebook, HOPF_2I_COUNT};
+use uor_r4_core::{TierConfig, UnitS3Q30, Q15_ONE, Q30_ONE};
+
+pub const P13_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_p13_native.ptx"));
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum S3NullMode {
+    None = 0,
+    PermutedClass = 1,
+    Shuffled2I = 2,
+}
+
+impl S3NullMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::PermutedClass => "permuted-class",
+            Self::Shuffled2I => "shuffled-2i",
+        }
+    }
+}
+
+#[inline]
+fn arg_ptr<T>(v: &mut T) -> *mut c_void {
+    (v as *mut T) as *mut c_void
+}
+
+#[inline]
+fn null_param(null_ptr: &CUdeviceptr) -> *mut c_void {
+    (null_ptr as *const CUdeviceptr) as *mut c_void
+}
+
+#[inline]
+fn splitmix64(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+pub fn rel_l2_and_cos_f64(a: &[f64], b: &[f64]) -> (f64, f64) {
+    assert_eq!(a.len(), b.len());
+    let mut diff2 = 0.0f64;
+    let mut na2 = 0.0f64;
+    let mut nb2 = 0.0f64;
+    let mut dot = 0.0f64;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff2 += (x - y) * (x - y);
+        na2 += x * x;
+        nb2 += y * y;
+        dot += x * y;
+    }
+    let rel = (diff2 / nb2.max(1e-30)).sqrt();
+    let cos = dot / (na2.sqrt() * nb2.sqrt()).max(1e-30);
+    (rel, cos)
+}
+
+pub struct P13Kernels {
+    pub _module: CUmodule,
+    pub bmma_and_fwd: CUfunction,
+    pub bmma_xor_fwd: CUfunction,
+    pub scalar_popcnt_fwd: CUfunction,
+    pub z256_int8_bwd: CUfunction,
+    pub tc_seqred_proj: CUfunction,
+    pub tc_seqred_shared_down: CUfunction,
+    pub tc_shared_bwd_dhid: CUfunction,
+    pub tc_shared_bwd_din: CUfunction,
+    pub tc_v_bwd_add: CUfunction,
+    pub tc_qk_bwd_add: CUfunction,
+    pub s3_9class_fwd: CUfunction,
+    pub s3_9class_bwd: CUfunction,
+    pub s3_rotor_fwd: CUfunction,
+    pub s3_rotor_diff_fwd: CUfunction,
+    pub s3_rotor_bwd: CUfunction,
+    pub s3_rot_chunk_fwd_p1: CUfunction,
+    pub s3_rot_chunk_fwd_p2: CUfunction,
+    pub s3_rot_chunk_fwd_p3: CUfunction,
+    pub s3_rot_chunk_bwd_p1: CUfunction,
+    pub s3_rot_chunk_bwd_p2: CUfunction,
+    pub s3_rot_chunk_bwd_p3: CUfunction,
+    pub s3_quantize_qk_2i: CUfunction,
+    pub s3_omega_proj_fwd: CUfunction,
+    pub s3_omega_proj_bwd_dc: CUfunction,
+    pub s3_omega_proj_bwd_w: CUfunction,
+    pub s3_attn_fwd: CUfunction,
+    pub s3_attn_bwd: CUfunction,
+    pub p13_add_f32: CUfunction,
+    pub p13_adamw_f32: CUfunction,
+}
+
+impl P13Kernels {
+    pub fn load(drv: &CudaDriver) -> Result<Self, String> {
+        let m = drv.load_ptx(P13_PTX)?;
+        Ok(Self {
+            _module: m,
+            bmma_and_fwd: drv.get_function(m, "z256_bmma_ternary_and_fwd_kernel")?,
+            bmma_xor_fwd: drv.get_function(m, "z256_bmma_ternary_xor_fwd_kernel")?,
+            scalar_popcnt_fwd: drv.get_function(m, "z256_scalar_popcnt_fwd_kernel")?,
+            z256_int8_bwd: drv.get_function(m, "z256_int8_bwd_kernel")?,
+            tc_seqred_proj: drv.get_function(m, "tc_seqred_proj_grad_i8_kernel")?,
+            tc_seqred_shared_down: drv.get_function(m, "tc_seqred_shared_down_grad_i8_kernel")?,
+            tc_shared_bwd_dhid: drv.get_function(m, "tc_shared_bwd_dhid_i8_kernel")?,
+            tc_shared_bwd_din: drv.get_function(m, "tc_shared_bwd_din_i8_kernel")?,
+            tc_v_bwd_add: drv.get_function(m, "tc_v_bwd_add_dcarrier_i8_kernel")?,
+            tc_qk_bwd_add: drv.get_function(m, "tc_qk_bwd_add_dcarrier_i8_kernel")?,
+            s3_9class_fwd: drv.get_function(m, "s3_harmonic_9class_fwd_kernel")?,
+            s3_9class_bwd: drv.get_function(m, "s3_harmonic_9class_bwd_kernel")?,
+            s3_rotor_fwd: drv.get_function(m, "s3_lie_rotor_kuramoto_fwd_kernel")?,
+            s3_rotor_diff_fwd: drv.get_function(m, "s3_lie_rotor_kuramoto_diff_fwd_kernel")?,
+            s3_rotor_bwd: drv.get_function(m, "s3_lie_rotor_kuramoto_bwd_kernel")?,
+            s3_rot_chunk_fwd_p1: drv.get_function(m, "s3_rotor_chunk_fwd_p1_kernel")?,
+            s3_rot_chunk_fwd_p2: drv.get_function(m, "s3_rotor_chunk_fwd_p2_kernel")?,
+            s3_rot_chunk_fwd_p3: drv.get_function(m, "s3_rotor_chunk_fwd_p3_kernel")?,
+            s3_rot_chunk_bwd_p1: drv.get_function(m, "s3_rotor_chunk_bwd_p1_kernel")?,
+            s3_rot_chunk_bwd_p2: drv.get_function(m, "s3_rotor_chunk_bwd_p2_kernel")?,
+            s3_rot_chunk_bwd_p3: drv.get_function(m, "s3_rotor_chunk_bwd_p3_kernel")?,
+            s3_quantize_qk_2i: drv.get_function(m, "s3_quantize_qk_2i_kernel")?,
+            s3_omega_proj_fwd: drv.get_function(m, "s3_rotor_omega_proj_fwd_kernel")?,
+            s3_omega_proj_bwd_dc: drv.get_function(m, "s3_rotor_omega_proj_bwd_dcarrier_kernel")?,
+            s3_omega_proj_bwd_w: drv.get_function(m, "s3_rotor_omega_proj_bwd_w_kernel")?,
+            s3_attn_fwd: drv.get_function(m, "s3_native_attn_fwd_kernel")?,
+            s3_attn_bwd: drv.get_function(m, "s3_native_attn_bwd_kernel")?,
+            p13_add_f32: drv.get_function(m, "p13_add_f32_clamped_kernel")?,
+            p13_adamw_f32: drv.get_function(m, "p13_adamw_f32_kernel")?,
+        })
+    }
+}
+
+/// Shared read-only Pillar 3 lookup tables uploaded to GPU once when `--s3-harmonics-native` is active.
+pub struct S3NativeTables<'a> {
+    pub quats_f32: DeviceBuf<'a, f32>,
+    pub coset_table: DeviceBuf<'a, u8>,
+    pub rel_class_lut: DeviceBuf<'a, u8>,
+    pub chi_f32: DeviceBuf<'a, f32>,
+    pub null_perm: DeviceBuf<'a, u8>,
+    pub j0_f32: DeviceBuf<'a, f32>,
+    pub j0_q15: DeviceBuf<'a, i32>,
+    pub null_mode: i32,
+    pub l_max: usize,
+}
+
+impl<'a> S3NativeTables<'a> {
+    pub fn build(drv: &'a CudaDriver, l_max: usize, null_mode: S3NullMode) -> Result<Self, String> {
+        let cb = Hopf2ICodebook::build();
+        let alg = Hopf2IGroupAlgebra::build(&cb);
+        let tbl = S3HarmonicTable::build(&cb, &alg);
+
+        let mut quats_flat = Vec::with_capacity(HOPF_2I_COUNT * 4);
+        for q in &cb.quats_f32 {
+            quats_flat.extend_from_slice(q);
+        }
+        let mut coset_flat = Vec::with_capacity(30 * 4);
+        for row in &cb.coset_table {
+            coset_flat.extend_from_slice(row);
+        }
+        let mut rel_flat = Vec::with_capacity(HOPF_2I_COUNT * HOPF_2I_COUNT);
+        for row in &tbl.rel_class_lut {
+            rel_flat.extend_from_slice(row);
+        }
+        let mut chi_flat = Vec::with_capacity(NUM_2I_CLASSES * NUM_2I_CLASSES);
+        for row in &tbl.chi_f64 {
+            for &v in row {
+                chi_flat.push(v as f32);
+            }
+        }
+        let perm_bytes: Vec<u8> = match null_mode {
+            S3NullMode::None => vec![0u8; 120],
+            S3NullMode::PermutedClass => match NullControlLut::new_permuted_class(0x5330_1001) {
+                NullControlLut::PermutedClass { class_perm } => class_perm.to_vec(),
+                _ => unreachable!(),
+            },
+            S3NullMode::Shuffled2I => match NullControlLut::new_shuffled_2i(0x5330_2002) {
+                NullControlLut::Shuffled2I { idx_perm } => idx_perm.to_vec(),
+                _ => unreachable!(),
+            },
+        };
+
+        Ok(Self {
+            quats_f32: drv.htod_copy(&quats_flat)?,
+            coset_table: drv.htod_copy(&coset_flat)?,
+            rel_class_lut: drv.htod_copy(&rel_flat)?,
+            chi_f32: drv.htod_copy(&chi_flat)?,
+            null_perm: drv.htod_copy(&perm_bytes)?,
+            j0_f32: drv.htod_copy(&[1.0f32, 0.0, 0.0])?,
+            j0_q15: drv.htod_copy(&[Q15_ONE, 0, 0])?,
+            null_mode: null_mode as i32,
+            l_max,
+        })
+    }
+}
+
+/// Per-block trainable Pillar 3 state (harmonic gains `g`, Lie rotor `omega_head`, `w_rotor_p13`, `gate_s3`, and saved activations).
+pub struct S3NativeBlock<'a> {
+    pub gains: DeviceBuf<'a, f32>,
+    pub gains_m: DeviceBuf<'a, f32>,
+    pub gains_v: DeviceBuf<'a, f32>,
+    pub grad_gains: DeviceBuf<'a, f32>,
+    pub grad_class: DeviceBuf<'a, f32>,
+
+    pub omega_head: DeviceBuf<'a, f32>,
+    pub omega_head_m: DeviceBuf<'a, f32>,
+    pub omega_head_v: DeviceBuf<'a, f32>,
+    pub omega_head_q15: DeviceBuf<'a, i32>,
+    pub grad_omega_head: DeviceBuf<'a, f32>,
+
+    pub w_rotor_p13: DeviceBuf<'a, f32>,
+    pub w_rotor_p13_m: DeviceBuf<'a, f32>,
+    pub w_rotor_p13_v: DeviceBuf<'a, f32>,
+    pub grad_w_rotor_p13: DeviceBuf<'a, f32>,
+
+    pub gate_s3: DeviceBuf<'a, f32>,
+    pub gate_s3_m: DeviceBuf<'a, f32>,
+    pub gate_s3_v: DeviceBuf<'a, f32>,
+    pub grad_gate_s3: DeviceBuf<'a, f32>,
+
+    pub q0_q30: DeviceBuf<'a, i32>,
+    pub omegas_f32: DeviceBuf<'a, f32>,
+    pub omegas_q15: DeviceBuf<'a, i32>,
+    pub q_local_q30: DeviceBuf<'a, i32>,
+    pub chunk_prod_q30: DeviceBuf<'a, i32>,
+    pub chunk_uncoupled_q30: DeviceBuf<'a, i32>,
+    pub chunk_prefix_q30: DeviceBuf<'a, i32>,
+    pub q_rotor_q30: DeviceBuf<'a, i32>,
+    pub q_rotor_f32: DeviceBuf<'a, f32>,
+    pub quad_2bit: DeviceBuf<'a, u8>,
+    pub saved_q_idx: DeviceBuf<'a, u8>,
+    pub saved_k_idx: DeviceBuf<'a, u8>,
+    pub saved_q_gain: DeviceBuf<'a, f32>,
+    pub saved_k_gain: DeviceBuf<'a, f32>,
+    pub saved_attn_meta: DeviceBuf<'a, f32>,
+    pub saved_k_proj: DeviceBuf<'a, i32>,
+}
+
+impl<'a> S3NativeBlock<'a> {
+    pub fn new(
+        drv: &'a CudaDriver,
+        block_idx: usize,
+        batch: usize,
+        t_len: usize,
+        num_heads: usize,
+    ) -> Result<Self, String> {
+        let mut gains_init = vec![0.0f32; num_heads * NUM_2I_CLASSES];
+        for h in 0..num_heads {
+            gains_init[h * NUM_2I_CLASSES + 1] = 0.5f32; // starts at exact cosine χ₁/2
+        }
+        let omega_init: Vec<f32> = (0..num_heads).map(|h| 0.02f32 * ((h + 1) as f32)).collect();
+        let omega_q15_init: Vec<i32> = omega_init.iter().map(|&v| (v * 32768.0).round() as i32).collect();
+        let mut seed = 0x9130_0001u64 ^ ((block_idx as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut w_rot_init = vec![0.0f32; num_heads * 3 * 16];
+        for w in &mut w_rot_init {
+            seed = splitmix64(seed);
+            *w = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.04;
+        }
+        let gate_init = vec![0.02f32; num_heads];
+        let mut q0_q30_init = vec![0i32; batch * num_heads * 4];
+        for i in 0..batch * num_heads {
+            q0_q30_init[i * 4] = Q30_ONE;
+        }
+
+        let n_ht = batch * t_len * num_heads;
+        let num_chunks = t_len.div_ceil(64).max(1);
+        let n_chunk = batch * num_chunks * num_heads;
+        Ok(Self {
+            gains: drv.htod_copy(&gains_init)?,
+            gains_m: drv.alloc_zeros::<f32>(num_heads * NUM_2I_CLASSES)?,
+            gains_v: drv.alloc_zeros::<f32>(num_heads * NUM_2I_CLASSES)?,
+            grad_gains: drv.alloc_zeros::<f32>(num_heads * NUM_2I_CLASSES)?,
+            grad_class: drv.alloc_zeros::<f32>(num_heads * NUM_2I_CLASSES)?,
+
+            omega_head: drv.htod_copy(&omega_init)?,
+            omega_head_m: drv.alloc_zeros::<f32>(num_heads)?,
+            omega_head_v: drv.alloc_zeros::<f32>(num_heads)?,
+            omega_head_q15: drv.htod_copy(&omega_q15_init)?,
+            grad_omega_head: drv.alloc_zeros::<f32>(num_heads)?,
+
+            w_rotor_p13: drv.htod_copy(&w_rot_init)?,
+            w_rotor_p13_m: drv.alloc_zeros::<f32>(num_heads * 3 * 16)?,
+            w_rotor_p13_v: drv.alloc_zeros::<f32>(num_heads * 3 * 16)?,
+            grad_w_rotor_p13: drv.alloc_zeros::<f32>(num_heads * 3 * 16)?,
+
+            gate_s3: drv.htod_copy(&gate_init)?,
+            gate_s3_m: drv.alloc_zeros::<f32>(num_heads)?,
+            gate_s3_v: drv.alloc_zeros::<f32>(num_heads)?,
+            grad_gate_s3: drv.alloc_zeros::<f32>(num_heads)?,
+
+            q0_q30: drv.htod_copy(&q0_q30_init)?,
+            omegas_f32: drv.alloc_zeros::<f32>(n_ht * 3)?,
+            omegas_q15: drv.alloc_zeros::<i32>(n_ht * 3)?,
+            q_local_q30: drv.alloc_zeros::<i32>(n_ht * 4)?,
+            chunk_prod_q30: drv.alloc_zeros::<i32>(n_chunk * 4)?,
+            chunk_uncoupled_q30: drv.alloc_zeros::<i32>(n_chunk * 4)?,
+            chunk_prefix_q30: drv.alloc_zeros::<i32>(n_chunk * 4)?,
+            q_rotor_q30: drv.alloc_zeros::<i32>(n_ht * 4)?,
+            q_rotor_f32: drv.alloc_zeros::<f32>(n_ht * 4)?,
+            quad_2bit: drv.alloc_zeros::<u8>(n_ht)?,
+            saved_q_idx: drv.alloc_zeros::<u8>(n_ht * 4)?,
+            saved_k_idx: drv.alloc_zeros::<u8>(n_ht * 4)?,
+            saved_q_gain: drv.alloc_zeros::<f32>(n_ht * 4)?,
+            saved_k_gain: drv.alloc_zeros::<f32>(n_ht * 4)?,
+            saved_attn_meta: drv.alloc_zeros::<f32>(n_ht * 9)?,
+            saved_k_proj: drv.alloc_zeros::<i32>(n_ht * 16)?,
+        })
+    }
+}
+
+/// Shared scratch buffers reused across blocks during `--s3-harmonics-native` backward.
+pub struct S3NativeScratch<'a> {
+    pub dc_in: DeviceBuf<'a, f32>,
+    pub d_normed_s3: DeviceBuf<'a, f32>,
+    pub grad_q_rotor: DeviceBuf<'a, f32>,
+    pub grad_omegas: DeviceBuf<'a, f32>,
+    pub gc_local: DeviceBuf<'a, f32>,
+    pub chunk_g_in: DeviceBuf<'a, f32>,
+}
+
+impl<'a> S3NativeScratch<'a> {
+    pub fn new(drv: &'a CudaDriver, max_n_tok: usize, d_model: usize, batch: usize, num_heads: usize) -> Result<Self, String> {
+        let max_t = (max_n_tok / batch.max(1)).max(1);
+        let max_chunks = max_t.div_ceil(64).max(1);
+        Ok(Self {
+            dc_in: drv.alloc_zeros::<f32>(max_n_tok * d_model)?,
+            d_normed_s3: drv.alloc_zeros::<f32>(max_n_tok * d_model)?,
+            grad_q_rotor: drv.alloc_zeros::<f32>(max_n_tok * num_heads * 4)?,
+            grad_omegas: drv.alloc_zeros::<f32>(max_n_tok * num_heads * 3)?,
+            gc_local: drv.alloc_zeros::<f32>(batch * max_chunks * num_heads * 4)?,
+            chunk_g_in: drv.alloc_zeros::<f32>(batch * max_chunks * num_heads * 4)?,
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_s3_native_fwd(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut S3NativeTables<'_>,
+    sb: &mut S3NativeBlock<'_>,
+    saved_normed: *mut c_void,
+    k_proj: *mut c_void,
+    v_proj: *mut c_void,
+    carriers: *mut c_void,
+    batch: usize,
+    t_len: usize,
+    d_model: usize,
+    num_heads: usize,
+    save_for_bwd: bool,
+) -> Result<(), String> {
+    let n_tok = batch * t_len;
+    let mut n_tok_i32 = n_tok as i32;
+    let mut b_i32 = batch as i32;
+    let mut t_i32 = t_len as i32;
+    let mut d_i32 = d_model as i32;
+    let mut h_i32 = num_heads as i32;
+    let mut lmax_i32 = tbl.l_max as i32;
+    let mut null_m_i32 = tbl.null_mode;
+    let num_chunks = t_len.div_ceil(64).max(1);
+    let mut nc_i32 = num_chunks as i32;
+    let _ = save_for_bwd;
+
+    let mut op_params = [
+        saved_normed,
+        sb.w_rotor_p13.as_param(),
+        sb.omegas_f32.as_param(),
+        sb.omegas_q15.as_param(),
+        arg_ptr(&mut n_tok_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_omega_proj_fwd, (n_tok as u32, 1, 1), (32, 1, 1), 0, &mut op_params)?;
+
+    let mut rp1_params = [
+        sb.omegas_q15.as_param(),
+        sb.omega_head_q15.as_param(),
+        tbl.j0_q15.as_param(),
+        sb.q_local_q30.as_param(),
+        sb.chunk_prod_q30.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_fwd_p1, (batch as u32, num_chunks as u32, 1), (32, 1, 1), 0, &mut rp1_params)?;
+
+    let mut coup_k_q15 = 1024i32;
+    let mut rp2_params = [
+        sb.q0_q30.as_param(),
+        sb.chunk_prod_q30.as_param(),
+        tbl.j0_q15.as_param(),
+        arg_ptr(&mut coup_k_q15),
+        sb.chunk_uncoupled_q30.as_param(),
+        sb.chunk_prefix_q30.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut nc_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_fwd_p2, (batch as u32, 1, 1), (32, 1, 1), 0, &mut rp2_params)?;
+
+    let mut rp3_params = [
+        sb.chunk_prefix_q30.as_param(),
+        sb.q_local_q30.as_param(),
+        sb.q_rotor_q30.as_param(),
+        sb.q_rotor_f32.as_param(),
+        sb.quad_2bit.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_fwd_p3, ((batch * num_chunks) as u32, 1, 1), (256, 1, 1), 0, &mut rp3_params)?;
+
+    let mut q2i_params = [
+        saved_normed,
+        k_proj,
+        sb.q_rotor_f32.as_param(),
+        tbl.quats_f32.as_param(),
+        tbl.coset_table.as_param(),
+        arg_ptr(&mut null_m_i32),
+        tbl.null_perm.as_param(),
+        sb.saved_q_idx.as_param(),
+        sb.saved_k_idx.as_param(),
+        sb.saved_q_gain.as_param(),
+        sb.saved_k_gain.as_param(),
+        arg_ptr(&mut n_tok_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(
+        pk.s3_quantize_qk_2i,
+        ((n_tok * num_heads * 4).div_ceil(256) as u32, 1, 1),
+        (256, 1, 1),
+        0,
+        &mut q2i_params,
+    )?;
+
+    let mut attn_params = [
+        v_proj,
+        tbl.rel_class_lut.as_param(),
+        tbl.chi_f32.as_param(),
+        sb.gains.as_param(),
+        sb.gate_s3.as_param(),
+        arg_ptr(&mut lmax_i32),
+        arg_ptr(&mut null_m_i32),
+        tbl.null_perm.as_param(),
+        sb.saved_q_idx.as_param(),
+        sb.saved_k_idx.as_param(),
+        sb.saved_q_gain.as_param(),
+        sb.saved_k_gain.as_param(),
+        carriers,
+        sb.saved_attn_meta.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(
+        pk.s3_attn_fwd,
+        ((batch * num_heads) as u32, t_len.div_ceil(32) as u32, 1),
+        (256, 1, 1),
+        0,
+        &mut attn_params,
+    )?;
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_s3_native_bwd(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut S3NativeTables<'_>,
+    sb: &mut S3NativeBlock<'_>,
+    sc: &mut S3NativeScratch<'_>,
+    saved_normed: *mut c_void,
+    v_proj: *mut c_void,
+    cur_dc: *mut c_void,
+    d_k_proj: *mut c_void,
+    d_v_proj: *mut c_void,
+    batch: usize,
+    t_len: usize,
+    d_model: usize,
+    num_heads: usize,
+) -> Result<(), String> {
+    let n_tok = batch * t_len;
+    let mut n_tok_i32 = n_tok as i32;
+    let mut b_i32 = batch as i32;
+    let mut t_i32 = t_len as i32;
+    let mut d_i32 = d_model as i32;
+    let mut h_i32 = num_heads as i32;
+    let mut lmax_i32 = tbl.l_max as i32;
+    let mut null_m_i32 = tbl.null_mode;
+
+    drv.zero_buf(&mut sb.grad_gains)?;
+    drv.zero_buf(&mut sb.grad_class)?;
+    drv.zero_buf(&mut sb.grad_omega_head)?;
+    drv.zero_buf(&mut sb.grad_w_rotor_p13)?;
+    drv.zero_buf(&mut sb.grad_gate_s3)?;
+    drv.zero_buf(&mut sc.d_normed_s3)?;
+    drv.zero_buf(&mut sc.grad_q_rotor)?;
+
+    let mut bwd_attn_params = [
+        saved_normed,
+        sb.saved_k_proj.as_param(),
+        v_proj,
+        sb.q_rotor_f32.as_param(),
+        tbl.rel_class_lut.as_param(),
+        tbl.chi_f32.as_param(),
+        sb.gains.as_param(),
+        sb.gate_s3.as_param(),
+        sb.saved_q_idx.as_param(),
+        sb.saved_k_idx.as_param(),
+        sb.saved_q_gain.as_param(),
+        sb.saved_k_gain.as_param(),
+        sb.saved_attn_meta.as_param(),
+        sc.dc_in.as_param(),
+        sc.d_normed_s3.as_param(),
+        d_k_proj,
+        d_v_proj,
+        sc.grad_q_rotor.as_param(),
+        sb.grad_class.as_param(),
+        sb.grad_gains.as_param(),
+        sb.grad_gate_s3.as_param(),
+        arg_ptr(&mut lmax_i32),
+        arg_ptr(&mut null_m_i32),
+        tbl.null_perm.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    let num_chunks = t_len.div_ceil(64).max(1);
+    let mut nc_i32 = num_chunks as i32;
+
+    drv.launch(
+        pk.s3_attn_bwd,
+        ((batch * num_heads) as u32, t_len.div_ceil(32) as u32, 1),
+        (256, 1, 1),
+        0,
+        &mut bwd_attn_params,
+    )?;
+
+    let mut rbp1_params = [
+        sb.omegas_f32.as_param(),
+        sb.omega_head.as_param(),
+        tbl.j0_f32.as_param(),
+        sb.q_rotor_f32.as_param(),
+        sc.grad_q_rotor.as_param(),
+        sc.gc_local.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_bwd_p1, (batch as u32, num_chunks as u32, 1), (32, 1, 1), 0, &mut rbp1_params)?;
+
+    let mut coup_k_f32 = 1024.0f32 / 32768.0f32;
+    let null_gq0: CUdeviceptr = 0;
+    let mut rbp2_params = [
+        sb.chunk_uncoupled_q30.as_param(),
+        sb.chunk_prefix_q30.as_param(),
+        sb.chunk_prod_q30.as_param(),
+        tbl.j0_f32.as_param(),
+        arg_ptr(&mut coup_k_f32),
+        sc.gc_local.as_param(),
+        sc.chunk_g_in.as_param(),
+        null_param(&null_gq0),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut nc_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_bwd_p2, (batch as u32, 1, 1), (32, 1, 1), 0, &mut rbp2_params)?;
+
+    let mut rbp3_params = [
+        sb.chunk_prefix_q30.as_param(),
+        sb.omegas_f32.as_param(),
+        sb.omega_head.as_param(),
+        tbl.j0_f32.as_param(),
+        sb.q_rotor_f32.as_param(),
+        sc.grad_q_rotor.as_param(),
+        sc.chunk_g_in.as_param(),
+        sc.grad_omegas.as_param(),
+        sb.grad_omega_head.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_bwd_p3, (batch as u32, num_chunks as u32, 1), (32, 1, 1), 0, &mut rbp3_params)?;
+
+    let mut op_dc_params = [
+        sc.grad_omegas.as_param(),
+        sb.omegas_f32.as_param(),
+        sb.w_rotor_p13.as_param(),
+        sc.d_normed_s3.as_param(),
+        arg_ptr(&mut n_tok_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(
+        pk.s3_omega_proj_bwd_dc,
+        ((n_tok * num_heads).div_ceil(8) as u32, 1, 1),
+        (128, 1, 1),
+        0,
+        &mut op_dc_params,
+    )?;
+
+    let mut op_w_params = [
+        saved_normed,
+        sc.grad_omegas.as_param(),
+        sb.omegas_f32.as_param(),
+        sb.grad_w_rotor_p13.as_param(),
+        arg_ptr(&mut n_tok_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(
+        pk.s3_omega_proj_bwd_w,
+        ((num_heads * 3) as u32, 1, 1),
+        (256, 1, 1),
+        0,
+        &mut op_w_params,
+    )?;
+
+    let mut cnt_i64 = (n_tok * d_model) as i64;
+    let mut add_params = [cur_dc, sc.d_normed_s3.as_param(), arg_ptr(&mut cnt_i64)];
+    drv.launch(
+        pk.p13_add_f32,
+        ((n_tok * d_model).div_ceil(256) as u32, 1, 1),
+        (256, 1, 1),
+        0,
+        &mut add_params,
+    )?;
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn commit_s3_native_adamw(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    sb: &mut S3NativeBlock<'_>,
+    num_heads: usize,
+    lr: f32,
+    inv_tok: f32,
+    bc1_inv: f32,
+    bc2_inv: f32,
+) -> Result<(), String> {
+    let launch_upd = |w: &mut DeviceBuf<'_, f32>,
+                      m: &mut DeviceBuf<'_, f32>,
+                      v: &mut DeviceBuf<'_, f32>,
+                      g: &mut DeviceBuf<'_, f32>,
+                      cnt: usize,
+                      wd: f32,
+                      clamp_abs: f32|
+     -> Result<(), String> {
+        let mut c_i32 = cnt as i32;
+        let mut lr_a = lr;
+        let mut it_a = inv_tok;
+        let mut wd_a = wd;
+        let mut b1_a = bc1_inv;
+        let mut b2_a = bc2_inv;
+        let mut cl_a = clamp_abs;
+        let mut params = [
+            w.as_param(),
+            m.as_param(),
+            v.as_param(),
+            g.as_param(),
+            arg_ptr(&mut c_i32),
+            arg_ptr(&mut lr_a),
+            arg_ptr(&mut it_a),
+            arg_ptr(&mut wd_a),
+            arg_ptr(&mut b1_a),
+            arg_ptr(&mut b2_a),
+            arg_ptr(&mut cl_a),
+        ];
+        drv.launch(pk.p13_adamw_f32, (cnt.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut params)
+    };
+    launch_upd(&mut sb.gains, &mut sb.gains_m, &mut sb.gains_v, &mut sb.grad_gains, num_heads * NUM_2I_CLASSES, 1e-4, 4.0)?;
+    launch_upd(&mut sb.omega_head, &mut sb.omega_head_m, &mut sb.omega_head_v, &mut sb.grad_omega_head, num_heads, 0.0, 0.5)?;
+    launch_upd(&mut sb.w_rotor_p13, &mut sb.w_rotor_p13_m, &mut sb.w_rotor_p13_v, &mut sb.grad_w_rotor_p13, num_heads * 3 * 16, 1e-3, 1.0)?;
+    launch_upd(&mut sb.gate_s3, &mut sb.gate_s3_m, &mut sb.gate_s3_v, &mut sb.grad_gate_s3, num_heads, 1e-4, 1.0)?;
+    let oh_f = drv.dtoh_copy(&sb.omega_head)?;
+    let oh_q: Vec<i32> = oh_f.iter().map(|&v| (v * 32768.0).round() as i32).collect();
+    drv.htod_copy_into(&oh_q, &mut sb.omega_head_q15)?;
+    Ok(())
+}
+
+// ============================================================================
+// `--verify-p13-native` VERIFICATION & MICROBENCH SUITE
+// ============================================================================
+
+pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
+    println!("=== UOR-R4 Pillars 1 & 3 Native SM 8.9 Verification (`--verify-p13-native`) | tier={} ===", cfg.name);
+    let drv = CudaDriver::new(0)?;
+    let pk = P13Kernels::load(&drv)?;
+
+    // ------------------------------------------------------------------------
+    // GROUP 1: Pillar 1 Z/256Z SM 8.9 BMMA (AND/XOR) + INT8 Backward + Bench
+    // ------------------------------------------------------------------------
+    println!("\n[GROUP 1] Pillar 1 Z/256Z Bit-Plane SM 8.9 BMMA & Block-Scaled INT8 Backward");
+    let mut seed = 0x5013_A001_BEEF_CAFEu64;
+    for &(m_rows, n_cols, k_cols) in &[(17usize, 63usize, 65usize), (33, 129, 257), (64, 512, 512)] {
+        let mut weights = vec![0i8; n_cols * k_cols];
+        for w in &mut weights {
+            seed = splitmix64(seed);
+            *w = match seed % 3 {
+                0 => -1,
+                1 => 0,
+                _ => 1,
+            };
+        }
+        let mat = Z256TernaryMatrix::from_ternary(n_cols, k_cols, &weights);
+        let wpr = mat.words_per_row;
+        let mut act_planes_host = vec![0u64; 8 * m_rows * wpr];
+        let mut cpu_and_all = Vec::with_capacity(m_rows * n_cols);
+        let mut cpu_xor_all = Vec::with_capacity(m_rows * n_cols);
+
+        for r in 0..m_rows {
+            let mut x_i8 = vec![0i8; k_cols];
+            for c in 0..k_cols {
+                seed = splitmix64(seed);
+                x_i8[c] = (seed & 0xFF) as i8;
+            }
+            let x_bp = Z256BitPlaneVec::encode_twos_complement(&x_i8);
+            for p in 0..8 {
+                let dst_off = (p * m_rows + r) * wpr;
+                act_planes_host[dst_off..dst_off + wpr].copy_from_slice(x_bp.plane(p));
+            }
+            cpu_and_all.extend(mat.matvec_and_popcnt(&x_bp));
+            cpu_xor_all.extend(mat.matvec_xor_popcnt(&x_bp));
+        }
+        assert_eq!(cpu_and_all, cpu_xor_all, "CPU AND vs XOR mismatch");
+
+        let mut d_act = drv.htod_copy(&act_planes_host)?;
+        let mut d_wp = drv.htod_copy(&mat.pos_bits)?;
+        let mut d_wn = drv.htod_copy(&mat.neg_bits)?;
+        let mut d_ge0 = drv.htod_copy(&mat.bipolar_ge0)?;
+        let mut d_gt0 = drv.htod_copy(&mat.bipolar_gt0)?;
+        let mut d_rsum = drv.htod_copy(&mat.row_sum_w)?;
+        let mut d_out_and = drv.alloc_zeros::<i64>(m_rows * n_cols)?;
+        let mut d_out_xor = drv.alloc_zeros::<i64>(m_rows * n_cols)?;
+
+        let mut m_i = m_rows as i32;
+        let mut n_i = n_cols as i32;
+        let mut k_i = k_cols as i32;
+        let grid = (n_cols.div_ceil(32) as u32, m_rows.div_ceil(32) as u32, 1);
+        let mut p_and = [
+            d_act.as_param(), d_wp.as_param(), d_wn.as_param(), d_out_and.as_param(),
+            arg_ptr(&mut m_i), arg_ptr(&mut n_i), arg_ptr(&mut k_i),
+        ];
+        let mut p_xor = [
+            d_act.as_param(), d_ge0.as_param(), d_gt0.as_param(), d_rsum.as_param(), d_out_xor.as_param(),
+            arg_ptr(&mut m_i), arg_ptr(&mut n_i), arg_ptr(&mut k_i),
+        ];
+        unsafe {
+            drv.launch(pk.bmma_and_fwd, grid, (128, 1, 1), 0, &mut p_and)?;
+            drv.launch(pk.bmma_xor_fwd, grid, (128, 1, 1), 0, &mut p_xor)?;
+        }
+        drv.synchronize()?;
+        let gpu_and = drv.dtoh_copy(&d_out_and)?;
+        let gpu_xor = drv.dtoh_copy(&d_out_xor)?;
+        let mm_and = gpu_and.iter().zip(&cpu_and_all).filter(|(a, b)| a != b).count();
+        let mm_xor = gpu_xor.iter().zip(&cpu_xor_all).filter(|(a, b)| a != b).count();
+        assert_eq!(mm_and, 0, "BMMA AND mismatch at {m_rows}x{n_cols}x{k_cols}: {mm_and}");
+        assert_eq!(mm_xor, 0, "BMMA XOR mismatch at {m_rows}x{n_cols}x{k_cols}: {mm_xor}");
+        println!(
+            "  [G1-BMMA] ({m_rows}x{n_cols}x{k_cols}) and.popc: 0/{} mismatches | xor.popc: 0/{} mismatches | BIT-EXACT",
+            m_rows * n_cols, m_rows * n_cols
+        );
+    }
+
+    // G1 INT8 Tensor Core Backward (mode=0 W^T@dy and mode=1 dy^T@X) vs FP64 reference
+    for &(mode, m_b, n_b, k_b) in &[(0i32, 64usize, 512usize, 512usize), (1i32, 512usize, 512usize, 256usize)] {
+        let mut a_host = vec![0.0f32; m_b * k_b];
+        let mut b_host = vec![0.0f32; k_b * n_b];
+        for v in &mut a_host {
+            seed = splitmix64(seed);
+            *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 2.0;
+        }
+        for v in &mut b_host {
+            seed = splitmix64(seed);
+            *v = if mode == 0 {
+                match seed % 3 { 0 => -1.0, 1 => 0.0, _ => 1.0 }
+            } else {
+                (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 2.0
+            };
+        }
+        let mut cpu_ref = vec![0.0f64; m_b * n_b];
+        for i in 0..m_b {
+            for j in 0..n_b {
+                let mut acc = 0.0f64;
+                for k in 0..k_b {
+                    let av = if mode == 0 { a_host[i * k_b + k] } else { a_host[k * m_b + i] };
+                    acc += (av as f64) * (b_host[k * n_b + j] as f64);
+                }
+                cpu_ref[i * n_b + j] = acc;
+            }
+        }
+        let mut d_a = drv.htod_copy(&a_host)?;
+        let mut d_b = drv.htod_copy(&b_host)?;
+        let mut d_out = drv.alloc_zeros::<f32>(m_b * n_b)?;
+        let (mut m_i, mut n_i, mut k_i, mut md_i) = (m_b as i32, n_b as i32, k_b as i32, mode);
+        let mut params = [
+            d_a.as_param(), d_b.as_param(), d_out.as_param(),
+            arg_ptr(&mut m_i), arg_ptr(&mut n_i), arg_ptr(&mut k_i), arg_ptr(&mut md_i),
+        ];
+        unsafe {
+            drv.launch(
+                pk.z256_int8_bwd,
+                (n_b.div_ceil(64) as u32, m_b.div_ceil(32) as u32, 1),
+                (128, 1, 1),
+                0,
+                &mut params,
+            )?;
+        }
+        drv.synchronize()?;
+        let gpu_out: Vec<f64> = drv.dtoh_copy(&d_out)?.into_iter().map(|v| v as f64).collect();
+        let (rel_l2, cos) = rel_l2_and_cos_f64(&gpu_out, &cpu_ref);
+        assert!(rel_l2 < 1e-4 && cos > 0.9999, "INT8 bwd mode={mode} failed: rel_l2={rel_l2}, cos={cos}");
+        let label = if mode == 0 { "W^T @ dy" } else { "dy^T @ X" };
+        println!("  [G1-INT8-BWD] {label} ({m_b}x{n_b}x{k_b}): rel_l2={rel_l2:.3e} (<1e-4), cos={cos:.7} (>0.9999) | PASS");
+    }
+
+    // G1 SM 8.9 BMMA vs Scalar POPCNT Throughput Microbench on uor-hopf-6m shapes
+    println!("\n[BENCH] SM 8.9 bmma (and.popc / xor.popc) vs Scalar __popcll on uor-hopf-6m shapes:");
+    for &(m_bm, n_bm, k_bm) in &[(4096usize, 512usize, 512usize), (4096usize, 192usize, 512usize)] {
+        let weights: Vec<i8> = (0..n_bm * k_bm).map(|i| match (i * 7 + 3) % 3 { 0 => -1, 1 => 0, _ => 1 }).collect();
+        let mat = Z256TernaryMatrix::from_ternary(n_bm, k_bm, &weights);
+        let act_planes = vec![0xAAAA_5555_1234_5678u64; 8 * m_bm * mat.words_per_row];
+        let mut d_act = drv.htod_copy(&act_planes)?;
+        let mut d_wp = drv.htod_copy(&mat.pos_bits)?;
+        let mut d_wn = drv.htod_copy(&mat.neg_bits)?;
+        let mut d_ge0 = drv.htod_copy(&mat.bipolar_ge0)?;
+        let mut d_gt0 = drv.htod_copy(&mat.bipolar_gt0)?;
+        let mut d_rsum = drv.htod_copy(&mat.row_sum_w)?;
+        let mut d_out = drv.alloc_zeros::<i64>(m_bm * n_bm)?;
+        let (mut m_i, mut n_i, mut k_i) = (m_bm as i32, n_bm as i32, k_bm as i32);
+        let grid_bmma = (n_bm.div_ceil(32) as u32, m_bm.div_ceil(32) as u32, 1);
+        let grid_scal = ((m_bm * n_bm).div_ceil(256) as u32, 1, 1);
+        let mut p_and = [d_act.as_param(), d_wp.as_param(), d_wn.as_param(), d_out.as_param(), arg_ptr(&mut m_i), arg_ptr(&mut n_i), arg_ptr(&mut k_i)];
+        let mut p_xor = [d_act.as_param(), d_ge0.as_param(), d_gt0.as_param(), d_rsum.as_param(), d_out.as_param(), arg_ptr(&mut m_i), arg_ptr(&mut n_i), arg_ptr(&mut k_i)];
+
+        let iters = 100usize;
+        for _ in 0..10 {
+            unsafe {
+                drv.launch(pk.bmma_and_fwd, grid_bmma, (128, 1, 1), 0, &mut p_and)?;
+                drv.launch(pk.bmma_xor_fwd, grid_bmma, (128, 1, 1), 0, &mut p_xor)?;
+                drv.launch(pk.scalar_popcnt_fwd, grid_scal, (256, 1, 1), 0, &mut p_and)?;
+            }
+        }
+        drv.synchronize()?;
+
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            unsafe { drv.launch(pk.bmma_and_fwd, grid_bmma, (128, 1, 1), 0, &mut p_and)?; }
+        }
+        drv.synchronize()?;
+        let dt_and_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+
+        let t1 = Instant::now();
+        for _ in 0..iters {
+            unsafe { drv.launch(pk.bmma_xor_fwd, grid_bmma, (128, 1, 1), 0, &mut p_xor)?; }
+        }
+        drv.synchronize()?;
+        let dt_xor_ms = t1.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+
+        let t2 = Instant::now();
+        for _ in 0..iters {
+            unsafe { drv.launch(pk.scalar_popcnt_fwd, grid_scal, (256, 1, 1), 0, &mut p_and)?; }
+        }
+        drv.synchronize()?;
+        let dt_scal_ms = t2.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+
+        // 1-bit bmma ops = 2 (op + popc) * 8 act planes * 2 weight planes * M * N * K = 32 * M * N * K ops
+        let b1_ops = 32.0 * (m_bm as f64) * (n_bm as f64) * (k_bm as f64);
+        let tops_and = b1_ops / (dt_and_ms * 1e-3) / 1e12;
+        let tops_xor = b1_ops / (dt_xor_ms * 1e-3) / 1e12;
+        let tops_scal = b1_ops / (dt_scal_ms * 1e-3) / 1e12;
+        println!(
+            "  shape=({m_bm}x{n_bm}x{k_bm}): bmma_and={dt_and_ms:.4} ms ({tops_and:.2} b1-TOPS, {:.2}x) | bmma_xor={dt_xor_ms:.4} ms ({tops_xor:.2} b1-TOPS, {:.2}x) | scalar_popcnt={dt_scal_ms:.4} ms ({tops_scal:.2} b1-TOPS)",
+            dt_scal_ms / dt_and_ms, dt_scal_ms / dt_xor_ms
+        );
+    }
+
+    // G1 --tc-trunk All-6 Kernels Exactness Verification (`[G1-TC-TRUNK]`)
+    {
+        let n_tc = 256usize;
+        let d_tc = 512usize;
+        let si_tc = 384usize;
+        let qk_tc = 128usize;
+
+        let mut act_f = vec![0.0f32; n_tc * d_tc];
+        let mut act_i8 = vec![0i8; n_tc * d_tc];
+        let mut dc_tc = vec![0.0f32; n_tc * d_tc];
+        let mut dhid_in = vec![0.0f32; n_tc * si_tc];
+        let mut sh_hid_i32 = vec![0i32; n_tc * si_tc];
+        let mut dq_tc = vec![0.0f32; n_tc * qk_tc];
+        let mut dk_tc = vec![0.0f32; n_tc * qk_tc];
+        let mut dv_tc = vec![0.0f32; n_tc * d_tc];
+        for v in &mut act_f { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 1.2; }
+        for v in &mut act_i8 { seed = splitmix64(seed); *v = ((seed % 7) as i8) - 3; }
+        for v in &mut dc_tc { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.4; }
+        for v in &mut dhid_in { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.5; }
+        for v in &mut sh_hid_i32 { seed = splitmix64(seed); *v = if (seed & 1) == 0 { 0 } else { (seed & 0x7FF) as i32 }; }
+        for v in &mut dq_tc { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.5; }
+        for v in &mut dk_tc { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.5; }
+        for v in &mut dv_tc { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.5; }
+
+        let pack_ternary = |rows: usize, cols: usize, s: &mut u64| -> (Vec<u64>, Vec<u64>, Vec<i16>, Vec<i8>) {
+            let wpr = cols.div_ceil(64);
+            let mut pos = vec![0u64; rows * wpr];
+            let mut neg = vec![0u64; rows * wpr];
+            let mut scale = vec![0i16; rows];
+            let mut raw = vec![0i8; rows * cols];
+            for r in 0..rows {
+                *s = splitmix64(*s);
+                scale[r] = 256 + ((*s % 256) as i16);
+                for c in 0..cols {
+                    *s = splitmix64(*s);
+                    let t = match *s % 3 { 0 => -1i8, 1 => 0i8, _ => 1i8 };
+                    raw[r * cols + c] = t;
+                    let w = r * wpr + (c >> 6);
+                    let b = c & 63;
+                    if t > 0 { pos[w] |= 1u64 << b; }
+                    else if t < 0 { neg[w] |= 1u64 << b; }
+                }
+            }
+            (pos, neg, scale, raw)
+        };
+        let (dn_pos, dn_neg, dn_sc, dn_raw) = pack_ternary(d_tc, si_tc, &mut seed);
+        let (up_pos, up_neg, up_sc, up_raw) = pack_ternary(si_tc, d_tc, &mut seed);
+        let (wv_pos, wv_neg, wv_sc, wv_raw) = pack_ternary(d_tc, d_tc, &mut seed);
+        let (wq_pos, wq_neg, wq_sc, wq_raw) = pack_ternary(qk_tc, d_tc, &mut seed);
+        let (wk_pos, wk_neg, wk_sc, wk_raw) = pack_ternary(qk_tc, d_tc, &mut seed);
+
+        let mut d_act_f = drv.htod_copy(&act_f)?;
+        let mut d_act_i8 = drv.htod_copy(&act_i8)?;
+        let mut d_dc = drv.htod_copy(&dc_tc)?;
+        let mut d_dhid_in = drv.htod_copy(&dhid_in)?;
+        let mut d_sh_hid = drv.htod_copy(&sh_hid_i32)?;
+        let mut d_dq = drv.htod_copy(&dq_tc)?;
+        let mut d_dk = drv.htod_copy(&dk_tc)?;
+        let mut d_dv = drv.htod_copy(&dv_tc)?;
+
+        let mut d_dn_pos = drv.htod_copy(&dn_pos)?;
+        let mut d_dn_neg = drv.htod_copy(&dn_neg)?;
+        let mut d_dn_sc = drv.htod_copy(&dn_sc)?;
+        let mut d_up_pos = drv.htod_copy(&up_pos)?;
+        let mut d_up_neg = drv.htod_copy(&up_neg)?;
+        let mut d_up_sc = drv.htod_copy(&up_sc)?;
+        let mut d_wv_pos = drv.htod_copy(&wv_pos)?;
+        let mut d_wv_neg = drv.htod_copy(&wv_neg)?;
+        let mut d_wv_sc = drv.htod_copy(&wv_sc)?;
+        let mut d_wq_pos = drv.htod_copy(&wq_pos)?;
+        let mut d_wq_neg = drv.htod_copy(&wq_neg)?;
+        let mut d_wq_sc = drv.htod_copy(&wq_sc)?;
+        let mut d_wk_pos = drv.htod_copy(&wk_pos)?;
+        let mut d_wk_neg = drv.htod_copy(&wk_neg)?;
+        let mut d_wk_sc = drv.htod_copy(&wk_sc)?;
+
+        let mut d_gproj = drv.alloc_zeros::<f32>(si_tc * d_tc)?;
+        let mut d_gsdown = drv.alloc_zeros::<f32>(d_tc * si_tc)?;
+        let mut d_dhid_out = drv.alloc_zeros::<f32>(n_tc * si_tc)?;
+        let mut d_din_out = drv.alloc_zeros::<f32>(n_tc * d_tc)?;
+        let mut d_vcar_out = drv.htod_copy(&dc_tc)?;
+        let mut d_qkcar_out = drv.htod_copy(&dc_tc)?;
+
+        let (mut ni, mut di, mut si_i, mut qki) = (n_tc as i32, d_tc as i32, si_tc as i32, qk_tc as i32);
+        let mut p_proj = [d_dhid_in.as_param(), d_act_i8.as_param(), d_gproj.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut si_i), arg_ptr(&mut si_i)];
+        let mut p_sdown = [d_dc.as_param(), d_sh_hid.as_param(), d_gsdown.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut si_i)];
+        let mut p_dhid = [d_dc.as_param(), d_dn_sc.as_param(), d_dn_pos.as_param(), d_dn_neg.as_param(), d_sh_hid.as_param(), d_dhid_out.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut si_i)];
+        let mut p_din = [d_act_f.as_param(), d_up_sc.as_param(), d_up_pos.as_param(), d_up_neg.as_param(), d_din_out.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut si_i)];
+        let mut p_v = [d_dv.as_param(), d_wv_pos.as_param(), d_wv_neg.as_param(), d_wv_sc.as_param(), d_vcar_out.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di)];
+        let mut p_qk = [d_dq.as_param(), d_dk.as_param(), d_wq_pos.as_param(), d_wq_neg.as_param(), d_wq_sc.as_param(), d_wk_pos.as_param(), d_wk_neg.as_param(), d_wk_sc.as_param(), d_qkcar_out.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut qki)];
+        unsafe {
+            drv.launch(pk.tc_seqred_proj, (si_tc.div_ceil(32) as u32, d_tc.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_proj)?;
+            drv.launch(pk.tc_seqred_shared_down, (d_tc.div_ceil(32) as u32, si_tc.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_sdown)?;
+            drv.launch(pk.tc_shared_bwd_dhid, (n_tc.div_ceil(32) as u32, si_tc.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_dhid)?;
+            drv.launch(pk.tc_shared_bwd_din, (n_tc.div_ceil(32) as u32, d_tc.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_din)?;
+            drv.launch(pk.tc_v_bwd_add, (n_tc.div_ceil(32) as u32, d_tc.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_v)?;
+            drv.launch(pk.tc_qk_bwd_add, (n_tc.div_ceil(32) as u32, d_tc.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_qk)?;
+        }
+        drv.synchronize()?;
+
+        let mut cpu_gproj = vec![0.0f64; si_tc * d_tc];
+        for p in 0..si_tc {
+            for q in 0..d_tc {
+                let mut acc = 0.0f64;
+                for n in 0..n_tc { acc += (dhid_in[n * si_tc + p] as f64) * ((act_i8[n * d_tc + q] as f64) / 3.0); }
+                cpu_gproj[p * d_tc + q] = acc;
+            }
+        }
+        let mut cpu_gsdown = vec![0.0f64; d_tc * si_tc];
+        for p in 0..d_tc {
+            for q in 0..si_tc {
+                let mut acc = 0.0f64;
+                for n in 0..n_tc {
+                    let hv = sh_hid_i32[n * si_tc + q];
+                    let bv = if hv > 0 { ((hv * 3 + 128) >> 8).min(7) as f64 } else { 0.0 };
+                    acc += (dc_tc[n * d_tc + p] as f64) * (bv / 3.0);
+                }
+                cpu_gsdown[p * si_tc + q] = acc;
+            }
+        }
+        let mut cpu_dhid = vec![0.0f64; n_tc * si_tc];
+        let post_d = (d_tc as f64).powf(-0.5);
+        for n in 0..n_tc {
+            for s in 0..si_tc {
+                if sh_hid_i32[n * si_tc + s] > 0 {
+                    let mut acc = 0.0f64;
+                    for k in 0..d_tc {
+                        acc += (dc_tc[n * d_tc + k] as f64) * ((dn_sc[k] as f64) / 256.0) * (dn_raw[k * si_tc + s] as f64);
+                    }
+                    cpu_dhid[n * si_tc + s] = (acc * post_d).clamp(-4.0, 4.0);
+                }
+            }
+        }
+        let mut cpu_din = vec![0.0f64; n_tc * d_tc];
+        let post_si = (si_tc as f64).powf(-0.5);
+        for n in 0..n_tc {
+            for c in 0..d_tc {
+                let mut acc = 0.0f64;
+                for s in 0..si_tc {
+                    acc += (act_f[n * si_tc + s] as f64) * ((up_sc[s] as f64) / 256.0) * (up_raw[s * d_tc + c] as f64);
+                }
+                cpu_din[n * d_tc + c] = (acc * post_si).clamp(-4.0, 4.0);
+            }
+        }
+        let mut cpu_vcar = vec![0.0f64; n_tc * d_tc];
+        let mut cpu_qkcar = vec![0.0f64; n_tc * d_tc];
+        let post_half_d = 0.5 * post_d;
+        for n in 0..n_tc {
+            for c in 0..d_tc {
+                let mut av = 0.0f64;
+                for k in 0..d_tc {
+                    av += (dv_tc[n * d_tc + k] as f64) * ((wv_sc[k] as f64) / 256.0) * (wv_raw[k * d_tc + c] as f64);
+                }
+                cpu_vcar[n * d_tc + c] = ((dc_tc[n * d_tc + c] as f64) + av * post_half_d).clamp(-4.0, 4.0);
+                let mut aqk = 0.0f64;
+                for k in 0..qk_tc {
+                    aqk += (dq_tc[n * qk_tc + k] as f64) * ((wq_sc[k] as f64) / 256.0) * (wq_raw[k * d_tc + c] as f64);
+                    aqk += (dk_tc[n * qk_tc + k] as f64) * ((wk_sc[k] as f64) / 256.0) * (wk_raw[k * d_tc + c] as f64);
+                }
+                cpu_qkcar[n * d_tc + c] = ((dc_tc[n * d_tc + c] as f64) + aqk * post_half_d).clamp(-4.0, 4.0);
+            }
+        }
+
+        for (label, buf, cpu_ref) in [
+            ("tc_seqred_proj_grad_i8", drv.dtoh_copy(&d_gproj)?, &cpu_gproj),
+            ("tc_seqred_shared_down_grad_i8", drv.dtoh_copy(&d_gsdown)?, &cpu_gsdown),
+            ("tc_shared_bwd_dhid_i8", drv.dtoh_copy(&d_dhid_out)?, &cpu_dhid),
+            ("tc_shared_bwd_din_i8", drv.dtoh_copy(&d_din_out)?, &cpu_din),
+            ("tc_v_bwd_add_dcarrier_i8", drv.dtoh_copy(&d_vcar_out)?, &cpu_vcar),
+            ("tc_qk_bwd_add_dcarrier_i8", drv.dtoh_copy(&d_qkcar_out)?, &cpu_qkcar),
+        ] {
+            let gf64: Vec<f64> = buf.into_iter().map(|v| v as f64).collect();
+            let (rel, cos) = rel_l2_and_cos_f64(&gf64, cpu_ref);
+            assert!(rel < 1e-4 && cos > 0.9999, "[G1-TC-TRUNK] {label} failed: rel={rel}, cos={cos}");
+            println!("  [G1-TC-TRUNK] {label:<30}: rel_l2={rel:.3e} (<1e-4), cos={cos:.7} (>0.9999) | PASS");
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // GROUP 2: Pillar 3 Native S^3 ~= SU(2) 2I 9-Class Harmonic Scorer Fwd/Bwd
+    // ------------------------------------------------------------------------
+    println!("\n[GROUP 2] Pillar 3 S^3 ~= SU(2) 2I 9-Class Harmonic Filter & Gain-Shape Fwd/Bwd");
+    let cb = Hopf2ICodebook::build();
+    let alg = Hopf2IGroupAlgebra::build(&cb);
+    let tbl = S3HarmonicTable::build(&cb, &alg);
+    let mut s3_tables = S3NativeTables::build(&drv, 8, S3NullMode::None)?;
+
+    let n_pairs = 64usize;
+    let b_blocks = 16usize;
+    let gains_q15 = [2048, 8192, -3072, 1024, 512, -1536, 768, -256, 384];
+    let mut q_gain = Vec::with_capacity(n_pairs * b_blocks);
+    let mut q_idx = Vec::with_capacity(n_pairs * b_blocks);
+    let mut k_gain = Vec::with_capacity(n_pairs * b_blocks);
+    let mut k_idx = Vec::with_capacity(n_pairs * b_blocks);
+    let mut q_f32 = Vec::with_capacity(n_pairs * b_blocks * 4);
+    let mut k_f32 = Vec::with_capacity(n_pairs * b_blocks * 4);
+    let mut q_f64 = Vec::with_capacity(n_pairs * b_blocks * 4);
+    let mut k_f64 = Vec::with_capacity(n_pairs * b_blocks * 4);
+    let mut ds_f32 = Vec::with_capacity(n_pairs);
+
+    for _p in 0..n_pairs {
+        seed = splitmix64(seed);
+        ds_f32.push((((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 3.0);
+        let qv_i: Vec<i32> = (0..b_blocks * 4).map(|_| { seed = splitmix64(seed); ((seed & 0xFFF) as i32) - 2048 }).collect();
+        let kv_i: Vec<i32> = (0..b_blocks * 4).map(|_| { seed = splitmix64(seed); ((seed & 0xFFF) as i32) - 2048 }).collect();
+        let qb = encode_gain_shape_int(&cb, &qv_i);
+        let kb = encode_gain_shape_int(&cb, &kv_i);
+        for b in 0..b_blocks {
+            q_gain.push(qb[b].gain_q15);
+            q_idx.push(qb[b].icosian_idx);
+            k_gain.push(kb[b].gain_q15);
+            k_idx.push(kb[b].icosian_idx);
+        }
+        // Smooth interior float vectors (away from Voronoi ties)
+        for c in 0..b_blocks * 4 {
+            seed = splitmix64(seed);
+            let qv = (((seed & 0xFFFF) as f64) / 65535.0 - 0.5) * 2.4 + if c % 4 == 0 { 1.3 } else { 0.0 };
+            seed = splitmix64(seed);
+            let kv = (((seed & 0xFFFF) as f64) / 65535.0 - 0.5) * 2.4 + if c % 4 == 1 { 1.3 } else { 0.0 };
+            q_f64.push(qv);
+            k_f64.push(kv);
+            q_f32.push(qv as f32);
+            k_f32.push(kv as f32);
+        }
+    }
+
+    let mut d_qg = drv.htod_copy(&q_gain)?;
+    let mut d_qi = drv.htod_copy(&q_idx)?;
+    let mut d_kg = drv.htod_copy(&k_gain)?;
+    let mut d_ki = drv.htod_copy(&k_idx)?;
+
+    for &l_max in &[1usize, 2, 4, 8] {
+        let cls_q15 = tbl.gains_to_class_q15(&gains_q15, l_max);
+        let mut d_cls = drv.htod_copy(&cls_q15)?;
+        let mut d_sc = drv.alloc_zeros::<i64>(n_pairs)?;
+        let null_ptr: CUdeviceptr = 0;
+        let (mut nm, mut np_i, mut bb_i) = (0i32, n_pairs as i32, b_blocks as i32);
+        let mut params = [
+            d_qg.as_param(), d_qi.as_param(), d_kg.as_param(), d_ki.as_param(),
+            s3_tables.rel_class_lut.as_param(), d_cls.as_param(),
+            arg_ptr(&mut nm), null_param(&null_ptr), d_sc.as_param(),
+            arg_ptr(&mut np_i), arg_ptr(&mut bb_i),
+        ];
+        unsafe { drv.launch(pk.s3_9class_fwd, (n_pairs.div_ceil(8) as u32, 1, 1), (256, 1, 1), 0, &mut params)?; }
+        drv.synchronize()?;
+        let gpu_sc = drv.dtoh_copy(&d_sc)?;
+        for p in 0..n_pairs {
+            let qb: Vec<_> = (0..b_blocks).map(|b| uor_r4_core::s3_harmonics::GainShapeBlockQ15 { gain_q15: q_gain[p*b_blocks+b], icosian_idx: q_idx[p*b_blocks+b] }).collect();
+            let kb: Vec<_> = (0..b_blocks).map(|b| uor_r4_core::s3_harmonics::GainShapeBlockQ15 { gain_q15: k_gain[p*b_blocks+b], icosian_idx: k_idx[p*b_blocks+b] }).collect();
+            let cpu_sc = score_gain_shape_int(&tbl, &qb, &kb, &cls_q15, None);
+            assert_eq!(gpu_sc[p], cpu_sc, "s3_harmonic_9class_fwd mismatch at L_max={l_max}, pair={p}");
+        }
+    }
+    // Check NullControlLut PermutedClass & Shuffled2I exact parity too
+    for (label, null_ctrl, nm_code) in [
+        ("PermutedClass", NullControlLut::new_permuted_class(99), 1i32),
+        ("Shuffled2I", NullControlLut::new_shuffled_2i(42), 2i32),
+    ] {
+        let cls_q15 = tbl.gains_to_class_q15(&gains_q15, 8);
+        let mut d_cls = drv.htod_copy(&cls_q15)?;
+        let perm_bytes = match &null_ctrl {
+            NullControlLut::PermutedClass { class_perm } => class_perm.to_vec(),
+            NullControlLut::Shuffled2I { idx_perm } => idx_perm.to_vec(),
+        };
+        let mut d_perm = drv.htod_copy(&perm_bytes)?;
+        let mut d_sc = drv.alloc_zeros::<i64>(n_pairs)?;
+        let (mut nm, mut np_i, mut bb_i) = (nm_code, n_pairs as i32, b_blocks as i32);
+        let mut params = [
+            d_qg.as_param(), d_qi.as_param(), d_kg.as_param(), d_ki.as_param(),
+            s3_tables.rel_class_lut.as_param(), d_cls.as_param(),
+            arg_ptr(&mut nm), d_perm.as_param(), d_sc.as_param(),
+            arg_ptr(&mut np_i), arg_ptr(&mut bb_i),
+        ];
+        unsafe { drv.launch(pk.s3_9class_fwd, (n_pairs.div_ceil(8) as u32, 1, 1), (256, 1, 1), 0, &mut params)?; }
+        drv.synchronize()?;
+        let gpu_sc = drv.dtoh_copy(&d_sc)?;
+        for p in 0..n_pairs {
+            let qb: Vec<_> = (0..b_blocks).map(|b| uor_r4_core::s3_harmonics::GainShapeBlockQ15 { gain_q15: q_gain[p*b_blocks+b], icosian_idx: q_idx[p*b_blocks+b] }).collect();
+            let kb: Vec<_> = (0..b_blocks).map(|b| uor_r4_core::s3_harmonics::GainShapeBlockQ15 { gain_q15: k_gain[p*b_blocks+b], icosian_idx: k_idx[p*b_blocks+b] }).collect();
+            let cpu_sc = score_gain_shape_int(&tbl, &qb, &kb, &cls_q15, Some(&null_ctrl));
+            assert_eq!(gpu_sc[p], cpu_sc, "NullControlLut {label} mismatch at pair {p}");
+        }
+    }
+    println!("  [G2-FWD] s3_harmonic_9class_fwd_kernel (L_max=1,2,4,8 + PermutedClass + Shuffled2I): 0 mismatches | BIT-EXACT");
+
+    // G2 Analytical Backward vs s3_harmonics.rs + Rust FD Gradcheck
+    let gains_f64 = [0.25, 0.55, -0.18, 0.12, -0.09, 0.07, -0.05, 0.04, -0.03];
+    let gains_f32: Vec<f32> = gains_f64.iter().map(|&v| v as f32).collect();
+    let mut d_qf = drv.htod_copy(&q_f32)?;
+    let mut d_kf = drv.htod_copy(&k_f32)?;
+    let mut d_gf = drv.htod_copy(&gains_f32)?;
+    let mut d_ds = drv.htod_copy(&ds_f32)?;
+    let mut d_sc_f = drv.alloc_zeros::<f32>(n_pairs)?;
+    let mut d_gq = drv.alloc_zeros::<f32>(n_pairs * b_blocks * 4)?;
+    let mut d_gk = drv.alloc_zeros::<f32>(n_pairs * b_blocks * 4)?;
+    let mut d_grq = drv.alloc_zeros::<f32>(n_pairs * b_blocks)?;
+    let mut d_grk = drv.alloc_zeros::<f32>(n_pairs * b_blocks)?;
+    let mut d_gc = drv.alloc_zeros::<f32>(NUM_2I_CLASSES)?;
+    let mut d_gg = drv.alloc_zeros::<f32>(NUM_2I_CLASSES)?;
+    let null_ptr: CUdeviceptr = 0;
+    let (mut lmax_i, mut nm_i, mut np_i, mut bb_i) = (8i32, 0i32, n_pairs as i32, b_blocks as i32);
+    let mut bwd_params = [
+        d_qf.as_param(), d_kf.as_param(), s3_tables.quats_f32.as_param(), s3_tables.coset_table.as_param(),
+        s3_tables.rel_class_lut.as_param(), s3_tables.chi_f32.as_param(), d_gf.as_param(),
+        arg_ptr(&mut lmax_i), d_ds.as_param(), arg_ptr(&mut nm_i), null_param(&null_ptr),
+        d_sc_f.as_param(), d_gq.as_param(), d_gk.as_param(), d_grq.as_param(), d_grk.as_param(),
+        d_gc.as_param(), d_gg.as_param(), arg_ptr(&mut np_i), arg_ptr(&mut bb_i),
+    ];
+    unsafe { drv.launch(pk.s3_9class_bwd, (n_pairs.div_ceil(8) as u32, 1, 1), (256, 1, 1), 0, &mut bwd_params)?; }
+    drv.synchronize()?;
+
+    let gpu_sc_f: Vec<f64> = drv.dtoh_copy(&d_sc_f)?.into_iter().map(|v| v as f64).collect();
+    let gpu_gq: Vec<f64> = drv.dtoh_copy(&d_gq)?.into_iter().map(|v| v as f64).collect();
+    let gpu_gk: Vec<f64> = drv.dtoh_copy(&d_gk)?.into_iter().map(|v| v as f64).collect();
+    let gpu_grq: Vec<f64> = drv.dtoh_copy(&d_grq)?.into_iter().map(|v| v as f64).collect();
+    let gpu_grk: Vec<f64> = drv.dtoh_copy(&d_grk)?.into_iter().map(|v| v as f64).collect();
+    let gpu_gc: Vec<f64> = drv.dtoh_copy(&d_gc)?.into_iter().map(|v| v as f64).collect();
+    let gpu_gg: Vec<f64> = drv.dtoh_copy(&d_gg)?.into_iter().map(|v| v as f64).collect();
+
+    let mut cpu_sc_f = Vec::with_capacity(n_pairs);
+    let mut cpu_gq = Vec::with_capacity(n_pairs * b_blocks * 4);
+    let mut cpu_gk = Vec::with_capacity(n_pairs * b_blocks * 4);
+    let mut cpu_grq = Vec::with_capacity(n_pairs * b_blocks);
+    let mut cpu_grk = Vec::with_capacity(n_pairs * b_blocks);
+    let mut cpu_gc = [0.0f64; NUM_2I_CLASSES];
+    let mut cpu_gg = [0.0f64; NUM_2I_CLASSES];
+    for p in 0..n_pairs {
+        let qs = &q_f64[p * b_blocks * 4..(p + 1) * b_blocks * 4];
+        let ks = &k_f64[p * b_blocks * 4..(p + 1) * b_blocks * 4];
+        let bwd = score_gain_shape_forward_backward_f64(&cb, &tbl, qs, ks, &gains_f64, 8, ds_f32[p] as f64);
+        cpu_sc_f.push(bwd.score);
+        cpu_gq.extend(bwd.grad_q);
+        cpu_gk.extend(bwd.grad_k);
+        cpu_grq.extend(bwd.grad_r_q);
+        cpu_grk.extend(bwd.grad_r_k);
+        for m in 0..NUM_2I_CLASSES {
+            cpu_gc[m] += bwd.grad_class[m];
+            cpu_gg[m] += bwd.grad_gains[m];
+        }
+    }
+    for (name, g, c) in [
+        ("score", gpu_sc_f.as_slice(), cpu_sc_f.as_slice()),
+        ("grad_q", gpu_gq.as_slice(), cpu_gq.as_slice()),
+        ("grad_k", gpu_gk.as_slice(), cpu_gk.as_slice()),
+        ("grad_r_q", gpu_grq.as_slice(), cpu_grq.as_slice()),
+        ("grad_r_k", gpu_grk.as_slice(), cpu_grk.as_slice()),
+        ("grad_c", gpu_gc.as_slice(), cpu_gc.as_slice()),
+        ("grad_g", gpu_gg.as_slice(), cpu_gg.as_slice()),
+    ] {
+        let (rel, cos) = rel_l2_and_cos_f64(g, c);
+        assert!(rel < 1e-5 && cos > 0.9999, "G2-BWD {name} failed: rel={rel}, cos={cos}");
+        println!("  [G2-BWD] {name:<8}: rel_l2={rel:.3e} (<1e-5), cos={cos:.8} (>0.9999) | PASS");
+    }
+    // FD check on gains directly against GPU backward
+    let eps = 1e-6;
+    let mut fd_g = [0.0f64; NUM_2I_CLASSES];
+    for i in 0..NUM_2I_CLASSES {
+        let mut gp = gains_f64;
+        let mut gm = gains_f64;
+        gp[i] += eps;
+        gm[i] -= eps;
+        let mut diff = 0.0f64;
+        for p in 0..n_pairs {
+            let qs = &q_f64[p * b_blocks * 4..(p + 1) * b_blocks * 4];
+            let ks = &k_f64[p * b_blocks * 4..(p + 1) * b_blocks * 4];
+            let sp = score_gain_shape_forward_backward_f64(&cb, &tbl, qs, ks, &gp, 8, 1.0).score;
+            let sm = score_gain_shape_forward_backward_f64(&cb, &tbl, qs, ks, &gm, 8, 1.0).score;
+            diff += (ds_f32[p] as f64) * (sp - sm) / (2.0 * eps);
+        }
+        fd_g[i] = diff;
+    }
+    let (rel_fd_g, cos_fd_g) = rel_l2_and_cos_f64(&gpu_gg, &fd_g);
+    assert!(rel_fd_g < 1e-5 && cos_fd_g > 0.9999);
+    println!("  [G2-FD ] GPU grad_g vs Rust FD: rel_l2={rel_fd_g:.3e} (<1e-5), cos={cos_fd_g:.8} | PASS");
+
+    // G2 Attention Chebyshev Tangent Pullback -> Chunked Rotor FD Verification (`[G2-ATTN-FD]`)
+    {
+        let b_a = 2usize;
+        let t_a = 16usize;
+        let h_a = 4usize;
+        let d_a = 64usize; // d_head = 16 -> 4 4-blocks
+        let l_a = 4usize;
+        let n_a = b_a * t_a;
+        let num_chk_a = t_a.div_ceil(64);
+        let j0_a = [1.0f64, 0.0, 0.0];
+        let j0_a_f32 = [1.0f32, 0.0, 0.0];
+        let j0_a_q15 = [Q15_ONE, 0, 0];
+
+        let mut norm_i32 = vec![0i32; n_a * d_a];
+        let mut k_proj_i32 = vec![0i32; n_a * h_a * 16];
+        let mut v_proj_i32 = vec![0i32; n_a * d_a];
+        let mut dcar_in_f32 = vec![0.0f32; n_a * d_a];
+        for v in &mut norm_i32 { seed = splitmix64(seed); *v = ((seed as i32) % 320) - 160 + 40; }
+        for v in &mut k_proj_i32 { seed = splitmix64(seed); *v = ((seed as i32) % 320) - 160 - 30; }
+        for v in &mut v_proj_i32 { seed = splitmix64(seed); *v = ((seed as i32) % 400) - 200; }
+        for v in &mut dcar_in_f32 { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.6; }
+
+        let mut om_a_f32 = vec![0.0f32; n_a * h_a * 3];
+        for v in &mut om_a_f32 { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.14; }
+        let oh_a_f32: Vec<f32> = (0..h_a).map(|h| 0.02 * (h as f32 + 1.0)).collect();
+        let mut gains_a_f32 = vec![0.0f32; h_a * NUM_2I_CLASSES];
+        for h in 0..h_a {
+            gains_a_f32[h * NUM_2I_CLASSES + 1] = 0.45;
+            gains_a_f32[h * NUM_2I_CLASSES + 2] = -0.15;
+            gains_a_f32[h * NUM_2I_CLASSES + 3] = 0.08;
+        }
+        let gate_a_f32 = vec![0.25f32; h_a];
+
+        let qmul_f64 = |a: [f64; 4], b: [f64; 4]| -> [f64; 4] {
+            [
+                a[0]*b[0] - a[1]*b[1] - a[2]*b[2] - a[3]*b[3],
+                a[0]*b[1] + a[1]*b[0] + a[2]*b[3] - a[3]*b[2],
+                a[0]*b[2] - a[1]*b[3] + a[2]*b[0] + a[3]*b[1],
+                a[0]*b[3] + a[1]*b[2] - a[2]*b[1] + a[3]*b[0],
+            ]
+        };
+        let eval_smooth_attn = |om_f64: &[f64], oh_f64: &[f64]| -> (f64, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
+            let mut q_rot_f64 = vec![0.0f64; n_a * h_a * 4];
+            for b in 0..b_a {
+                for h in 0..h_a {
+                    let mut qc = [1.0, 0.0, 0.0, 0.0];
+                    for t in 0..t_a {
+                        let ht = (b * t_a + t) * h_a + h;
+                        let v0 = om_f64[ht * 3] + oh_f64[h] * j0_a[0];
+                        let v1 = om_f64[ht * 3 + 1] + oh_f64[h] * j0_a[1];
+                        let v2 = om_f64[ht * 3 + 2] + oh_f64[h] * j0_a[2];
+                        let s = 1.0 + v0 * v0 + v1 * v1 + v2 * v2;
+                        let dq = [(2.0 - s) / s, 2.0 * v0 / s, 2.0 * v1 / s, 2.0 * v2 / s];
+                        let p = qmul_f64(qc, dq);
+                        let nrm = (p[0]*p[0] + p[1]*p[1] + p[2]*p[2] + p[3]*p[3]).sqrt();
+                        qc = [p[0]/nrm, p[1]/nrm, p[2]/nrm, p[3]/nrm];
+                        q_rot_f64[ht * 4..ht * 4 + 4].copy_from_slice(&qc);
+                    }
+                }
+            }
+            let d_head = d_a / h_a;
+            let mut meta = vec![0.0f32; n_a * h_a * 9];
+            let mut rq_save = vec![0.0f32; n_a * h_a * 4];
+            let mut rk_save = vec![0.0f32; n_a * h_a * 4];
+            let mut loss = 0.0f64;
+            for b in 0..b_a {
+                for h in 0..h_a {
+                    for t in 0..t_a {
+                        let tok_q = b * t_a + t;
+                        let ht_q = tok_q * h_a + h;
+                        let rot_q = [q_rot_f64[ht_q*4], q_rot_f64[ht_q*4+1], q_rot_f64[ht_q*4+2], q_rot_f64[ht_q*4+3]];
+                        let mut uq = [[0.0f64; 4]; 4];
+                        let mut rqs = [0.0f64; 4];
+                        for blk in 0..4 {
+                            let off = tok_q * d_a + h * d_head + blk * 4;
+                            let qr_raw = [
+                                norm_i32[off] as f64 / 256.0, norm_i32[off+1] as f64 / 256.0,
+                                norm_i32[off+2] as f64 / 256.0, norm_i32[off+3] as f64 / 256.0,
+                            ];
+                            let qr = qmul_f64(rot_q, qr_raw);
+                            let rq = (qr[0]*qr[0] + qr[1]*qr[1] + qr[2]*qr[2] + qr[3]*qr[3] + 1e-8).sqrt();
+                            rqs[blk] = rq;
+                            rq_save[ht_q * 4 + blk] = rq as f32;
+                            uq[blk] = [qr[0]/rq, qr[1]/rq, qr[2]/rq, qr[3]/rq];
+                        }
+                        let mut s_dt = [0.0f64; 8];
+                        let mut denom = 1.0f64;
+                        let win_lim = (t + 1).min(8);
+                        for dt in 0..win_lim {
+                            let tok_k = tok_q - dt;
+                            let ht_k = tok_k * h_a + h;
+                            let rot_k = [q_rot_f64[ht_k*4], q_rot_f64[ht_k*4+1], q_rot_f64[ht_k*4+2], q_rot_f64[ht_k*4+3]];
+                            let mut sc = 0.0f64;
+                            for blk in 0..4 {
+                                let koff = tok_k * h_a * 16 + h * 16 + blk * 4;
+                                let kr_raw = [
+                                    k_proj_i32[koff] as f64 / 256.0, k_proj_i32[koff+1] as f64 / 256.0,
+                                    k_proj_i32[koff+2] as f64 / 256.0, k_proj_i32[koff+3] as f64 / 256.0,
+                                ];
+                                let kr = qmul_f64(rot_k, kr_raw);
+                                let rk = (kr[0]*kr[0] + kr[1]*kr[1] + kr[2]*kr[2] + kr[3]*kr[3] + 1e-8).sqrt();
+                                rk_save[ht_k * 4 + blk] = rk as f32;
+                                let uk = [kr[0]/rk, kr[1]/rk, kr[2]/rk, kr[3]/rk];
+                                let x = (uq[blk][0]*uk[0] + uq[blk][1]*uk[1] + uq[blk][2]*uk[2] + uq[blk][3]*uk[3]).clamp(-1.0, 1.0);
+                                let mut u0 = 1.0;
+                                let mut u1 = 2.0 * x;
+                                let mut fx = gains_a_f32[h * 9] as f64 * u0 + gains_a_f32[h * 9 + 1] as f64 * u1;
+                                for ell in 2..=l_a {
+                                    let u2 = 2.0 * x * u1 - u0;
+                                    fx += gains_a_f32[h * 9 + ell] as f64 * u2;
+                                    u0 = u1;
+                                    u1 = u2;
+                                }
+                                sc += rqs[blk] * rk * fx;
+                            }
+                            s_dt[dt] = sc;
+                            meta[ht_q * 9 + dt] = sc as f32;
+                            denom += sc.abs();
+                        }
+                        meta[ht_q * 9 + 8] = denom as f32;
+                        let gh = gate_a_f32[h] as f64;
+                        for c in 0..d_head {
+                            let mut vacc = 0.0f64;
+                            for dt in 0..win_lim {
+                                let v_raw = v_proj_i32[(tok_q - dt) * d_a + h * d_head + c].clamp(-2048, 2048) as f64;
+                                vacc += (s_dt[dt] / denom) * v_raw;
+                            }
+                            loss += (vacc * gh) * (dcar_in_f32[tok_q * d_a + h * d_head + c] as f64);
+                        }
+                    }
+                }
+            }
+            let q_rot_f32: Vec<f32> = q_rot_f64.iter().map(|&v| v as f32).collect();
+            (loss, q_rot_f32, meta, rq_save, rk_save)
+        };
+
+        let om_a_f64: Vec<f64> = om_a_f32.iter().map(|&v| v as f64).collect();
+        let oh_a_f64: Vec<f64> = oh_a_f32.iter().map(|&v| v as f64).collect();
+        let (_, q_rot_f32, meta_smooth, rq_save, rk_save) = eval_smooth_attn(&om_a_f64, &oh_a_f64);
+
+        let mut d_norm_a = drv.htod_copy(&norm_i32)?;
+        let mut d_kp_a = drv.htod_copy(&k_proj_i32)?;
+        let mut d_vp_a = drv.htod_copy(&v_proj_i32)?;
+        let mut d_qrot_a = drv.htod_copy(&q_rot_f32)?;
+        let mut d_gains_a = drv.htod_copy(&gains_a_f32)?;
+        let mut d_gate_a = drv.htod_copy(&gate_a_f32)?;
+        let mut d_qidx_a = drv.alloc_zeros::<u8>(n_a * h_a * 4)?;
+        let mut d_kidx_a = drv.alloc_zeros::<u8>(n_a * h_a * 4)?;
+        let mut d_rq_a = drv.htod_copy(&rq_save)?;
+        let mut d_rk_a = drv.htod_copy(&rk_save)?;
+        let mut d_meta_a = drv.htod_copy(&meta_smooth)?;
+        let mut d_dcin_a = drv.htod_copy(&dcar_in_f32)?;
+        let mut d_dcout_a = drv.alloc_zeros::<f32>(n_a * d_a)?;
+        let mut d_dkp_a = drv.alloc_zeros::<f32>(n_a * h_a * 16)?;
+        let mut d_dvp_a = drv.alloc_zeros::<f32>(n_a * d_a)?;
+        let mut d_gqrot_a = drv.alloc_zeros::<f32>(n_a * h_a * 4)?;
+        let mut d_gcls_a = drv.alloc_zeros::<f32>(h_a * 9)?;
+        let mut d_gg_a = drv.alloc_zeros::<f32>(h_a * 9)?;
+        let mut d_ggate_a = drv.alloc_zeros::<f32>(h_a)?;
+
+        let mut d_om_af = drv.htod_copy(&om_a_f32)?;
+        let mut d_oh_af = drv.htod_copy(&oh_a_f32)?;
+        let mut d_j0_af = drv.htod_copy(&j0_a_f32)?;
+        let mut d_gc_loc_a = drv.alloc_zeros::<f32>(b_a * num_chk_a * h_a * 4)?;
+        let mut d_cg_in_a = drv.alloc_zeros::<f32>(b_a * num_chk_a * h_a * 4)?;
+        let mut d_gom_a = drv.alloc_zeros::<f32>(n_a * h_a * 3)?;
+        let mut d_goh_a = drv.alloc_zeros::<f32>(h_a)?;
+        let mut d_cunc_a = drv.alloc_zeros::<i32>(b_a * num_chk_a * h_a * 4)?;
+        let mut cpref_init_a = vec![0i32; b_a * num_chk_a * h_a * 4];
+        for i in 0..b_a * num_chk_a * h_a { cpref_init_a[i * 4] = Q30_ONE; }
+        let mut d_cpref_a = drv.htod_copy(&cpref_init_a)?;
+        let mut d_cprod_a = drv.alloc_zeros::<i32>(b_a * num_chk_a * h_a * 4)?;
+
+        let (mut lmax_a, mut nm_a, mut ba_i, mut ta_i, mut da_i, mut ha_i, mut nca_i) = (l_a as i32, 0i32, b_a as i32, t_a as i32, d_a as i32, h_a as i32, num_chk_a as i32);
+        let mut ck_zero_f = 0.0f32;
+        let null_ptr_a: CUdeviceptr = 0;
+
+        let mut bwd_p = [
+            d_norm_a.as_param(), d_kp_a.as_param(), d_vp_a.as_param(), d_qrot_a.as_param(),
+            s3_tables.rel_class_lut.as_param(), s3_tables.chi_f32.as_param(), d_gains_a.as_param(), d_gate_a.as_param(),
+            d_qidx_a.as_param(), d_kidx_a.as_param(), d_rq_a.as_param(), d_rk_a.as_param(), d_meta_a.as_param(),
+            d_dcin_a.as_param(), d_dcout_a.as_param(), d_dkp_a.as_param(), d_dvp_a.as_param(),
+            d_gqrot_a.as_param(), d_gcls_a.as_param(), d_gg_a.as_param(), d_ggate_a.as_param(),
+            arg_ptr(&mut lmax_a), arg_ptr(&mut nm_a), s3_tables.null_perm.as_param(),
+            arg_ptr(&mut ba_i), arg_ptr(&mut ta_i), arg_ptr(&mut da_i), arg_ptr(&mut ha_i),
+        ];
+        let mut rbp1_a = [
+            d_om_af.as_param(), d_oh_af.as_param(), d_j0_af.as_param(), d_qrot_a.as_param(),
+            d_gqrot_a.as_param(), d_gc_loc_a.as_param(), arg_ptr(&mut ba_i), arg_ptr(&mut ta_i), arg_ptr(&mut ha_i),
+        ];
+        let mut rbp2_a = [
+            d_cunc_a.as_param(), d_cpref_a.as_param(), d_cprod_a.as_param(), d_j0_af.as_param(),
+            arg_ptr(&mut ck_zero_f), d_gc_loc_a.as_param(), d_cg_in_a.as_param(), null_param(&null_ptr_a),
+            arg_ptr(&mut ba_i), arg_ptr(&mut nca_i), arg_ptr(&mut ha_i),
+        ];
+        let mut rbp3_a = [
+            d_cpref_a.as_param(), d_om_af.as_param(), d_oh_af.as_param(), d_j0_af.as_param(),
+            d_qrot_a.as_param(), d_gqrot_a.as_param(), d_cg_in_a.as_param(), d_gom_a.as_param(), d_goh_a.as_param(),
+            arg_ptr(&mut ba_i), arg_ptr(&mut ta_i), arg_ptr(&mut ha_i),
+        ];
+        unsafe {
+            drv.launch(pk.s3_attn_bwd, ((b_a * h_a) as u32, t_a.div_ceil(32) as u32, 1), (256, 1, 1), 0, &mut bwd_p)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p1, (b_a as u32, num_chk_a as u32, 1), (32, 1, 1), 0, &mut rbp1_a)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p2, (b_a as u32, 1, 1), (32, 1, 1), 0, &mut rbp2_a)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p3, (b_a as u32, num_chk_a as u32, 1), (32, 1, 1), 0, &mut rbp3_a)?;
+        }
+        drv.synchronize()?;
+
+        let gpu_gom_a: Vec<f64> = drv.dtoh_copy(&d_gom_a)?.into_iter().map(|v| v as f64).collect();
+        let gpu_goh_a: Vec<f64> = drv.dtoh_copy(&d_goh_a)?.into_iter().map(|v| v as f64).collect();
+        let gpu_gqrot_a: Vec<f64> = drv.dtoh_copy(&d_gqrot_a)?.into_iter().map(|v| v as f64).collect();
+
+        let fd_eps = 1e-5;
+        let mut fd_goh_a = vec![0.0f64; h_a];
+        for h in 0..h_a {
+            let mut ohp = oh_a_f64.clone();
+            let mut ohm = oh_a_f64.clone();
+            ohp[h] += fd_eps;
+            ohm[h] -= fd_eps;
+            fd_goh_a[h] = (eval_smooth_attn(&om_a_f64, &ohp).0 - eval_smooth_attn(&om_a_f64, &ohm).0) / (2.0 * fd_eps);
+        }
+        let mut fd_gom_a = vec![0.0f64; n_a * h_a * 3];
+        for idx in 0..fd_gom_a.len() {
+            let mut omp = om_a_f64.clone();
+            let mut omm = om_a_f64.clone();
+            omp[idx] += fd_eps;
+            omm[idx] -= fd_eps;
+            fd_gom_a[idx] = (eval_smooth_attn(&omp, &oh_a_f64).0 - eval_smooth_attn(&omm, &oh_a_f64).0) / (2.0 * fd_eps);
+        }
+        let om_norm = gpu_gom_a.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let oh_norm = gpu_goh_a.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let qr_norm = gpu_gqrot_a.iter().map(|x| x * x).sum::<f64>().sqrt();
+        assert!(om_norm > 1e-1 && oh_norm > 1e-1 && qr_norm > 1e-1, "G2-ATTN-FD collapsed: om={om_norm} oh={oh_norm} qr={qr_norm}");
+        let (rel_oh, cos_oh) = rel_l2_and_cos_f64(&gpu_goh_a, &fd_goh_a);
+        let (rel_om, cos_om) = rel_l2_and_cos_f64(&gpu_gom_a, &fd_gom_a);
+        assert!(rel_oh < 1e-4 && cos_oh > 0.9999, "G2-ATTN-FD omega_head failed: rel={rel_oh}, cos={cos_oh}");
+        assert!(rel_om < 1e-4 && cos_om > 0.9999, "G2-ATTN-FD omegas failed: rel={rel_om}, cos={cos_om}");
+        println!(
+            "  [G2-ATTN-FD] exact Chebyshev U'_ell tangent pullback: |grad_q_rotor|={qr_norm:.3e} | grad_omegas rel={rel_om:.3e} cos={cos_om:.7} | grad_oh rel={rel_oh:.3e} cos={cos_oh:.7} | PASS"
+        );
+
+        // Live end-to-end quantized 2I fwd -> bwd on the same sequence: verify live non-zero tangent rotor grad & alignment
+        let mut nt_i = n_a as i32;
+        let mut d_car_a = drv.alloc_zeros::<i32>(n_a * d_a)?;
+        let mut d_q0_aq = drv.htod_copy(&vec![0i32; b_a * h_a * 4].into_iter().enumerate().map(|(i, _)| if i % 4 == 0 { Q30_ONE } else { 0 }).collect::<Vec<_>>())?;
+        let om_a_q15: Vec<i32> = om_a_f32.iter().map(|&v| (v * 32768.0).round() as i32).collect();
+        let oh_a_q15: Vec<i32> = oh_a_f32.iter().map(|&v| (v * 32768.0).round() as i32).collect();
+        let mut d_om_aq = drv.htod_copy(&om_a_q15)?;
+        let mut d_oh_aq = drv.htod_copy(&oh_a_q15)?;
+        let mut d_j0_aq = drv.htod_copy(&j0_a_q15)?;
+        let mut d_ql_a = drv.alloc_zeros::<i32>(n_a * h_a * 4)?;
+        let mut d_qr_aq = drv.alloc_zeros::<i32>(n_a * h_a * 4)?;
+        let mut d_qd_a = drv.alloc_zeros::<u8>(n_a * h_a)?;
+        let mut ck_live = 1024i32;
+        let mut rp1_l = [d_om_aq.as_param(), d_oh_aq.as_param(), d_j0_aq.as_param(), d_ql_a.as_param(), d_cprod_a.as_param(), arg_ptr(&mut ba_i), arg_ptr(&mut ta_i), arg_ptr(&mut ha_i)];
+        let mut rp2_l = [d_q0_aq.as_param(), d_cprod_a.as_param(), d_j0_aq.as_param(), arg_ptr(&mut ck_live), d_cunc_a.as_param(), d_cpref_a.as_param(), arg_ptr(&mut ba_i), arg_ptr(&mut nca_i), arg_ptr(&mut ha_i)];
+        let mut rp3_l = [d_cpref_a.as_param(), d_ql_a.as_param(), d_qr_aq.as_param(), d_qrot_a.as_param(), d_qd_a.as_param(), arg_ptr(&mut ba_i), arg_ptr(&mut ta_i), arg_ptr(&mut ha_i)];
+        let mut q2i_l = [
+            d_norm_a.as_param(), d_kp_a.as_param(), d_qrot_a.as_param(), s3_tables.quats_f32.as_param(), s3_tables.coset_table.as_param(),
+            arg_ptr(&mut nm_a), s3_tables.null_perm.as_param(), d_qidx_a.as_param(), d_kidx_a.as_param(), d_rq_a.as_param(), d_rk_a.as_param(),
+            arg_ptr(&mut nt_i), arg_ptr(&mut da_i), arg_ptr(&mut ha_i),
+        ];
+        let mut afwd_l = [
+            d_vp_a.as_param(), s3_tables.rel_class_lut.as_param(), s3_tables.chi_f32.as_param(), d_gains_a.as_param(), d_gate_a.as_param(),
+            arg_ptr(&mut lmax_a), arg_ptr(&mut nm_a), s3_tables.null_perm.as_param(), d_qidx_a.as_param(), d_kidx_a.as_param(), d_rq_a.as_param(), d_rk_a.as_param(),
+            d_car_a.as_param(), d_meta_a.as_param(), arg_ptr(&mut ba_i), arg_ptr(&mut ta_i), arg_ptr(&mut da_i), arg_ptr(&mut ha_i),
+        ];
+        drv.zero_buf(&mut d_gqrot_a)?;
+        drv.zero_buf(&mut d_goh_a)?;
+        unsafe {
+            drv.launch(pk.s3_rot_chunk_fwd_p1, (b_a as u32, num_chk_a as u32, 1), (32, 1, 1), 0, &mut rp1_l)?;
+            drv.launch(pk.s3_rot_chunk_fwd_p2, (b_a as u32, 1, 1), (32, 1, 1), 0, &mut rp2_l)?;
+            drv.launch(pk.s3_rot_chunk_fwd_p3, ((b_a * num_chk_a) as u32, 1, 1), (256, 1, 1), 0, &mut rp3_l)?;
+            drv.launch(pk.s3_quantize_qk_2i, ((n_a * h_a * 4).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut q2i_l)?;
+            drv.launch(pk.s3_attn_fwd, ((b_a * h_a) as u32, t_a.div_ceil(32) as u32, 1), (256, 1, 1), 0, &mut afwd_l)?;
+            drv.launch(pk.s3_attn_bwd, ((b_a * h_a) as u32, t_a.div_ceil(32) as u32, 1), (256, 1, 1), 0, &mut bwd_p)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p1, (b_a as u32, num_chk_a as u32, 1), (32, 1, 1), 0, &mut rbp1_a)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p2, (b_a as u32, 1, 1), (32, 1, 1), 0, &mut rbp2_a)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p3, (b_a as u32, num_chk_a as u32, 1), (32, 1, 1), 0, &mut rbp3_a)?;
+        }
+        drv.synchronize()?;
+        let live_om_norm: f64 = drv.dtoh_copy(&d_gom_a)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+        let live_oh_norm: f64 = drv.dtoh_copy(&d_goh_a)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+        assert!(live_om_norm > 1e-1 && live_oh_norm > 1e-1, "Live S3 attn+rotor grad too small: om={live_om_norm} oh={live_oh_norm}");
+        println!("  [G2-ATTN-LIVE] 2I quantized fwd -> U'_ell tangent bwd: |grad_omegas|={live_om_norm:.3e} | |grad_oh|={live_oh_norm:.3e} | PASS");
+    }
+
+    // ------------------------------------------------------------------------
+    // GROUP 3: Pillar 3 SU(2) Lie Rotor + S^1 Kuramoto Clock (16,384 steps + BPTT)
+    // ------------------------------------------------------------------------
+    println!("\n[GROUP 3] Pillar 3 SU(2) Lie Rotor + S^1 Kuramoto Clock (16,384-step Zero Drift & BPTT)");
+    let b_rot = 2usize;
+    let h_rot = 8usize;
+    let t_long = 16_384usize;
+    let j0_q15 = [Q15_ONE, 0, 0];
+    let omega_head_q15: Vec<i32> = (0..h_rot).map(|h| 512 + (h as i32) * 128).collect();
+    let mut q0_q30 = vec![0i32; b_rot * h_rot * 4];
+    for i in 0..b_rot * h_rot { q0_q30[i * 4] = Q30_ONE; }
+    let mut omegas_q15 = vec![0i32; b_rot * t_long * h_rot * 3];
+    for v in &mut omegas_q15 {
+        seed = splitmix64(seed);
+        *v = ((seed as i32) % 2048) - 1024;
+    }
+    let mut d_q0_q = drv.htod_copy(&q0_q30)?;
+    let mut d_om_q = drv.htod_copy(&omegas_q15)?;
+    let mut d_oh_q = drv.htod_copy(&omega_head_q15)?;
+    let mut d_j0_q = drv.htod_copy(&j0_q15)?;
+    let mut d_qout_q = drv.alloc_zeros::<i32>(b_rot * t_long * h_rot * 4)?;
+    let mut d_quad = drv.alloc_zeros::<u8>(b_rot * t_long * h_rot)?;
+    let mut d_coup = drv.alloc_zeros::<i32>(b_rot * t_long * h_rot)?;
+    let (mut ck_i, mut br_i, mut tl_i, mut hr_i) = (1024i32, b_rot as i32, t_long as i32, h_rot as i32);
+    let mut rf_params = [
+        d_q0_q.as_param(), d_om_q.as_param(), d_oh_q.as_param(), d_j0_q.as_param(),
+        arg_ptr(&mut ck_i), d_qout_q.as_param(), d_quad.as_param(), d_coup.as_param(),
+        arg_ptr(&mut br_i), arg_ptr(&mut tl_i), arg_ptr(&mut hr_i),
+    ];
+    unsafe { drv.launch(pk.s3_rotor_fwd, (b_rot as u32, 1, 1), (32, 1, 1), 0, &mut rf_params)?; }
+    drv.synchronize()?;
+    let gpu_q_q30 = drv.dtoh_copy(&d_qout_q)?;
+    let gpu_quad = drv.dtoh_copy(&d_quad)?;
+    let gpu_coup = drv.dtoh_copy(&d_coup)?;
+
+    let mut min_norm = f64::INFINITY;
+    let mut max_norm = 0.0f64;
+    let mut rot_mm = 0usize;
+    let mut seen_quad = [false; 4];
+    for b in 0..b_rot {
+        let mut q_heads: Vec<UnitS3Q30> = vec![[Q30_ONE, 0, 0, 0]; h_rot];
+        for t in 0..t_long {
+            let coup_cpu = kuramoto_phase_coupling_q15(&q_heads, 1024);
+            for h in 0..h_rot {
+                let ht = (b * t_long + t) * h_rot + h;
+                if gpu_coup[ht] != coup_cpu[h] { rot_mm += 1; }
+                let om = [omegas_q15[ht * 3], omegas_q15[ht * 3 + 1], omegas_q15[ht * 3 + 2]];
+                let q_next = lie_rotor_step_q30(q_heads[h], om, omega_head_q15[h] + coup_cpu[h], j0_q15);
+                q_heads[h] = q_next;
+                let gq = &gpu_q_q30[ht * 4..ht * 4 + 4];
+                if gq != q_next { rot_mm += 1; }
+                let quad_cpu = extract_kuramoto_quadrant_2bit(q_next);
+                if gpu_quad[ht] != quad_cpu { rot_mm += 1; }
+                seen_quad[quad_cpu as usize] = true;
+                let nrm = q_next.iter().map(|&x| (x as f64 / Q30_ONE as f64).powi(2)).sum::<f64>().sqrt();
+                min_norm = min_norm.min(nrm);
+                max_norm = max_norm.max(nrm);
+            }
+        }
+    }
+    assert_eq!(rot_mm, 0, "Lie rotor 16,384-step mismatch count={rot_mm}");
+    assert!((min_norm - 1.0).abs() < 1e-6 && (max_norm - 1.0).abs() < 1e-6);
+    assert!(seen_quad.iter().all(|&s| s));
+    println!(
+        "  [G3-FWD] 16,384-step Lie Rotor + Kuramoto clock: 0 mismatches | norm=[{min_norm:.7}..{max_norm:.7}] (0 drift) | all 4 quadrants visited | BIT-EXACT"
+    );
+
+    // G3 BPTT vs rotor_sequence_forward_backward_f64 + FD gradcheck
+    let t_bptt = 32usize;
+    let j0_f = [1.0f64, 0.0, 0.0];
+    let j0_f32 = [1.0f32, 0.0, 0.0];
+    let mut q0_f = Vec::with_capacity(b_rot * h_rot * 4);
+    let mut om_f = Vec::with_capacity(b_rot * t_bptt * h_rot * 3);
+    let mut gt_f = Vec::with_capacity(b_rot * t_bptt * h_rot * 4);
+    let mut oh_f = Vec::with_capacity(h_rot);
+    for h in 0..h_rot { oh_f.push(0.05 + 0.01 * (h as f64)); }
+    for _ in 0..b_rot * h_rot {
+        q0_f.extend_from_slice(&[0.7, -0.3, 0.5, -0.409878030638384]);
+    }
+    for _ in 0..b_rot * t_bptt * h_rot {
+        for _c in 0..3 { seed = splitmix64(seed); om_f.push((((seed & 0xFFFF) as f64) / 65535.0 - 0.5) * 0.16); }
+        for _c in 0..4 { seed = splitmix64(seed); gt_f.push((((seed & 0xFFFF) as f64) / 65535.0 - 0.5) * 0.8); }
+    }
+    let q0_f32: Vec<f32> = q0_f.iter().map(|&v| v as f32).collect();
+    let om_f32: Vec<f32> = om_f.iter().map(|&v| v as f32).collect();
+    let gt_f32: Vec<f32> = gt_f.iter().map(|&v| v as f32).collect();
+    let oh_f32: Vec<f32> = oh_f.iter().map(|&v| v as f32).collect();
+
+    let mut d_q0f = drv.htod_copy(&q0_f32)?;
+    let mut d_omf = drv.htod_copy(&om_f32)?;
+    let mut d_ohf = drv.htod_copy(&oh_f32)?;
+    let mut d_j0f = drv.htod_copy(&j0_f32)?;
+    let mut d_gtf = drv.htod_copy(&gt_f32)?;
+    let mut d_qst = drv.alloc_zeros::<f32>(b_rot * t_bptt * h_rot * 4)?;
+    let mut d_gq0 = drv.alloc_zeros::<f32>(b_rot * h_rot * 4)?;
+    let mut d_gom = drv.alloc_zeros::<f32>(b_rot * t_bptt * h_rot * 3)?;
+    let mut d_goh = drv.alloc_zeros::<f32>(h_rot)?;
+    let mut tb_i = t_bptt as i32;
+    let mut df_p = [
+        d_q0f.as_param(), d_omf.as_param(), d_ohf.as_param(), d_j0f.as_param(), d_qst.as_param(),
+        arg_ptr(&mut br_i), arg_ptr(&mut tb_i), arg_ptr(&mut hr_i),
+    ];
+    let mut db_p = [
+        d_q0f.as_param(), d_omf.as_param(), d_ohf.as_param(), d_j0f.as_param(), d_qst.as_param(), d_gtf.as_param(),
+        d_gq0.as_param(), d_gom.as_param(), d_goh.as_param(),
+        arg_ptr(&mut br_i), arg_ptr(&mut tb_i), arg_ptr(&mut hr_i),
+    ];
+    unsafe {
+        drv.launch(pk.s3_rotor_diff_fwd, (b_rot as u32, 1, 1), (32, 1, 1), 0, &mut df_p)?;
+        drv.launch(pk.s3_rotor_bwd, (b_rot as u32, 1, 1), (32, 1, 1), 0, &mut db_p)?;
+    }
+    drv.synchronize()?;
+    let gpu_qst: Vec<f64> = drv.dtoh_copy(&d_qst)?.into_iter().map(|v| v as f64).collect();
+    let gpu_gq0: Vec<f64> = drv.dtoh_copy(&d_gq0)?.into_iter().map(|v| v as f64).collect();
+    let gpu_gom: Vec<f64> = drv.dtoh_copy(&d_gom)?.into_iter().map(|v| v as f64).collect();
+    let gpu_goh: Vec<f64> = drv.dtoh_copy(&d_goh)?.into_iter().map(|v| v as f64).collect();
+
+    let mut cpu_qst = vec![0.0f64; b_rot * t_bptt * h_rot * 4];
+    let mut cpu_gq0 = vec![0.0f64; b_rot * h_rot * 4];
+    let mut cpu_gom = vec![0.0f64; b_rot * t_bptt * h_rot * 3];
+    let mut cpu_goh = vec![0.0f64; h_rot];
+    for b in 0..b_rot {
+        for h in 0..h_rot {
+            let bh = b * h_rot + h;
+            let q0_bh = [q0_f[bh*4], q0_f[bh*4+1], q0_f[bh*4+2], q0_f[bh*4+3]];
+            let om_bh: Vec<[f64; 3]> = (0..t_bptt).map(|t| {
+                let ht = (b * t_bptt + t) * h_rot + h;
+                [om_f[ht*3], om_f[ht*3+1], om_f[ht*3+2]]
+            }).collect();
+            let gt_bh: Vec<[f64; 4]> = (0..t_bptt).map(|t| {
+                let ht = (b * t_bptt + t) * h_rot + h;
+                [gt_f[ht*4], gt_f[ht*4+1], gt_f[ht*4+2], gt_f[ht*4+3]]
+            }).collect();
+            let res = rotor_sequence_forward_backward_f64(q0_bh, &om_bh, oh_f[h], j0_f, &gt_bh);
+            cpu_gq0[bh*4..bh*4+4].copy_from_slice(&res.grad_q0);
+            cpu_goh[h] += res.grad_omega_head;
+            for t in 0..t_bptt {
+                let ht = (b * t_bptt + t) * h_rot + h;
+                cpu_qst[ht*4..ht*4+4].copy_from_slice(&res.q_states[t]);
+                cpu_gom[ht*3..ht*3+3].copy_from_slice(&res.grad_omegas[t]);
+            }
+        }
+    }
+    for (name, g, c) in [
+        ("q_states", gpu_qst.as_slice(), cpu_qst.as_slice()),
+        ("grad_q0", gpu_gq0.as_slice(), cpu_gq0.as_slice()),
+        ("grad_omegas", gpu_gom.as_slice(), cpu_gom.as_slice()),
+        ("grad_omega_head", gpu_goh.as_slice(), cpu_goh.as_slice()),
+    ] {
+        let (rel, cos) = rel_l2_and_cos_f64(g, c);
+        assert!(rel < 1e-5 && cos > 0.9999, "G3-BPTT {name} failed: rel={rel}, cos={cos}");
+        println!("  [G3-BPTT] {name:<15}: rel_l2={rel:.3e} (<1e-5), cos={cos:.8} (>0.9999) | PASS");
+    }
+
+    // G3 Chunk-Parallel Rotor Fwd + BPTT parity check (T=256, 4 chunks of 64)
+    {
+        let t_chk = 256usize;
+        let num_chk = t_chk.div_ceil(64);
+        let mut om_chk_q15 = vec![0i32; b_rot * t_chk * h_rot * 3];
+        for v in &mut om_chk_q15 {
+            seed = splitmix64(seed);
+            *v = ((seed as i32) % 2048) - 1024;
+        }
+        let mut gt_chk_f32 = vec![0.0f32; b_rot * t_chk * h_rot * 4];
+        for v in &mut gt_chk_f32 {
+            seed = splitmix64(seed);
+            *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.8;
+        }
+        let om_chk_f64: Vec<f64> = om_chk_q15.iter().map(|&v| (v as f64) / 32768.0).collect();
+        let om_chk_f32: Vec<f32> = om_chk_f64.iter().map(|&v| v as f32).collect();
+        let oh_chk_f64: Vec<f64> = omega_head_q15.iter().map(|&v| (v as f64) / 32768.0).collect();
+        let oh_chk_f32: Vec<f32> = oh_chk_f64.iter().map(|&v| v as f32).collect();
+
+        let mut d_q0_chk = drv.htod_copy(&q0_q30)?;
+        let mut d_om_chk_q = drv.htod_copy(&om_chk_q15)?;
+        let mut d_oh_chk_q = drv.htod_copy(&omega_head_q15)?;
+        let mut d_j0_chk_q = drv.htod_copy(&j0_q15)?;
+        let mut d_qloc = drv.alloc_zeros::<i32>(b_rot * t_chk * h_rot * 4)?;
+        let mut d_cprod = drv.alloc_zeros::<i32>(b_rot * num_chk * h_rot * 4)?;
+        let mut d_cunc = drv.alloc_zeros::<i32>(b_rot * num_chk * h_rot * 4)?;
+        let mut d_cpref = drv.alloc_zeros::<i32>(b_rot * num_chk * h_rot * 4)?;
+        let mut d_qout_c_q = drv.alloc_zeros::<i32>(b_rot * t_chk * h_rot * 4)?;
+        let mut d_qout_c_f = drv.alloc_zeros::<f32>(b_rot * t_chk * h_rot * 4)?;
+        let mut d_quad_c = drv.alloc_zeros::<u8>(b_rot * t_chk * h_rot)?;
+
+        let mut tc_i = t_chk as i32;
+        let mut nc_i = num_chk as i32;
+        let mut ck_zero_i = 0i32;
+        let mut ck_zero_f = 0.0f32;
+        let mut p1_p = [
+            d_om_chk_q.as_param(), d_oh_chk_q.as_param(), d_j0_chk_q.as_param(),
+            d_qloc.as_param(), d_cprod.as_param(),
+            arg_ptr(&mut br_i), arg_ptr(&mut tc_i), arg_ptr(&mut hr_i),
+        ];
+        let mut p2_p = [
+            d_q0_chk.as_param(), d_cprod.as_param(), d_j0_chk_q.as_param(), arg_ptr(&mut ck_zero_i),
+            d_cunc.as_param(), d_cpref.as_param(),
+            arg_ptr(&mut br_i), arg_ptr(&mut nc_i), arg_ptr(&mut hr_i),
+        ];
+        let mut p3_p = [
+            d_cpref.as_param(), d_qloc.as_param(), d_qout_c_q.as_param(), d_qout_c_f.as_param(), d_quad_c.as_param(),
+            arg_ptr(&mut br_i), arg_ptr(&mut tc_i), arg_ptr(&mut hr_i),
+        ];
+        unsafe {
+            drv.launch(pk.s3_rot_chunk_fwd_p1, (b_rot as u32, num_chk as u32, 1), (32, 1, 1), 0, &mut p1_p)?;
+            drv.launch(pk.s3_rot_chunk_fwd_p2, (b_rot as u32, 1, 1), (32, 1, 1), 0, &mut p2_p)?;
+            drv.launch(pk.s3_rot_chunk_fwd_p3, ((b_rot * num_chk) as u32, 1, 1), (256, 1, 1), 0, &mut p3_p)?;
+        }
+
+        let mut d_om_chk_f = drv.htod_copy(&om_chk_f32)?;
+        let mut d_oh_chk_f = drv.htod_copy(&oh_chk_f32)?;
+        let mut d_gt_chk_f = drv.htod_copy(&gt_chk_f32)?;
+        let mut d_gc_loc = drv.alloc_zeros::<f32>(b_rot * num_chk * h_rot * 4)?;
+        let mut d_cg_in = drv.alloc_zeros::<f32>(b_rot * num_chk * h_rot * 4)?;
+        let mut d_gq0_c = drv.alloc_zeros::<f32>(b_rot * h_rot * 4)?;
+        let mut d_gom_c = drv.alloc_zeros::<f32>(b_rot * t_chk * h_rot * 3)?;
+        let mut d_goh_c = drv.alloc_zeros::<f32>(h_rot)?;
+        let mut bp1_p = [
+            d_om_chk_f.as_param(), d_oh_chk_f.as_param(), d_j0f.as_param(),
+            d_qout_c_f.as_param(), d_gt_chk_f.as_param(), d_gc_loc.as_param(),
+            arg_ptr(&mut br_i), arg_ptr(&mut tc_i), arg_ptr(&mut hr_i),
+        ];
+        let mut bp2_p = [
+            d_cunc.as_param(), d_cpref.as_param(), d_cprod.as_param(), d_j0f.as_param(), arg_ptr(&mut ck_zero_f),
+            d_gc_loc.as_param(), d_cg_in.as_param(), d_gq0_c.as_param(),
+            arg_ptr(&mut br_i), arg_ptr(&mut nc_i), arg_ptr(&mut hr_i),
+        ];
+        let mut bp3_p = [
+            d_cpref.as_param(), d_om_chk_f.as_param(), d_oh_chk_f.as_param(), d_j0f.as_param(),
+            d_qout_c_f.as_param(), d_gt_chk_f.as_param(), d_cg_in.as_param(),
+            d_gom_c.as_param(), d_goh_c.as_param(),
+            arg_ptr(&mut br_i), arg_ptr(&mut tc_i), arg_ptr(&mut hr_i),
+        ];
+        unsafe {
+            drv.launch(pk.s3_rot_chunk_bwd_p1, (b_rot as u32, num_chk as u32, 1), (32, 1, 1), 0, &mut bp1_p)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p2, (b_rot as u32, 1, 1), (32, 1, 1), 0, &mut bp2_p)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p3, (b_rot as u32, num_chk as u32, 1), (32, 1, 1), 0, &mut bp3_p)?;
+        }
+        drv.synchronize()?;
+
+        let gpu_qc_f: Vec<f64> = drv.dtoh_copy(&d_qout_c_f)?.into_iter().map(|v| v as f64).collect();
+        let gpu_gq0_c: Vec<f64> = drv.dtoh_copy(&d_gq0_c)?.into_iter().map(|v| v as f64).collect();
+        let gpu_gom_c: Vec<f64> = drv.dtoh_copy(&d_gom_c)?.into_iter().map(|v| v as f64).collect();
+        let gpu_goh_c: Vec<f64> = drv.dtoh_copy(&d_goh_c)?.into_iter().map(|v| v as f64).collect();
+        let mut cpu_qc_f = vec![0.0f64; b_rot * t_chk * h_rot * 4];
+        let mut cpu_gq0_c = vec![0.0f64; b_rot * h_rot * 4];
+        let mut cpu_gom_c = vec![0.0f64; b_rot * t_chk * h_rot * 3];
+        let mut cpu_goh_c = vec![0.0f64; h_rot];
+        for b in 0..b_rot {
+            for h in 0..h_rot {
+                let bh = b * h_rot + h;
+                let om_bh: Vec<[f64; 3]> = (0..t_chk).map(|t| {
+                    let ht = (b * t_chk + t) * h_rot + h;
+                    [om_chk_f64[ht*3], om_chk_f64[ht*3+1], om_chk_f64[ht*3+2]]
+                }).collect();
+                let gt_bh: Vec<[f64; 4]> = (0..t_chk).map(|t| {
+                    let ht = (b * t_chk + t) * h_rot + h;
+                    [gt_chk_f32[ht*4] as f64, gt_chk_f32[ht*4+1] as f64, gt_chk_f32[ht*4+2] as f64, gt_chk_f32[ht*4+3] as f64]
+                }).collect();
+                let res = rotor_sequence_forward_backward_f64([1.0, 0.0, 0.0, 0.0], &om_bh, oh_chk_f64[h], j0_f, &gt_bh);
+                cpu_gq0_c[bh*4..bh*4+4].copy_from_slice(&res.grad_q0);
+                cpu_goh_c[h] += res.grad_omega_head;
+                for t in 0..t_chk {
+                    let ht = (b * t_chk + t) * h_rot + h;
+                    cpu_qc_f[ht*4..ht*4+4].copy_from_slice(&res.q_states[t]);
+                    cpu_gom_c[ht*3..ht*3+3].copy_from_slice(&res.grad_omegas[t]);
+                }
+            }
+        }
+        for (name, g, c) in [
+            ("chunk_q_states", gpu_qc_f.as_slice(), cpu_qc_f.as_slice()),
+            ("chunk_grad_q0", gpu_gq0_c.as_slice(), cpu_gq0_c.as_slice()),
+            ("chunk_grad_om", gpu_gom_c.as_slice(), cpu_gom_c.as_slice()),
+            ("chunk_grad_oh", gpu_goh_c.as_slice(), cpu_goh_c.as_slice()),
+        ] {
+            let (rel, cos) = rel_l2_and_cos_f64(g, c);
+            assert!(rel < 1e-5 && cos > 0.9999, "G3-CHUNK {name} failed: rel={rel}, cos={cos}");
+            println!("  [G3-CHUNK] {name:<14}: rel_l2={rel:.3e} (<1e-5), cos={cos:.8} (>0.9999) | PASS");
+        }
+
+        // G3 Active S^1 Kuramoto Coupling in Chunked Kernel (`[G3-KURAMOTO-CHUNK]`)
+        // Compare coupling_k_q15 = 1024 against sequential per-step Kuramoto (k_step = 1024/64) AND exact chunk-Kuramoto BPTT + FD!
+        let mut ck_on_i = 1024i32;
+        let mut ck_on_f = 1024.0f32 / 32768.0f32;
+        let mut q0_kur_q30 = vec![0i32; b_rot * h_rot * 4];
+        let mut q0_kur_f64 = vec![0.0f64; b_rot * h_rot * 4];
+        for bh in 0..b_rot * h_rot {
+            let angle = 0.25 * (bh as f64) + 0.1;
+            let qv = [angle.cos(), angle.sin() * 0.8, 0.2 * (bh as f64 % 3.0), -0.1];
+            let nrm = (qv[0]*qv[0] + qv[1]*qv[1] + qv[2]*qv[2] + qv[3]*qv[3]).sqrt();
+            for j in 0..4 {
+                let u = qv[j] / nrm;
+                q0_kur_f64[bh * 4 + j] = u;
+                q0_kur_q30[bh * 4 + j] = (u * (Q30_ONE as f64)).round() as i32;
+            }
+        }
+        drv.zero_buf(&mut d_goh_c)?;
+        let mut d_q0_kq = drv.htod_copy(&q0_kur_q30)?;
+        let mut p2_kur = [
+            d_q0_kq.as_param(), d_cprod.as_param(), d_j0_chk_q.as_param(), arg_ptr(&mut ck_on_i),
+            d_cunc.as_param(), d_cpref.as_param(),
+            arg_ptr(&mut br_i), arg_ptr(&mut nc_i), arg_ptr(&mut hr_i),
+        ];
+        let mut bp2_kur = [
+            d_cunc.as_param(), d_cpref.as_param(), d_cprod.as_param(), d_j0f.as_param(), arg_ptr(&mut ck_on_f),
+            d_gc_loc.as_param(), d_cg_in.as_param(), d_gq0_c.as_param(),
+            arg_ptr(&mut br_i), arg_ptr(&mut nc_i), arg_ptr(&mut hr_i),
+        ];
+        let mut bp3_kur = [
+            d_cpref.as_param(), d_om_chk_f.as_param(), d_oh_chk_f.as_param(), d_j0f.as_param(),
+            d_qout_c_f.as_param(), d_gt_chk_f.as_param(), d_cg_in.as_param(),
+            d_gom_c.as_param(), d_goh_c.as_param(),
+            arg_ptr(&mut br_i), arg_ptr(&mut tc_i), arg_ptr(&mut hr_i),
+        ];
+        unsafe {
+            drv.launch(pk.s3_rot_chunk_fwd_p2, (b_rot as u32, 1, 1), (32, 1, 1), 0, &mut p2_kur)?;
+            drv.launch(pk.s3_rot_chunk_fwd_p3, ((b_rot * num_chk) as u32, 1, 1), (256, 1, 1), 0, &mut p3_p)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p1, (b_rot as u32, num_chk as u32, 1), (32, 1, 1), 0, &mut bp1_p)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p2, (b_rot as u32, 1, 1), (32, 1, 1), 0, &mut bp2_kur)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p3, (b_rot as u32, num_chk as u32, 1), (32, 1, 1), 0, &mut bp3_kur)?;
+        }
+        // Also run sequential unchunked Kuramoto forward kernel at equivalent per-step coupling k_step = 1024/64 = 16
+        let mut ck_step_i = 16i32;
+        let mut d_qseq_k = drv.alloc_zeros::<i32>(b_rot * t_chk * h_rot * 4)?;
+        let mut d_qd_k = drv.alloc_zeros::<u8>(b_rot * t_chk * h_rot)?;
+        let null_cp_k: CUdeviceptr = 0;
+        let mut rseq_p = [
+            d_q0_kq.as_param(), d_om_chk_q.as_param(), d_oh_chk_q.as_param(), d_j0_chk_q.as_param(),
+            arg_ptr(&mut ck_step_i), d_qseq_k.as_param(), d_qd_k.as_param(), null_param(&null_cp_k),
+            arg_ptr(&mut br_i), arg_ptr(&mut tc_i), arg_ptr(&mut hr_i),
+        ];
+        unsafe { drv.launch(pk.s3_rotor_fwd, (b_rot as u32, 1, 1), (32, 1, 1), 0, &mut rseq_p)?; }
+        drv.synchronize()?;
+
+        let gpu_kur_q30 = drv.dtoh_copy(&d_qout_c_q)?;
+        let gpu_seq_q30 = drv.dtoh_copy(&d_qseq_k)?;
+        let gpu_kur_gq0: Vec<f64> = drv.dtoh_copy(&d_gq0_c)?.into_iter().map(|v| v as f64).collect();
+        let gpu_kur_gom: Vec<f64> = drv.dtoh_copy(&d_gom_c)?.into_iter().map(|v| v as f64).collect();
+        let gpu_kur_goh: Vec<f64> = drv.dtoh_copy(&d_goh_c)?.into_iter().map(|v| v as f64).collect();
+
+        // Exact Q30 CPU forward for chunk-Kuramoto (0 mismatches)
+        let mut kur_mm = 0usize;
+        for b in 0..b_rot {
+            let mut q_carry: Vec<UnitS3Q30> = (0..h_rot)
+                .map(|h| {
+                    let bh = (b * h_rot + h) * 4;
+                    [q0_kur_q30[bh], q0_kur_q30[bh+1], q0_kur_q30[bh+2], q0_kur_q30[bh+3]]
+                })
+                .collect();
+            for c in 0..num_chk {
+                let coup = kuramoto_phase_coupling_q15(&q_carry, 1024);
+                let mut q_coupled = vec![[0i32; 4]; h_rot];
+                for h in 0..h_rot {
+                    q_coupled[h] = lie_rotor_step_q30(q_carry[h], [0, 0, 0], coup[h], j0_q15);
+                }
+                let t0 = c * 64;
+                let t1 = (t0 + 64).min(t_chk);
+                let mut q_loc = vec![[Q30_ONE, 0, 0, 0]; h_rot];
+                for t in t0..t1 {
+                    for h in 0..h_rot {
+                        let ht = (b * t_chk + t) * h_rot + h;
+                        let om = [om_chk_q15[ht*3], om_chk_q15[ht*3+1], om_chk_q15[ht*3+2]];
+                        q_loc[h] = lie_rotor_step_q30(q_loc[h], om, omega_head_q15[h], j0_q15);
+                        let p = [
+                            ((q_coupled[h][0] as i64)*(q_loc[h][0] as i64) - (q_coupled[h][1] as i64)*(q_loc[h][1] as i64) - (q_coupled[h][2] as i64)*(q_loc[h][2] as i64) - (q_coupled[h][3] as i64)*(q_loc[h][3] as i64)) >> 30,
+                            ((q_coupled[h][0] as i64)*(q_loc[h][1] as i64) + (q_coupled[h][1] as i64)*(q_loc[h][0] as i64) + (q_coupled[h][2] as i64)*(q_loc[h][3] as i64) - (q_coupled[h][3] as i64)*(q_loc[h][2] as i64)) >> 30,
+                            ((q_coupled[h][0] as i64)*(q_loc[h][2] as i64) - (q_coupled[h][1] as i64)*(q_loc[h][3] as i64) + (q_coupled[h][2] as i64)*(q_loc[h][0] as i64) + (q_coupled[h][3] as i64)*(q_loc[h][1] as i64)) >> 30,
+                            ((q_coupled[h][0] as i64)*(q_loc[h][3] as i64) + (q_coupled[h][1] as i64)*(q_loc[h][2] as i64) - (q_coupled[h][2] as i64)*(q_loc[h][1] as i64) + (q_coupled[h][3] as i64)*(q_loc[h][0] as i64)) >> 30,
+                        ];
+                        let out_cpu = uor_r4_core::s3_harmonics::isqrt_norm_s3_q30(p);
+                        for j in 0..4 {
+                            if gpu_kur_q30[ht * 4 + j] != out_cpu[j] { kur_mm += 1; }
+                        }
+                        if t + 1 == t1 { q_carry[h] = out_cpu; }
+                    }
+                }
+            }
+        }
+        assert_eq!(kur_mm, 0, "G3-KURAMOTO-CHUNK Q30 forward mismatch={kur_mm}");
+        let kur_f64: Vec<f64> = gpu_kur_q30.iter().map(|&v| v as f64).collect();
+        let seq_f64: Vec<f64> = gpu_seq_q30.iter().map(|&v| v as f64).collect();
+        let (_, cos_seq) = rel_l2_and_cos_f64(&kur_f64, &seq_f64);
+        assert!(cos_seq > 0.999, "G3-KURAMOTO-CHUNK vs sequential cos={cos_seq}");
+
+        // F64 chunk-Kuramoto forward evaluator for exact FD backward verification of BPTT
+        let ck_f64 = 1024.0 / 32768.0;
+        let eval_kur_chunk_f64 = |q0_in: &[f64], om_in: &[f64], oh_in: &[f64]| -> f64 {
+            let mut loss = 0.0f64;
+            for b in 0..b_rot {
+                let mut q_carry = vec![[0.0f64; 4]; h_rot];
+                for h in 0..h_rot {
+                    let bh = (b * h_rot + h) * 4;
+                    q_carry[h].copy_from_slice(&q0_in[bh..bh + 4]);
+                }
+                for c in 0..num_chk {
+                    let mut fx = vec![1.0f64; h_rot];
+                    let mut fy = vec![0.0f64; h_rot];
+                    for h in 0..h_rot {
+                        let r2 = (q_carry[h][0]*q_carry[h][0] + q_carry[h][1]*q_carry[h][1]).sqrt();
+                        if r2 > 1e-7 { fx[h] = q_carry[h][0] / r2; fy[h] = q_carry[h][1] / r2; }
+                    }
+                    let mut q_coupled = vec![[0.0f64; 4]; h_rot];
+                    for h in 0..h_rot {
+                        let mut sin_sum = 0.0f64;
+                        for p in 0..h_rot { sin_sum += fx[h] * fy[p] - fy[h] * fx[p]; }
+                        let ch = (ck_f64 / (h_rot as f64)) * sin_sum;
+                        let v0 = ch * j0_f[0];
+                        let v1 = ch * j0_f[1];
+                        let v2 = ch * j0_f[2];
+                        let s = 1.0 + v0*v0 + v1*v1 + v2*v2;
+                        let dqk = [(2.0-s)/s, 2.0*v0/s, 2.0*v1/s, 2.0*v2/s];
+                        let qc = q_carry[h];
+                        let p = [
+                            qc[0]*dqk[0] - qc[1]*dqk[1] - qc[2]*dqk[2] - qc[3]*dqk[3],
+                            qc[0]*dqk[1] + qc[1]*dqk[0] + qc[2]*dqk[3] - qc[3]*dqk[2],
+                            qc[0]*dqk[2] - qc[1]*dqk[3] + qc[2]*dqk[0] + qc[3]*dqk[1],
+                            qc[0]*dqk[3] + qc[1]*dqk[2] - qc[2]*dqk[1] + qc[3]*dqk[0],
+                        ];
+                        let n = (p[0]*p[0]+p[1]*p[1]+p[2]*p[2]+p[3]*p[3]).sqrt();
+                        q_coupled[h] = [p[0]/n, p[1]/n, p[2]/n, p[3]/n];
+                    }
+                    let t0 = c * 64;
+                    let t1 = (t0 + 64).min(t_chk);
+                    for t in t0..t1 {
+                        for h in 0..h_rot {
+                            let ht = (b * t_chk + t) * h_rot + h;
+                            let v0 = om_in[ht*3] + oh_in[h]*j0_f[0];
+                            let v1 = om_in[ht*3+1] + oh_in[h]*j0_f[1];
+                            let v2 = om_in[ht*3+2] + oh_in[h]*j0_f[2];
+                            let s = 1.0 + v0*v0 + v1*v1 + v2*v2;
+                            let dq = [(2.0-s)/s, 2.0*v0/s, 2.0*v1/s, 2.0*v2/s];
+                            let qc = q_coupled[h];
+                            let p = [
+                                qc[0]*dq[0] - qc[1]*dq[1] - qc[2]*dq[2] - qc[3]*dq[3],
+                                qc[0]*dq[1] + qc[1]*dq[0] + qc[2]*dq[3] - qc[3]*dq[2],
+                                qc[0]*dq[2] - qc[1]*dq[3] + qc[2]*dq[0] + qc[3]*dq[1],
+                                qc[0]*dq[3] + qc[1]*dq[2] - qc[2]*dq[1] + qc[3]*dq[0],
+                            ];
+                            let n = (p[0]*p[0]+p[1]*p[1]+p[2]*p[2]+p[3]*p[3]).sqrt();
+                            q_coupled[h] = [p[0]/n, p[1]/n, p[2]/n, p[3]/n];
+                            for j in 0..4 { loss += q_coupled[h][j] * (gt_chk_f32[ht*4 + j] as f64); }
+                        }
+                    }
+                    q_carry = q_coupled;
+                }
+            }
+            loss
+        };
+        let kur_eps = 1e-6;
+        let mut fd_kur_goh = vec![0.0f64; h_rot];
+        for h in 0..h_rot {
+            let mut ohp = oh_chk_f64.clone();
+            let mut ohm = oh_chk_f64.clone();
+            ohp[h] += kur_eps;
+            ohm[h] -= kur_eps;
+            fd_kur_goh[h] = (eval_kur_chunk_f64(&q0_kur_f64, &om_chk_f64, &ohp) - eval_kur_chunk_f64(&q0_kur_f64, &om_chk_f64, &ohm)) / (2.0 * kur_eps);
+        }
+        let mut omp = om_chk_f64.clone();
+        let mut omm = om_chk_f64.clone();
+        let mut sample_idxs = Vec::new();
+        for t in [0usize, 1, 63, 64, 65, 127, 128, 129, 191, 192, 254, 255] {
+            for b in 0..b_rot {
+                for h in [0usize, 3, 7] {
+                    for c in 0..3 {
+                        sample_idxs.push(((b * t_chk + t) * h_rot + h) * 3 + c);
+                    }
+                }
+            }
+        }
+        let mut fd_kur_gom_sub = Vec::with_capacity(sample_idxs.len());
+        let mut gpu_kur_gom_sub = Vec::with_capacity(sample_idxs.len());
+        for &idx in &sample_idxs {
+            let orig = om_chk_f64[idx];
+            omp[idx] = orig + kur_eps;
+            omm[idx] = orig - kur_eps;
+            fd_kur_gom_sub.push((eval_kur_chunk_f64(&q0_kur_f64, &omp, &oh_chk_f64) - eval_kur_chunk_f64(&q0_kur_f64, &omm, &oh_chk_f64)) / (2.0 * kur_eps));
+            omp[idx] = orig;
+            omm[idx] = orig;
+            gpu_kur_gom_sub.push(gpu_kur_gom[idx]);
+        }
+        let mut fd_kur_gq0 = vec![0.0f64; q0_kur_f64.len()];
+        let mut qp = q0_kur_f64.clone();
+        let mut qm = q0_kur_f64.clone();
+        for idx in 0..fd_kur_gq0.len() {
+            let orig = q0_kur_f64[idx];
+            qp[idx] = orig + kur_eps;
+            qm[idx] = orig - kur_eps;
+            fd_kur_gq0[idx] = (eval_kur_chunk_f64(&qp, &om_chk_f64, &oh_chk_f64) - eval_kur_chunk_f64(&qm, &om_chk_f64, &oh_chk_f64)) / (2.0 * kur_eps);
+            qp[idx] = orig;
+            qm[idx] = orig;
+        }
+        // Tangent-project FD q0 onto unit sphere q0_kur_f64 to compare cleanly with tangent-projected BPTT grad_q0
+        for bh in 0..b_rot * h_rot {
+            let o = bh * 4;
+            let dot = fd_kur_gq0[o]*q0_kur_f64[o] + fd_kur_gq0[o+1]*q0_kur_f64[o+1] + fd_kur_gq0[o+2]*q0_kur_f64[o+2] + fd_kur_gq0[o+3]*q0_kur_f64[o+3];
+            for j in 0..4 { fd_kur_gq0[o + j] -= dot * q0_kur_f64[o + j]; }
+        }
+        let (rel_k_gq0, cos_k_gq0) = rel_l2_and_cos_f64(&gpu_kur_gq0, &fd_kur_gq0);
+        let (rel_k_gom, cos_k_gom) = rel_l2_and_cos_f64(&gpu_kur_gom_sub, &fd_kur_gom_sub);
+        let (rel_k_goh, cos_k_goh) = rel_l2_and_cos_f64(&gpu_kur_goh, &fd_kur_goh);
+        assert!(rel_k_gq0 < 1e-4 && cos_k_gq0 > 0.99999, "G3-KURAMOTO-CHUNK gq0 failed: rel={rel_k_gq0} cos={cos_k_gq0}");
+        assert!(rel_k_gom < 1e-4 && cos_k_gom > 0.99999, "G3-KURAMOTO-CHUNK gom failed: rel={rel_k_gom} cos={cos_k_gom}");
+        assert!(rel_k_goh < 1e-4 && cos_k_goh > 0.99999, "G3-KURAMOTO-CHUNK goh failed: rel={rel_k_goh} cos={cos_k_goh}");
+        // Verify coupling is strictly active in gradient vs uncoupled BPTT
+        let (rel_coup_diff, _) = rel_l2_and_cos_f64(&gpu_kur_goh, &cpu_goh_c);
+        assert!(rel_coup_diff > 1e-3, "Kuramoto coupling had negligible gradient impact ({rel_coup_diff})!");
+        println!(
+            "  [G3-KURAMOTO-CHUNK] Q30 fwd=0 mismatches (vs seq cos={cos_seq:.6}) | BPTT vs FD: gq0={rel_k_gq0:.3e} gom={rel_k_gom:.3e} goh={rel_k_goh:.3e} (cos>{:.6}, active delta={rel_coup_diff:.3e}) | PASS",
+            cos_k_gq0.min(cos_k_gom).min(cos_k_goh)
+        );
+    }
+
+    // ------------------------------------------------------------------------
+    // PLANTED-DEFECT VERIFICATION (MUST CATCH 1-BIT & 1-LUT CORRUPTIONS)
+    // ------------------------------------------------------------------------
+    println!("\n[PLANTED-DEFECT] Verifying gate catches 1-bit BMMA & 1-LUT S3 corruptions:");
+    // Defect 1: Flip 1 bit in pos_bits of Z256TernaryMatrix
+    {
+        let weights = vec![1i8; 32 * 128];
+        let mat = Z256TernaryMatrix::from_ternary(32, 128, &weights);
+        let x_i8: Vec<i8> = (0..128).map(|i| ((i % 15) as i8) - 7).collect();
+        let x_bp = Z256BitPlaneVec::encode_twos_complement(&x_i8);
+        let cpu_ref = mat.matvec_and_popcnt(&x_bp);
+        let mut corrupt_pos = mat.pos_bits.clone();
+        corrupt_pos[0] ^= 1u64;
+        let mut d_act = drv.htod_copy(&x_bp.planes)?;
+        let mut d_wp = drv.htod_copy(&corrupt_pos)?;
+        let mut d_wn = drv.htod_copy(&mat.neg_bits)?;
+        let mut d_out = drv.alloc_zeros::<i64>(32)?;
+        let (mut m_i, mut n_i, mut k_i) = (1i32, 32i32, 128i32);
+        let mut p = [d_act.as_param(), d_wp.as_param(), d_wn.as_param(), d_out.as_param(), arg_ptr(&mut m_i), arg_ptr(&mut n_i), arg_ptr(&mut k_i)];
+        unsafe { drv.launch(pk.bmma_and_fwd, (1, 1, 1), (128, 1, 1), 0, &mut p)?; }
+        drv.synchronize()?;
+        let gpu = drv.dtoh_copy(&d_out)?;
+        let mm = gpu.iter().zip(&cpu_ref).filter(|(a, b)| a != b).count();
+        assert!(mm > 0, "Planted 1-bit BMMA defect was NOT caught!");
+        println!("  [PLANTED-DEFECT 1] 1-bit pos_bits corruption caught ({mm} mismatches)");
+    }
+    // Defect 2: Corrupt 1 entry of 120x120 rel_class_lut
+    {
+        let mut corrupt_lut = vec![0u8; 14400];
+        for r in 0..120 {
+            corrupt_lut[r * 120..(r + 1) * 120].copy_from_slice(&tbl.rel_class_lut[r]);
+        }
+        let qb = vec![uor_r4_core::s3_harmonics::GainShapeBlockQ15 { gain_q15: 1000, icosian_idx: 7 }];
+        let kb = vec![uor_r4_core::s3_harmonics::GainShapeBlockQ15 { gain_q15: 1000, icosian_idx: 19 }];
+        let cls_q15 = tbl.gains_to_class_q15(&gains_q15, 8);
+        let cpu_ref = score_gain_shape_int(&tbl, &qb, &kb, &cls_q15, None);
+        corrupt_lut[7 * 120 + 19] = (corrupt_lut[7 * 120 + 19] + 1) % 9;
+        let mut d_qg1 = drv.htod_copy(&[1000u32])?;
+        let mut d_qi1 = drv.htod_copy(&[7u8])?;
+        let mut d_kg1 = drv.htod_copy(&[1000u32])?;
+        let mut d_ki1 = drv.htod_copy(&[19u8])?;
+        let mut d_lut1 = drv.htod_copy(&corrupt_lut)?;
+        let mut d_cls1 = drv.htod_copy(&cls_q15)?;
+        let mut d_sc1 = drv.alloc_zeros::<i64>(1)?;
+        let null_ptr: CUdeviceptr = 0;
+        let (mut nm, mut np_i, mut bb_i) = (0i32, 1i32, 1i32);
+        let mut p = [
+            d_qg1.as_param(), d_qi1.as_param(), d_kg1.as_param(), d_ki1.as_param(),
+            d_lut1.as_param(), d_cls1.as_param(), arg_ptr(&mut nm), null_param(&null_ptr),
+            d_sc1.as_param(), arg_ptr(&mut np_i), arg_ptr(&mut bb_i),
+        ];
+        unsafe { drv.launch(pk.s3_9class_fwd, (1, 1, 1), (256, 1, 1), 0, &mut p)?; }
+        drv.synchronize()?;
+        let gpu_sc1 = drv.dtoh_copy(&d_sc1)?[0];
+        assert_ne!(gpu_sc1, cpu_ref, "Planted 1-LUT defect was NOT caught!");
+        println!("  [PLANTED-DEFECT 2] 1-LUT rel_class_lut[7][19] corruption caught (gpu={gpu_sc1} != cpu={cpu_ref})");
+    }
+
+    println!("\n[VERIFY-P13-NATIVE] ALL CHECKS PASSED (0 BMMA/S3/Rotor errors, INT8 bwd <1e-4, S3/BPTT bwd <1e-5, planted defects caught)");
+    Ok(())
+}

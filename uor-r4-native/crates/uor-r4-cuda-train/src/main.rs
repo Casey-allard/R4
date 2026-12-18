@@ -14,6 +14,7 @@ mod cuda_driver;
 mod fwdcheck;
 mod gate1;
 mod gradcheck;
+mod p13_native;
 
 use cuda_driver::{CUmodule, CudaDriver};
 use std::env;
@@ -583,6 +584,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stage3a_random: bool = false;
     let mut stage3b_layout: Option<(usize, usize, usize)> = None;
     let mut stage3b_stride: usize = 4;
+    let mut verify_p13_native = false;
+    let mut tc_trunk = false;
+    let mut s3_harmonics_native = false;
+    let mut s3_bandlimit: usize = 8;
+    let mut s3_null = p13_native::S3NullMode::None;
 
     let mut i = 1;
     while i < args.len() {
@@ -819,6 +825,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 stage3b_stride = args[i + 1].parse().expect("--stage3b-stride takes an integer");
                 i += 2;
             }
+            "--stage3b-chunk" if i + 1 < args.len() => {
+                stage3b_stride = args[i + 1].parse().expect("--stage3b-chunk takes an integer");
+                if stage3b_layout.is_none() {
+                    stage3b_layout = Some((4, 4, 4));
+                }
+                i += 2;
+            }
+            "--verify-p13-native" => {
+                verify_p13_native = true;
+                i += 1;
+            }
+            "--tc-trunk" => {
+                tc_trunk = true;
+                i += 1;
+            }
+            "--s3-harmonics-native" => {
+                s3_harmonics_native = true;
+                tc_trunk = true;
+                i += 1;
+            }
+            "--s3-bandlimit" if i + 1 < args.len() => {
+                let bl: usize = args[i + 1].parse().expect("--s3-bandlimit takes 1, 2, 4, or 8");
+                assert!(matches!(bl, 1 | 2 | 4 | 8), "--s3-bandlimit must be 1, 2, 4, or 8 (got {bl})");
+                s3_bandlimit = bl;
+                i += 2;
+            }
+            "--s3-null" if i + 1 < args.len() => {
+                s3_null = match args[i + 1].as_str() {
+                    "none" => p13_native::S3NullMode::None,
+                    "permuted-class" => p13_native::S3NullMode::PermutedClass,
+                    "shuffled-2i" => p13_native::S3NullMode::Shuffled2I,
+                    other => panic!("--s3-null takes none, permuted-class, or shuffled-2i (got {other})"),
+                };
+                i += 2;
+            }
             _ => i += 1,
         }
     }
@@ -829,6 +870,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => TIER_256K,
     };
 
+    if verify_p13_native {
+        return p13_native::run_verify_p13_native(cfg);
+    }
     if grad_check {
         return gradcheck::run_grad_check(cfg);
     }
@@ -940,6 +984,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             stage3a_random,
             stage3b_layout,
             stage3b_stride,
+            tc_trunk,
+            s3_harmonics_native,
+            s3_bandlimit,
+            s3_null,
         };
         gate1::run_gate1(gcfg)
     } else {

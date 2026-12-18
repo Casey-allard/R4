@@ -10,6 +10,10 @@
 //! - Honest Rung 1 gate satisfying BOTH L-009 (store wired into emitted token) & L-010 (store=OFF control)
 
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUstream, CudaDriver, DeviceBuf};
+use crate::p13_native::{
+    commit_s3_native_adamw, launch_s3_native_bwd, launch_s3_native_fwd, P13Kernels, S3NativeBlock,
+    S3NativeScratch, S3NativeTables, S3NullMode,
+};
 use std::f64::consts::LN_2;
 use std::ffi::c_void;
 use std::ptr::null_mut;
@@ -112,6 +116,12 @@ pub struct Gate1Config {
     /// Stage 3B: Temporal R4-on-R4 `(n_low, n_up, n_post)` layout + chunk stride (None = off).
     pub stage3b_layout: Option<(usize, usize, usize)>,
     pub stage3b_stride: usize,
+    /// Pillar 1 SM 8.9 Tensor-Core acceleration for projection & shared-expert backward hotspots.
+    pub tc_trunk: bool,
+    /// Pillar 3 native S^3 9-class spherical harmonics + trainable Lie rotor + Kuramoto clock.
+    pub s3_harmonics_native: bool,
+    pub s3_bandlimit: usize,
+    pub s3_null: S3NullMode,
 }
 
 #[inline]
@@ -318,22 +328,35 @@ unsafe fn gemm_expert_grads_on_stream(
     Ok(())
 }
 
-/// B2(a): `grad[p][q]` for the first `p_rows` rows of a projection gradient (row stride of `d_act` is `lda`), q < d_model,
-/// in the old ro_proj_grad_kernel's summation order.
+/// B2(a) or `--tc-trunk` INT8 Tensor Core: `grad[p][q]` for the first `p_rows` rows of a projection gradient (row stride of `d_act` is `lda`), q < d_model.
 #[allow(clippy::too_many_arguments)]
 unsafe fn launch_seqred_proj(
     drv: &CudaDriver,
     k: &Gate1Kernels,
+    p13: Option<&P13Kernels>,
     d_act: *mut c_void,
     act_i8: *mut c_void,
-    grad: *mut c_void,
+    grad_buf: &mut DeviceBuf<'_, f32>,
     n_tok: usize,
     d: usize,
     lda: usize,
     p_rows: usize,
 ) -> Result<(), String> {
+    if let Some(pk) = p13 {
+        drv.zero_buf(grad_buf)?;
+        let split_k: usize = if n_tok >= 4096 { if p_rows <= 64 { 32 } else { 8 } } else { 1 };
+        let (mut n_i, mut d_i, mut lda_i, mut p_i) = (n_tok as i32, d as i32, lda as i32, p_rows as i32);
+        let mut pp = [d_act, act_i8, grad_buf.as_param(), arg_ptr(&mut n_i), arg_ptr(&mut d_i), arg_ptr(&mut lda_i), arg_ptr(&mut p_i)];
+        return drv.launch(
+            pk.tc_seqred_proj,
+            (p_rows.div_ceil(32) as u32, d.div_ceil(64) as u32, split_k as u32),
+            (128, 1, 1),
+            0,
+            &mut pp,
+        );
+    }
     let (mut n_i, mut d_i, mut lda_i, mut p_i) = (n_tok as i32, d as i32, lda as i32, p_rows as i32);
-    let mut pp = [d_act, act_i8, grad, arg_ptr(&mut n_i), arg_ptr(&mut d_i), arg_ptr(&mut lda_i), arg_ptr(&mut p_i)];
+    let mut pp = [d_act, act_i8, grad_buf.as_param(), arg_ptr(&mut n_i), arg_ptr(&mut d_i), arg_ptr(&mut lda_i), arg_ptr(&mut p_i)];
     let (f, g) = seqred_pick(k.seqred_proj, k.seqred_proj32, p_rows, d);
     drv.launch(f, (g, 1, 1), (256, 1, 1), 0, &mut pp)
 }
@@ -1357,6 +1380,7 @@ fn run_eval_pass<'a>(
     d_voc_bias: &mut DeviceBuf<'_, i16>,
     turn_starts: Option<&[u32]>,
     mut stage3: Option<&mut Stage3State<'a>>,
+    mut p13_eval: Option<(&P13Kernels, &mut S3NativeTables<'a>, &mut [S3NativeBlock<'a>])>,
 ) -> Result<EvalMetrics, String> {
     let n_tok = b_size * seq_len;
     let mut h_in = vec![0u16; n_tok];
@@ -1614,6 +1638,16 @@ fn run_eval_pass<'a>(
             ];
             unsafe {
                 launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), b_size, cfg.d_model, cfg.num_heads)?;
+            }
+            if let Some((pk, ref mut tbl, ref mut s3_blks)) = p13_eval {
+                let blk_car_ptr = cur_car.as_param();
+                unsafe {
+                    launch_s3_native_fwd(
+                        drv, pk, tbl, &mut s3_blks[fbi],
+                        gb.saved_normed.as_param(), d_k_proj.as_param(), gb.saved_v_proj.as_param(), blk_car_ptr,
+                        b_size, t_blk, cfg.d_model, cfg.num_heads, false,
+                    )?;
+                }
             }
 
             let mut pack_params = [
@@ -3051,6 +3085,30 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             block_n_tok[bi] = s3b_n_up_tok;
         }
     }
+    let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native {
+        Some(P13Kernels::load(&drv)?)
+    } else {
+        None
+    };
+    let p13_tc = if gcfg.tc_trunk { p13_kernels.as_ref() } else { None };
+    let mut s3_native_state = if gcfg.s3_harmonics_native {
+        let tbl = S3NativeTables::build(&drv, gcfg.s3_bandlimit, gcfg.s3_null)?;
+        let mut blks = Vec::with_capacity(nb);
+        for bi in 0..nb {
+            blks.push(S3NativeBlock::new(&drv, bi, gcfg.batch, block_t_len[bi], nh)?);
+        }
+        let sc = S3NativeScratch::new(&drv, n_tok, d, gcfg.batch, nh)?;
+        println!(
+            "[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | L_max={} | null={} | tc_trunk={}",
+            gcfg.s3_bandlimit, gcfg.s3_null.as_str(), gcfg.tc_trunk
+        );
+        Some((tbl, blks, sc))
+    } else {
+        if gcfg.tc_trunk {
+            println!("[P13] --tc-trunk INT8 Tensor Core trunk/shared backward acceleration ON");
+        }
+        None
+    };
     let val_init = run_eval_pass(
         &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
         &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
@@ -3059,6 +3117,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
         None,
         if s3a_active || s3b_active { Some(&mut s3_state) } else { None },
+        match (&p13_kernels, &mut s3_native_state) {
+            (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
+            _ => None,
+        },
     )?;
     // P0: held-out turn-aligned val set (same filter as training rows); None when turn_aligned is off.
     let val_turn_starts: Option<Vec<u32>> = if gcfg.turn_aligned {
@@ -3085,6 +3147,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
             Some(vs),
             if s3a_active || s3b_active { Some(&mut s3_state) } else { None },
+            match (&p13_kernels, &mut s3_native_state) {
+                (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
+                _ => None,
+            },
         )?;
         println!(
             "[VALT step=   0] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={})",
@@ -3541,6 +3607,19 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     launch_mixer_fwd(&drv, &kernels, &mut hopf_params, gb.saved_kq_r.as_param(), gcfg.batch, d, nh)?;
                 }
             }
+            if let (Some(pk), Some((ref mut tbl, ref mut s3_blks, _))) = (&p13_kernels, &mut s3_native_state) {
+                let mut k_cnt = (n_blk * qk_dim) as i64;
+                let mut cp_params = [d_k_proj.as_param(), s3_blks[fbi].saved_k_proj.as_param(), arg_ptr(&mut k_cnt)];
+                unsafe {
+                    drv.launch(kernels.s3a_copy_i32, ((n_blk * qk_dim).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp_params)?;
+                    let blk_car_ptr = cur_car.as_param();
+                    launch_s3_native_fwd(
+                        &drv, pk, tbl, &mut s3_blks[fbi],
+                        gb.saved_normed.as_param(), d_k_proj.as_param(), gb.saved_v_proj.as_param(), blk_car_ptr,
+                        gcfg.batch, t_blk, d, nh, true,
+                    )?;
+                }
+            }
             if diag_now {
                 // P1 diag (read-only): forward clamp saturation of this block's temporal mixer.
                 let mut slot_i = fbi as i32;
@@ -3929,7 +4008,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         unsafe {
-            launch_seqred_proj(&drv, &kernels, d_ro_dact.as_param(), d_final_act_i8.as_param(), d_grad_ro.as_param(), n_tok, d, ro_dim, ro_dim)?;
+            launch_seqred_proj(&drv, &kernels, p13_tc, d_ro_dact.as_param(), d_final_act_i8.as_param(), &mut d_grad_ro, n_tok, d, ro_dim, ro_dim)?;
         }
         if gc_now {
             b2_compare_print(&drv, "ro_proj", -1, &d_grad_ro, &gc2_out, ro_dim * d)?;
@@ -4068,7 +4147,47 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut sinter_i32),
             ];
             unsafe {
-                if b2_shared {
+                if let Some(pk) = p13_tc {
+                    let ref_pair = if gc_now {
+                        drv.synchronize()?;
+                        let mut t_dhid = drv.htod_copy(&drv.dtoh_copy(&d_shared_dhid)?)?;
+                        let mut t_din = drv.htod_copy(&drv.dtoh_copy(&d_shared_din)?)?;
+                        let mut po = sh_dc_params;
+                        po[8] = t_dhid.as_param();
+                        po[9] = t_din.as_param();
+                        drv.launch(kernels.shared_bwd_dcarrier, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                        Some((t_dhid, t_din))
+                    } else {
+                        None
+                    };
+                    let mut p1 = [
+                        cur_dc.as_param(),
+                        gb.shared_dn_scale.as_param(),
+                        gb.shared_dn_pos.as_param(),
+                        gb.shared_dn_neg.as_param(),
+                        gb.saved_shared_hidden.as_param(),
+                        d_shared_dhid.as_param(),
+                        arg_ptr(&mut n_blk_i32),
+                        arg_ptr(&mut d_i32),
+                        arg_ptr(&mut sinter_i32),
+                    ];
+                    let mut p2 = [
+                        d_shared_dhid.as_param(),
+                        gb.shared_up_scale.as_param(),
+                        gb.shared_up_pos.as_param(),
+                        gb.shared_up_neg.as_param(),
+                        d_shared_din.as_param(),
+                        arg_ptr(&mut n_blk_i32),
+                        arg_ptr(&mut d_i32),
+                        arg_ptr(&mut sinter_i32),
+                    ];
+                    drv.launch(pk.tc_shared_bwd_dhid, (n_blk.div_ceil(32) as u32, s_inter.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p1)?;
+                    drv.launch(pk.tc_shared_bwd_din, (n_blk.div_ceil(32) as u32, d.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p2)?;
+                    if let Some((t_dhid, t_din)) = ref_pair {
+                        b2_compare_print(&drv, "tc_shared_dhid", bi as i64, &d_shared_dhid, &t_dhid, n_blk * s_inter)?;
+                        b2_compare_print(&drv, "tc_shared_din", bi as i64, &d_shared_din, &t_din, n_blk * d)?;
+                    }
+                } else if b2_shared {
                     launch_b2_pair(
                         &drv, gc_now, "shared_dcarrier", bi, kernels.shared_bwd_dcarrier, n_blk, kernels.shared_bwd_dcarrier_t16,
                         n_blk.div_ceil(B2_TOK_SH), 128, &sh_dc_params, &[(8, &d_shared_dhid), (9, &d_shared_din)],
@@ -4095,7 +4214,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             unsafe {
-                launch_seqred_proj(&drv, &kernels, d_shared_dhid.as_param(), gb.saved_act_i8.as_param(), d_grad_shared_up.as_param(), n_blk, d, s_inter, s_inter)?;
+                launch_seqred_proj(&drv, &kernels, p13_tc, d_shared_dhid.as_param(), gb.saved_act_i8.as_param(), d_grad_shared_up, n_blk, d, s_inter, s_inter)?;
             }
             if gc_now {
                 b2_compare_print(&drv, "shared_up", bi as i64, d_grad_shared_up, &gc2_out, s_inter * d)?;
@@ -4118,8 +4237,28 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
             // B2(a): seqred_shared_down takes shared_expert_grad_down_kernel's parameters in the same order.
             unsafe {
-                let (f, g) = seqred_pick(kernels.seqred_shared_down, kernels.seqred_shared_down32, d, s_inter);
-                drv.launch(f, (g, 1, 1), (256, 1, 1), 0, &mut sh_gd_params)?;
+                if let Some(pk) = p13_tc {
+                    drv.zero_buf(d_grad_shared_dn)?;
+                    let split_k: usize = if n_blk >= 4096 { 8 } else { 1 };
+                    let mut p_tc = [
+                        cur_dc.as_param(),
+                        gb.saved_shared_hidden.as_param(),
+                        d_grad_shared_dn.as_param(),
+                        arg_ptr(&mut n_blk_i32),
+                        arg_ptr(&mut d_i32),
+                        arg_ptr(&mut sinter_i32),
+                    ];
+                    drv.launch(
+                        pk.tc_seqred_shared_down,
+                        (d.div_ceil(32) as u32, s_inter.div_ceil(64) as u32, split_k as u32),
+                        (128, 1, 1),
+                        0,
+                        &mut p_tc,
+                    )?;
+                } else {
+                    let (f, g) = seqred_pick(kernels.seqred_shared_down, kernels.seqred_shared_down32, d, s_inter);
+                    drv.launch(f, (g, 1, 1), (256, 1, 1), 0, &mut sh_gd_params)?;
+                }
             }
             if gc_now {
                 b2_compare_print(&drv, "shared_down", bi as i64, d_grad_shared_dn, &gc2_out, d * s_inter)?;
@@ -4389,6 +4528,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut nh_i32),
                 ];
+                if let (Some(_), Some((_, _, ref mut s3_sc))) = (&p13_kernels, &mut s3_native_state) {
+                    let mut dc_cnt = (n_blk * d) as i64;
+                    let mut cp_params = [cur_dc.as_param(), s3_sc.dc_in.as_param(), arg_ptr(&mut dc_cnt)];
+                    unsafe {
+                        drv.launch(kernels.s3a_copy_i32, ((n_blk * d).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp_params)?;
+                    }
+                }
                 if b3_m10 {
                     if gc_now {
                         drv.htod_copy_into(&drv.dtoh_copy(cur_dc)?, &mut gc_b3_dc)?;
@@ -4562,6 +4708,18 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
 
+            if let (Some(pk), Some((ref mut tbl, ref mut s3_blks, ref mut s3_sc))) = (&p13_kernels, &mut s3_native_state) {
+                let cur_dc_ptr = cur_dc.as_param();
+                unsafe {
+                    launch_s3_native_bwd(
+                        &drv, pk, tbl, &mut s3_blks[bi], s3_sc,
+                        gb.saved_normed.as_param(), gb.saved_v_proj.as_param(),
+                        cur_dc_ptr, d_dk_proj.as_param(), d_dv_proj.as_param(),
+                        gcfg.batch, t_blk, d, nh,
+                    )?;
+                }
+            }
+
             // Exact UORL v8 backward through content-addressed 2-bit W_q, W_k, & W_v into d_dcarrier!
             let qk_bwd_dc_params = [
                 d_dq_proj.as_param(),
@@ -4578,10 +4736,33 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut qk_i32),
             ];
             unsafe {
-                launch_b2_pair(
-                    &drv, gc_now, "qk_dcarrier", bi, kernels.qk_proj_bwd_add, n_blk, kernels.qk_proj_bwd_add_tok,
-                    n_blk.div_ceil(B2_TOK), 256, &qk_bwd_dc_params, &[(8, cur_dc)],
-                )?;
+                if let Some(pk) = p13_tc {
+                    let ref_dc = if gc_now {
+                        drv.synchronize()?;
+                        let mut t_dc = drv.htod_copy(&drv.dtoh_copy(cur_dc)?)?;
+                        let mut po = qk_bwd_dc_params;
+                        po[8] = t_dc.as_param();
+                        drv.launch(kernels.qk_proj_bwd_add, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                        Some(t_dc)
+                    } else {
+                        None
+                    };
+                    let mut p_qk = [
+                        d_dq_proj.as_param(), d_dk_proj.as_param(),
+                        gb.wq_pos.as_param(), gb.wq_neg.as_param(), gb.wq_scale.as_param(),
+                        gb.wk_pos.as_param(), gb.wk_neg.as_param(), gb.wk_scale.as_param(),
+                        cur_dc.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut qk_i32),
+                    ];
+                    drv.launch(pk.tc_qk_bwd_add, (n_blk.div_ceil(32) as u32, d.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_qk)?;
+                    if let Some(t_dc) = ref_dc {
+                        b2_compare_print(&drv, "tc_qk_dcarrier", bi as i64, cur_dc, &t_dc, n_blk * d)?;
+                    }
+                } else {
+                    launch_b2_pair(
+                        &drv, gc_now, "qk_dcarrier", bi, kernels.qk_proj_bwd_add, n_blk, kernels.qk_proj_bwd_add_tok,
+                        n_blk.div_ceil(B2_TOK), 256, &qk_bwd_dc_params, &[(8, cur_dc)],
+                    )?;
+                }
             }
 
             let v_bwd_dc_params = [
@@ -4594,10 +4775,32 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut d_i32),
             ];
             unsafe {
-                launch_b2_pair(
-                    &drv, gc_now, "v_dcarrier", bi, kernels.v_proj_bwd_add, n_blk, kernels.v_proj_bwd_add_tok,
-                    n_blk.div_ceil(B2_TOK), 256, &v_bwd_dc_params, &[(4, cur_dc)],
-                )?;
+                if let Some(pk) = p13_tc {
+                    let ref_dc = if gc_now {
+                        drv.synchronize()?;
+                        let mut t_dc = drv.htod_copy(&drv.dtoh_copy(cur_dc)?)?;
+                        let mut po = v_bwd_dc_params;
+                        po[4] = t_dc.as_param();
+                        drv.launch(kernels.v_proj_bwd_add, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                        Some(t_dc)
+                    } else {
+                        None
+                    };
+                    let mut p_v = [
+                        d_dv_proj.as_param(),
+                        gb.wv_pos.as_param(), gb.wv_neg.as_param(), gb.wv_scale.as_param(),
+                        cur_dc.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32),
+                    ];
+                    drv.launch(pk.tc_v_bwd_add, (n_blk.div_ceil(32) as u32, d.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_v)?;
+                    if let Some(t_dc) = ref_dc {
+                        b2_compare_print(&drv, "tc_v_dcarrier", bi as i64, cur_dc, &t_dc, n_blk * d)?;
+                    }
+                } else {
+                    launch_b2_pair(
+                        &drv, gc_now, "v_dcarrier", bi, kernels.v_proj_bwd_add, n_blk, kernels.v_proj_bwd_add_tok,
+                        n_blk.div_ceil(B2_TOK), 256, &v_bwd_dc_params, &[(4, cur_dc)],
+                    )?;
+                }
             }
 
             // UORL v5/v8 hypersphere-tangent backward through pre-block Centered-RMSNorm (keeps embed_rms steady!)
@@ -4644,7 +4847,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     unsafe {
-                        launch_seqred_proj(&drv, &kernels, d_dq_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wq.as_param(), n_blk, d, qk_dim, gb.wq_rows)?;
+                        launch_seqred_proj(&drv, &kernels, p13_tc, d_dq_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wq, n_blk, d, qk_dim, gb.wq_rows)?;
                     }
                     if gc_now {
                         b2_compare_print(&drv, "wq", bi as i64, d_grad_wq, &gc2_out, gb.wq_rows * d)?;
@@ -4667,7 +4870,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 unsafe {
-                    launch_seqred_proj(&drv, &kernels, d_dk_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wk.as_param(), n_blk, d, qk_dim, qk_dim)?;
+                    launch_seqred_proj(&drv, &kernels, p13_tc, d_dk_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wk, n_blk, d, qk_dim, qk_dim)?;
                 }
                 if gc_now {
                     b2_compare_print(&drv, "wk", bi as i64, d_grad_wk, &gc2_out, qk_dim * d)?;
@@ -4689,7 +4892,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 unsafe {
-                    launch_seqred_proj(&drv, &kernels, d_dv_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wv.as_param(), n_blk, d, d, d)?;
+                    launch_seqred_proj(&drv, &kernels, p13_tc, d_dv_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wv, n_blk, d, d, d)?;
                 }
                 if gc_now {
                     b2_compare_print(&drv, "wv", bi as i64, d_grad_wv, &gc2_out, d * d)?;
@@ -5443,6 +5646,11 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 unsafe {
                     drv.launch(kernels.adamw_i16, (sh_grid, 1, 1), (256, 1, 1), 0, &mut shk_params)?;
                 }
+                if let (Some(pk), Some((_, ref mut s3_blks, _))) = (&p13_kernels, &mut s3_native_state) {
+                    unsafe {
+                        commit_s3_native_adamw(&drv, pk, &mut s3_blks[bi], nh, lr_step, inv_tok_arg, bc1_inv, bc2_inv)?;
+                    }
+                }
             }
         }
 
@@ -5638,6 +5846,33 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         step, mean_w, rms_w, max_w, s3_state.s3b_stride, s3_state.t_up
                     );
                 }
+                if let Some((ref tbl, ref s3_blks, ref s3_sc)) = s3_native_state {
+                    let mut g2_sum = 0.0f64;
+                    let mut c2_sum = 0.0f64;
+                    let mut oh2_sum = 0.0f64;
+                    let mut wr2_sum = 0.0f64;
+                    let mut gt2_sum = 0.0f64;
+                    for sb in s3_blks {
+                        g2_sum += drv.dtoh_copy(&sb.grad_gains)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>();
+                        c2_sum += drv.dtoh_copy(&sb.grad_class)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>();
+                        oh2_sum += drv.dtoh_copy(&sb.grad_omega_head)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>();
+                        wr2_sum += drv.dtoh_copy(&sb.grad_w_rotor_p13)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>();
+                        gt2_sum += drv.dtoh_copy(&sb.grad_gate_s3)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>();
+                    }
+                    let om_l2 = drv.dtoh_copy(&s3_sc.grad_omegas)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+                    let r2_sum = oh2_sum + wr2_sum;
+                    println!(
+                        "[S3-P13 step={:4}] L_max={} null={} | grad_g={:.3e} grad_c={:.3e} grad_rotor={:.3e} (oh={:.3e} wrot={:.3e} om_blk0={:.3e}) grad_gate={:.3e}",
+                        step, tbl.l_max, gcfg.s3_null.as_str(),
+                        (g2_sum.sqrt()) * inv_tok_arg as f64,
+                        (c2_sum.sqrt()) * inv_tok_arg as f64,
+                        (r2_sum.sqrt()) * inv_tok_arg as f64,
+                        (oh2_sum.sqrt()) * inv_tok_arg as f64,
+                        (wr2_sum.sqrt()) * inv_tok_arg as f64,
+                        om_l2 * inv_tok_arg as f64,
+                        (gt2_sum.sqrt()) * inv_tok_arg as f64
+                    );
+                }
                 // P0 window stats since the last log line.
                 println!(
                     "[P0    step={:4}] route_entropy mean={:.4} min_block_step={:.4} (1.0=uniform over {} experts, {} samples) | grad_norm mean={:.4} max={:.4} clipped={}/{} steps",
@@ -5691,6 +5926,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
                 None,
                 if s3a_active || s3b_active { Some(&mut s3_state) } else { None },
+                match (&p13_kernels, &mut s3_native_state) {
+                    (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
+                    _ => None,
+                },
             )?;
             let val_bpb = last_val.bpt / avg_bytes_per_tok;
             println!(
@@ -5718,6 +5957,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
                     Some(vs),
                     if s3a_active || s3b_active { Some(&mut s3_state) } else { None },
+                    match (&p13_kernels, &mut s3_native_state) {
+                        (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
+                        _ => None,
+                    },
                 )?;
                 println!(
                     "[VALT  step={:4}/{}] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={:.0})",
@@ -5860,15 +6103,20 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let steps_done = if gcfg.stop_at_step > 0 { gcfg.stop_at_step.min(gcfg.steps) } else { gcfg.steps };
     let total_trained_tokens = steps_done * n_tok;
     let avg_train_tps = (total_trained_tokens as f64) / total_secs;
+    let ms_per_step = (total_secs * 1000.0) / (steps_done.max(1) as f64);
     println!(
         "[DONE TRAIN] {} steps ({:.2}M tokens, next_cursor={}) in {:.1}s ({:.0} train tok/s) | train NLL {:.4} -> {:.4} | val NLL {:.4} -> {:.4}",
         steps_done, (total_trained_tokens as f64) / 1e6, cursor, total_secs, avg_train_tps,
         first_train_nll.unwrap_or(val_init.nll), last_train_nll, val_init.nll, last_val.nll
     );
+    println!(
+        "[P13-SPEED] steps={} | {:.2} ms/step | {:.0} train tok/s | tc_trunk={} | s3_harmonics_native={} | L_max={} | null={}",
+        steps_done, ms_per_step, avg_train_tps, gcfg.tc_trunk, gcfg.s3_harmonics_native, gcfg.s3_bandlimit, gcfg.s3_null.as_str()
+    );
 
     if gcfg.weight_code == 3 {
-        if s3a_active {
-            println!("[STAGE3] Skipping UORL v10 export (Stage 3A custom topology)");
+        if s3a_active || gcfg.s3_harmonics_native {
+            println!("[STAGE3] Skipping UORL v10 export (custom native topology)");
         } else {
             let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj)) } else { None };
             export_v10(
