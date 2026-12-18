@@ -1,0 +1,11 @@
+{
+  "name": "r4-core",
+  "displayName": "UOR-R4 Core Program",
+  "version": "1.0.0",
+  "description": "Self-healing architecture, CUDA/Rust wick engineering, browser WASM/WebGPU Z/256Z serving, and independent verification workflow for UOR-R4.",
+  "suggestedPrompts": [
+    "Audit active R4 status and verify wick GPU/git health without disturbing running jobs",
+    "Design and run the Anti-Proxy native S3 2I 9-class harmonic filter + Z/256Z bmma ablation",
+    "Run the independent verifier audit on the latest checkpoint receipts and WO-04 parity"
+  ]
+}

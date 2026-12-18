@@ -1,8 +1,8 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
-> **Status Separation Rule (Operating Rules 1–4):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Closed / Falsified**, or **Planned (Requires Receipt Before Locking)**. No planned target or bandwidth projection is claimed as measured until a receipt-backed ablation passes.
+> **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.
 
-This roadmap aligns our active native work on `wick`, [docs/v11-next-steps-spec.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/docs/v11-next-steps-spec.md), and the master engineering plan in [docs/claude-handoff/r4-plan/plan.html](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/docs/claude-handoff/r4-plan/plan.html) into one continuous path toward **high-capability, `< 1 GB` instant-boot, `500–2,000+ tok/s` browser-native serving**.
+This roadmap aligns our native work on `wick`, [docs/v11-next-steps-spec.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/docs/v11-next-steps-spec.md), and the master engineering plan in [docs/claude-handoff/r4-plan/plan.html](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/docs/claude-handoff/r4-plan/plan.html) into one continuous path toward **frontier / near-Neon capability, `500B–1T` effective addressable parameters in `< 5 GB` (`< 1 GB` instant hot-core boot), `10,000+ tok/s` browser-native serving (`< 4 GB` active browser RAM), and `≤ 1-day` RTX 4090 training (Phase 2)**.
 
 ---
 
@@ -22,8 +22,8 @@ Everything built and locked on `main` today is the exact foundation required by 
   - **UORL v10 (`2.75 bpw` E8 expert packing):** Bit-exact `mem_mode` self-describing header flags (`bits 7..15`, PR #23).
   - **Browser Contract (`WO-04`):** `12/12` checks pass (`0` skipped) proving exact Rust-CPU == Browser WASM SIMD128 parity on `e-f10k.stamped.uor-lut`.
   - **WebStudio Serving & OPFS Prep (`2aaa61636`):** Ported `mem_mode 6..10` (bit-exact `V11-F M10`) into Full WASM SIMD128, moved `.uor-lut` inference/benchmarks off-thread into `uorNativeWorker.ts`, auto-hydrated embedded v10 tokenizers, and added `4 MiB` deduplicated `UOR-ADDR` OPFS SSD chunk storage + LRU hot-RAM pager.
-- **Stage 2A SU(2) Key Rotor (`PR #24`) — [**CLOSED UNMERGED**]:**
-  - Cleanly falsified per pre-registered bars (`2.7916` vs V11-F `2.7882` prose, `−8.6` recall at `L=512`). Branch `stage2a-rotor` (`1f49806`) archived as permanent record; `main` kept lean without dead `modes 11–12` kernels.
+- **Stage 2A Uncoupled Key Rotor Variant (`PR #24`) — [**ARCHIVED PROXY VARIANT — PILLAR 3 ACTIVE**]:**
+  - Single uncoupled key-rotor variant (without `S¹` Kuramoto clock or `S³` 9-class filter) missed its `2k/L=512` bar; archived unmerged on `stage2a-rotor` (`1f49806`). The full Pillar 3 trainable `isqrt`-renormalized Lie rotor + `S¹` Kuramoto clock remains **ACTIVE & REQUIRED**.
 
 ---
 
@@ -39,15 +39,24 @@ Everything built and locked on `main` today is the exact foundation required by 
 
 ---
 
-## Stage 2 — Native Hopf Geometry, Harmonics & Lie Growth [**PLANNED — RECEIPT-GATED**]
-
-### 4090 Hardware Acceleration Baseline (Built Directly Into Stage 2B+)
-- **Forward `Z/256Z` Bit-Plane Execution (`and.popc` / `xor.popc` & `INT8 wmma`):** Execute discrete `2I` Hopf / `Z/256Z` bit-plane products natively on Ada Lovelace (`SM 8.9`, RTX 4090) 1-bit Binary Tensor Cores (`mma.sync ... b1.b1.s32.xor.popc`/`and.popc`, `~1,320–2,640 TOPS`) and INT8 Tensor Cores (`~660 TOPS`) instead of ~41 TOPS scalar CUDA-core popcnt — zero float matmuls and zero softmax.
-- **Fidelity-Preserving Backward Gradients:** Keep backward `dy` in **block-scaled INT8** on `INT8` Tensor Cores (`W^T @ dy`, `dy^T @ x`) so 1-bit/ternary forward speed never introduces 1-bit gradient noise that degrades convergence in later stages.
+### Foundational Arithmetic: UOR-Native Bitwise `Z/256Z` Bit-Plane Execution (`AND`/`XOR` + `POPCNT` + Bit-Shift MatMul Replacement)
+- **Zero Dense Float MatMul & Zero Softmax:** Weights (`P, N` ternary bit-planes or packed `2I`/`E8` index symbols) and signed activations decompose into `Z/256Z` bit-planes (`sign + magnitude planes`). Dense floating-point MatMul and Softmax are replaced by parallel bitwise `AND`/`XOR` + `POPCNT` + exact power-of-2 bit-shifts (`<< k`) across every execution target:
+  - **RTX 4090 (`SM 8.9`) Training Forward:** Execute `Z/256Z` bit-plane products natively on Ada Lovelace 1-bit Binary Tensor Cores (`mma.sync ... b1.b1.s32.xor.popc`/`and.popc`, `~1,320–2,640 TOPS`) and bit-exact `INT8 wmma` (`~660 TOPS`) instead of `~41 TOPS` scalar CUDA `popcnt`.
+  - **Fidelity-Preserving Backward Gradients:** Keep backward `dy` in **block-scaled INT8** on `INT8` Tensor Cores (`W^T @ dy`, `dy^T @ x`) so 1-bit forward speed never introduces 1-bit gradient variance that degrades convergence in later stages.
+  - **CPU & Browser Serving:** Execute native `AVX-512 VPOPCNTDQ` / `NEON vcnt`, browser `WASM SIMD128` (`i8x16.popcnt` / `i8x16.relaxed_swizzle` LUTs), and WebGPU `countOneBits` (`vec4<u32>` coalesced loads + subgroup reductions).
 - **Chunkwise-Parallel Memory Scan:** Replace the 48-block serial `T=2048` recurrence (which leaves ~62% of the 4090's 128 SMs idle) with a chunkwise-parallel scan paired with Stage 2B.
 
-### Stage 2B — Native Hopf `S³ → S² × S¹` Weights (`≤ 2.5 bpw`)
-- Replace E8 weight codes in routed projections with native **`2I` orbit Hopf coding** (`30` base points on `S² × 4` fibre phases + log gain; two-level residual), trained via Hopf QAT.
+---
+
+## Stage 2 — Native `S³` Spherical Harmonics, Hopf Geometry & Lie Growth [**ACTIVE & REQUIRED — NEXT BUILD**]
+
+> **Proxy vs. Native Status Separation (Anti-Proxy Law):**
+> - **Archived Shortcut Branches (Did NOT Test Real Harmonics):** `stage2b-hopf2i` (`ca65fb9`) only tested unstructured 4-D nearest-2I snapping bolted onto a dense MLP (`L=1` `3.00 bpw` `+0.0046` vs `E8`; `L=2` `4.75 bpw` `-0.0189` vs `E8`). `stage2c-lie-holonomy` (`f43c66c`) only tested flat QK-channel masking (`M=4→9→16`), per-token unaligned `Cl+(0,6)` key rotation, and flat `24→120` expert splitting.
+> - **Core Pillars Still OPEN & REQUIRED:** Neither branch tested true **Hamilton-block `ℤ[φ]` lookup-GEMV**, the **true `S³` `2I` 9-class spherical harmonic character filter (`Σ g_ℓ χ_ℓ` / `14 KB` L1 Cayley LUT, zero shape multiplies) & Wigner-D (`D^j_{m,m'}`)**, **gain–shape 4-block `x_b = r_b · u_b` representations**, **`isqrt`-renormalized trainable Lie rotors with `S¹` Kuramoto clocks**, or **nested `S³`-in-`S³` (`2I×2I`) product-key ultra-sparse MoE**. `E8 (= 2I ⊕ φ·2I)` ties **into** the spherical-harmonic Lie-group tower; it NEVER replaces it.
+
+### Stage 2B — Native `S³` `2I` 9-Class Harmonics, Gain–Shape & Hopf `S³ → S² × S¹` Weights (`≤ 2.5 bpw`)
+- Replace dense projections and flat QK inner products with **gain–shape 4-blocks (`x_b = r_b · u_b`)** and native **`2I` orbit Hopf coding** (`30` base points on `S² × 4` fibre phases + log gain; two-level residual), trained via Hopf QAT + `ℤ[φ]` Hamilton-block lookup-GEMV.
+- **True `S³ ≅ SU(2)` 9-Class Spherical Harmonic Filter:** Compute attention/memory scores via `s(q,k) = Σ_b r_{q,b} r_{k,b} · c[class(q̂_b⁻¹ k̂_b)]`, where the learned 9-entry table `c[0..8]` IS a band-limited `S³` character filter `Σ_{ℓ=0}^{8} g_ℓ χ_ℓ` (via the McKay correspondence tying `2I`'s 9 irreps `[1,2,3,4,5,6,4,2,3]` to the affine `E8` Dynkin diagram). Scale harmonic degree dynamically up/down (`ℓ = 1` fast path vs `ℓ = 2..8` deep path) for speed.
 - **Algebraic Tower & Icosian Bridge (`E8 → R⁸ → S⁷ → S³ → S² × S¹`):**
   - Normalizing the 240 roots of `E8 ⊂ R⁸` places them directly on `S⁷`, descending via the octonionic Hopf fibration (`S³ ↪ S⁷ → S⁴`) and the quaternionic Hopf fibration (`S¹ ↪ S³ → S²`).
   - Under the **icosian construction**, $E_8$ splits algebraically into two golden-ratio-scaled copies of the 120 icosians ($2I \subset S^3$) over exact integer golden-ratio arithmetic $\mathbb{Z}[\varphi]$ ($a + b\varphi$, $\varphi^2 = \varphi + 1$):
@@ -58,11 +67,11 @@ Everything built and locked on `main` today is the exact foundation required by 
     - **Cayley–Dickson doubling** (`R → C → H → O`) generates the `S¹ → S³ → S⁷` Hopf tower, and the **rational Cayley transform** `(1 + u)(1 - u)⁻¹` maps Lie tangent vectors onto `S³` using pure integer ratios (zero `sin`/`cos`/`exp`).
 - Pre-registered **`hopf-retained-fibre-test`:** ablate `30 base × 4 fibre` against base-only and permuted-fibre controls at equal active bytes (`WO-04` contract green).
 
-### Stage 2C — Nested `S³` Harmonics, `Cl(0,6)` Holonomy & Structured Lie Growth
-- Upgrade from wick's single `L = 4` `S²` level to **3-level nested `S³` (Wigner-D) + `S²` harmonics** paired with genuine **`Cl(0,6)` 64-element frame holonomy** (`Spin(6)` rotor route, ablated against shuffled-frame null).
+### Stage 2C — Nested `S³` Wigner-D Harmonics, Trainable `S¹` Kuramoto Rotor, `Cl(0,6)` Holonomy & Structured Lie Growth
+- Upgrade to **3-level nested `S³` Wigner-D (`D^j_{m,m'}`) harmonics** paired with a **trainable, `isqrt`-renormalized Lie rotor (`U(1) → SU(2) → Spin(4) → Spin(6) / Cl(0,6)`)** whose `S¹` fibre serves as a per-head **Kuramoto clock** (2 free quadrant bits + phase-locking + `S³`-RoPE).
 - Implement **function-preserving Lie growth** in the CUDA trainer:
-  - Harmonic degree growth: `L = 1 → 2 → 4`.
-  - Expert coset splits: `2T (24) → 2I (120) → 2I × 2I`.
+  - Harmonic degree growth: `L = 1 → 2 → 4 → 8`.
+  - Nested `S³`-in-`S³` expert coset splits & product keys: `2T (24) → 2I (120) → 2I × 2I (14,400) → 2I³ (1.73M)`.
 - **Milestone:** Equal or better held-out BPB with **≥ 20% fewer GPU-hours** than full degree from step 0.
 
 ---
@@ -77,15 +86,16 @@ Rather than running uniform fixed loops on every token (which wastes compute on 
   - **Scale 1 (`+ φ·H4` / `L=2` refinement) & Scale 2 (`+ φ²·H4` / `L=4` deep specialist):** execute conditionally only when lower-scale uncertainty/surprise trips the gate.
 - **Ablation bar:** Must beat a flat **equal-FLOP** dense/MoE baseline on held-out BPB and coding/reasoning panels at equal average active compute per token.
 
-### Stage 3B — Temporal `R4-on-R4` (Token-Rate Core + Chunk-Rate Planner)
+### Stage 3B — Temporal `R4-on-R4` (Token-Rate Core + Chunk-Rate Planner) [**BUILT & PROSE-WINNING ON `stage3-r4-on-r4`**]
 - **Lower R4 (token rate):** Ultra-lean integer core (`~150M–300M` active weights/token, `O(1)` V11-F memory) generating fast tokens at high cache locality.
-- **Upper R4 (chunk/thought rate, 1 step every `8–16` tokens or surprise boundaries):** Larger capacity R4 planner over compressed chunk states, injecting conditioning back into Lower R4 at **`1/8` to `1/16` amortized per-token cost**.
+- **Upper R4 (chunk/thought rate, 1 step every `S = 8–16` tokens or surprise boundaries):** Larger capacity R4 planner over compressed chunk states with causal `c - 1` shift, injecting conditioning back into Lower R4 at **`1/8` to `1/16` amortized per-token cost**.
+- **Measured on `wick` (`904cea6` → `4f88c14`):** `S3B-Chunk8` `(4,4,4)@S=8` achieved `3.3528` val NLL vs `F9` `3.3830` (`-0.0302`) and equal-wall-time flat `3.3662` (`-0.0134`), `0` fuses, `1.41×` fewer active blocks/token, wired end-to-end into `UORL v10` + CPU + WASM SIMD128 (`WO-04 13/13`); recall & `PL2` validation active on `wick`.
 - **Ablation bar:** Must beat flat equal-FLOP and fixed-loop baselines on long-horizon reasoning & code tasks.
 
-### Stage 3C — Sub-1-Bit `UOR-ADDR` Tile Packing & Externalized Knowledge
-- **Canonical `UOR-ADDR` Tile Codebook (`~0.4–0.8 bpw`):** Compose specialist experts from a shared `65,536`-entry codebook of canonical `8×8` integer tiles transformed by `Cl(0,6)`/`2I` symmetry + log scale (`4×–6×` smaller than `2.75 bpw` E8, 100% lossless integer decode).
-- **Shared Base + `2I`-Rotated Deltas:** Eliminate redundant grammar weights duplicated across MoE experts.
-- **`uor-addr` Exact Lookup Store:** Offload raw syntax/API/factual memorization out of neural weights into `O(1)` BLAKE3/UOR-addressed on-disk tables.
+### Stage 3C — Sub-1-Bit `UOR-ADDR` Tile Packing, `2I×2I` Ultra-Sparse MoE & Prime Router Externalized Knowledge [**CONTAINER BUILT (`tilebank.rs`) — QAT WIRING PLANNED**]
+- **Nested `S³`-in-`S³` Product-Key MoE (`2I×2I` = `14,400` → `2I³` = `1.73M`):** Decouples `500B–1T` total parameters from `~5M–150M` active ops/token (`2×120` routing scores + `k²` merge).
+- **Canonical `UOR-ADDR` Tile Codebook (`0.41 bpw` raw, `~0.08–0.12` effective bpw w/ Shared Base + `2I`-Rotated Deltas):** Compose specialist experts from a shared `65,536`-entry codebook of canonical `8×8` integer tiles transformed by `Cl(0,6)`/`2I` symmetry + log scale (`4×–6×` smaller than `2.75 bpw` E8, 100% lossless integer decode).
+- **Prime Router Knowledge Store (Tiers A, B, C):** Offload raw syntax/API/factual memorization out of neural weights into Tier-A Engram prime-modulus N-gram lookup tables (`~4k` ops/tok) and Tier-C generative `2I` semantic-ID (`<addr> c₁ c₂ c₃ </addr>`) BLAKE3 `κ` / sorted-prime-factor exact `gcd` tables.
 
 ---
 
@@ -93,11 +103,11 @@ Rather than running uniform fixed loops on every token (which wastes compute on 
 
 ### 4A — Browser Architecture Bypassing 4 GB RAM & Download Caps
 The browser's `2–4 GB` WASM/WebGPU limit is a **RAM/buffer cap**, not a storage limit:
-1. **`< 1 GB` Instant Boot Package:** Initial download contains only the shared trunk, router, `V11-F` `O(1)` memory, Upper/Lower core, and general coding tiles (**opens in seconds**).
-2. **Lazy `UOR-ADDR` Expert Streaming to Disk (`OPFS` / File System Access API):** Domain-specialist cold expert chunks (`2–10 MB` immutable `UOR-ADDR` blobs) stream on demand into local SSD/OPFS (`FileSystemSyncAccessHandle` in Web Worker), keeping active RAM/VRAM pinned strictly **under 4 GB** while serving **10B–100B+ total capacity** on disk.
-3. **Target Bandwidth & Speed (`500–2,000+ tok/s` target regime):**
-   - Lower R4 batches `4–8` tokens per WebGPU/Worker round-trip to eliminate JS `mapAsync()` overhead.
-   - Multi-threaded WASM SIMD128 (`Cross-Origin-Isolated` COOP/COEP) + WebGPU popcount/lookup kernels reading **~25–100 MB avg/token** against unified/VRAM bandwidth, with zero KV-cache slowdown over long contexts.
+1. **`< 1 GB` Instant Boot Package (`< 5 GB` Full `500B–1T` Bank):** Initial download contains only the shared trunk, router, `V11-F` `O(1)` memory, Upper/Lower core, and general coding tiles (**opens in seconds**).
+2. **Lazy `UOR-ADDR` Expert Streaming to Disk (`OPFS` / File System Access API):** Domain-specialist cold expert chunks (`2–10 MB` immutable `UOR-ADDR` blobs) stream on demand into local SSD/OPFS (`FileSystemSyncAccessHandle` in Web Worker), keeping active RAM/VRAM pinned strictly **under 4 GB** while serving **500B–1T effective parameters** from disk.
+3. **Target Bandwidth & Speed (`10,000+ tok/s` North Star Target):**
+   - Multi-threaded WASM SIMD128 (`Cross-Origin-Isolated` COOP/COEP `SharedArrayBuffer` workers running `i8x16.popcnt` / `relaxed_swizzle` LUTs) + WebGPU `countOneBits` (`vec4<u32>`, subgroups) + `Z/256Z` bit-plane reads pinned in L2/L3/VRAM (`≤ 1–3 MB` DRAM reads/tok on fast `L=1` trunk).
+   - Lower-R4 4–8 token micro-batching + **Multi-Token Prediction (MTP) / Drafter-Verifier (`γ = 4–8`)** + **`κ`-addressed fixed-size state snapshots (`< 20 ms` warm TTFT)** + `32k–50k` vocab two-stage E8/2I CSR readout (`~3.5–4.0 B/tok` vs `1.86 B/tok`).
 
 ### 4B — High-Throughput Training & Intelligence Scaling
 1. **Kernel Speedup First (Before Cloud Renting):**
@@ -138,11 +148,11 @@ The browser's `2–4 GB` WASM/WebGPU limit is a **RAM/buffer cap**, not a storag
 
 ---
 
-## Target Timeline to `500B Effective / ~5 GB / 1,000+ tok/s` Browser Model [**PLANNED — ESTIMATES**]
+## Target Timeline to `500B–1T Effective / < 5 GB / 10,000+ tok/s` Browser Model [**PLANNED — ESTIMATES**]
 
-### Why `500B / ~5 GB / 1,000+ tok/s` Is Physically Possible
-- **Why ~5 GB instead of 150 GB:** Canonical `65,536 × 8×8` `UOR-ADDR` integer tile codebooks rotated losslessly via `2I ⊂ S³` and `Cl(0,6)` symmetries pack sparse specialist weights at **`~0.08–0.12 bits per effective param`** (`500B × 0.1 bits ≈ 6.25 GB` total, or `< 1 GB` trunk boot + `~4–5 GB` OPFS-resident symmetry bank + external lookup tables).
-- **Why 1,000+ tok/s on Apple Silicon WebGPU:** Apple M1 measures **`~36.4 GB/s`** sustained WebGPU storage read bandwidth. Standard 3-plane Qwen-3B reads `~1.8 GB/tok` (`~11–17 tok/s`). With `R4-on-R4` temporal/spatial routing firing a small `~150M` 1-plane/2-bit trunk (`~20–35 MB` active reads/tok) + `L=1` early exit on ~70–85% of syntax tokens + 4–8 token speculative batching, effective decode crosses **`36.4 GB/s ÷ ~25–35 MB ≈ 1,000+ tok/s`** inside the hardware memory wall.
+### Why `500B–1T / < 5 GB / 10,000+ tok/s` Is Physically Feasible
+- **Why `< 5 GB` instead of 150+ GB:** Canonical `65,536 × 8×8` `UOR-ADDR` integer tile codebooks rotated losslessly via `2I ⊂ S³` and `Cl(0,6)` symmetries layered on shared base + `2I`-rotated deltas pack ultra-sparse `2I×2I`/`2I³` specialist weights at **`~0.08–0.12 bits per effective param`** (`500B × 0.08 bits ≈ 5.0 GB` total, `< 1 GB` hot boot trunk + OPFS-resident symmetry bank + Prime Router Tiers A/C external exact stores).
+- **Why `10,000+ tok/s` in browser:** Tiny cache-resident fast trunk (`L=1` / `Stage 3A` early exit on `70–85%` of syntax tokens, `~1.5–9M` active `Z/256Z` bit-plane ops/tok on native/WASM SIMD + `2×` text-per-token from `32k–50k` vocab) combined with `COOP/COEP` multi-thread WASM SIMD128 + Multi-Token Prediction / Drafter-Verifier (`γ = 4–8`) amortizing weight reads.
 
 ### Milestone Schedule (`PLANNED — ESTIMATES` assuming Lean R&D Gate Policy + `bmma`/`INT8` Tensor Cores)
 
