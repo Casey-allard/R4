@@ -1307,7 +1307,7 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
                 a[0]*b[3] + a[1]*b[2] - a[2]*b[1] + a[3]*b[0],
             ]
         };
-        let eval_smooth_attn = |om_f64: &[f64], oh_f64: &[f64]| -> (f64, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
+        let eval_smooth_attn = |om_f64: &[f64], oh_f64: &[f64], gate_f64: &[f64]| -> (f64, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
             let mut q_rot_f64 = vec![0.0f64; n_a * h_a * 4];
             for b in 0..b_a {
                 for h in 0..h_a {
@@ -1386,12 +1386,12 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
                             denom += sc.abs();
                         }
                         meta[ht_q * 9 + 8] = denom as f32;
-                        let gh = gate_a_f32[h] as f64;
+                        let gh = gate_f64[h];
                         for c in 0..d_head {
                             let mut vacc = 0.0f64;
                             for dt in 0..win_lim {
-                                let v_raw = v_proj_i32[(tok_q - dt) * d_a + h * d_head + c].clamp(-2048, 2048) as f64;
-                                vacc += (s_dt[dt] / denom) * v_raw;
+                                let vf = (v_proj_i32[(tok_q - dt) * d_a + h * d_head + c].clamp(-2048, 2048) as f64) / 256.0;
+                                vacc += (s_dt[dt] / denom) * vf;
                             }
                             loss += (vacc * gh) * (dcar_in_f32[tok_q * d_a + h * d_head + c] as f64);
                         }
@@ -1404,7 +1404,8 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
 
         let om_a_f64: Vec<f64> = om_a_f32.iter().map(|&v| v as f64).collect();
         let oh_a_f64: Vec<f64> = oh_a_f32.iter().map(|&v| v as f64).collect();
-        let (_, q_rot_f32, meta_smooth, rq_save, rk_save) = eval_smooth_attn(&om_a_f64, &oh_a_f64);
+        let gate_a_f64: Vec<f64> = gate_a_f32.iter().map(|&v| v as f64).collect();
+        let (_, q_rot_f32, meta_smooth, rq_save, rk_save) = eval_smooth_attn(&om_a_f64, &oh_a_f64, &gate_a_f64);
 
         let mut d_norm_a = drv.htod_copy(&norm_i32)?;
         let mut d_kp_a = drv.htod_copy(&k_proj_i32)?;
@@ -1477,6 +1478,7 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
         let gpu_gom_a: Vec<f64> = drv.dtoh_copy(&d_gom_a)?.into_iter().map(|v| v as f64).collect();
         let gpu_goh_a: Vec<f64> = drv.dtoh_copy(&d_goh_a)?.into_iter().map(|v| v as f64).collect();
         let gpu_gqrot_a: Vec<f64> = drv.dtoh_copy(&d_gqrot_a)?.into_iter().map(|v| v as f64).collect();
+        let gpu_ggate_a: Vec<f64> = drv.dtoh_copy(&d_ggate_a)?.into_iter().map(|v| v as f64).collect();
 
         let fd_eps = 1e-5;
         let mut fd_goh_a = vec![0.0f64; h_a];
@@ -1485,7 +1487,7 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
             let mut ohm = oh_a_f64.clone();
             ohp[h] += fd_eps;
             ohm[h] -= fd_eps;
-            fd_goh_a[h] = (eval_smooth_attn(&om_a_f64, &ohp).0 - eval_smooth_attn(&om_a_f64, &ohm).0) / (2.0 * fd_eps);
+            fd_goh_a[h] = (eval_smooth_attn(&om_a_f64, &ohp, &gate_a_f64).0 - eval_smooth_attn(&om_a_f64, &ohm, &gate_a_f64).0) / (2.0 * fd_eps);
         }
         let mut fd_gom_a = vec![0.0f64; n_a * h_a * 3];
         for idx in 0..fd_gom_a.len() {
@@ -1493,7 +1495,15 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
             let mut omm = om_a_f64.clone();
             omp[idx] += fd_eps;
             omm[idx] -= fd_eps;
-            fd_gom_a[idx] = (eval_smooth_attn(&omp, &oh_a_f64).0 - eval_smooth_attn(&omm, &oh_a_f64).0) / (2.0 * fd_eps);
+            fd_gom_a[idx] = (eval_smooth_attn(&omp, &oh_a_f64, &gate_a_f64).0 - eval_smooth_attn(&omm, &oh_a_f64, &gate_a_f64).0) / (2.0 * fd_eps);
+        }
+        let mut fd_ggate_a = vec![0.0f64; h_a];
+        for h in 0..h_a {
+            let mut gp = gate_a_f64.clone();
+            let mut gm = gate_a_f64.clone();
+            gp[h] += fd_eps;
+            gm[h] -= fd_eps;
+            fd_ggate_a[h] = (eval_smooth_attn(&om_a_f64, &oh_a_f64, &gp).0 - eval_smooth_attn(&om_a_f64, &oh_a_f64, &gm).0) / (2.0 * fd_eps);
         }
         let om_norm = gpu_gom_a.iter().map(|x| x * x).sum::<f64>().sqrt();
         let oh_norm = gpu_goh_a.iter().map(|x| x * x).sum::<f64>().sqrt();
@@ -1501,10 +1511,12 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
         assert!(om_norm > 1e-1 && oh_norm > 1e-1 && qr_norm > 1e-1, "G2-ATTN-FD collapsed: om={om_norm} oh={oh_norm} qr={qr_norm}");
         let (rel_oh, cos_oh) = rel_l2_and_cos_f64(&gpu_goh_a, &fd_goh_a);
         let (rel_om, cos_om) = rel_l2_and_cos_f64(&gpu_gom_a, &fd_gom_a);
+        let (rel_gt, cos_gt) = rel_l2_and_cos_f64(&gpu_ggate_a, &fd_ggate_a);
         assert!(rel_oh < 1e-4 && cos_oh > 0.9999, "G2-ATTN-FD omega_head failed: rel={rel_oh}, cos={cos_oh}");
         assert!(rel_om < 1e-4 && cos_om > 0.9999, "G2-ATTN-FD omegas failed: rel={rel_om}, cos={cos_om}");
+        assert!(rel_gt < 1e-4 && cos_gt > 0.9999, "G2-ATTN-FD gate_s3 failed: rel={rel_gt}, cos={cos_gt}");
         println!(
-            "  [G2-ATTN-FD] exact Chebyshev U'_ell tangent pullback: |grad_q_rotor|={qr_norm:.3e} | grad_omegas rel={rel_om:.3e} cos={cos_om:.7} | grad_oh rel={rel_oh:.3e} cos={cos_oh:.7} | PASS"
+            "  [G2-ATTN-FD] exact Chebyshev U'_ell tangent pullback (Q8-real): |grad_q_rotor|={qr_norm:.3e} | grad_omegas rel={rel_om:.3e} cos={cos_om:.7} | grad_oh rel={rel_oh:.3e} cos={cos_oh:.7} | grad_gate_s3 rel={rel_gt:.3e} cos={cos_gt:.7} | PASS"
         );
 
         // Live end-to-end quantized 2I fwd -> bwd on the same sequence: verify live non-zero tangent rotor grad & alignment
@@ -1547,10 +1559,16 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
             drv.launch(pk.s3_rot_chunk_bwd_p3, (b_a as u32, num_chk_a as u32, 1), (32, 1, 1), 0, &mut rbp3_a)?;
         }
         drv.synchronize()?;
+        let live_car = drv.dtoh_copy(&d_car_a)?;
+        let max_abs_delta = live_car.iter().map(|&v| v.abs()).max().unwrap_or(0);
+        let car_rms = (live_car.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>() / (live_car.len().max(1) as f64)).sqrt();
+        assert!(max_abs_delta >= 2 && car_rms >= 1.0, "G2-ATTN-LIVE Q8 delta attenuated: max={max_abs_delta}, rms={car_rms}");
         let live_om_norm: f64 = drv.dtoh_copy(&d_gom_a)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
         let live_oh_norm: f64 = drv.dtoh_copy(&d_goh_a)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
         assert!(live_om_norm > 1e-1 && live_oh_norm > 1e-1, "Live S3 attn+rotor grad too small: om={live_om_norm} oh={live_oh_norm}");
-        println!("  [G2-ATTN-LIVE] 2I quantized fwd -> U'_ell tangent bwd: |grad_omegas|={live_om_norm:.3e} | |grad_oh|={live_oh_norm:.3e} | PASS");
+        println!(
+            "  [G2-ATTN-LIVE] 2I quantized fwd -> U'_ell tangent bwd: |delta_Q8| max={max_abs_delta} rms={car_rms:.2} | |grad_omegas|={live_om_norm:.3e} | |grad_oh|={live_oh_norm:.3e} | PASS"
+        );
     }
 
     // ------------------------------------------------------------------------

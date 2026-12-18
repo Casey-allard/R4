@@ -2498,7 +2498,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_native_attn_fwd_kernel(
                 const float vf = static_cast<float>(p13_clamp_i32(v_raw, -2048, 2048));
                 vacc += s_w[warp_id][d_off] * vf;
             }
-            const int32_t delta = static_cast<int32_t>(rintf(vacc * g_h));
+            const int32_t delta = p13_clamp_i32(static_cast<int64_t>(rintf(vacc * g_h)), -512, 512);
             const size_t cidx = tok_q * d_model + h * d_head + c;
             carriers[cidx] = p13_clamp_i32(static_cast<int64_t>(carriers[cidx]) + delta, -32767, 32767);
         }
@@ -2648,7 +2648,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_native_attn_bwd_kernel(
                 const size_t tok_k = tok_q - d_off;
                 const size_t vidx = tok_k * d_model + h * d_head + c;
                 const int32_t v_raw = v_proj[vidx];
-                const float vf = static_cast<float>(p13_clamp_i32(v_raw, -2048, 2048));
+                const float vf = static_cast<float>(p13_clamp_i32(v_raw, -2048, 2048)) * (1.0f / 256.0f);
                 const float w_d = s_w[warp_id][d_off];
                 atomicAdd(&s_dw[warp_id][d_off], dc_g * vf);
                 loc_ggate += dc_q * w_d * vf;
