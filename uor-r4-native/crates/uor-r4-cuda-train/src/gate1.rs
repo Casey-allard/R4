@@ -1321,7 +1321,7 @@ fn download_model_from_gpu(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_eval_pass(
+fn run_eval_pass<'a>(
     drv: &CudaDriver,
     k: &Gate1Kernels,
     cfg: TierConfig,
@@ -1336,7 +1336,7 @@ fn run_eval_pass(
     d_targets: &mut DeviceBuf<'_, u16>,
     d_mask: &mut DeviceBuf<'_, u8>,
     d_spk: &mut DeviceBuf<'_, u8>,
-    d_carriers: &mut DeviceBuf<'_, i32>,
+    d_carriers: &mut DeviceBuf<'a, i32>,
     d_q_proj: &mut DeviceBuf<'_, i32>,
     d_k_proj: &mut DeviceBuf<'_, i32>,
     d_final_act_pos: &mut DeviceBuf<'_, u64>,
@@ -1356,7 +1356,7 @@ fn run_eval_pass(
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
     turn_starts: Option<&[u32]>,
-    mut stage3: Option<&mut Stage3State<'_>>,
+    mut stage3: Option<&mut Stage3State<'a>>,
 ) -> Result<EvalMetrics, String> {
     let n_tok = b_size * seq_len;
     let mut h_in = vec![0u16; n_tok];
@@ -1533,7 +1533,7 @@ fn run_eval_pass(
 
             let mut t_blk_i32 = t_blk as i32;
             let mut n_blk_i32 = n_blk as i32;
-            let cur_car: &mut DeviceBuf<'_, i32> = if let Some(s3) = stage3.as_deref_mut() {
+            let cur_car: &mut DeviceBuf<'a, i32> = if let Some(s3) = stage3.as_deref_mut() {
                 if use_s3a_sub {
                     &mut s3.s3a_sub_car
                 } else if use_s3b_up {
@@ -4804,7 +4804,6 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 // P1 diagnostics (read-only): forward clamp saturation, w_conv gain, true norm scales,
                 // and +-4 fuse hits of the exact mixer backward. Last block first.
                 let cs = drv.dtoh_copy(&d_clamp_stats)?;
-                let n_kq = (n_tok * qk_dim) as f64;
                 let mut sat_parts = Vec::with_capacity(nb);
                 let mut wc_parts = Vec::with_capacity(nb);
                 let mut ns_parts = Vec::with_capacity(nb);
