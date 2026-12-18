@@ -70,6 +70,10 @@ Everything built and locked on `main` today is the exact foundation required by 
 
 ### Stage 2C — Nested `S³` Wigner-D Harmonics, Trainable `S¹` Kuramoto Rotor, `Cl(0,6)` Holonomy & Structured Lie Growth
 - Upgrade to **3-level nested `S³` Wigner-D (`D^j_{m,m'}`) harmonics** paired with a **trainable, `isqrt`-renormalized Lie rotor (`U(1) → SU(2) → Spin(4) → Spin(6) / Cl(0,6)`)** whose `S¹` fibre serves as a per-head **Kuramoto clock** (2 free quadrant bits + phase-locking + `S³`-RoPE).
+- **`Cl(0,6)` Clifford Algebra Integration (3 Roles Across the Stack):**
+  1. **Content-Gated `Spin(6)` 8-D Lie Rotor (Top Rung of `U(1) → SU(2) → Spin(4) → Spin(6) / Cl(0,6)`):** Pairs of 4-D `S³` gain–shape blocks form 8-D `E8` blocks (`E8 ≅ 2I ⊕ φ·2I`); the 15 bivectors $B_{ij}$ satisfy $B_{ij}^2 = -I$ so $\exp(\theta_t B_{ij}) = \cos\theta_t \cdot I + \sin\theta_t \cdot B_{ij}$ exactly as signed permutations (zero dense multiplies, norm-preserving, exact inverse $g^{-1}=g^3$), content-gated so it couples paired harmonic blocks across `E8` frames without blindly scrambling every prose token like the archived `stage2c-lie-holonomy` shortcut.
+  2. **64-Element Zero-Multiply Symmetry Group in Stage 3C `UOR-ADDR` `8×8` Tiles (`0.41 bpw`):** Upgrades `tilebank.rs` from 16 dihedral+sign symmetries (`4 bits`) to the full 64-element `Cl(0,6)` signed-permutation group (`6 bits`), giving `4×` larger symmetry orbits per canonical tile in the `65,536`-tile codebook.
+  3. **Zero-Extra-Byte Multi-Frame Conditioning on Upper R4 / Reasoning Loops:** Learned `Cl(0,6)` frame actions at Stage 3B chunk boundaries or iterative reasoning steps reuse the same physical weights across 64 norm-preserving orthogonal frames (the 15 `E8` cross-polytope frames) with zero extra weight bytes.
 - Implement **function-preserving Lie growth** in the CUDA trainer:
   - Harmonic degree growth: `L = 1 → 2 → 4 → 8`.
   - Nested `S³`-in-`S³` expert coset splits & product keys: `2T (24) → 2I (120) → 2I × 2I (14,400) → 2I³ (1.73M)`.

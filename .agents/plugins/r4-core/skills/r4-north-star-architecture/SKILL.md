@@ -46,7 +46,7 @@ description: >-
 ### 6. Trainable `isqrt`-Renormalized Lie Rotor (`U(1) → SU(2) → Spin(4) → Spin(6) / Cl(0,6)`) + `S¹` Kuramoto Clock
 - `R_t = isqrt_norm(R_{t-1} · exp(ω_t + Ω_h J₀))` fixes off-sphere `|q| → 1.40` drift and enters backward gradient with exact step renormalization.
 - `S¹` fibre acts as per-head **Kuramoto clock** (phase-locking across heads + 2 free quadrant bits + `S³`-RoPE rotation of keys/queries).
-- `Cl(0,6)` 15 signed-permutation bivectors (`exp(θ B_ij) = cos θ·I + sin θ·B_ij`, `g⁻¹ = g³`) execute invertible norm-preserving spin transport with zero dense multiplies.
+- **`Cl(0,6)` 3-Role Integration:** (1) **Content-gated `Spin(6)` 8-D rotor** over paired `S³`/`E8` blocks (`15` bivectors `B_ij`, `exp(θ_t B_ij) = cos θ_t·I + sin θ_t·B_ij` as zero-multiply signed permutations, `g⁻¹ = g³`, gated rather than blindly scrambling prose); (2) **64-element symmetry group in `UOR-ADDR` tiles** (upgrading `tilebank.rs` 16 → 64 symmetries = `4×` larger orbits); (3) **Zero-extra-byte Upper-R4 / loop multi-frame conditioning** across 64 orthogonal `E8` frames (`15` cross-polytope orbits) at Stage 3B chunk boundaries.
 
 ### 7. `O(1)` Integer Gated Delta-Rule Associative Memory (`V11-F`, `mode 10`) + Cubic Rational Write Gate
 - Bounded Q18 state with `‖k‖=1` projection erase, cubic rational surprise gate `β(z) = ½(128/(128+|z|))³`, Q10 multi-scale decays (`[512..1023]`).
@@ -61,7 +61,7 @@ description: >-
 - Decouples `500B–1T` total parameters from `~5M–150M` active ops/token.
 
 ### 10. Sub-1-Bit `UOR-ADDR` Canonical Tile Codebook + Shared Base + `2I`-Rotated Deltas (`Stage 3C`)
-- Train experts natively to compose from a shared `65,536`-entry canonical `8×8` integer tile codebook (`uor://sha256/...` / BLAKE3 `κ`) transformed by `Cl(0,6)`/`2I` symmetries + log scale (`0.41 bpw` raw, `~0.08–0.12` effective bpw over shared base + rotated deltas) → **`< 5 GB` total for 500B–1T** without violating Shannon's limit.
+- Train experts natively to compose from a shared `65,536`-entry canonical `8×8` integer tile codebook (`uor://sha256/...` / BLAKE3 `κ`) transformed by the **full 64-element `Cl(0,6)` signed-permutation symmetry group** (`6 bits`, `4×` larger orbits than `tilebank.rs`'s current `16` dihedral symmetries) + `2I` rotations + log scale (`0.41 bpw` raw, `~0.08–0.12` effective bpw over shared base + rotated deltas) → **`< 5 GB` total for 500B–1T** without violating Shannon's limit.
 
 ### 11. Prime Router Knowledge Store (Tiers A, B, C)
 - **Tier A (Engram prime-modulus N-gram tables):** Deterministic `O(1)` lookup gated into carrier (`~4k` ops/tok, host/OPFS prefetchable).
