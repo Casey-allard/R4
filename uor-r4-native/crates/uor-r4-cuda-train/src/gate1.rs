@@ -281,15 +281,14 @@ unsafe fn launch_seqred_proj(
 ) -> Result<(), String> {
     let (mut n_i, mut d_i, mut lda_i, mut p_i) = (n_tok as i32, d as i32, lda as i32, p_rows as i32);
     let mut pp = [d_act, act_i8, grad, arg_ptr(&mut n_i), arg_ptr(&mut d_i), arg_ptr(&mut lda_i), arg_ptr(&mut p_i)];
-    let (f, g, t) = seqred_pick(k.seqred_proj, k.seqred_proj32, p_rows, d);
-    drv.launch(f, (g, 1, 1), (t, 1, 1), 0, &mut pp)
+    let (f, g) = seqred_pick(k.seqred_proj, k.seqred_proj32, p_rows, d);
+    drv.launch(f, (g, 1, 1), (256, 1, 1), 0, &mut pp)
 }
 
-/// B2(a) tile choice: the 64 x 64 kernel (256 threads) when it fills the GPU (>= 128 blocks), else the 32 x 32 one
-/// (64 threads). Returns the kernel, its grid and its block size.
-fn seqred_pick(f64_: CUfunction, f32_: CUfunction, p: usize, q: usize) -> (CUfunction, u32, u32) {
+/// B2(a) tile choice: the 64 x 64 kernel when it fills the GPU (>= 128 blocks), else the 32 x 32 one. Returns the kernel and its grid.
+fn seqred_pick(f64_: CUfunction, f32_: CUfunction, p: usize, q: usize) -> (CUfunction, u32) {
     let b64 = p.div_ceil(64) * q.div_ceil(64);
-    if b64 >= 128 { (f64_, b64 as u32, 256) } else { (f32_, (p.div_ceil(32) * q.div_ceil(32)) as u32, 64) }
+    if b64 >= 128 { (f64_, b64 as u32) } else { (f32_, (p.div_ceil(32) * q.div_ceil(32)) as u32) }
 }
 
 /// B2(b) scratch for the int8 expert forward (one set, reused block by block).
@@ -428,7 +427,7 @@ unsafe fn adamw_v10_compare(
 }
 
 /// B2(d) tokens per block of the *_tok kernels (B2_TOK in the .cu).
-const B2_TOK: usize = 16;
+const B2_TOK: usize = 8;
 /// Tokens per block of shared_expert_bwd_dcarrier_t16_kernel (B2_TOK_SH in the .cu; it needs s_inter <= 384, d_model <= 512).
 const B2_TOK_SH: usize = 16;
 
@@ -3251,8 +3250,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
             // B2(a): seqred_shared_down takes shared_expert_grad_down_kernel's parameters in the same order.
             unsafe {
-                let (f, g, t) = seqred_pick(kernels.seqred_shared_down, kernels.seqred_shared_down32, d, s_inter);
-                drv.launch(f, (g, 1, 1), (t, 1, 1), 0, &mut sh_gd_params)?;
+                let (f, g) = seqred_pick(kernels.seqred_shared_down, kernels.seqred_shared_down32, d, s_inter);
+                drv.launch(f, (g, 1, 1), (256, 1, 1), 0, &mut sh_gd_params)?;
             }
             if gc_now {
                 b2_compare_print(&drv, "shared_down", bi as i64, d_grad_shared_dn, &gc2_out, d * s_inter)?;
@@ -3517,7 +3516,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             unsafe {
                 launch_b2_pair(
                     &drv, gc_now, "qk_dcarrier", bi, kernels.qk_proj_bwd_add, n_tok, kernels.qk_proj_bwd_add_tok,
-                    n_tok.div_ceil(B2_TOK), 128, &qk_bwd_dc_params, &[(8, &d_dcarrier)],
+                    n_tok.div_ceil(B2_TOK), 256, &qk_bwd_dc_params, &[(8, &d_dcarrier)],
                 )?;
             }
 
@@ -3533,7 +3532,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             unsafe {
                 launch_b2_pair(
                     &drv, gc_now, "v_dcarrier", bi, kernels.v_proj_bwd_add, n_tok, kernels.v_proj_bwd_add_tok,
-                    n_tok.div_ceil(B2_TOK), 128, &v_bwd_dc_params, &[(4, &d_dcarrier)],
+                    n_tok.div_ceil(B2_TOK), 256, &v_bwd_dc_params, &[(4, &d_dcarrier)],
                 )?;
             }
 

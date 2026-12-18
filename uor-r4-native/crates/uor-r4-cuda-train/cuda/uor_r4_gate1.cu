@@ -4181,23 +4181,21 @@ extern "C" __global__ __launch_bounds__(256) void expert_grad_gemm_kernel(
 //   MODE 0: out[p][q] = sum_n [A != 0] A * B,   A = a_f32[n*lda + p], B = b_i8[n*ldb + q] * (1/3)        (ro_proj_grad)
 //   MODE 1: out[p][q] = sum_n [hv > 0] A * hq,  A = a_f32[n*lda + p], hq from hv = b_i32[n*ldb + q]     (shared down)
 //   MODE 2: MODE 0 plus out_bias[p] = sum_n [A != 0] A                                                  (readout + bias)
-// 4 x 4 outputs per thread. BM = 64: 64 x 64 tile, 256 threads, 16 tokens per stage; BM = 32: 32 x 32 tile, 64 threads,
+// 256 threads. BM = 64: 64 x 64 tile, 4 x 4 outputs per thread, 16 tokens per stage; BM = 32: 32 x 32 tile, 2 x 2 per thread,
 // 32 tokens per stage (more blocks for small outputs: the token order cannot be split). Rows p < P, columns q < Q (any sizes).
 template <int MODE, int BM>
 __device__ __forceinline__ void seqred_tile_body(
     const float* __restrict__ a_f32, int32_t lda, const int8_t* __restrict__ b_i8, const int32_t* __restrict__ b_i32,
     int32_t ldb, float* __restrict__ out, float* __restrict__ out_bias, int32_t N, int32_t P, int32_t Q) {
-    constexpr int TT = 4;          // outputs per thread per dimension
-    constexpr int DT = BM / TT;    // threads per dimension
-    constexpr int NT = DT * DT;    // threads per block
+    constexpr int TT = BM / 16;    // outputs per thread per dimension
     constexpr int KS = 1024 / BM;  // tokens per shared-memory stage
     __shared__ float As[KS][BM];
     __shared__ float Bs[KS][BM];
     const int qt = (Q + BM - 1) / BM;
     const int p0 = (blockIdx.x / qt) * BM;
     const int q0 = (blockIdx.x % qt) * BM;
-    const int tx = threadIdx.x % DT;
-    const int ty = threadIdx.x / DT;
+    const int tx = threadIdx.x & 15;
+    const int ty = threadIdx.x >> 4;
     float acc[TT][TT];
     float bacc[TT];
     #pragma unroll
@@ -4208,8 +4206,8 @@ __device__ __forceinline__ void seqred_tile_body(
     }
     for (int n0 = 0; n0 < N; n0 += KS) {
         #pragma unroll
-        for (int l = 0; l < KS * BM / NT; ++l) {
-            const int idx = threadIdx.x + l * NT;
+        for (int l = 0; l < 4; ++l) {
+            const int idx = threadIdx.x + l * 256;
             const int kk = idx / BM, col = idx % BM, n = n0 + kk, p = p0 + col, q = q0 + col;
             float av = 0.0f;
             float bv = (MODE == 1) ? -1.0f : 0.0f;
@@ -4270,7 +4268,7 @@ extern "C" __global__ __launch_bounds__(256) void seqred_proj_grad_kernel(
     int32_t N, int32_t d_model, int32_t lda, int32_t P) {
     seqred_tile_body<0, 64>(d_act, lda, act_i8, nullptr, d_model, grad, nullptr, N, P, d_model);
 }
-extern "C" __global__ __launch_bounds__(64) void seqred_proj_grad32_kernel(
+extern "C" __global__ __launch_bounds__(256) void seqred_proj_grad32_kernel(
     const float* __restrict__ d_act, const int8_t* __restrict__ act_i8, float* __restrict__ grad,
     int32_t N, int32_t d_model, int32_t lda, int32_t P) {
     seqred_tile_body<0, 32>(d_act, lda, act_i8, nullptr, d_model, grad, nullptr, N, P, d_model);
@@ -4282,7 +4280,7 @@ extern "C" __global__ __launch_bounds__(256) void seqred_shared_down_grad_kernel
     int32_t N, int32_t d_model, int32_t s_inter) {
     seqred_tile_body<1, 64>(d_carrier, d_model, nullptr, saved_shared_hidden, s_inter, grad, nullptr, N, d_model, s_inter);
 }
-extern "C" __global__ __launch_bounds__(64) void seqred_shared_down_grad32_kernel(
+extern "C" __global__ __launch_bounds__(256) void seqred_shared_down_grad32_kernel(
     const float* __restrict__ d_carrier, const int32_t* __restrict__ saved_shared_hidden, float* __restrict__ grad,
     int32_t N, int32_t d_model, int32_t s_inter) {
     seqred_tile_body<1, 32>(d_carrier, d_model, nullptr, saved_shared_hidden, s_inter, grad, nullptr, N, d_model, s_inter);
@@ -4706,11 +4704,10 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_experts_combine_e8v10_ke
 // v_proj_bwd_add_dcarrier_kernel and qk_proj_bwd_add_dcarrier_kernel run one block per token
 // and decode every ternary weight once per token. These versions run TOK tokens per block: each weight is decoded once and used
 // for all TOK tokens, while every (token, output) keeps its own accumulator, the same inner order (i, r ascending), the same
-// skip conditions and the same expressions. Grid ceil(N / TOK), 128 threads. d_model <= 512, qk_dim <= 128. Rows of a
-// partial last block are zero-filled and their sums discarded, so the inner loops carry no token test.
-#define B2_TOK 16
+// skip conditions and the same expressions. Grid ceil(N / TOK), 256 threads. d_model <= 512, s_inter <= 512, qk_dim <= 128.
+#define B2_TOK 8
 
-extern "C" __global__ __launch_bounds__(128) void v_proj_bwd_add_dcarrier_tok_kernel(
+extern "C" __global__ __launch_bounds__(256) void v_proj_bwd_add_dcarrier_tok_kernel(
     const float* __restrict__ d_v,
     const uint64_t* __restrict__ wv_pos,
     const uint64_t* __restrict__ wv_neg,
@@ -4724,10 +4721,10 @@ extern "C" __global__ __launch_bounds__(128) void v_proj_bwd_add_dcarrier_tok_ke
     const int nt = min(B2_TOK, N - n0);
     int wpr_d = d_model >> 6;
     __shared__ float s_dv[B2_TOK][512];
-    for (int x = threadIdx.x; x < B2_TOK * d_model; x += blockDim.x) {
+    for (int x = threadIdx.x; x < nt * d_model; x += blockDim.x) {
         const int t = x / d_model, r = x % d_model;
-        s_dv[t][r] = (t < nt) ? d_v[static_cast<size_t>(n0 + t) * d_model + r]
-                   * (static_cast<float>(wv_scale[r]) * (1.0f / 256.0f)) : 0.0f;
+        s_dv[t][r] = d_v[static_cast<size_t>(n0 + t) * d_model + r]
+                   * (static_cast<float>(wv_scale[r]) * (1.0f / 256.0f));
     }
     __syncthreads();
 
@@ -4744,7 +4741,9 @@ extern "C" __global__ __launch_bounds__(128) void v_proj_bwd_add_dcarrier_tok_ke
                    - static_cast<int>((wv_neg[base] >> bit) & 1ULL);
             if (wt != 0) {
                 #pragma unroll
-                for (int t = 0; t < B2_TOK; ++t) acc[t] += s_dv[t][r] * static_cast<float>(wt);
+                for (int t = 0; t < B2_TOK; ++t) {
+                    if (t < nt) acc[t] += s_dv[t][r] * static_cast<float>(wt);
+                }
             }
         }
         #pragma unroll
@@ -4757,7 +4756,7 @@ extern "C" __global__ __launch_bounds__(128) void v_proj_bwd_add_dcarrier_tok_ke
     }
 }
 
-extern "C" __global__ __launch_bounds__(128) void qk_proj_bwd_add_dcarrier_tok_kernel(
+extern "C" __global__ __launch_bounds__(256) void qk_proj_bwd_add_dcarrier_tok_kernel(
     const float* __restrict__ d_q,
     const float* __restrict__ d_k,
     const uint64_t* __restrict__ wq_pos,
@@ -4777,13 +4776,12 @@ extern "C" __global__ __launch_bounds__(128) void qk_proj_bwd_add_dcarrier_tok_k
     int wpr_d = d_model >> 6;
     __shared__ float s_dq[B2_TOK][128];
     __shared__ float s_dk[B2_TOK][128];
-    for (int x = threadIdx.x; x < B2_TOK * qk_dim; x += blockDim.x) {
+    for (int x = threadIdx.x; x < nt * qk_dim; x += blockDim.x) {
         const int t = x / qk_dim, r = x % qk_dim;
-        const bool live = t < nt;
-        s_dq[t][r] = live ? d_q[static_cast<size_t>(n0 + t) * qk_dim + r]
-                   * (static_cast<float>(wq_scale[r]) * (1.0f / 256.0f)) : 0.0f;
-        s_dk[t][r] = live ? d_k[static_cast<size_t>(n0 + t) * qk_dim + r]
-                   * (static_cast<float>(wk_scale[r]) * (1.0f / 256.0f)) : 0.0f;
+        s_dq[t][r] = d_q[static_cast<size_t>(n0 + t) * qk_dim + r]
+                   * (static_cast<float>(wq_scale[r]) * (1.0f / 256.0f));
+        s_dk[t][r] = d_k[static_cast<size_t>(n0 + t) * qk_dim + r]
+                   * (static_cast<float>(wk_scale[r]) * (1.0f / 256.0f));
     }
     __syncthreads();
 
@@ -4802,8 +4800,10 @@ extern "C" __global__ __launch_bounds__(128) void qk_proj_bwd_add_dcarrier_tok_k
                      - static_cast<int>((wk_neg[base] >> bit) & 1ULL);
             #pragma unroll
             for (int t = 0; t < B2_TOK; ++t) {
-                if (wt_q != 0) acc[t] += s_dq[t][r] * static_cast<float>(wt_q);
-                if (wt_k != 0) acc[t] += s_dk[t][r] * static_cast<float>(wt_k);
+                if (t < nt) {
+                    if (wt_q != 0) acc[t] += s_dq[t][r] * static_cast<float>(wt_q);
+                    if (wt_k != 0) acc[t] += s_dk[t][r] * static_cast<float>(wt_k);
+                }
             }
         }
         #pragma unroll
