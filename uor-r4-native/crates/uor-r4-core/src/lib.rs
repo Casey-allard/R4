@@ -4,6 +4,7 @@
 //! - `uor-r4-cpu-serve` (laptop & phone CPUs via WASM SIMD128 / AVX2 / NEON, zero WebGPU)
 //! - `uor-r4-cuda-train` (RTX 4090 SM_89 Rust + CUDA Tensor Core native training)
 
+pub mod hopf2i;
 pub mod model;
 pub mod v10;
 pub mod v9;

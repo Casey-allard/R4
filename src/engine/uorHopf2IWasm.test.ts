@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  HOPF_2I_COUNT,
   matvecHopf2IAddOnly,
   quantizeMatrixHopf2I,
 } from './geometricWeightCodes.ts';
@@ -13,6 +14,7 @@ import {
   packHopf2IMatrixForWasm,
   type Hopf2IPackedIntMatrix,
 } from './uorHopf2IWasm.ts';
+import { simulateHopf2IWgslBitExact } from './uorHopf2IWebGpu.ts';
 
 function makeRng(seed: number): () => number {
   let s = seed >>> 0;
@@ -171,4 +173,74 @@ test('WasmSimd128Hopf2IEngine outperforms scalar BigInt ref on (256 x 512) and c
   const t4 = { ...packed, gScaleU16: packed.gScaleU16.slice() };
   t4.gScaleU16[1] ^= 0x01;
   assert.notEqual(computeHopf2IParityHash(t4), h0);
+});
+
+test('Cross-language Stage 2B parity: Rust uor-r4-core::hopf2i === WASM SIMD128 === WebGPU WGSL on canonical fixture', () => {
+  const rows = 4;
+  const cols = 32;
+  const groupBlocks = 4;
+  const blocksPerRow = cols / 4;
+  const groupsPerRow = Math.ceil(blocksPerRow / groupBlocks);
+  const totalBlocks = rows * blocksPerRow;
+  const totalGroups = rows * groupsPerRow;
+
+  const idx1 = new Uint8Array(totalBlocks);
+  const idx2 = new Uint8Array(totalBlocks);
+  const blockGainQ4 = new Uint8Array(totalBlocks);
+  for (let b = 0; b < totalBlocks; b++) {
+    idx1[b] = (b * 17 + 5) % HOPF_2I_COUNT;
+    idx2[b] = (b * 31 + 11) % HOPF_2I_COUNT;
+    const g1 = (b % 15) + 1;
+    const g2 = (b >> 0) / 3 >= 0 ? (Math.floor(b / 3) & 1) : 0;
+    blockGainQ4[b] = (g2 << 4) | g1;
+  }
+  blockGainQ4[0] = 0;
+
+  const gScaleU16 = new Uint16Array(totalGroups);
+  for (let g = 0; g < totalGroups; g++) {
+    gScaleU16[g] = g === 3 ? 0 : 4000 + g * 3500;
+  }
+
+  const act = new Int16Array(cols);
+  for (let c = 0; c < cols; c++) {
+    const sign = (c & 1) === 0 ? 1 : -1;
+    act[c] = sign * (320 + c * 417);
+  }
+  act[0] = -32768;
+
+  const packed: Hopf2IPackedIntMatrix = {
+    rows,
+    cols,
+    levels: 2,
+    groupBlocks,
+    shareHalf: true,
+    idx1,
+    idx2,
+    blockGainQ4,
+    gScaleU16,
+    scaleNorm: 1,
+    groupScaleF32: new Float32Array(totalGroups),
+  };
+
+  // Exact constants emitted by `cargo test -p uor-r4-core hopf2i_canonical_cross_lang_fixture_matches_browser_constants`
+  assert.equal(
+    computeHopf2IParityHash(packed),
+    'ab37a5f88c628f15d4f8ebbf1a90537a6fe1aa2ecb5aa173fd225f79241eec52'
+  );
+
+  const expectedI32 = [282900, 238941, 695527, -519937];
+  const expectedI64 = [9270090000n, 7829635000n, 22791045000n, -17037290000n];
+
+  const ref = matvecHopf2IIntegerRef(packed, act, 15);
+  const wasm = WasmSimd128Hopf2IEngine.fromMatrix(packed).matvecInt64(0, act, 15);
+  const wgsl = simulateHopf2IWgslBitExact(packed, act, 15);
+
+  for (let r = 0; r < rows; r++) {
+    assert.equal(ref.outI32[r], expectedI32[r]);
+    assert.equal(wasm.outI32[r], expectedI32[r]);
+    assert.equal(wgsl.outI32[r], expectedI32[r]);
+    assert.equal(ref.outI64[r], expectedI64[r]);
+    assert.equal(wasm.outI64[r], expectedI64[r]);
+    assert.equal(wgsl.outI64[r], expectedI64[r]);
+  }
 });
