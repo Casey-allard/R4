@@ -1,0 +1,106 @@
+TAP version 13
+# Subtest: WO-04: sha256HexSync matches Node crypto SHA-256 byte-for-byte
+ok 1 - WO-04: sha256HexSync matches Node crypto SHA-256 byte-for-byte
+  ---
+  duration_ms: 0.985377
+  type: 'test'
+  ...
+# Subtest: WO-04: UORL v9 package manifest SHA-256 passes intact and fails on 1-byte tamper
+ok 2 - WO-04: UORL v9 package manifest SHA-256 passes intact and fails on 1-byte tamper
+  ---
+  duration_ms: 20.4153
+  type: 'test'
+  ...
+# Subtest: WO-04: Studio greedy reply matches trainer reference character-for-character on UORL v9
+ok 3 - WO-04: Studio greedy reply matches trainer reference character-for-character on UORL v9
+  ---
+  duration_ms: 45.968264
+  type: 'test'
+  ...
+# Subtest: WO-04: Browser BPE encoding matches reference .uort token stream byte-for-byte
+ok 4 - WO-04: Browser BPE encoding matches reference .uort token stream byte-for-byte
+  ---
+  duration_ms: 0.376437
+  type: 'test'
+  ...
+# Subtest: WO-04 (optional live checkpoint hook): validates real v18.1/v19 .uor-lut when UOR_CONTRACT_MODEL is set
+ok 5 - WO-04 (optional live checkpoint hook): validates real v18.1/v19 .uor-lut when UOR_CONTRACT_MODEL is set
+  ---
+  duration_ms: 1082.042449
+  type: 'test'
+  ...
+# Subtest: §5.1 Canonical 241x8 doubled E8 root table satisfies all E8 root axioms
+ok 6 - §5.1 Canonical 241x8 doubled E8 root table satisfies all E8 root axioms
+  ---
+  duration_ms: 1.263586
+  type: 'test'
+  ...
+# Subtest: Gate V2 + V8: quantizeE8Group64V10 handles zero-scale, mixed-zero, overflow, and exact f32 decode
+ok 7 - Gate V2 + V8: quantizeE8Group64V10 handles zero-scale, mixed-zero, overflow, and exact f32 decode
+  ---
+  duration_ms: 2.294229
+  type: 'test'
+  ...
+# Subtest: Gate V6: WasmSimd128E8Engine is bit-exact against scalar i64 (including >2^31 sums & negative shifts)
+ok 8 - Gate V6: WasmSimd128E8Engine is bit-exact against scalar i64 (including >2^31 sums & negative shifts)
+  ---
+  duration_ms: 9.142151
+  type: 'test'
+  ...
+# Subtest: Gate V5: 6m tier E8 expert plane offsets have zero inter-plane padding and exact 97,320,960 bytes
+ok 9 - Gate V5: 6m tier E8 expert plane offsets have zero inter-plane padding and exact 97,320,960 bytes
+  ---
+  duration_ms: 0.109919
+  type: 'test'
+  ...
+# Subtest: Gate V3 + V5 + V6 + WO-04: full v10 roundtrip, parity seed, WASM==scalar 48-tok rollout, and contract suite
+ok 10 - Gate V3 + V5 + V6 + WO-04: full v10 roundtrip, parity seed, WASM==scalar 48-tok rollout, and contract suite
+  ---
+  duration_ms: 107.933775
+  type: 'test'
+  ...
+# Subtest: Gate V7: parser rejects every planted canonical-form, header, padding, EOF, and manifest defect
+ok 11 - Gate V7: parser rejects every planted canonical-form, header, padding, EOF, and manifest defect
+  ---
+  duration_ms: 15.266044
+  type: 'test'
+  ...
+# Subtest: Full WASM SIMD128: v10 rep-penalty + multi-state swap and v8 odd wordsPerRow (192) match JS scalar bit-for-bit
+ok 12 - Full WASM SIMD128: v10 rep-penalty + multi-state swap and v8 odd wordsPerRow (192) match JS scalar bit-for-bit
+  ---
+  duration_ms: 68.342335
+  type: 'test'
+  ...
+# Subtest: Stage 3B v10 roundtrip, parity probe, and WASM==scalar 20-tok rollout
+ok 13 - Stage 3B v10 roundtrip, parity probe, and WASM==scalar 20-tok rollout
+  ---
+  duration_ms: 41.319972
+  type: 'test'
+  ...
+# Subtest: S3Primary: 2I quats_q15 and rel_class_lut match locked Rust FNV-1a 64/32 checksums
+ok 14 - S3Primary: 2I quats_q15 and rel_class_lut match locked Rust FNV-1a 64/32 checksums
+  ---
+  duration_ms: 14.823941
+  type: 'test'
+  ...
+# Subtest: S3Primary: standalone WASM == TS BigInt exact parity over t=0..149 (Rust trace inputs) & couplingKQ15=0
+ok 15 - S3Primary: standalone WASM == TS BigInt exact parity over t=0..149 (Rust trace inputs) & couplingKQ15=0
+  ---
+  duration_ms: 236.472781
+  type: 'test'
+  ...
+# Subtest: S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 140 toks, and trailer validation
+ok 16 - S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 140 toks, and trailer validation
+  ---
+  duration_ms: 172.661756
+  type: 'test'
+  ...
+1..16
+# tests 16
+# suites 0
+# pass 16
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1231.049796

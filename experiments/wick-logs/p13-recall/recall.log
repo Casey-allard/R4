@@ -1,0 +1,18 @@
+=== 2026-12-18T23:30:28Z P13 Recall 2-Arm Bake-Off start | head=10ad4bd
+--- 2026-12-18T23:30:28Z Launching arm R1-TC-Base (--tc-trunk)
+  arm R1-TC-Base TRAIN OK: par=0x6bc2591d9017d242 sha256=5b84eeee388dc202ace78626ce61f4393160f62a181151dcb9cc1ef74155022e NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 423.2s (58065 train tok/s) | train NLL 8.4503 -> 5.0422 | val NLL 8.4484 -> 5.2201
+  [VAL   step=2000/20000] NLL=5.2201 | BPT=7.531 | est_BPB=3.657 (vs Uni=-1.169, Bi=-1.777) | Serve_Top1=29.34% (n=2471)
+  recallprobe R1-TC-Base pass
+  kqprobe R1-TC-Base pass
+  contract R1-TC-Base pass: # tests 16 # pass 16 # fail 0 # skipped 0 
+  arm R1-TC-Base INTEGRITY OK: sha256 unchanged (5b84eeee388dc202ace78626ce61f4393160f62a181151dcb9cc1ef74155022e)
+--- 2026-12-18T23:40:12Z Launching arm R2-P3P-L1-W64 (--s3-primary --s3-bandlimit 1 --tc-trunk)
+  arm R2-P3P-L1-W64 TRAIN OK: par=0x756140e4124d5782 sha256=c1b9807c9d4ca9a315f1b23375d4e6c73ae89fb500034d8b350e3fbefe1549a0 NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 504.8s (48684 train tok/s) | train NLL 8.4609 -> 5.0381 | val NLL 8.4456 -> 5.2250
+  [VAL   step=2000/20000] NLL=5.2250 | BPT=7.538 | est_BPB=3.661 (vs Uni=-1.166, Bi=-1.774) | Serve_Top1=28.94% (n=2471)
+  recallprobe R2-P3P-L1-W64 pass
+  kqprobe R2-P3P-L1-W64 pass
+  contract R2-P3P-L1-W64 pass: # tests 16 # pass 16 # fail 0 # skipped 0 
+  arm R2-P3P-L1-W64 INTEGRITY OK: sha256 unchanged (c1b9807c9d4ca9a315f1b23375d4e6c73ae89fb500034d8b350e3fbefe1549a0)
+=== 2026-12-18T23:51:14Z P13_RECALL_DONE ===
