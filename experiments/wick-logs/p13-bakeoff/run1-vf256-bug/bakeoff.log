@@ -1,0 +1,24 @@
+=== 2026-12-18T19:51:28Z P13 5-Arm Bake-Off start | head=694b838
+[BUILD] Rebuilding uor-r4-cuda-train at 694b838 (bin_ts=1797620247 < commit_ts=1797620590)
+   Compiling uor-r4-cuda-train v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/crates/uor-r4-cuda-train)
+    Finished `release` profile [optimized] target(s) in 17.72s
+--- 2026-12-18T19:53:07Z Launching arm P1-TC-Base (--tc-trunk)
+  contract P1-TC-Base pass: # tests 13 # pass 13 # fail 0 # skipped 0 
+  arm P1-TC-Base DONE: parity=0x941a9a7eb8519007 | NaN=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 437.4s (56181 train tok/s) | train NLL 8.4394 -> 3.0113 | val NLL 8.4399 -> 3.3009 | [VAL   step=2000/20000] NLL=3.3009 | BPT=4.762 | est_BPB=2.564 (vs Uni=-2.145, Bi=-0.553) | Serve_Top1=36.93% (n=64926)
+--- 2026-12-18T20:00:40Z Launching arm P3-S3-L8 (--s3-harmonics-native --s3-bandlimit 8 --tc-trunk)
+  arm P3-S3-L8 DONE: NaN=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 512.4s (47962 train tok/s) | train NLL 8.4400 -> 3.5545 | val NLL 8.4397 -> 4.1078 | [VAL   step=2000/20000] NLL=4.1078 | BPT=5.926 | est_BPB=3.191 (vs Uni=-1.519, Bi=+0.074) | Serve_Top1=25.90% (n=64926)
+--- 2026-12-18T20:09:40Z Launching arm P3-S3-L1 (--s3-harmonics-native --s3-bandlimit 1 --tc-trunk)
+  arm P3-S3-L1 DONE: NaN=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 511.9s (48007 train tok/s) | train NLL 8.4400 -> 3.5669 | val NLL 8.4396 -> 4.1265 | [VAL   step=2000/20000] NLL=4.1265 | BPT=5.953 | est_BPB=3.206 (vs Uni=-1.504, Bi=+0.088) | Serve_Top1=25.65% (n=64926)
+--- 2026-12-18T20:18:41Z Launching arm P3-Null-Perm (--s3-harmonics-native --s3-bandlimit 8 --s3-null permuted-class --tc-trunk)
+  arm P3-Null-Perm DONE: NaN=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 508.5s (48329 train tok/s) | train NLL 8.4415 -> 3.5845 | val NLL 8.4396 -> 4.1250 | [VAL   step=2000/20000] NLL=4.1250 | BPT=5.951 | est_BPB=3.204 (vs Uni=-1.505, Bi=+0.087) | Serve_Top1=25.50% (n=64926)
+--- 2026-12-18T20:27:41Z Launching arm P3-S3B8-L8 (--stage3b-chunk 8 --s3-harmonics-native --s3-bandlimit 8 --tc-trunk)
+  arm P3-S3B8-L8 DONE: NaN=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 397.8s (61783 train tok/s) | train NLL 8.4409 -> 3.6080 | val NLL 8.4382 -> 4.1426 | [VAL   step=2000/20000] NLL=4.1426 | BPT=5.977 | est_BPB=3.218 (vs Uni=-1.491, Bi=+0.101) | Serve_Top1=25.33% (n=64926)
+=== 2026-12-18T20:34:41Z Summary Table
+| Arm | Val2000 NLL | BPB | Train tok/s | Wall s | dhmem | d_qk | NaN | Extra |
+|---|---|---|---|---|---|---|---|---|
+| P1-TC-Base | 3.3009 | 2.564 | 56181 | 437.4 | 0 | 1 | 0 | WO-04=pass parity=0x941a9a7eb8519007 # pass 13 |
+| P3-S3-L8 | 4.1078 | 3.191 | 47962 | 512.4 | 120921434 | 3932837 | 0 |  |
+| P3-S3-L1 | 4.1265 | 3.206 | 48007 | 511.9 | 116374799 | 5289705 | 0 |  |
+| P3-Null-Perm | 4.1250 | 3.204 | 48329 | 508.5 | 70420258 | 435239 | 0 |  |
+| P3-S3B8-L8 | 4.1426 | 3.218 | 61783 | 397.8 | 59819790 | 3791597 | 0 |  |
+P13_BAKEOFF_DONE 2026-12-18T20:34:41Z

@@ -1,0 +1,22 @@
+=== 2026-12-18T20:46:07Z P13 5-Arm Bake-Off start | head=26c2e56 | REUSE_BASE=1
+[BUILD] Rebuilding uor-r4-cuda-train at 26c2e56 (bin_ts=1797626603 < commit_ts=1797626748)
+   Compiling uor-r4-cuda-train v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/crates/uor-r4-cuda-train)
+    Finished `release` profile [optimized] target(s) in 17.82s
+--- 2026-12-18T20:46:25Z Reusing verified P1-TC-Base (parity=0x941a9a7eb8519007 | [VAL   step=2000/20000] NLL=3.3009 | BPT=4.762 | est_BPB=2.564 (vs Uni=-2.145, Bi=-0.553) | Serve_Top1=36.93% (n=64926))
+--- 2026-12-18T20:46:25Z Launching arm P3-S3-L8 (--s3-harmonics-native --s3-bandlimit 8 --tc-trunk)
+  arm P3-S3-L8 DONE: NaN=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 509.3s (48253 train tok/s) | train NLL 8.4400 -> 3.0345 | val NLL 8.4397 -> 3.3448 | [VAL   step=2000/20000] NLL=3.3448 | BPT=4.825 | est_BPB=2.598 (vs Uni=-2.111, Bi=-0.519) | Serve_Top1=36.10% (n=64926)
+--- 2026-12-18T20:55:25Z Launching arm P3-S3-L1 (--s3-harmonics-native --s3-bandlimit 1 --tc-trunk)
+  arm P3-S3-L1 DONE: NaN=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 508.8s (48301 train tok/s) | train NLL 8.4400 -> 3.0299 | val NLL 8.4397 -> 3.3417 | [VAL   step=2000/20000] NLL=3.3417 | BPT=4.821 | est_BPB=2.596 (vs Uni=-2.114, Bi=-0.521) | Serve_Top1=36.22% (n=64926)
+--- 2026-12-18T21:04:25Z Launching arm P3-Null-Perm (--s3-harmonics-native --s3-bandlimit 8 --s3-null permuted-class --tc-trunk)
+  arm P3-Null-Perm DONE: NaN=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 504.0s (48762 train tok/s) | train NLL 8.4415 -> 3.0091 | val NLL 8.4396 -> 3.3062 | [VAL   step=2000/20000] NLL=3.3062 | BPT=4.770 | est_BPB=2.568 (vs Uni=-2.141, Bi=-0.549) | Serve_Top1=36.86% (n=64926)
+--- 2026-12-18T21:12:55Z Launching arm P3-S3B8-L8 (--stage3b-chunk 8 --s3-harmonics-native --s3-bandlimit 8 --tc-trunk)
+  arm P3-S3B8-L8 DONE: NaN=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 393.7s (62426 train tok/s) | train NLL 8.4409 -> 3.0929 | val NLL 8.4382 -> 3.3906 | [VAL   step=2000/20000] NLL=3.3906 | BPT=4.892 | est_BPB=2.634 (vs Uni=-2.076, Bi=-0.483) | Serve_Top1=35.16% (n=64926)
+=== 2026-12-18T21:19:55Z Summary Table
+| Arm | Val2000 NLL | BPB | Train tok/s | Wall s | dhmem | d_qk | NaN | Extra |
+|---|---|---|---|---|---|---|---|---|
+| P1-TC-Base | 3.3009 | 2.564 | 56181 | 437.4 | 0 | 1 | 0 | WO-04=pass parity=0x941a9a7eb8519007 # pass 13 |
+| P3-S3-L8 | 3.3448 | 2.598 | 48253 | 509.3 | 0 | 0 | 0 |  |
+| P3-S3-L1 | 3.3417 | 2.596 | 48301 | 508.8 | 0 | 0 | 0 |  |
+| P3-Null-Perm | 3.3062 | 2.568 | 48762 | 504.0 | 0 | 2 | 0 |  |
+| P3-S3B8-L8 | 3.3906 | 2.634 | 62426 | 393.7 | 0 | 0 | 0 |  |
+P13_BAKEOFF_DONE 2026-12-18T21:19:56Z
