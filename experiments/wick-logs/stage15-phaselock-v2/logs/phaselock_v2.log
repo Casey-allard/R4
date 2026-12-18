@@ -1,0 +1,23 @@
+=== 2026-12-18T10:58:20Z Stage 1.5 Phase-Locked v2 start
+Building phase-locked v2 106k-period dataset (/mnt/nvme2tb/claude/uor-native/data/mixcur-phaselock-v2-106k)...
+Dataset: phaselock-v2 prose=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16 N=749085238 recall=/mnt/nvme2tb/claude/uor-native/data/recall-interleaved-16-512-66m-trainonly | train=172980360 periods=1620 (prose=87278 + recall=19500, P=106778) val=2000000 total=174980360 | targets: prose=92071098 recall=769025 (0.828%) by_L=[153863, 154243, 153950, 153642, 153327] | sim(14000 steps): pure_recall=2288 (16.3%, avg_active=306.0 [227..328]), pure_prose=11176 (79.8%, avg_active=7998.6), mixed=536 (3.8%) | tok_sha=e35d371ed4fe63fc msk_sha=857a362d5d0019cd | checks: PASS (a)-(d)
+Binaries: trainer 37f54f4a0b8f2c02 | recallprobe 2796f78a630b6388 | kqprobe 96bbc853700d9f7f
+Train pass: parity 0xde34937658b46e74 | [DONE TRAIN] 14000 steps (172.03M tokens, next_cursor=172032000) in 3561.5s (48303 train tok/s) | train NLL 8.4419 -> 2.7251 | val NLL 8.4399 -> 2.9978
+  contract pl2 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+=== RESULT 2026-12-18T12:05:10Z
+bar 1 prose: step-14000 val 2.9978 vs bar 2.7648 (P@10000 2.7498 + 0.015): FAIL
+val trajectory: 0:8.4399 2500:3.6158 5000:3.3399 8000:3.1733 10000:3.0931 11000:3.0716 12500:3.0341 14000:2.9978 
+| L | PL2: M / M0 / alt / M-alt | P M-alt | V11-F M-alt | 2a bar | 2a | 2b (>= +30 over P) |
+| 16 | 77.3 / 0.0 / 0.0 / 77.3 | 6.2 | +95.3 | >= +85 | FAIL | +71.1 PASS |
+| 64 | 67.2 / 0.8 / 0.0 / 67.2 | 3.1 | +94.5 | >= +85 | FAIL | +64.1 PASS |
+| 128 | 55.5 / 0.0 / 0.0 / 55.5 | 1.6 | +93.0 | >= +85 | FAIL | +53.9 PASS |
+| 256 | 46.9 / 1.6 / 0.8 / 46.1 | 0.0 | +78.9 | >= +70 | FAIL | +46.1 PASS |
+| 512 | 18.8 / 0.0 / 0.0 / 18.8 | 0.0 | +44.5 | >= +35 | FAIL | +18.8 FAIL |
+step-8000 M-alt: L16:68.8 L64:54.7 L128:39.8 L256:34.4 L512:16.4 
+step-11000 M-alt: L16:71.9 L64:61.7 L128:46.9 L256:35.1 L512:17.2 
+step-12500 M-alt: L16:75.0 L64:68.8 L128:52.3 L256:38.3 L512:18.0 
+bar 2a: FAIL | bar 2b: FAIL
+bar 3: no NaN, parity 0xde34937658b46e74, probe self-checks 0, WO-04 contract pass, sha256 a9b1f3bc5fd2263b unchanged: PASS
+h7 BETA med gap at L=512, b0..b11: +2 +4 +5 +6 +13 +19 +23 +22 +25 +43 +25 +34 
+fuses (reported): dhmem 0 d_qk 77
+PHASELOCK_V2_DONE 2026-12-18T12:05:10Z
