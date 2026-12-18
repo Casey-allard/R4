@@ -10,6 +10,7 @@ import {
   Link2,
   Loader2,
   Play,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -52,10 +53,12 @@ import {
   runNativeUorlBenchmark,
 } from '../engine/nativeUorlChat';
 import {
+  type Stage15VerificationReport,
   loadNativeUorlBytesWithWorker,
   loadNativeUorlFromOpfsWithWorker,
   loadTileBankBytesWithWorker,
   loadTileBankFromOpfsWithWorker,
+  runStage15VerificationSuite,
   runStage3CTileBankSelfTestInWorker,
 } from '../engine/loadNativeUorlFile';
 import { isUorAddrTileBankBuffer } from '../engine/uorAddrCodebook';
@@ -187,6 +190,9 @@ export function ModelsView({
   const [benchmarkReceipt, setBenchmarkReceipt] = useState<NativeUorlBenchmarkReceipt | null>(null);
   const [benchmarkRunning, setBenchmarkRunning] = useState(false);
   const [copiedReceipt, setCopiedReceipt] = useState(false);
+  const [stage15Running, setStage15Running] = useState(false);
+  const [stage15Report, setStage15Report] = useState<Stage15VerificationReport | null>(null);
+  const [copiedStage15, setCopiedStage15] = useState(false);
   const [opfsPackages, setOpfsPackages] = useState<OpfsStoredPackage[]>([]);
   const [opfsStats, setOpfsStats] = useState<OpfsStorageStats | null>(null);
   const [opfsBusy, setOpfsBusy] = useState(false);
@@ -486,6 +492,21 @@ export function ModelsView({
       setUorlError(err instanceof Error ? err.message : String(err));
     } finally {
       setBenchmarkRunning(false);
+    }
+  };
+
+  const handleRunStage15Verify = async () => {
+    if (!latestNativeSession) return;
+    setStage15Running(true);
+    setUorlError(null);
+    try {
+      const report = await runStage15VerificationSuite(latestNativeSession);
+      setStage15Report(report);
+      setBenchmarkReceipt(report.benchmark);
+    } catch (err) {
+      setUorlError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStage15Running(false);
     }
   };
 
@@ -926,6 +947,20 @@ export function ModelsView({
                           )}
                           <span>{benchmarkRunning ? 'Benchmarking…' : 'Benchmark (64 tok)'}</span>
                         </button>
+                        <button
+                          type="button"
+                          disabled={stage15Running}
+                          onClick={handleRunStage15Verify}
+                          data-testid="run-stage15-verify"
+                          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--studio-accent-text)] transition-colors hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {stage15Running ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="h-3 w-3" />
+                          )}
+                          <span>{stage15Running ? 'Verifying…' : 'Stage 1.5 Verify'}</span>
+                        </button>
                         {isOpfsSupported() && !latestNativeSession.opfsPackageId && (
                           <button
                             type="button"
@@ -1017,6 +1052,20 @@ export function ModelsView({
                             <Cpu className="h-3 w-3 text-[var(--studio-accent-text)]" />
                           )}
                           <span>{benchmarkRunning ? 'Benchmarking…' : 'Benchmark (64 tok)'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={stage15Running}
+                          onClick={handleRunStage15Verify}
+                          data-testid="run-stage15-verify"
+                          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--studio-accent-text)] transition-colors hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {stage15Running ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="h-3 w-3" />
+                          )}
+                          <span>{stage15Running ? 'Verifying…' : 'Stage 1.5 Verify'}</span>
                         </button>
                         {isOpfsSupported() && !latestNativeSession.opfsPackageId && (
                           <button
@@ -1184,6 +1233,144 @@ export function ModelsView({
                   </div>
                   <div className="font-mono text-[10px] text-[var(--studio-text-muted)]">
                     {benchmarkReceipt.backend} · {benchmarkReceipt.parityLabel}
+                  </div>
+                </div>
+              )}
+
+              {/* Stage 1.5 Drop-In Checkpoint Verification Report */}
+              {stage15Report && (
+                <div
+                  data-testid="stage15-verification-report"
+                  className="space-y-2.5 rounded-xl border border-[var(--studio-accent-border)] bg-[var(--studio-bg-recessed)] p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-xs font-medium text-[var(--studio-text-primary)]">
+                      <span>Stage 1.5 Checkpoint Report</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] ${
+                          stage15Report.benchmark.parityValid
+                            ? 'bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                            : 'bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
+                        }`}
+                      >
+                        {stage15Report.benchmark.parityValid ? 'WO-04 PASS' : 'PARITY FAIL'}
+                      </span>
+                      <span className="rounded border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-1.5 py-0.5 text-[10px] text-[var(--studio-accent-text)]">
+                        {stage15Report.memMode === 10
+                          ? 'V11-F M10'
+                          : `M${stage15Report.memMode}`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard
+                          ?.writeText(JSON.stringify(stage15Report, null, 2))
+                          .catch(() => {});
+                        setCopiedStage15(true);
+                        setTimeout(() => setCopiedStage15(false), 1800);
+                      }}
+                      className="flex cursor-pointer items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 font-mono text-[10px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]"
+                    >
+                      {copiedStage15 ? (
+                        <Check className="h-2.5 w-2.5 text-[var(--studio-success-text)]" />
+                      ) : (
+                        <Copy className="h-2.5 w-2.5" />
+                      )}
+                      <span>{copiedStage15 ? 'Copied' : 'Copy JSON'}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-4">
+                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--studio-text-muted)]">Decode</div>
+                      <div className="font-semibold text-[var(--studio-success-text)]">
+                        {stage15Report.benchmark.decodeTokPerSec.toLocaleString()} tok/s
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--studio-text-muted)]">Prefill</div>
+                      <div className="font-semibold text-[var(--studio-text-primary)]">
+                        {stage15Report.benchmark.prefillTokPerSec.toLocaleString()} tok/s
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--studio-text-muted)]">Cold Verify</div>
+                      <div className="font-semibold text-[var(--studio-text-primary)]">
+                        {stage15Report.benchmark.coldVerifyMs} ms
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--studio-text-muted)]">
+                        Recall ({stage15Report.recallNeedle})
+                      </div>
+                      <div
+                        className={`font-semibold ${
+                          stage15Report.recallMatched
+                            ? 'text-[var(--studio-success-text)]'
+                            : 'text-[var(--studio-warning-text)]'
+                        }`}
+                      >
+                        {stage15Report.recallMatched ? 'MATCH' : 'MISS'} · {stage15Report.recallTokPerSec} tok/s
+                      </div>
+                    </div>
+                  </div>
+
+                  {stage15Report.headBetaQ8.length > 0 && (
+                    <div className="rounded-lg border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-card)] px-2.5 py-2">
+                      <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] text-[var(--studio-text-muted)]">
+                        <span>Per-Head Write Gate (betaQ8 / 255)</span>
+                        {stage15Report.head7BetaQ8 !== null && (
+                          <span className="text-[var(--studio-accent-text)]">
+                            H7={stage15Report.head7BetaQ8}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-8 gap-1.5 font-mono text-[10px] tabular-nums">
+                        {stage15Report.headBetaQ8.slice(0, 8).map((val, idx) => {
+                          const pct = Math.max(4, Math.min(100, Math.round((val / 255) * 100)));
+                          const isH7 = idx === 7;
+                          return (
+                            <div key={idx} className="space-y-1 text-center">
+                              <div className="flex h-7 items-end justify-center rounded bg-[var(--studio-bg-recessed)] p-0.5">
+                                <div
+                                  className={`w-full rounded-sm ${
+                                    isH7 ? 'bg-[var(--studio-accent)]' : 'bg-[var(--studio-success-text)]/70'
+                                  }`}
+                                  style={{ height: `${pct}%` }}
+                                />
+                              </div>
+                              <div
+                                className={
+                                  isH7
+                                    ? 'font-semibold text-[var(--studio-accent-text)]'
+                                    : 'text-[var(--studio-text-muted)]'
+                                }
+                              >
+                                H{idx}:{val}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2 font-mono text-[10.5px] sm:grid-cols-2">
+                    <div className="rounded-lg bg-[var(--studio-bg-input)] p-2">
+                      <div className="text-[10px] text-[var(--studio-text-muted)]">
+                        Prose ({stage15Report.proseTokPerSec} tok/s)
+                      </div>
+                      <div className="mt-1 truncate text-[var(--studio-text-primary)]">
+                        {stage15Report.proseReply || '(empty)'}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[var(--studio-bg-input)] p-2">
+                      <div className="text-[10px] text-[var(--studio-text-muted)]">Recall probe</div>
+                      <div className="mt-1 truncate text-[var(--studio-text-primary)]">
+                        {stage15Report.recallReply || '(empty)'}
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}

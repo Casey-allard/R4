@@ -860,3 +860,66 @@ export async function runNativeUorlBenchmark(
   }
   return runInProcessNativeUorlBenchmark(session, numTokens);
 }
+
+export interface Stage15VerificationReport {
+  readonly benchmark: NativeUorlBenchmarkReceipt;
+  readonly memMode: number;
+  readonly prosePrompt: string;
+  readonly proseReply: string;
+  readonly proseTokPerSec: number;
+  readonly recallPrompt: string;
+  readonly recallNeedle: string;
+  readonly recallReply: string;
+  readonly recallMatched: boolean;
+  readonly recallTokPerSec: number;
+  readonly headBetaQ8: readonly number[];
+  readonly head7BetaQ8: number | null;
+  readonly verifiedAtUtc: string;
+}
+
+/**
+ * Runs a complete Stage 1.5 drop-in verification suite against a loaded `.uor-lut`
+ * checkpoint: WO-04 parity + prefill/decode benchmark, greedy prose decode,
+ * associative recall needle probe, and per-head write-gate (`betaQ8`) snapshot.
+ */
+export async function runStage15VerificationSuite(
+  session: NativeUorlLoadedSession
+): Promise<Stage15VerificationReport> {
+  const benchmark = await runNativeUorlBenchmark(session, 64);
+
+  const prosePrompt = 'The quick brown fox jumps over the lazy dog.';
+  const proseRes = await generateNativeUorlReply(session, prosePrompt, {
+    maxNewTokens: 24,
+    repPenaltyQ8: 0,
+    rawPrompt: true,
+  });
+
+  const recallNeedle = 'cobalt';
+  const recallPrompt =
+    'Fact: key alpha-77 maps to cobalt. Context: the quick brown fox runs across the sunlit valley while calm winds drift over hills. Question: key alpha-77 maps to';
+  const recallRes = await generateNativeUorlReply(session, recallPrompt, {
+    maxNewTokens: 16,
+    repPenaltyQ8: 0,
+    rawPrompt: true,
+  });
+
+  const headBetaQ8 = Array.from(recallRes.headBetaQ8 ?? benchmark.headBetaQ8 ?? []);
+  const head7BetaQ8 = headBetaQ8.length >= 8 ? headBetaQ8[7] : null;
+  const memMode = benchmark.memMode ?? session.memMode ?? session.v2Model?.memMode ?? 0;
+
+  return {
+    benchmark,
+    memMode,
+    prosePrompt,
+    proseReply: proseRes.text,
+    proseTokPerSec: proseRes.tokensPerSec,
+    recallPrompt,
+    recallNeedle,
+    recallReply: recallRes.text,
+    recallMatched: recallRes.text.toLowerCase().includes(recallNeedle),
+    recallTokPerSec: recallRes.tokensPerSec,
+    headBetaQ8,
+    head7BetaQ8,
+    verifiedAtUtc: new Date().toISOString(),
+  };
+}
