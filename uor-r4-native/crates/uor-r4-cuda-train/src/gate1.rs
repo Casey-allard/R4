@@ -18,15 +18,22 @@ use std::time::Instant;
 
 /// The training step a --grad-compare line belongs to (printed as step=N).
 static GC_STEP: AtomicUsize = AtomicUsize::new(1);
+use uor_r4_core::hopf2i::Hopf2IGroupAlgebra;
 use uor_r4_core::model::{
     default_v5_expert_inter, default_v5_ro_dim, default_v5_shared_inter, eval_ngram_baselines,
     find_clean_prompt_start, forward_step_exact, forward_step_with_rep_penalty, quantize_gate_bias_q8,
     run_rung1_recall_suite, LearnedBlock, SimpleVocabDecoder, UorlV2Header, UorlV2Model,
     UorlV2State, UortDataset, ACT_PLANES, ASSOC_MODES_V11B, ASSOC_MODES_V6, CONV_TAPS, UORL_V8_VERSION,
 };
+use uor_r4_core::stage2c::{
+    compute_prefix_frames, parallel_transport_violations, rotate_wgate_coset_f32,
+    BinaryTetrahedral2T, HolonomyAblation, BINARY_TETRAHEDRAL_COUNT, COSET_SPLIT_FACTOR,
+};
 use uor_r4_core::v10::{
     sha256_hex, E8ExpertMatrix, UorlV10Model, V10Manifest, V10_GROUP_SIZE, V10_PARITY_SEED,
 };
+use uor_r4_core::v9::Cl06Group;
+use uor_r4_core::weight_codes::Hopf2ICodebook;
 use uor_r4_core::{SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, E8_CELLS, SPHERICAL_HARMONICS_L4};
 
 pub(crate) const GATE1_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_gate1.ptx"));
@@ -102,6 +109,18 @@ pub struct Gate1Config {
     /// 10 = V11-F (V11-E with a learned per-head Q8 gate bias in w_sh_q[0..num_heads]). Needs
     /// --carrier-exact-bwd, no --resume.
     pub mem_mode: u8,
+    /// Stage 2C: split 2T (24) -> 2I (120) experts at end of step K (0 = off).
+    pub lie_growth_step: usize,
+    /// Stage 2C: split symmetry-break mode (0 = 2T->2I coset rotation, 1 = random jitter).
+    pub lie_split_mode: u8,
+    /// Stage 2C: static active expert count cap (0 = full ne).
+    pub active_experts: usize,
+    /// Stage 2C: harmonic mode growth step thresholds (e.g. [500, 1000] -> M=4 -> M=9 -> M=16).
+    pub harmonic_growth_steps: Vec<usize>,
+    /// Stage 2C: Cl+(0,6) 64-frame holonomy (0 = off, 1 = exact, 2 = shuffled-frame null).
+    pub cl06_holonomy: u8,
+    /// Stage 2C: number of leading heads receiving Cl+(0,6) holonomy (default 4).
+    pub cl06_heads: usize,
 }
 
 #[inline]
@@ -138,6 +157,240 @@ unsafe fn launch_mixer_fwd(
         let (grid, block) = qkn_launch_dims(batch, d_model, num_heads);
         drv.launch(k.hopf_qkn_fwd, grid, block, 0, &mut p)
     }
+}
+
+/// Stage 2C: exact host equivalent of `adamw_ste_commit_2bit_kernel`'s row quantization rule.
+fn quantize_row_2bit_ste(row: &[f32], cols: usize, max_row_scale: i32) -> (Vec<u64>, Vec<u64>, i16) {
+    let wpr = cols >> 6;
+    let abs_sum: f32 = row.iter().map(|v| v.abs()).sum();
+    let gamma = (abs_sum / (cols as f32)).max(1e-4);
+    let half_g = 0.5 * gamma;
+    let sc_q15 = (gamma * 512.0).round() as i32;
+    let scale = sc_q15.clamp(16, max_row_scale) as i16;
+    let mut pos = vec![0u64; wpr];
+    let mut neg = vec![0u64; wpr];
+    for w in 0..wpr {
+        let mut p = 0u64;
+        let mut ng = 0u64;
+        let base = w << 6;
+        for bit in 0..64 {
+            let v = row[base + bit];
+            if v >= half_g {
+                p |= 1u64 << bit;
+            } else if v <= -half_g {
+                ng |= 1u64 << bit;
+            }
+        }
+        pos[w] = p;
+        neg[w] = ng;
+    }
+    (pos, neg, scale)
+}
+
+/// Stage 2C: select B3 mode-10 kernel tuple `(prep_kq, fwd_scan, bwd_scan, bwd_kq_post)` for `active_modes`.
+fn pick_b3_m10_kernels(k: &Gate1Kernels, active_modes: usize) -> (CUfunction, CUfunction, CUfunction, CUfunction) {
+    match active_modes {
+        4 => (k.hopf_m10_prep_kq_m4, k.hopf_m10_fwd_scan_m4, k.hopf_m10_bwd_scan_m4, k.hopf_m10_bwd_kq_post_m4),
+        9 => (k.hopf_m10_prep_kq_m9, k.hopf_m10_fwd_scan_m9, k.hopf_m10_bwd_scan_m9, k.hopf_m10_bwd_kq_post_m9),
+        _ => (k.hopf_m10_prep_kq, k.hopf_m10_fwd_scan, k.hopf_m10_bwd_scan, k.hopf_m10_bwd_kq_post),
+    }
+}
+
+/// Stage 2C: compute causal prefix `Cl+(0,6)` frame indices `[batch * seq_len]` and count transport law violations.
+fn compute_batch_cl06_frames(tokens: &[u16], batch: usize, seq_len: usize, mode: u8) -> (Vec<u8>, usize) {
+    let ablation = match mode {
+        1 => HolonomyAblation::ExactCl06,
+        2 => HolonomyAblation::ShuffledFrame { seed: 0x2C06 },
+        _ => HolonomyAblation::Identity,
+    };
+    let mut frames = Vec::with_capacity(batch * seq_len);
+    let mut violations = 0usize;
+    let mut slots = Vec::with_capacity(seq_len);
+    for b in 0..batch {
+        slots.clear();
+        let row = &tokens[b * seq_len..(b + 1) * seq_len];
+        for &tok in row {
+            slots.push((1 + (tok as usize % 15)) as u8);
+        }
+        let rf = compute_prefix_frames(&slots, ablation);
+        violations += parallel_transport_violations(&slots, &rf);
+        frames.extend_from_slice(&rf);
+    }
+    (frames, violations)
+}
+
+#[inline]
+fn stage2c_splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+/// Stage 2C: function-preserving `2T (24) -> 2I (120)` expert coset split across all GPU blocks.
+#[allow(clippy::too_many_arguments)]
+fn split_2t_to_2i_on_gpu(
+    drv: &CudaDriver,
+    gpu_blocks: &mut [GpuBlock<'_>],
+    load_ema: &mut [Vec<f32>],
+    bias_f: &mut [Vec<f32>],
+    d: usize,
+    inter: usize,
+    ne: usize,
+    split_mode: u8,
+) -> Result<(), String> {
+    assert_eq!(ne, 120, "2T -> 2I coset split requires num_experts == 120");
+    let cb = Hopf2ICodebook::build();
+    let alg = Hopf2IGroupAlgebra::build(&cb);
+    let t2 = BinaryTetrahedral2T::build(&cb, &alg);
+    let wpr_d = d >> 6;
+    let up_f = inter * d;
+    let dn_f = d * inter;
+    let up_i = up_f / 4;
+    let up_q_s = up_f / 16;
+    let up_g_s = up_f / 64;
+    let dn_i = dn_f / 4;
+    let dn_q_s = dn_f / 16;
+    let dn_g_s = dn_f / 64;
+
+    for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
+        let src_up_sh = drv.dtoh_copy(&gb.up_shadow)?;
+        let src_up_m = drv.dtoh_copy(&gb.up_m)?;
+        let src_up_v = drv.dtoh_copy(&gb.up_v)?;
+        let src_up_deq = drv.dtoh_copy(&gb.up_deq)?;
+        let src_up_idx = drv.dtoh_copy(&gb.up_idx)?;
+        let src_up_q = drv.dtoh_copy(&gb.up_q)?;
+        let src_up_g = drv.dtoh_copy(&gb.up_g)?;
+
+        let src_dn_sh = drv.dtoh_copy(&gb.down_shadow)?;
+        let src_dn_m = drv.dtoh_copy(&gb.down_m)?;
+        let src_dn_v = drv.dtoh_copy(&gb.down_v)?;
+        let src_dn_deq = drv.dtoh_copy(&gb.down_deq)?;
+        let src_dn_idx = drv.dtoh_copy(&gb.down_idx)?;
+        let src_dn_q = drv.dtoh_copy(&gb.down_q)?;
+        let src_dn_g = drv.dtoh_copy(&gb.down_g)?;
+
+        let src_wg_sh = drv.dtoh_copy(&gb.wgate_shadow)?;
+        let src_wg_m = drv.dtoh_copy(&gb.wgate_m)?;
+        let src_wg_v = drv.dtoh_copy(&gb.wgate_v)?;
+        let src_wg_pos = drv.dtoh_copy(&gb.wgate_pos)?;
+        let src_wg_neg = drv.dtoh_copy(&gb.wgate_neg)?;
+        let src_wg_sc = drv.dtoh_copy(&gb.wgate_scale)?;
+
+        let mut dst_up_sh = vec![0.0f32; src_up_sh.len()];
+        let mut dst_up_m = vec![0.0f32; src_up_m.len()];
+        let mut dst_up_v = vec![0.0f32; src_up_v.len()];
+        let mut dst_up_deq = vec![0.0f32; src_up_deq.len()];
+        let mut dst_up_idx = vec![0u8; src_up_idx.len()];
+        let mut dst_up_q = vec![0u8; src_up_q.len()];
+        let mut dst_up_g = vec![0u16; src_up_g.len()];
+
+        let mut dst_dn_sh = vec![0.0f32; src_dn_sh.len()];
+        let mut dst_dn_m = vec![0.0f32; src_dn_m.len()];
+        let mut dst_dn_v = vec![0.0f32; src_dn_v.len()];
+        let mut dst_dn_deq = vec![0.0f32; src_dn_deq.len()];
+        let mut dst_dn_idx = vec![0u8; src_dn_idx.len()];
+        let mut dst_dn_q = vec![0u8; src_dn_q.len()];
+        let mut dst_dn_g = vec![0u16; src_dn_g.len()];
+
+        let mut dst_wg_sh = vec![0.0f32; src_wg_sh.len()];
+        let mut dst_wg_m = vec![0.0f32; src_wg_m.len()];
+        let mut dst_wg_v = vec![0.0f32; src_wg_v.len()];
+        let mut dst_wg_pos = vec![0u64; src_wg_pos.len()];
+        let mut dst_wg_neg = vec![0u64; src_wg_neg.len()];
+        let mut dst_wg_sc = vec![0i16; src_wg_sc.len()];
+
+        let mut dst_bias_f = vec![0.0f32; ne];
+        let mut dst_bias_i16 = vec![0i16; ne];
+        let mut dst_load_ema = vec![0.0f32; ne];
+
+        for p in 0..BINARY_TETRAHEDRAL_COUNT {
+            for (c, &child_u8) in t2.children_of_2t[p].iter().enumerate() {
+                let dst = child_u8 as usize;
+                dst_up_sh[dst * up_f..(dst + 1) * up_f].copy_from_slice(&src_up_sh[p * up_f..(p + 1) * up_f]);
+                dst_up_m[dst * up_f..(dst + 1) * up_f].copy_from_slice(&src_up_m[p * up_f..(p + 1) * up_f]);
+                dst_up_v[dst * up_f..(dst + 1) * up_f].copy_from_slice(&src_up_v[p * up_f..(p + 1) * up_f]);
+                dst_up_deq[dst * up_f..(dst + 1) * up_f].copy_from_slice(&src_up_deq[p * up_f..(p + 1) * up_f]);
+                dst_up_idx[dst * up_i..(dst + 1) * up_i].copy_from_slice(&src_up_idx[p * up_i..(p + 1) * up_i]);
+                dst_up_q[dst * up_q_s..(dst + 1) * up_q_s].copy_from_slice(&src_up_q[p * up_q_s..(p + 1) * up_q_s]);
+                dst_up_g[dst * up_g_s..(dst + 1) * up_g_s].copy_from_slice(&src_up_g[p * up_g_s..(p + 1) * up_g_s]);
+
+                dst_dn_sh[dst * dn_f..(dst + 1) * dn_f].copy_from_slice(&src_dn_sh[p * dn_f..(p + 1) * dn_f]);
+                dst_dn_m[dst * dn_f..(dst + 1) * dn_f].copy_from_slice(&src_dn_m[p * dn_f..(p + 1) * dn_f]);
+                dst_dn_v[dst * dn_f..(dst + 1) * dn_f].copy_from_slice(&src_dn_v[p * dn_f..(p + 1) * dn_f]);
+                dst_dn_deq[dst * dn_f..(dst + 1) * dn_f].copy_from_slice(&src_dn_deq[p * dn_f..(p + 1) * dn_f]);
+                dst_dn_idx[dst * dn_i..(dst + 1) * dn_i].copy_from_slice(&src_dn_idx[p * dn_i..(p + 1) * dn_i]);
+                dst_dn_q[dst * dn_q_s..(dst + 1) * dn_q_s].copy_from_slice(&src_dn_q[p * dn_q_s..(p + 1) * dn_q_s]);
+                dst_dn_g[dst * dn_g_s..(dst + 1) * dn_g_s].copy_from_slice(&src_dn_g[p * dn_g_s..(p + 1) * dn_g_s]);
+
+                let parent_wg = &src_wg_sh[p * d..(p + 1) * d];
+                if c == 0 {
+                    dst_wg_sh[dst * d..(dst + 1) * d].copy_from_slice(parent_wg);
+                    dst_wg_m[dst * d..(dst + 1) * d].copy_from_slice(&src_wg_m[p * d..(p + 1) * d]);
+                    dst_wg_v[dst * d..(dst + 1) * d].copy_from_slice(&src_wg_v[p * d..(p + 1) * d]);
+                    dst_wg_pos[dst * wpr_d..(dst + 1) * wpr_d].copy_from_slice(&src_wg_pos[p * wpr_d..(p + 1) * wpr_d]);
+                    dst_wg_neg[dst * wpr_d..(dst + 1) * wpr_d].copy_from_slice(&src_wg_neg[p * wpr_d..(p + 1) * wpr_d]);
+                    dst_wg_sc[dst] = src_wg_sc[p];
+                    dst_bias_f[dst] = bias_f[bi][p];
+                    dst_bias_i16[dst] = gb.router_bias_host[p];
+                } else {
+                    let child_wg = if split_mode == 0 {
+                        rotate_wgate_coset_f32(parent_wg, cb.quats_f32[t2.coset_reps[c] as usize], 0.08)
+                    } else {
+                        let parent_rms = (parent_wg.iter().map(|v| v * v).sum::<f32>() / (d as f32)).sqrt().max(1e-4);
+                        let mut noise = vec![0.0f32; d];
+                        let mut s = 0x5241_4E44_u64 ^ ((bi as u64) << 24) ^ ((p as u64) << 8) ^ (c as u64);
+                        for v in &mut noise {
+                            s = stage2c_splitmix64(s);
+                            *v = ((s >> 40) as f32 / ((1u64 << 24) as f32)) * 2.0 - 1.0;
+                        }
+                        let n_rms = (noise.iter().map(|v| v * v).sum::<f32>() / (d as f32)).sqrt().max(1e-6);
+                        let scale = 0.08 * parent_rms / n_rms;
+                        parent_wg.iter().zip(noise.iter()).map(|(&pw, &nw)| pw + nw * scale).collect()
+                    };
+                    let (rp, rn, rsc) = quantize_row_2bit_ste(&child_wg, d, 512);
+                    dst_wg_sh[dst * d..(dst + 1) * d].copy_from_slice(&child_wg);
+                    dst_wg_v[dst * d..(dst + 1) * d].copy_from_slice(&src_wg_v[p * d..(p + 1) * d]);
+                    dst_wg_pos[dst * wpr_d..(dst + 1) * wpr_d].copy_from_slice(&rp);
+                    dst_wg_neg[dst * wpr_d..(dst + 1) * wpr_d].copy_from_slice(&rn);
+                    dst_wg_sc[dst] = rsc;
+                    dst_bias_f[dst] = (bias_f[bi][p] - 8.0).clamp(-512.0, 512.0);
+                    dst_bias_i16[dst] = dst_bias_f[dst].round() as i16;
+                }
+                dst_load_ema[dst] = load_ema[bi][p] / (COSET_SPLIT_FACTOR as f32);
+            }
+        }
+
+        drv.htod_copy_into(&dst_up_sh, &mut gb.up_shadow)?;
+        drv.htod_copy_into(&dst_up_m, &mut gb.up_m)?;
+        drv.htod_copy_into(&dst_up_v, &mut gb.up_v)?;
+        drv.htod_copy_into(&dst_up_deq, &mut gb.up_deq)?;
+        drv.htod_copy_into(&dst_up_idx, &mut gb.up_idx)?;
+        drv.htod_copy_into(&dst_up_q, &mut gb.up_q)?;
+        drv.htod_copy_into(&dst_up_g, &mut gb.up_g)?;
+
+        drv.htod_copy_into(&dst_dn_sh, &mut gb.down_shadow)?;
+        drv.htod_copy_into(&dst_dn_m, &mut gb.down_m)?;
+        drv.htod_copy_into(&dst_dn_v, &mut gb.down_v)?;
+        drv.htod_copy_into(&dst_dn_deq, &mut gb.down_deq)?;
+        drv.htod_copy_into(&dst_dn_idx, &mut gb.down_idx)?;
+        drv.htod_copy_into(&dst_dn_q, &mut gb.down_q)?;
+        drv.htod_copy_into(&dst_dn_g, &mut gb.down_g)?;
+
+        drv.htod_copy_into(&dst_wg_sh, &mut gb.wgate_shadow)?;
+        drv.htod_copy_into(&dst_wg_m, &mut gb.wgate_m)?;
+        drv.htod_copy_into(&dst_wg_v, &mut gb.wgate_v)?;
+        drv.htod_copy_into(&dst_wg_pos, &mut gb.wgate_pos)?;
+        drv.htod_copy_into(&dst_wg_neg, &mut gb.wgate_neg)?;
+        drv.htod_copy_into(&dst_wg_sc, &mut gb.wgate_scale)?;
+
+        bias_f[bi] = dst_bias_f;
+        load_ema[bi] = dst_load_ema;
+        gb.router_bias_host = dst_bias_i16;
+        drv.htod_copy_into(&gb.router_bias_host, &mut gb.router_bias)?;
+    }
+    drv.synchronize()?;
+    Ok(())
 }
 
 /// Studio 14 Dec QKN A/B: per-block RMS of each causal-conv tap (Q10 -> float; wc1 = the 1-step shift tap).
@@ -813,6 +1066,17 @@ struct Gate1Kernels {
     hopf_m10_bwd_kq_post: CUfunction,
     hopf_m10_bwd_bias: CUfunction,
     b3_hmem_coalesced_to_strided: CUfunction,
+    // Stage 2C: harmonic degree-specialized B3 kernels (M=4, M=9) and Cl+(0,6) holonomy kernels.
+    hopf_m10_prep_kq_m4: CUfunction,
+    hopf_m10_fwd_scan_m4: CUfunction,
+    hopf_m10_bwd_scan_m4: CUfunction,
+    hopf_m10_bwd_kq_post_m4: CUfunction,
+    hopf_m10_prep_kq_m9: CUfunction,
+    hopf_m10_fwd_scan_m9: CUfunction,
+    hopf_m10_bwd_scan_m9: CUfunction,
+    hopf_m10_bwd_kq_post_m9: CUfunction,
+    cl06_permute_k: CUfunction,
+    cl06_unpermute_dk: CUfunction,
     /// Content modes per head of the QKN path: 8, or 16 for V11-B (mem_mode 6, the *_dk16 kernels).
     shm: usize,
     mem_mode: i32,
@@ -1289,6 +1553,14 @@ fn run_eval_pass(
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
     turn_starts: Option<&[u32]>,
+    active_ne: usize,
+    active_modes: usize,
+    cl06_holonomy: u8,
+    cl06_heads: usize,
+    d_cl06_frames: &mut DeviceBuf<'_, u8>,
+    d_cl06_perm: &DeviceBuf<'_, u8>,
+    d_cl06_sign: &DeviceBuf<'_, i8>,
+    d_cl06_inv: &DeviceBuf<'_, u8>,
 ) -> Result<EvalMetrics, String> {
     let n_tok = b_size * seq_len;
     let mut h_in = vec![0u16; n_tok];
@@ -1305,7 +1577,8 @@ fn run_eval_pass(
     let mut d_i32 = cfg.d_model as i32;
     let mut nh_i32 = cfg.num_heads as i32;
     let mut qk_i32 = (cfg.num_heads * k.shm) as i32;
-    let mut ne_i32 = cfg.num_experts as i32;
+    let mut ne_i32 = active_ne as i32;
+    let mut cl06_h_i32 = cl06_heads as i32;
     let mut sinter_i32 = s_inter as i32;
     let mut inter_i32 = cfg.expert_inter as i32;
     let mut ro_i32 = ro_dim as i32;
@@ -1346,6 +1619,10 @@ fn run_eval_pass(
         drv.htod_copy_into(&h_tgt, d_targets)?;
         drv.htod_copy_into(&h_msk, d_mask)?;
         drv.htod_copy_into(&h_spk, d_spk)?;
+        if cl06_holonomy != 0 {
+            let (h_frames, _) = compute_batch_cl06_frames(&h_in, b_size, seq_len, cl06_holonomy);
+            drv.htod_copy_into(&h_frames, d_cl06_frames)?;
+        }
 
         let mut emb_params = [
             d_tokens.as_param(),
@@ -1392,6 +1669,22 @@ fn run_eval_pass(
             unsafe {
                 drv.launch(k.qk_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut qk_params)?;
             }
+            if cl06_holonomy != 0 {
+                let mut cp_params = [
+                    d_k_proj.as_param(),
+                    d_cl06_frames.as_param(),
+                    d_cl06_perm.as_param(),
+                    d_cl06_sign.as_param(),
+                    d_cl06_inv.as_param(),
+                    arg_ptr(&mut n_i32),
+                    arg_ptr(&mut nh_i32),
+                    arg_ptr(&mut cl06_h_i32),
+                ];
+                let cp_grid = ((n_tok * cfg.num_heads).div_ceil(8) as u32, 1, 1);
+                unsafe {
+                    drv.launch(k.cl06_permute_k, cp_grid, (128, 1, 1), 0, &mut cp_params)?;
+                }
+            }
 
             let mut v_params = [
                 gb.saved_pre_act_pos.as_param(),
@@ -1408,27 +1701,70 @@ fn run_eval_pass(
                 drv.launch(k.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut v_params)?;
             }
 
-            let mut hopf_params = [
-                gb.saved_normed.as_param(),
-                d_carriers.as_param(),
-                d_q_proj.as_param(),
-                d_k_proj.as_param(),
-                gb.saved_v_proj.as_param(),
-                gb.w_conv.as_param(),
-                gb.w_rotor.as_param(),
-                gb.w_sh_k.as_param(),
-                gb.w_sh_q.as_param(),
-                gb.w_sh_out.as_param(),
-                null_param(&null_ptr),
-                null_param(&null_ptr),
-                null_param(&null_ptr),
-                arg_ptr(&mut b_i32),
-                arg_ptr(&mut t_i32),
-                arg_ptr(&mut d_i32),
-                arg_ptr(&mut nh_i32),
-            ];
-            unsafe {
-                launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), b_size, cfg.d_model, cfg.num_heads)?;
+            if active_modes != 16 {
+                let (f_prep, f_fwd, _, _) = pick_b3_m10_kernels(k, active_modes);
+                let mut pkq_params = [
+                    d_q_proj.as_param(),
+                    d_k_proj.as_param(),
+                    gb.w_sh_q.as_param(),
+                    gb.saved_kq_sh.as_param(),
+                    null_param(&null_ptr),
+                    gb.saved_beta_q8.as_param(),
+                    arg_ptr(&mut b_i32),
+                    arg_ptr(&mut t_i32),
+                    arg_ptr(&mut nh_i32),
+                ];
+                let pkq_grid = ((n_tok * cfg.num_heads).div_ceil(8) as u32, 1, 1);
+                unsafe {
+                    drv.launch(f_prep, pkq_grid, (128, 1, 1), 0, &mut pkq_params)?;
+                }
+                let warps_per_head = (cfg.d_model / cfg.num_heads) / 32;
+                let mut fwd_scan_params = [
+                    gb.saved_normed.as_param(),
+                    d_carriers.as_param(),
+                    gb.saved_v_proj.as_param(),
+                    gb.w_conv.as_param(),
+                    gb.w_sh_out.as_param(),
+                    gb.saved_kq_sh.as_param(),
+                    gb.saved_beta_q8.as_param(),
+                    null_param(&null_ptr),
+                    arg_ptr(&mut b_i32),
+                    arg_ptr(&mut t_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut nh_i32),
+                ];
+                unsafe {
+                    drv.launch(
+                        f_fwd,
+                        (b_size as u32, cfg.num_heads as u32, warps_per_head as u32),
+                        (32, 1, 1),
+                        0,
+                        &mut fwd_scan_params,
+                    )?;
+                }
+            } else {
+                let mut hopf_params = [
+                    gb.saved_normed.as_param(),
+                    d_carriers.as_param(),
+                    d_q_proj.as_param(),
+                    d_k_proj.as_param(),
+                    gb.saved_v_proj.as_param(),
+                    gb.w_conv.as_param(),
+                    gb.w_rotor.as_param(),
+                    gb.w_sh_k.as_param(),
+                    gb.w_sh_q.as_param(),
+                    gb.w_sh_out.as_param(),
+                    null_param(&null_ptr),
+                    null_param(&null_ptr),
+                    null_param(&null_ptr),
+                    arg_ptr(&mut b_i32),
+                    arg_ptr(&mut t_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut nh_i32),
+                ];
+                unsafe {
+                    launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), b_size, cfg.d_model, cfg.num_heads)?;
+                }
             }
 
             let mut pack_params = [
@@ -2097,6 +2433,16 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         hopf_m10_bwd_kq_post: drv.get_function(module, "hopf_qkn_m10_bwd_kq_post_kernel")?,
         hopf_m10_bwd_bias: drv.get_function(module, "hopf_qkn_m10_bwd_bias_kernel")?,
         b3_hmem_coalesced_to_strided: drv.get_function(module, "b3_hmem_coalesced_to_strided_kernel")?,
+        hopf_m10_prep_kq_m4: drv.get_function(module, "hopf_qkn_m10_prep_kq_m4_kernel")?,
+        hopf_m10_fwd_scan_m4: drv.get_function(module, "hopf_qkn_m10_seq_fwd_scan_m4_kernel")?,
+        hopf_m10_bwd_scan_m4: drv.get_function(module, "hopf_qkn_m10_seq_bwd_scan_m4_kernel")?,
+        hopf_m10_bwd_kq_post_m4: drv.get_function(module, "hopf_qkn_m10_bwd_kq_post_m4_kernel")?,
+        hopf_m10_prep_kq_m9: drv.get_function(module, "hopf_qkn_m10_prep_kq_m9_kernel")?,
+        hopf_m10_fwd_scan_m9: drv.get_function(module, "hopf_qkn_m10_seq_fwd_scan_m9_kernel")?,
+        hopf_m10_bwd_scan_m9: drv.get_function(module, "hopf_qkn_m10_seq_bwd_scan_m9_kernel")?,
+        hopf_m10_bwd_kq_post_m9: drv.get_function(module, "hopf_qkn_m10_bwd_kq_post_m9_kernel")?,
+        cl06_permute_k: drv.get_function(module, "cl06_frame_permute_k_kernel")?,
+        cl06_unpermute_dk: drv.get_function(module, "cl06_frame_unpermute_dk_kernel")?,
         shm: if gcfg.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 },
         mem_mode: gcfg.mem_mode as i32,
         p2_expert_diag: drv.get_function(module, "p2_expert_diag_kernel")?,
@@ -2133,6 +2479,54 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     if !(gcfg.conv_gain_max == 0.0 || (gcfg.conv_gain_max >= 1.0 && gcfg.conv_gain_max.is_finite())) {
         return Err("--conv-gain-max must be 0 (off) or a finite value >= 1.0 (zero taps have gain 1.0)".into());
     }
+    let stage2c_any = gcfg.lie_growth_step > 0
+        || gcfg.active_experts > 0
+        || !gcfg.harmonic_growth_steps.is_empty()
+        || gcfg.cl06_holonomy != 0;
+    if gcfg.lie_growth_step > 0 {
+        if ne != 120 || gcfg.weight_code != 3 || gcfg.resume_path.is_some() || gcfg.active_experts > 0 {
+            return Err("--lie-growth-step requires num_experts=120, --weight-code e8v10, fresh init, and no --active-experts".into());
+        }
+        if gcfg.lie_growth_step >= gcfg.steps {
+            return Err(format!("--lie-growth-step {} must be < --steps {}", gcfg.lie_growth_step, gcfg.steps).into());
+        }
+    }
+    if gcfg.active_experts > 0 {
+        if gcfg.active_experts > ne || gcfg.weight_code != 3 || gcfg.lie_growth_step > 0 {
+            return Err("--active-experts must be in 1..=num_experts with --weight-code e8v10 and no --lie-growth-step".into());
+        }
+    }
+    if !gcfg.harmonic_growth_steps.is_empty() {
+        if gcfg.mem_mode != 10 || !gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() {
+            return Err("--harmonic-growth-steps requires --mem-mode v11f --carrier-exact-bwd and fresh init".into());
+        }
+        if !(1..=2).contains(&gcfg.harmonic_growth_steps.len()) {
+            return Err("--harmonic-growth-steps accepts 1 (9->16) or 2 (4->9->16) thresholds".into());
+        }
+        if gcfg.harmonic_growth_steps[0] == 0 {
+            return Err("--harmonic-growth-steps thresholds must be > 0".into());
+        }
+        if gcfg.harmonic_growth_steps.len() == 2 && gcfg.harmonic_growth_steps[0] >= gcfg.harmonic_growth_steps[1] {
+            return Err("--harmonic-growth-steps thresholds must be strictly increasing".into());
+        }
+    }
+    if gcfg.cl06_holonomy != 0 {
+        if gcfg.mem_mode != 10 || !gcfg.carrier_exact_bwd || gcfg.cl06_heads == 0 || gcfg.cl06_heads > nh {
+            return Err("--cl06-holonomy requires --mem-mode v11f --carrier-exact-bwd and 1 <= --cl06-heads <= num_heads".into());
+        }
+    }
+    let mut active_ne: usize = if gcfg.lie_growth_step > 0 {
+        BINARY_TETRAHEDRAL_COUNT
+    } else if gcfg.active_experts > 0 {
+        gcfg.active_experts
+    } else {
+        ne
+    };
+    let mut active_modes: usize = match gcfg.harmonic_growth_steps.len() {
+        2 => 4,
+        1 => 9,
+        _ => 16,
+    };
     // v10 resume: the file's E8 expert planes, `[block][expert]`, uploaded as the live planes instead of the
     // starting quantization (see the bake-off block below).
     let mut resume_e8: Option<(Vec<Vec<E8ExpertMatrix>>, Vec<Vec<E8ExpertMatrix>>)> = None;
@@ -2447,6 +2841,37 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             });
     }
 
+    if active_modes < 16 {
+        let wpr_d = d >> 6;
+        for gb in gpu_blocks.iter_mut() {
+            let mut wk_sh = drv.dtoh_copy(&gb.wk_shadow)?;
+            let mut wk_pos = drv.dtoh_copy(&gb.wk_pos)?;
+            let mut wk_neg = drv.dtoh_copy(&gb.wk_neg)?;
+            let mut wk_sc = drv.dtoh_copy(&gb.wk_scale)?;
+            for row in 0..qk_dim {
+                if (row % 16) >= active_modes {
+                    let r_slice = &mut wk_sh[row * d..(row + 1) * d];
+                    for v in r_slice.iter_mut() {
+                        *v *= 0.25;
+                    }
+                    let (rp, rn, rsc) = quantize_row_2bit_ste(r_slice, d, 256);
+                    wk_pos[row * wpr_d..(row + 1) * wpr_d].copy_from_slice(&rp);
+                    wk_neg[row * wpr_d..(row + 1) * wpr_d].copy_from_slice(&rn);
+                    wk_sc[row] = rsc;
+                }
+            }
+            drv.htod_copy_into(&wk_sh, &mut gb.wk_shadow)?;
+            drv.htod_copy_into(&wk_pos, &mut gb.wk_pos)?;
+            drv.htod_copy_into(&wk_neg, &mut gb.wk_neg)?;
+            drv.htod_copy_into(&wk_sc, &mut gb.wk_scale)?;
+        }
+        drv.synchronize()?;
+        println!(
+            "[STAGE2C-HARMONIC step=   0] active_modes={} (scaled modes {}..16 wk_shadow by 0.25)",
+            active_modes, active_modes
+        );
+    }
+
     let mut d_tokens = drv.alloc_zeros::<u16>(n_tok)?;
     let mut d_targets = drv.alloc_zeros::<u16>(n_tok)?;
     let mut d_mask = drv.alloc_zeros::<u8>(n_tok)?;
@@ -2511,6 +2936,44 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut gc_down = drv.alloc_zeros::<f32>(cmp_sz(ne * d * inter))?;
     // B3(a)/(b): mode-10 coalesced scan partials, non-blocking weight-grad stream/events, and --grad-compare scratch.
     let b3_m10 = kernels.mem_mode == 10 && gcfg.carrier_exact_bwd && d % nh == 0 && (d / nh) % 32 == 0 && d / nh <= 64;
+    if (!gcfg.harmonic_growth_steps.is_empty() || gcfg.cl06_holonomy != 0) && !b3_m10 {
+        return Err("Stage 2C harmonic growth and Cl+(0,6) holonomy require B3 mode-10 (d_head 32 or 64)".into());
+    }
+    let (mut d_cl06_frames, d_cl06_perm, d_cl06_sign, d_cl06_inv) = if gcfg.cl06_holonomy != 0 {
+        let cl06 = Cl06Group::get();
+        let perm_flat: Vec<u8> = cl06.perm.iter().flat_map(|r| r.iter().copied()).collect();
+        let sign_flat: Vec<i8> = cl06.sign.iter().flat_map(|r| r.iter().copied()).collect();
+        (
+            drv.alloc_zeros::<u8>(n_tok)?,
+            drv.htod_copy(&perm_flat)?,
+            drv.htod_copy(&sign_flat)?,
+            drv.htod_copy(&cl06.inverse)?,
+        )
+    } else {
+        (
+            drv.alloc_zeros::<u8>(1)?,
+            drv.alloc_zeros::<u8>(1)?,
+            drv.alloc_zeros::<i8>(1)?,
+            drv.alloc_zeros::<u8>(1)?,
+        )
+    };
+    if stage2c_any {
+        println!(
+            "[STAGE2C-INIT] active_ne={}/{} active_modes={}/16 lie_growth_step={} lie_split_mode={} harmonic_growth_steps={:?} cl06_holonomy={} cl06_heads={}",
+            active_ne,
+            ne,
+            active_modes,
+            gcfg.lie_growth_step,
+            if gcfg.lie_split_mode == 0 { "coset" } else { "random" },
+            gcfg.harmonic_growth_steps,
+            match gcfg.cl06_holonomy {
+                1 => "exact",
+                2 => "shuffled",
+                _ => "off",
+            },
+            gcfg.cl06_heads
+        );
+    }
     let warps_per_head = if b3_m10 { (d / nh) / 32 } else { 1 };
     let b3_sz = |n: usize| if b3_m10 { n } else { 1 };
     let mut d_bwd_kq_part = drv.alloc_zeros::<f32>(b3_sz(n_tok * nh * warps_per_head * 32))?;
@@ -2625,7 +3088,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
         &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
         &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-        None,
+        None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
     )?;
     // P0: held-out turn-aligned val set (same filter as training rows); None when turn_aligned is off.
     let val_turn_starts: Option<Vec<u32>> = if gcfg.turn_aligned {
@@ -2650,7 +3113,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
             &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
             &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-            Some(vs),
+            Some(vs), active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
         )?;
         println!(
             "[VALT step=   0] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={})",
@@ -2697,14 +3160,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut t_i32 = gcfg.seq_len as i32;
     let mut d_i32 = d as i32;
     let mut nh_i32 = nh as i32;
-    let mut qk_i32 = qk_dim as i32;
-    let mut ne_i32 = ne as i32;
+    let mut qk_i32 = (qk_dim) as i32;
+    let mut active_ne_i32 = active_ne as i32;
     let mut sinter_i32 = s_inter as i32;
     let mut inter_i32 = inter as i32;
     let mut ro_i32 = ro_dim as i32;
     let mut vocab_i32 = vocab as i32;
-    let mut up_total_rows = (ne * inter) as i32;
-    let mut down_total_rows = (ne * d) as i32;
+    let mut up_total_rows = (active_ne * inter) as i32;
+    let mut down_total_rows = (active_ne * d) as i32;
+    let mut cl06_h_i32 = gcfg.cl06_heads as i32;
     let mut conv_len_i32 = (CONV_TAPS * d) as i32;
     let mut sh_out_len_i32 = d as i32;
     let mut sh_kq_len_i32 = (qk_dim * SPHERICAL_HARMONICS_L4) as i32;
@@ -2820,6 +3284,18 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         drv.htod_copy_into(&h_tgt, &mut d_targets)?;
         drv.htod_copy_into(&h_msk, &mut d_mask)?;
         drv.htod_copy_into(&h_spk, &mut d_spk)?;
+        if gcfg.cl06_holonomy != 0 {
+            let (h_frames, violations) = compute_batch_cl06_frames(&h_in, gcfg.batch, gcfg.seq_len, gcfg.cl06_holonomy);
+            drv.htod_copy_into(&h_frames, &mut d_cl06_frames)?;
+            if step == 1 {
+                println!(
+                    "[STAGE2C-CL06 step=   1] mode={} cl06_heads={} parallel_transport_violations={}",
+                    if gcfg.cl06_holonomy == 1 { "exact" } else { "shuffled" },
+                    gcfg.cl06_heads,
+                    violations
+                );
+            }
+        }
         drv.zero_buf(&mut d_accum_loss)?;
         drv.zero_buf(&mut d_grad_embed)?;
 
@@ -2878,6 +3354,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             unsafe {
                 drv.launch(kernels.qk_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut qk_params)?;
             }
+            if gcfg.cl06_holonomy != 0 {
+                let mut cp_params = [
+                    d_k_proj.as_param(),
+                    d_cl06_frames.as_param(),
+                    d_cl06_perm.as_param(),
+                    d_cl06_sign.as_param(),
+                    d_cl06_inv.as_param(),
+                    arg_ptr(&mut n_i32),
+                    arg_ptr(&mut nh_i32),
+                    arg_ptr(&mut cl06_h_i32),
+                ];
+                let cp_grid = ((n_tok * nh).div_ceil(8) as u32, 1, 1);
+                unsafe {
+                    drv.launch(kernels.cl06_permute_k, cp_grid, (128, 1, 1), 0, &mut cp_params)?;
+                }
+            }
 
             let mut v_params = [
                 gb.saved_pre_act_pos.as_param(),
@@ -2921,6 +3413,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         launch_mixer_fwd(&drv, &kernels, &mut old_hopf_params, gc_b3_kq_r.as_param(), gcfg.batch, d, nh)?;
                     }
                 }
+                let (f_prep_kq, f_fwd_scan, _, _) = pick_b3_m10_kernels(&kernels, active_modes);
                 let mut pkq_params = [
                     d_q_proj.as_param(),
                     d_k_proj.as_param(),
@@ -2934,7 +3427,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 ];
                 let pkq_grid = ((n_tok * nh).div_ceil(8) as u32, 1, 1);
                 unsafe {
-                    drv.launch(kernels.hopf_m10_prep_kq, pkq_grid, (128, 1, 1), 0, &mut pkq_params)?;
+                    drv.launch(f_prep_kq, pkq_grid, (128, 1, 1), 0, &mut pkq_params)?;
                 }
                 let mut fwd_scan_params = [
                     gb.saved_normed.as_param(),
@@ -2952,7 +3445,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 ];
                 unsafe {
                     drv.launch(
-                        kernels.hopf_m10_fwd_scan,
+                        f_fwd_scan,
                         (gcfg.batch as u32, nh as u32, warps_per_head as u32),
                         (32, 1, 1),
                         0,
@@ -3091,7 +3584,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 gb.expert_hits.as_param(),
                 arg_ptr(&mut n_i32),
                 arg_ptr(&mut d_i32),
-                arg_ptr(&mut ne_i32),
+                arg_ptr(&mut active_ne_i32),
             ];
             unsafe {
                 drv.launch(kernels.h4_router_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut router_params)?;
@@ -3107,7 +3600,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     gb.router_bias.as_param(),
                     arg_ptr(&mut n_i32),
                     arg_ptr(&mut d_i32),
-                    arg_ptr(&mut ne_i32),
+                    arg_ptr(&mut active_ne_i32),
                     d_router_stats[fbi].as_param(),
                 ];
                 unsafe {
@@ -3167,7 +3660,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     unsafe {
                         launch_expert_fwd_i8(
                             &drv, &kernels, &p2, gb.saved_act_i8.as_param(), gb.up_g.as_param(), gb.down_g.as_param(),
-                            &mut b1_bufs, &mut fwd_i8, n_tok, d, inter, ne,
+                            &mut b1_bufs, &mut fwd_i8, n_tok, d, inter, active_ne,
                         )?;
                     }
                     if let Some((a, b, c)) = old {
@@ -3403,6 +3896,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
             drv.zero_buf(d_grad_up)?;
             drv.zero_buf(d_grad_down)?;
+            if active_ne < ne {
+                drv.zero_buf(d_grad_wgate)?;
+            }
             drv.zero_buf(d_grad_w_conv)?;
             drv.zero_buf(d_grad_sh_out)?;
             drv.zero_buf(d_grad_sh_q)?;
@@ -3488,7 +3984,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
             if b2_buckets {
                 unsafe {
-                    launch_route_buckets(&drv, &kernels, gb.expert_ids.as_param(), &mut b1_bufs, n_tok, ne)?;
+                    launch_route_buckets(&drv, &kernels, gb.expert_ids.as_param(), &mut b1_bufs, n_tok, active_ne)?;
                 }
             }
 
@@ -3538,13 +4034,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     unsafe {
                         launch_expert_bwd_b1_prep(
                             &drv, &kernels, &ebwd_params, gb.up_deq.as_param(), gb.down_deq.as_param(),
-                            &mut b1_bufs, d, inter, n_tok, ne,
+                            &mut b1_bufs, d, inter, n_tok, active_ne,
                         )?;
                         drv.record_event(&ev_prep_done, null_mut())?;
                         drv.stream_wait_event(stream_wg.raw, &ev_prep_done)?;
                         gemm_expert_grads_on_stream(
                             &drv, &kernels, gb.saved_act_i8.as_param(), d_grad_up.as_param(), d_grad_down.as_param(),
-                            &mut b1_bufs, d, inter, ne as i32, stream_wg.raw,
+                            &mut b1_bufs, d, inter, active_ne as i32, stream_wg.raw,
                         )?;
                         let mut rb_params = [
                             gb.saved_act_i8.as_param(),
@@ -3554,10 +4050,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                             b1_bufs.starts.as_param(),
                             d_grad_wgate.as_param(),
                             arg_ptr(&mut d_i32),
-                            arg_ptr(&mut ne_i32),
+                            arg_ptr(&mut active_ne_i32),
                         ];
                         drv.launch_on_stream(
-                            kernels.router_grad_bucketed, (ne as u32, 1, 1), (256, 1, 1), 0, stream_wg.raw, &mut rb_params,
+                            kernels.router_grad_bucketed, (active_ne as u32, 1, 1), (256, 1, 1), 0, stream_wg.raw, &mut rb_params,
                         )?;
                         drv.record_event(&ev_wg_done, stream_wg.raw)?;
                         wg_pending = true;
@@ -3566,7 +4062,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     unsafe {
                         launch_expert_bwd_b1(
                             &drv, &kernels, &ebwd_params, gb.up_deq.as_param(), gb.down_deq.as_param(),
-                            gb.saved_act_i8.as_param(), d_grad_up.as_param(), d_grad_down.as_param(), &mut b1_bufs, n_tok, d, inter, ne,
+                            gb.saved_act_i8.as_param(), d_grad_up.as_param(), d_grad_down.as_param(), &mut b1_bufs, n_tok, d, inter, active_ne,
                         )?;
                     }
                 }
@@ -3602,7 +4098,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     println!(
                         "[GRAD-COMPARE] step={} block={bi} grad_up rel_l2={ru:.3e} cos={cu:.9} | grad_down rel_l2={rd:.3e} cos={cd:.9} | \
                          d_carrier bit mismatches={dcm}/{} | d_gate_diff bit mismatches={gtm}/{n_tok} | routes={} experts_used={used}",
-                        GC_STEP.load(Ordering::Relaxed),                         n_tok * d, starts[ne]
+                        GC_STEP.load(Ordering::Relaxed),                         n_tok * d, starts[active_ne]
                     );
                 }
             } else {
@@ -3660,19 +4156,19 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     d_grad_wgate.as_param(),
                     arg_ptr(&mut n_i32),
                     arg_ptr(&mut d_i32),
-                    arg_ptr(&mut ne_i32),
+                    arg_ptr(&mut active_ne_i32),
                 ];
                 if !b2_buckets {
                     let mut p = rgrad_params;
                     unsafe {
-                        drv.launch(kernels.h4_router_grad, (ne as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                        drv.launch(kernels.h4_router_grad, (active_ne as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
                     }
                 }
                 if b2_buckets && gc_now {
                     let mut po = rgrad_params;
                     po[3] = gc2_out.as_param();
                     unsafe {
-                        drv.launch(kernels.h4_router_grad, (ne as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                        drv.launch(kernels.h4_router_grad, (active_ne as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
                     }
                 }
                 // B2(a): the same sums over each expert's own routes only (the buckets built above for this block).
@@ -3684,15 +4180,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     b1_bufs.starts.as_param(),
                     d_grad_wgate.as_param(),
                     arg_ptr(&mut d_i32),
-                    arg_ptr(&mut ne_i32),
+                    arg_ptr(&mut active_ne_i32),
                 ];
                 if b2_buckets {
                     unsafe {
-                        drv.launch(kernels.router_grad_bucketed, (ne as u32, 1, 1), (256, 1, 1), 0, &mut rb_params)?;
+                        drv.launch(kernels.router_grad_bucketed, (active_ne as u32, 1, 1), (256, 1, 1), 0, &mut rb_params)?;
                     }
                 }
                 if b2_buckets && gc_now {
-                    b2_compare_print(&drv, "router", bi as i64, d_grad_wgate, &gc2_out, ne * d)?;
+                    b2_compare_print(&drv, "router", bi as i64, d_grad_wgate, &gc2_out, active_ne * d)?;
                 }
 
             }
@@ -3805,6 +4301,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
 
+                    let (_, _, f_bwd_scan, f_bwd_post) = pick_b3_m10_kernels(&kernels, active_modes);
                     let mut b3_scan_params = [
                         gb.saved_normed.as_param(),
                         gb.saved_v_proj.as_param(),
@@ -3829,7 +4326,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     ];
                     unsafe {
                         drv.launch(
-                            kernels.hopf_m10_bwd_scan,
+                            f_bwd_scan,
                             (gcfg.batch as u32, nh as u32, warps_per_head as u32),
                             (32, 1, 1),
                             0,
@@ -3853,12 +4350,28 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     ];
                     unsafe {
                         drv.launch(
-                            kernels.hopf_m10_bwd_kq_post,
+                            f_bwd_post,
                             ((n_tok * nh).div_ceil(8) as u32, 1, 1),
                             (128, 1, 1),
                             0,
                             &mut b3_post_params,
                         )?;
+                    }
+
+                    if gcfg.cl06_holonomy != 0 {
+                        let mut cu_params = [
+                            d_dk_proj.as_param(),
+                            d_cl06_frames.as_param(),
+                            d_cl06_perm.as_param(),
+                            d_cl06_sign.as_param(),
+                            arg_ptr(&mut n_i32),
+                            arg_ptr(&mut nh_i32),
+                            arg_ptr(&mut cl06_h_i32),
+                        ];
+                        let cu_grid = ((n_tok * nh).div_ceil(8) as u32, 1, 1);
+                        unsafe {
+                            drv.launch(kernels.cl06_unpermute_dk, cu_grid, (128, 1, 1), 0, &mut cu_params)?;
+                        }
                     }
 
                     let mut b3_bias_params = [
@@ -4082,7 +4595,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         // Global gradient-norm clip: norm over the effective gradients (raw * per-group 1/tokens)
         // of every parameter group that is committed below. Deterministic: per-CTA partials,
         // summed on the host in a fixed order.
-        let mut inv_exp_tok = ((ne as f32) / 2.0).sqrt() / (active_tokens as f32);
+        let mut inv_exp_tok = ((active_ne as f32) / 2.0).sqrt() / (active_tokens as f32);
         let mut clip_scale = 1.0f32;
         if gcfg.clip_norm > 0.0 {
             let it = inv_tok_arg;
@@ -4469,7 +4982,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     gb.wgate_pos.as_param(),
                     gb.wgate_neg.as_param(),
                     gb.wgate_scale.as_param(),
-                    arg_ptr(&mut ne_i32),
+                    arg_ptr(&mut active_ne_i32),
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut lr_block_arg),
                     arg_ptr(&mut inv_exp_tok),
@@ -4479,7 +4992,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut max_scale_gate),
                 ];
                 unsafe {
-                    drv.launch(kernels.adamw_ste_2bit, (ne as u32, 1, 1), (256, 1, 1), 0, &mut wgate_ste_params)?;
+                    drv.launch(kernels.adamw_ste_2bit, (active_ne as u32, 1, 1), (256, 1, 1), 0, &mut wgate_ste_params)?;
                 }
 
                 let mut up_ste_params = [
@@ -4794,7 +5307,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         let router_every = if gcfg.router_ema { 1 } else { 20 };
         if nb > 0 && !gcfg.freeze_blocks && (step % router_every == 0 || step == 1) {
             drv.synchronize()?;
-            let target_hits = ((n_tok * 2) as f32) / (ne as f32);
+            let target_hits = ((n_tok * 2) as f32) / (active_ne as f32);
             let mut router_diag: Vec<(f64, String)> = Vec::new();
             let mut total_alive = 0usize;
             for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
@@ -4802,37 +5315,37 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 if diag_now {
                     // Read-only: bias as used in this step's forward (before this step's update).
                     let st = drv.dtoh_copy(&d_router_stats[bi])?;
-                    let tot_h: u64 = hits.iter().take(ne).map(|&h| h as u64).sum();
-                    let (top_e, top_h) = hits.iter().take(ne).enumerate().max_by_key(|(_, &h)| h).map(|(e, &h)| (e, h)).unwrap_or((0, 0));
+                    let tot_h: u64 = hits.iter().take(active_ne).map(|&h| h as u64).sum();
+                    let (top_e, top_h) = hits.iter().take(active_ne).enumerate().max_by_key(|(_, &h)| h).map(|(e, &h)| (e, h)).unwrap_or((0, 0));
                     let share = top_h as f64 / tot_h.max(1) as f64;
-                    let sat_hi = gb.router_bias_host.iter().take(ne).filter(|&&b| b >= 512).count();
-                    let sat_lo = gb.router_bias_host.iter().take(ne).filter(|&&b| b <= -512).count();
-                    let max_b = gb.router_bias_host.iter().take(ne).map(|&b| (b as i32).abs()).max().unwrap_or(0);
+                    let sat_hi = gb.router_bias_host.iter().take(active_ne).filter(|&&b| b >= 512).count();
+                    let sat_lo = gb.router_bias_host.iter().take(active_ne).filter(|&&b| b <= -512).count();
+                    let max_b = gb.router_bias_host.iter().take(active_ne).map(|&b| (b as i32).abs()).max().unwrap_or(0);
                     router_diag.push((share, format!(
                         "b{} top_expert=e{} share={:.1}% (uniform {:.2}%) bias_at_+512={} at_-512={} max|bias|={} | max|content|={} max|score|={} token content range mean={:.0} max={} tokens_range>1024={:.1}%",
-                        bi, top_e, 100.0 * share, 100.0 / ne as f64, sat_hi, sat_lo, max_b, st[0], st[1],
+                        bi, top_e, 100.0 * share, 100.0 / active_ne as f64, sat_hi, sat_lo, max_b, st[0], st[1],
                         st[3] as f64 / n_tok.max(1) as f64, st[2], 100.0 * st[4] as f64 / n_tok.max(1) as f64
                     )));
                 }
                 // Router-balance entropy of this step's routing, normalised so 1.0 = uniform.
-                let tot: f64 = hits.iter().take(ne).map(|&h| h as f64).sum();
+                let tot: f64 = hits.iter().take(active_ne).map(|&h| h as f64).sum();
                 if tot > 0.0 {
                     let h_nat: f64 = hits
                         .iter()
-                        .take(ne)
+                        .take(active_ne)
                         .filter(|&&h| h > 0)
                         .map(|&h| {
                             let p = h as f64 / tot;
                             -p * p.ln()
                         })
                         .sum();
-                    let h_norm = h_nat / (ne as f64).ln();
+                    let h_norm = h_nat / (active_ne as f64).ln();
                     ent_sum += h_norm;
                     ent_min = ent_min.min(h_norm);
                     ent_n += 1;
                 }
                 let mut alive = 0usize;
-                for e in 0..ne {
+                for e in 0..active_ne {
                     let h = hits[e] as f32;
                     if h > 0.0 { alive += 1; }
                     if gcfg.router_ema {
@@ -4880,7 +5393,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let avg_alive = (total_alive as f64) / (nb as f64);
                 println!(
                     "[TRAIN step={:4}/{}] NLL={:.4} | BPT={:.3} | Top1={:.2}% | H4_alive={:.1}/{} | lr={:.5} | {:.0} tok/s",
-                    step, gcfg.steps, nll, nll / LN_2, (acc[2] as f64) * 100.0 / cnt, avg_alive, ne, lr_step, tps
+                    step, gcfg.steps, nll, nll / LN_2, (acc[2] as f64) * 100.0 / cnt, avg_alive, active_ne, lr_step, tps
                 );
                 // P0 window stats since the last log line.
                 println!(
@@ -4888,7 +5401,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     step,
                     if ent_n > 0 { ent_sum / ent_n as f64 } else { f64::NAN },
                     ent_min,
-                    ne,
+                    active_ne,
                     ent_n,
                     if gnorm_n > 0 { gnorm_sum / gnorm_n as f64 } else { f64::NAN },
                     gnorm_max,
@@ -4931,7 +5444,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
                 &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                None,
+                None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
             )?;
             let val_bpb = last_val.bpt / avg_bytes_per_tok;
             println!(
@@ -4940,6 +5453,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 val_bpb - ngram_base.unigram_bpb, val_bpb - ngram_base.bigram_bpb,
                 last_val.top1_tok_acc_pct, last_val.count
             );
+            if gcfg.weight_code == 3 && !gcfg.smoke_test {
+                println!(
+                    "[WALL  step={:4}] elapsed={:.2}s active_ne={} active_modes={}",
+                    step,
+                    t_train_start.elapsed().as_secs_f64(),
+                    active_ne,
+                    active_modes
+                );
+            }
             // P0: turn-aligned held-out metric; when present it selects the best checkpoint.
             let mut valt_improved = false;
             if let Some(ref vs) = val_turn_starts {
@@ -4949,7 +5471,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
                     &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                    Some(vs),
+                    Some(vs), active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
                 )?;
                 println!(
                     "[VALT  step={:4}/{}] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={:.0})",
@@ -5066,7 +5588,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 best_ckpt = Some((step, last_val, cand));
             }
         }
-        if gcfg.save_steps.contains(&step) {
+        if gcfg.save_steps.contains(&step) && active_ne == ne && active_modes == 16 && gcfg.cl06_holonomy == 0 {
             // A multiple of --eval-every (checked at start), so last_val is this step's val pass.
             let sp = format!("{}.step{}.uor-lut", gcfg.out_path.strip_suffix(".uor-lut").unwrap_or(&gcfg.out_path), step);
             export_v10(
@@ -5077,6 +5599,91 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         }
         if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
             log_wc_rms(&drv, &gpu_blocks, d, step)?;
+        }
+        if gcfg.lie_growth_step == step && active_ne < ne {
+            let pre_nll = if step % gcfg.eval_every == 0 || step == gcfg.steps {
+                last_val.nll
+            } else {
+                run_eval_pass(
+                    &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
+                    &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+                    &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
+                    &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
+                    &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                    None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+                )?.nll
+            };
+            split_2t_to_2i_on_gpu(&drv, &mut gpu_blocks, &mut load_ema, &mut bias_f, d, inter, ne, gcfg.lie_split_mode)?;
+            active_ne = ne;
+            active_ne_i32 = ne as i32;
+            active_up_rows = (ne * inter) as i32;
+            active_down_rows = (ne * d) as i32;
+            let post_val = run_eval_pass(
+                &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
+                &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+                &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
+                &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
+                &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+            )?;
+            last_val = post_val;
+            println!(
+                "[STAGE2C-SPLIT step={:4}] 2T(24) -> 2I(120) split (mode={}): val NLL pre={:.4} -> post={:.4} (delta={:+.4})",
+                step,
+                if gcfg.lie_split_mode == 0 { "coset" } else { "random" },
+                pre_nll,
+                post_val.nll,
+                post_val.nll - pre_nll
+            );
+        }
+        if !gcfg.harmonic_growth_steps.is_empty() {
+            let next_modes = if gcfg.harmonic_growth_steps.len() == 2 {
+                if step == gcfg.harmonic_growth_steps[0] {
+                    9
+                } else if step == gcfg.harmonic_growth_steps[1] {
+                    16
+                } else {
+                    active_modes
+                }
+            } else if step == gcfg.harmonic_growth_steps[0] {
+                16
+            } else {
+                active_modes
+            };
+            if next_modes > active_modes {
+                let pre_nll = if step % gcfg.eval_every == 0 || step == gcfg.steps || gcfg.lie_growth_step == step {
+                    last_val.nll
+                } else {
+                    run_eval_pass(
+                        &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
+                        &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+                        &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
+                        &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
+                        &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                        None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+                    )?.nll
+                };
+                let prev_modes = active_modes;
+                active_modes = next_modes;
+                let post_val = run_eval_pass(
+                    &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
+                    &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+                    &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
+                    &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
+                    &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                    None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+                )?;
+                last_val = post_val;
+                println!(
+                    "[STAGE2C-HARMONIC step={:4}] active_modes {} -> {}: val NLL pre={:.4} -> post={:.4} (delta={:+.4})",
+                    step,
+                    prev_modes,
+                    active_modes,
+                    pre_nll,
+                    post_val.nll,
+                    post_val.nll - pre_nll
+                );
+            }
         }
         if gcfg.stop_at_step > 0 && step >= gcfg.stop_at_step {
             println!("[STOP  step={:5}/{}] --stop-at-step reached (LR schedule kept for {} steps)", step, gcfg.steps, gcfg.steps);
@@ -5096,11 +5703,31 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     if gcfg.weight_code == 3 {
-        export_v10(
-            &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &gcfg.out_path, (prev_steps + steps_done) as u32, &last_val,
-            avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
-            &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-        )?;
+        if active_ne == ne && active_modes == 16 && gcfg.cl06_holonomy == 0 {
+            export_v10(
+                &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &gcfg.out_path, (prev_steps + steps_done) as u32, &last_val,
+                avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
+                &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+            )?;
+        } else {
+            let final_bpb = last_val.bpt / avg_bytes_per_tok;
+            println!(
+                "[STAGE2C-SUMMARY] active_ne={}/{} active_modes={}/16 cl06_holonomy={} | val NLL {:.4} -> {:.4} | est_BPB={:.3} | elapsed={:.1}s ({:.0} train tok/s) | training-only arm (no .uor-lut export)",
+                active_ne,
+                ne,
+                active_modes,
+                match gcfg.cl06_holonomy {
+                    1 => "exact",
+                    2 => "shuffled",
+                    _ => "off",
+                },
+                val_init.nll,
+                last_val.nll,
+                final_bpb,
+                total_secs,
+                avg_train_tps
+            );
+        }
         return Ok(());
     }
 

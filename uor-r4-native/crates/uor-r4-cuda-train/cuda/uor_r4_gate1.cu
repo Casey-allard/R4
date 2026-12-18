@@ -5585,3 +5585,600 @@ extern "C" __global__ __launch_bounds__(256, 4) void b3_hmem_coalesced_to_stride
     const size_t src = ((tok_idx * num_heads + head) * 16 + m) * d_head + c;
     strided_hmem[idx] = coalesced_hmem[src];
 }
+
+// =================================================================================================
+// Stage 2C: Harmonic Degree-Specialized B3 Mode-10 Templates (M = 4 for L=1, M = 9 for L=2)
+// and Exact Cl+(0,6) 64-Frame Key Equivariance Kernels (zero rounding, zero baseline impact).
+// =================================================================================================
+
+template<int M>
+__device__ __forceinline__ void hopf_qkn_m10_prep_kq_am_impl(
+    const int32_t* __restrict__ q_in,
+    const int32_t* __restrict__ k_in,
+    const int16_t* __restrict__ w_sh_q,
+    int16_t* __restrict__ saved_kq_sh,
+    float* __restrict__ saved_kq_r,
+    uint16_t* __restrict__ saved_beta_q8,
+    int32_t B,
+    int32_t T,
+    int32_t num_heads
+) {
+    const size_t ht = static_cast<size_t>(blockIdx.x) * 8 + (threadIdx.x >> 4);
+    const size_t total_ht = static_cast<size_t>(B) * T * num_heads;
+    if (ht >= total_ht) return;
+
+    const int lane16 = threadIdx.x & 15;
+    const int base_lane = threadIdx.x & 16;
+    const unsigned half_mask = base_lane ? 0xFFFF0000U : 0x0000FFFFU;
+    const size_t tok_idx = ht / num_heads;
+    const int head = static_cast<int>(ht - tok_idx * num_heads);
+    const int total_modes = num_heads * 16;
+
+    const int64_t kk = (lane16 < M) ? k_in[tok_idx * total_modes + head * 16 + lane16] : 0;
+    unsigned long long k2 = static_cast<unsigned long long>(kk * kk);
+    k2 += __shfl_xor_sync(half_mask, k2, 8);
+    k2 += __shfl_xor_sync(half_mask, k2, 4);
+    k2 += __shfl_xor_sync(half_mask, k2, 2);
+    k2 += __shfl_xor_sync(half_mask, k2, 1);
+
+    long long rk_ll = 0;
+    if (lane16 == 0) rk_ll = static_cast<long long>(isqrt_u64_dev(static_cast<uint64_t>(k2)));
+    const int64_t rk = static_cast<int64_t>(__shfl_sync(half_mask, rk_ll, base_lane));
+    const int16_t kv_own = static_cast<int16_t>((lane16 < M && rk > 0) ? (kk * 256) / rk : 0);
+
+    saved_kq_sh[ht * 32 + lane16] = kv_own;
+    saved_kq_sh[ht * 32 + 16 + lane16] = kv_own;
+
+    if (lane16 == 0) {
+        const int32_t z_eff = clamp_i32(
+            static_cast<int64_t>(q_in[tok_idx * total_modes + head]) + static_cast<int32_t>(w_sh_q[head]),
+            -4096,
+            4096
+        );
+        if (saved_kq_r != nullptr) {
+            saved_kq_r[ht * 2] = static_cast<float>(rk);
+            saved_kq_r[ht * 2 + 1] = static_cast<float>(z_eff);
+        }
+        saved_beta_q8[ht] = static_cast<uint16_t>(beta_gate_q8_v11e_dev(z_eff));
+    }
+}
+
+extern "C" __global__ __launch_bounds__(128, 4) void hopf_qkn_m10_prep_kq_m4_kernel(
+    const int32_t* __restrict__ q_in, const int32_t* __restrict__ k_in, const int16_t* __restrict__ w_sh_q,
+    int16_t* __restrict__ saved_kq_sh, float* __restrict__ saved_kq_r, uint16_t* __restrict__ saved_beta_q8,
+    int32_t B, int32_t T, int32_t num_heads
+) {
+    hopf_qkn_m10_prep_kq_am_impl<4>(q_in, k_in, w_sh_q, saved_kq_sh, saved_kq_r, saved_beta_q8, B, T, num_heads);
+}
+
+extern "C" __global__ __launch_bounds__(128, 4) void hopf_qkn_m10_prep_kq_m9_kernel(
+    const int32_t* __restrict__ q_in, const int32_t* __restrict__ k_in, const int16_t* __restrict__ w_sh_q,
+    int16_t* __restrict__ saved_kq_sh, float* __restrict__ saved_kq_r, uint16_t* __restrict__ saved_beta_q8,
+    int32_t B, int32_t T, int32_t num_heads
+) {
+    hopf_qkn_m10_prep_kq_am_impl<9>(q_in, k_in, w_sh_q, saved_kq_sh, saved_kq_r, saved_beta_q8, B, T, num_heads);
+}
+
+template<int M>
+__device__ __forceinline__ void hopf_qkn_m10_seq_fwd_scan_am_impl(
+    const int32_t* __restrict__ pre_normed,
+    int32_t* __restrict__ carriers,
+    const int32_t* __restrict__ v_in,
+    const int16_t* __restrict__ w_conv,
+    const int16_t* __restrict__ w_sh_out,
+    const int16_t* __restrict__ saved_kq_sh,
+    const uint16_t* __restrict__ saved_beta_q8,
+    int32_t* __restrict__ saved_hmem_q18,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    const int b = blockIdx.x;
+    const int head = blockIdx.y;
+    const int d_head = d_model / num_heads;
+    const int c = static_cast<int>(blockIdx.z) * 32 + threadIdx.x;
+    if (b >= B || head >= num_heads || c >= d_head) return;
+
+    const int dim = head * d_head + c;
+    const int64_t wc0 = w_conv[dim];
+    const int64_t wc1 = w_conv[d_model + dim];
+    const int64_t wc2 = w_conv[2 * d_model + dim];
+    const int64_t wc3 = w_conv[3 * d_model + dim];
+    const int64_t wout = w_sh_out[dim];
+    const int decay_idx = (num_heads <= 4) ? ((head * 2 + 1) & 7) : (head & 7);
+    const int64_t decay = HEAD_DECAY_Q10_V11D[decay_idx];
+
+    int32_t hmem[M];
+    int16_t prev_k[M];
+    #pragma unroll
+    for (int m = 0; m < M; ++m) {
+        hmem[m] = 0;
+        prev_k[m] = 0;
+    }
+    int32_t c_h1 = 0, c_h2 = 0, c_h3 = 0;
+
+    for (int t = 0; t < T; ++t) {
+        const size_t tok_idx = static_cast<size_t>(b) * T + t;
+        const size_t ht = tok_idx * num_heads + head;
+        const int32_t x_norm = pre_normed[tok_idx * d_model + dim];
+        const int64_t v0 = clamp_i64(static_cast<int64_t>(v_in[tok_idx * d_model + dim]), -2048, 2048);
+
+        const int64_t conv_acc = static_cast<int64_t>(x_norm) * wc0 + static_cast<int64_t>(c_h1) * wc1
+                               + static_cast<int64_t>(c_h2) * wc2 + static_cast<int64_t>(c_h3) * wc3;
+        const int32_t conv_out = clamp_i32(conv_acc >> 10, -512, 512);
+        c_h3 = c_h2;
+        c_h2 = c_h1;
+        c_h1 = x_norm;
+
+        int32_t dm[M];
+        int64_t vold = 0;
+        for (int m = 0; m < M; ++m) {
+            const int32_t dmi = static_cast<int32_t>(decay_q18_q10_dev(static_cast<int64_t>(hmem[m]), decay));
+            dm[m] = dmi;
+            vold += static_cast<int64_t>(prev_k[m]) * static_cast<int64_t>(dmi);
+        }
+        const int64_t err = clamp_i64(v0 - (vold >> 18), -2048, 2048);
+        const int64_t beta_err = static_cast<int64_t>(saved_beta_q8[ht]) * err;
+
+        const int16_t* kq_ptr = saved_kq_sh + ht * 32;
+        const size_t hm_base = (ht * 16) * d_head + c;
+        int64_t acc = 0;
+        for (int m = 0; m < M; ++m) {
+            const int16_t kcur = kq_ptr[m];
+            const int64_t next = clamp_i64(
+                static_cast<int64_t>(dm[m]) + ((beta_err * static_cast<int64_t>(prev_k[m])) >> 6),
+                -HMEM_Q18_MAX,
+                HMEM_Q18_MAX
+            );
+            const int32_t next32 = static_cast<int32_t>(next);
+            hmem[m] = next32;
+            if (saved_hmem_q18 != nullptr) {
+                saved_hmem_q18[hm_base + m * d_head] = next32;
+            }
+            acc += static_cast<int64_t>(kcur) * next;
+            prev_k[m] = kcur;
+        }
+        const int32_t mix_out = clamp_i32(((acc >> 18) * wout) >> 10, -512, 512);
+        carriers[tok_idx * d_model + dim] = clamp_i32(
+            static_cast<int64_t>(x_norm) + static_cast<int64_t>(conv_out) + static_cast<int64_t>(mix_out),
+            -32767,
+            32767
+        );
+    }
+}
+
+extern "C" __global__ __launch_bounds__(32, 4) void hopf_qkn_m10_seq_fwd_scan_m4_kernel(
+    const int32_t* __restrict__ pre_normed, int32_t* __restrict__ carriers, const int32_t* __restrict__ v_in,
+    const int16_t* __restrict__ w_conv, const int16_t* __restrict__ w_sh_out, const int16_t* __restrict__ saved_kq_sh,
+    const uint16_t* __restrict__ saved_beta_q8, int32_t* __restrict__ saved_hmem_q18,
+    int32_t B, int32_t T, int32_t d_model, int32_t num_heads
+) {
+    hopf_qkn_m10_seq_fwd_scan_am_impl<4>(pre_normed, carriers, v_in, w_conv, w_sh_out, saved_kq_sh, saved_beta_q8, saved_hmem_q18, B, T, d_model, num_heads);
+}
+
+extern "C" __global__ __launch_bounds__(32, 4) void hopf_qkn_m10_seq_fwd_scan_m9_kernel(
+    const int32_t* __restrict__ pre_normed, int32_t* __restrict__ carriers, const int32_t* __restrict__ v_in,
+    const int16_t* __restrict__ w_conv, const int16_t* __restrict__ w_sh_out, const int16_t* __restrict__ saved_kq_sh,
+    const uint16_t* __restrict__ saved_beta_q8, int32_t* __restrict__ saved_hmem_q18,
+    int32_t B, int32_t T, int32_t d_model, int32_t num_heads
+) {
+    hopf_qkn_m10_seq_fwd_scan_am_impl<9>(pre_normed, carriers, v_in, w_conv, w_sh_out, saved_kq_sh, saved_beta_q8, saved_hmem_q18, B, T, d_model, num_heads);
+}
+
+template<int M>
+__device__ __forceinline__ void hopf_qkn_m10_seq_bwd_scan_am_impl(
+    const int32_t* __restrict__ saved_normed,
+    const int32_t* __restrict__ saved_v_proj,
+    const int16_t* __restrict__ saved_kq_sh,
+    const uint16_t* __restrict__ saved_beta_q8,
+    const int32_t* __restrict__ saved_hmem_q18,
+    const int16_t* __restrict__ w_conv,
+    const int16_t* __restrict__ w_sh_out,
+    float* __restrict__ d_carrier,
+    float* __restrict__ d_v_out,
+    float* __restrict__ bwd_kq_part,
+    float* __restrict__ bwd_db_part,
+    float* __restrict__ grad_w_conv,
+    float* __restrict__ grad_w_sh_out,
+    uint32_t* __restrict__ fuse_counts,
+    uint32_t* __restrict__ dhmem_gt4,
+    int32_t slot,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    const int b = blockIdx.x;
+    const int head = blockIdx.y;
+    const int warp_id = static_cast<int>(blockIdx.z);
+    const int lane = threadIdx.x;
+    const int d_head = d_model / num_heads;
+    const int c = warp_id * 32 + lane;
+    if (b >= B || head >= num_heads || c >= d_head || T <= 0) return;
+
+    const int dim = head * d_head + c;
+    const int warps_per_head = d_head >> 5;
+    const float hm_scale = 1.0f / 262144.0f;
+
+    __shared__ float sm_kq_out[32];
+    __shared__ int16_t sm_kq_cur[16];
+    __shared__ int16_t sm_kw[16];
+    sm_kq_out[lane] = 0.0f;
+    __syncwarp();
+
+    const int decay_idx = (num_heads <= 4) ? ((head * 2 + 1) & 7) : (head & 7);
+    const int64_t decay_q = HEAD_DECAY_Q10_V11D[decay_idx];
+    const float decay_f = static_cast<float>(decay_q) * (1.0f / 1024.0f);
+    const int64_t wc0_i = w_conv[dim];
+    const int64_t wc1_i = w_conv[d_model + dim];
+    const int64_t wc2_i = w_conv[2 * d_model + dim];
+    const int64_t wc3_i = w_conv[3 * d_model + dim];
+    const int64_t wout_i = w_sh_out[dim];
+    const float wout_f = static_cast<float>(wout_i) * (1.0f / 1024.0f);
+    const float wc0 = static_cast<float>(wc0_i) * (1.0f / 1024.0f);
+    const float wc1 = static_cast<float>(wc1_i) * (1.0f / 1024.0f);
+    const float wc2 = static_cast<float>(wc2_i) * (1.0f / 1024.0f);
+    const float wc3 = static_cast<float>(wc3_i) * (1.0f / 1024.0f);
+
+    float dhmem[M];
+    int32_t hm_cur[M];
+    const size_t tok_last = static_cast<size_t>(b) * T + (T - 1);
+    const size_t hm_last_base = (tok_last * num_heads + head) * 16 * d_head + c;
+    for (int m = 0; m < M; ++m) {
+        dhmem[m] = 0.0f;
+        hm_cur[m] = saved_hmem_q18[hm_last_base + m * d_head];
+    }
+
+    int32_t x0_i = saved_normed[tok_last * d_model + dim];
+    int32_t x1_i = (T >= 2) ? saved_normed[(tok_last - 1) * d_model + dim] : 0;
+    int32_t x2_i = (T >= 3) ? saved_normed[(tok_last - 2) * d_model + dim] : 0;
+    int32_t x3_i = (T >= 4) ? saved_normed[(tok_last - 3) * d_model + dim] : 0;
+
+    float gw_c0 = 0.0f, gw_c1 = 0.0f, gw_c2 = 0.0f, gw_c3 = 0.0f;
+    float d_lag1 = 0.0f, d_lag2 = 0.0f, d_lag3 = 0.0f;
+    float g_wout_acc = 0.0f;
+    uint32_t n_gt4 = 0, n_fuse_hm = 0, n_fuse_v = 0, n_fuse_dc = 0;
+
+    for (int t = T - 1; t >= 0; --t) {
+        const size_t tok_idx = static_cast<size_t>(b) * T + t;
+        const size_t ht = tok_idx * num_heads + head;
+
+        if (lane < M) {
+            sm_kq_cur[lane] = saved_kq_sh[ht * 32 + lane];
+        } else if (lane >= 16 && lane < 16 + M) {
+            const int l16 = lane - 16;
+            sm_kw[l16] = (t > 0) ? saved_kq_sh[(ht - num_heads) * 32 + l16] : 0;
+        }
+        __syncwarp();
+
+        int32_t hm_prev[M];
+        if (t > 0) {
+            const size_t hm_prev_base = ((tok_idx - 1) * num_heads + head) * 16 * d_head + c;
+            for (int m = 0; m < M; ++m) {
+                hm_prev[m] = saved_hmem_q18[hm_prev_base + m * d_head];
+            }
+        } else {
+            #pragma unroll
+            for (int m = 0; m < M; ++m) hm_prev[m] = 0;
+        }
+
+        const int32_t v_raw = saved_v_proj[tok_idx * d_model + dim];
+        const int64_t v0_i = clamp_i64(static_cast<int64_t>(v_raw), -2048, 2048);
+        const float dc = d_carrier[tok_idx * d_model + dim];
+
+        const int64_t conv_raw = (static_cast<int64_t>(x0_i) * wc0_i
+                                + static_cast<int64_t>(x1_i) * wc1_i
+                                + static_cast<int64_t>(x2_i) * wc2_i
+                                + static_cast<int64_t>(x3_i) * wc3_i) >> 10;
+        const bool conv_live = (conv_raw >= -512) && (conv_raw <= 512);
+
+        int64_t acc_i = 0;
+        for (int m = 0; m < M; ++m) {
+            acc_i += static_cast<int64_t>(sm_kq_cur[m]) * static_cast<int64_t>(hm_cur[m]);
+        }
+        const int64_t read_i = acc_i >> 18;
+        const int64_t mix_raw = (read_i * wout_i) >> 10;
+        const bool mix_live = (mix_raw >= -512) && (mix_raw <= 512);
+        const bool v_live = (v_raw >= -2048) && (v_raw <= 2048);
+        const float dcc = conv_live ? dc : 0.0f;
+        const float dcm = mix_live ? dc : 0.0f;
+
+        gw_c0 += dcc * (static_cast<float>(x0_i) * (1.0f / 256.0f));
+        gw_c1 += dcc * (static_cast<float>(x1_i) * (1.0f / 256.0f));
+        gw_c2 += dcc * (static_cast<float>(x2_i) * (1.0f / 256.0f));
+        gw_c3 += dcc * (static_cast<float>(x3_i) * (1.0f / 256.0f));
+        const float d_from_conv = dcc * wc0 + d_lag1;
+        d_lag1 = d_lag2 + dcc * wc1;
+        d_lag2 = d_lag3 + dcc * wc2;
+        d_lag3 = dcc * wc3;
+
+        int64_t vold_i = 0;
+        for (int m = 0; m < M; ++m) {
+            const int64_t hp = static_cast<int64_t>(hm_prev[m]);
+            const int64_t dmi = decay_q18_q10_dev(hp, decay_q);
+            vold_i += static_cast<int64_t>(sm_kw[m]) * dmi;
+        }
+        const int64_t err_raw = v0_i - (vold_i >> 18);
+        const bool err_live = (err_raw >= -2048) && (err_raw <= 2048);
+        const float err_f = static_cast<float>(clamp_i64(err_raw, -2048, 2048)) * (1.0f / 256.0f);
+
+        const float d_read = dcm * wout_f;
+        float dh[M];
+        float proj = 0.0f;
+        for (int m = 0; m < M; ++m) {
+            const float qm = static_cast<float>(sm_kq_cur[m]) * (1.0f / 256.0f);
+            const float km = static_cast<float>(sm_kw[m]) * (1.0f / 256.0f);
+            const float x = dhmem[m] + d_read * qm;
+            if (fabsf(x) > 4.0f) ++n_gt4;
+            if (fabsf(x) > QKN_DHMEM_FUSE) ++n_fuse_hm;
+            dh[m] = fminf(fmaxf(x, -QKN_DHMEM_FUSE), QKN_DHMEM_FUSE);
+            proj += km * dh[m];
+        }
+
+        const float beta_f = static_cast<float>(saved_beta_q8[ht]) * (1.0f / 256.0f);
+        const float d_err = err_live ? beta_f * proj : 0.0f;
+        const float d_val_v = d_err;
+
+        float db = err_f * proj;
+        for (int off = 16; off > 0; off >>= 1) db += __shfl_down_sync(0xFFFFFFFFU, db, off);
+        if (lane == 0) bwd_db_part[ht * warps_per_head + warp_id] = db;
+
+        #pragma unroll 1
+        for (int m = 0; m < M; ++m) {
+            const float hm = static_cast<float>(hm_cur[m]) * hm_scale;
+            const float dfm_m = decay_f * static_cast<float>(hm_prev[m]) * hm_scale;
+            const float km = static_cast<float>(sm_kw[m]) * (1.0f / 256.0f);
+            float dq = d_read * hm;
+            float d_km = beta_f * err_f * dh[m] - d_err * dfm_m;
+            dhmem[m] = decay_f * (dh[m] - d_err * km);
+            for (int off = 16; off > 0; off >>= 1) {
+                dq += __shfl_down_sync(0xFFFFFFFFU, dq, off);
+                d_km += __shfl_down_sync(0xFFFFFFFFU, d_km, off);
+            }
+            if (lane == 0) {
+                sm_kq_out[m] = dq;
+                sm_kq_out[16 + m] = d_km;
+            }
+        }
+        __syncwarp();
+        bwd_kq_part[(ht * warps_per_head + warp_id) * 32 + lane] = sm_kq_out[lane];
+
+        g_wout_acc += dcm * (static_cast<float>(read_i) * (1.0f / 256.0f));
+        const float dv = v_live ? d_val_v : 0.0f;
+        if (fabsf(dv) > 4.0f) ++n_fuse_v;
+        d_v_out[tok_idx * d_model + dim] = fminf(fmaxf(dv, -4.0f), 4.0f);
+        const float dcar = dc + d_from_conv;
+        if (fabsf(dcar) > 4.0f) ++n_fuse_dc;
+        d_carrier[tok_idx * d_model + dim] = fminf(fmaxf(dcar, -4.0f), 4.0f);
+
+        if (t > 0) {
+            const int32_t x3_next = (t >= 4) ? saved_normed[(tok_idx - 4) * d_model + dim] : 0;
+            x0_i = x1_i;
+            x1_i = x2_i;
+            x2_i = x3_i;
+            x3_i = x3_next;
+            for (int m = 0; m < M; ++m) hm_cur[m] = hm_prev[m];
+        }
+    }
+
+    atomicAdd(&grad_w_conv[dim], gw_c0);
+    atomicAdd(&grad_w_conv[d_model + dim], gw_c1);
+    atomicAdd(&grad_w_conv[2 * d_model + dim], gw_c2);
+    atomicAdd(&grad_w_conv[3 * d_model + dim], gw_c3);
+    atomicAdd(&grad_w_sh_out[dim], g_wout_acc);
+    if (dhmem_gt4 != nullptr && n_gt4) atomicAdd(&dhmem_gt4[slot], n_gt4);
+    if (fuse_counts != nullptr) {
+        uint32_t* fc = fuse_counts + slot * 4;
+        if (n_fuse_hm) atomicAdd(&fc[0], n_fuse_hm);
+        if (n_fuse_v) atomicAdd(&fc[1], n_fuse_v);
+        if (n_fuse_dc) atomicAdd(&fc[3], n_fuse_dc);
+    }
+}
+
+extern "C" __global__ __launch_bounds__(32, 2) void hopf_qkn_m10_seq_bwd_scan_m4_kernel(
+    const int32_t* __restrict__ saved_normed, const int32_t* __restrict__ saved_v_proj,
+    const int16_t* __restrict__ saved_kq_sh, const uint16_t* __restrict__ saved_beta_q8,
+    const int32_t* __restrict__ saved_hmem_q18, const int16_t* __restrict__ w_conv,
+    const int16_t* __restrict__ w_sh_out, float* __restrict__ d_carrier, float* __restrict__ d_v_out,
+    float* __restrict__ bwd_kq_part, float* __restrict__ bwd_db_part, float* __restrict__ grad_w_conv,
+    float* __restrict__ grad_w_sh_out, uint32_t* __restrict__ fuse_counts, uint32_t* __restrict__ dhmem_gt4,
+    int32_t slot, int32_t B, int32_t T, int32_t d_model, int32_t num_heads
+) {
+    hopf_qkn_m10_seq_bwd_scan_am_impl<4>(saved_normed, saved_v_proj, saved_kq_sh, saved_beta_q8, saved_hmem_q18,
+        w_conv, w_sh_out, d_carrier, d_v_out, bwd_kq_part, bwd_db_part, grad_w_conv, grad_w_sh_out,
+        fuse_counts, dhmem_gt4, slot, B, T, d_model, num_heads);
+}
+
+extern "C" __global__ __launch_bounds__(32, 2) void hopf_qkn_m10_seq_bwd_scan_m9_kernel(
+    const int32_t* __restrict__ saved_normed, const int32_t* __restrict__ saved_v_proj,
+    const int16_t* __restrict__ saved_kq_sh, const uint16_t* __restrict__ saved_beta_q8,
+    const int32_t* __restrict__ saved_hmem_q18, const int16_t* __restrict__ w_conv,
+    const int16_t* __restrict__ w_sh_out, float* __restrict__ d_carrier, float* __restrict__ d_v_out,
+    float* __restrict__ bwd_kq_part, float* __restrict__ bwd_db_part, float* __restrict__ grad_w_conv,
+    float* __restrict__ grad_w_sh_out, uint32_t* __restrict__ fuse_counts, uint32_t* __restrict__ dhmem_gt4,
+    int32_t slot, int32_t B, int32_t T, int32_t d_model, int32_t num_heads
+) {
+    hopf_qkn_m10_seq_bwd_scan_am_impl<9>(saved_normed, saved_v_proj, saved_kq_sh, saved_beta_q8, saved_hmem_q18,
+        w_conv, w_sh_out, d_carrier, d_v_out, bwd_kq_part, bwd_db_part, grad_w_conv, grad_w_sh_out,
+        fuse_counts, dhmem_gt4, slot, B, T, d_model, num_heads);
+}
+
+template<int M>
+__device__ __forceinline__ void hopf_qkn_m10_bwd_kq_post_am_impl(
+    const float* __restrict__ bwd_kq_part,
+    const float* __restrict__ bwd_db_part,
+    const int16_t* __restrict__ saved_kq_sh,
+    const float* __restrict__ saved_kq_r,
+    float* __restrict__ d_q_out,
+    float* __restrict__ d_k_out,
+    uint32_t* __restrict__ fuse_counts,
+    int32_t slot,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    const size_t ht = static_cast<size_t>(blockIdx.x) * 8 + (threadIdx.x >> 4);
+    const size_t total_ht = static_cast<size_t>(B) * T * num_heads;
+    const int lane16 = threadIdx.x & 15;
+    const int base_lane = threadIdx.x & 16;
+    const unsigned half_mask = base_lane ? 0xFFFF0000U : 0x0000FFFFU;
+
+    uint32_t local_fuse_qk = 0;
+    if (ht < total_ht) {
+        const size_t tok_idx = ht / num_heads;
+        const int head = static_cast<int>(ht - tok_idx * num_heads);
+        const int t = static_cast<int>(tok_idx % T);
+        const int d_head = d_model / num_heads;
+        const int warps_per_head = d_head >> 5;
+        const int total_modes = num_heads * 16;
+        const float inv_sqrt_dh = rsqrtf(static_cast<float>(d_head));
+
+        float gt_own = 0.0f;
+        float uk_own = 0.0f;
+        if (lane16 < M) {
+            float sum_dq = 0.0f;
+            for (int w = 0; w < warps_per_head; ++w) {
+                sum_dq += bwd_kq_part[(ht * warps_per_head + w) * 32 + lane16];
+            }
+            const float gq_own = __fmul_rn(sum_dq, inv_sqrt_dh);
+
+            float pend_own = 0.0f;
+            if (t + 1 < T) {
+                float sum_dk_next = 0.0f;
+                const size_t ht_next = ht + num_heads;
+                for (int w = 0; w < warps_per_head; ++w) {
+                    sum_dk_next += bwd_kq_part[(ht_next * warps_per_head + w) * 32 + 16 + lane16];
+                }
+                pend_own = __fmul_rn(sum_dk_next, inv_sqrt_dh);
+            }
+            gt_own = __fadd_rn(pend_own, gq_own);
+            uk_own = static_cast<float>(saved_kq_sh[ht * 32 + lane16]) * (1.0f / 256.0f);
+        }
+
+        float dotk = 0.0f;
+        #pragma unroll
+        for (int mm = 0; mm < M; ++mm) {
+            const float gt_m = __shfl_sync(half_mask, gt_own, base_lane + mm);
+            const float uk_m = __shfl_sync(half_mask, uk_own, base_lane + mm);
+            dotk += gt_m * uk_m;
+        }
+        const int col = head * 16 + lane16;
+        if (lane16 < M) {
+            const float rk = saved_kq_r[ht * 2] * (1.0f / 256.0f);
+            const float dk_raw = (gt_own - dotk * uk_own) * rsqrtf(rk * rk + 1e-3f);
+            if (fabsf(dk_raw) > 4.0f) ++local_fuse_qk;
+            d_k_out[tok_idx * total_modes + col] = fminf(fmaxf(dk_raw, -4.0f), 4.0f);
+        } else {
+            d_k_out[tok_idx * total_modes + col] = 0.0f;
+        }
+        if (col >= num_heads) {
+            d_q_out[tok_idx * total_modes + col] = 0.0f;
+        }
+
+        if (lane16 == 0) {
+            float db = 0.0f;
+            for (int w = 0; w < warps_per_head; ++w) {
+                db += bwd_db_part[ht * warps_per_head + w];
+            }
+            const float den = 128.0f + fabsf(saved_kq_r[ht * 2 + 1]);
+            const float r = 128.0f / den;
+            const float dz = db * inv_sqrt_dh * (384.0f * r * r * r / den);
+            if (fabsf(dz) > 4.0f) ++local_fuse_qk;
+            d_q_out[tok_idx * total_modes + head] = fminf(fmaxf(dz, -4.0f), 4.0f);
+        }
+    }
+
+    for (int off = 16; off > 0; off >>= 1) {
+        local_fuse_qk += __shfl_down_sync(0xFFFFFFFFU, local_fuse_qk, off);
+    }
+    if (fuse_counts != nullptr && (threadIdx.x & 31) == 0 && local_fuse_qk > 0) {
+        atomicAdd(&fuse_counts[slot * 4 + 2], local_fuse_qk);
+    }
+}
+
+extern "C" __global__ __launch_bounds__(128, 4) void hopf_qkn_m10_bwd_kq_post_m4_kernel(
+    const float* __restrict__ bwd_kq_part, const float* __restrict__ bwd_db_part,
+    const int16_t* __restrict__ saved_kq_sh, const float* __restrict__ saved_kq_r,
+    float* __restrict__ d_q_out, float* __restrict__ d_k_out, uint32_t* __restrict__ fuse_counts,
+    int32_t slot, int32_t B, int32_t T, int32_t d_model, int32_t num_heads
+) {
+    hopf_qkn_m10_bwd_kq_post_am_impl<4>(bwd_kq_part, bwd_db_part, saved_kq_sh, saved_kq_r,
+        d_q_out, d_k_out, fuse_counts, slot, B, T, d_model, num_heads);
+}
+
+extern "C" __global__ __launch_bounds__(128, 4) void hopf_qkn_m10_bwd_kq_post_m9_kernel(
+    const float* __restrict__ bwd_kq_part, const float* __restrict__ bwd_db_part,
+    const int16_t* __restrict__ saved_kq_sh, const float* __restrict__ saved_kq_r,
+    float* __restrict__ d_q_out, float* __restrict__ d_k_out, uint32_t* __restrict__ fuse_counts,
+    int32_t slot, int32_t B, int32_t T, int32_t d_model, int32_t num_heads
+) {
+    hopf_qkn_m10_bwd_kq_post_am_impl<9>(bwd_kq_part, bwd_db_part, saved_kq_sh, saved_kq_r,
+        d_q_out, d_k_out, fuse_counts, slot, B, T, d_model, num_heads);
+}
+
+extern "C" __global__ __launch_bounds__(128, 4) void cl06_frame_permute_k_kernel(
+    int32_t* __restrict__ k_in,
+    const uint8_t* __restrict__ frames,
+    const uint8_t* __restrict__ perm64,
+    const int8_t* __restrict__ sign64,
+    const uint8_t* __restrict__ inv64,
+    int32_t N,
+    int32_t num_heads,
+    int32_t cl06_heads
+) {
+    const size_t ht = static_cast<size_t>(blockIdx.x) * 8 + (threadIdx.x >> 4);
+    const size_t total_ht = static_cast<size_t>(N) * num_heads;
+    if (ht >= total_ht) return;
+
+    const size_t tok_idx = ht / num_heads;
+    const int head = static_cast<int>(ht - tok_idx * num_heads);
+    if (head >= cl06_heads) return;
+
+    const int lane16 = threadIdx.x & 15;
+    const int base_lane = threadIdx.x & 16;
+    const unsigned half_mask = base_lane ? 0xFFFF0000U : 0x0000FFFFU;
+    const int half = lane16 >> 3;
+    const int i = lane16 & 7;
+
+    const size_t idx = ht * 16 + lane16;
+    const int32_t val = k_in[idx];
+    const int inv_f = static_cast<int>(inv64[frames[tok_idx] & 63]);
+    const int src_j = static_cast<int>(perm64[inv_f * 8 + i]);
+    const int32_t sgn = static_cast<int32_t>(sign64[inv_f * 8 + i]);
+    const int32_t shuffled = __shfl_sync(half_mask, val, base_lane + half * 8 + src_j);
+    k_in[idx] = sgn * shuffled;
+}
+
+extern "C" __global__ __launch_bounds__(128, 4) void cl06_frame_unpermute_dk_kernel(
+    float* __restrict__ d_k_out,
+    const uint8_t* __restrict__ frames,
+    const uint8_t* __restrict__ perm64,
+    const int8_t* __restrict__ sign64,
+    int32_t N,
+    int32_t num_heads,
+    int32_t cl06_heads
+) {
+    const size_t ht = static_cast<size_t>(blockIdx.x) * 8 + (threadIdx.x >> 4);
+    const size_t total_ht = static_cast<size_t>(N) * num_heads;
+    if (ht >= total_ht) return;
+
+    const size_t tok_idx = ht / num_heads;
+    const int head = static_cast<int>(ht - tok_idx * num_heads);
+    if (head >= cl06_heads) return;
+
+    const int lane16 = threadIdx.x & 15;
+    const int base_lane = threadIdx.x & 16;
+    const unsigned half_mask = base_lane ? 0xFFFF0000U : 0x0000FFFFU;
+    const int half = lane16 >> 3;
+    const int j = lane16 & 7;
+
+    const size_t idx = ht * 16 + lane16;
+    const float val = d_k_out[idx];
+    const int f = static_cast<int>(frames[tok_idx] & 63);
+    const int src_i = static_cast<int>(perm64[f * 8 + j]);
+    const float sgn = static_cast<float>(sign64[f * 8 + j]);
+    const float shuffled = __shfl_sync(half_mask, val, base_lane + half * 8 + src_i);
+    d_k_out[idx] = sgn * shuffled;
+}

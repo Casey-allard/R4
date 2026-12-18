@@ -577,6 +577,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut conv_bound_selftest = false;
     let mut v10_run: Option<String> = None;
     let mut v10_data: Option<String> = None;
+    // Stage 2C: structured Lie growth & Cl+(0,6) holonomy (all off by default = 0 baseline change).
+    let mut lie_growth_step: usize = 0;
+    let mut lie_split_mode: u8 = 0;
+    let mut active_experts: usize = 0;
+    let mut harmonic_growth_steps: Vec<usize> = Vec::new();
+    let mut cl06_holonomy: u8 = 0;
+    let mut cl06_heads: usize = 4;
 
     let mut i = 1;
     while i < args.len() {
@@ -780,6 +787,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 mem_equiv = true;
                 i += 1;
             }
+            "--lie-growth-step" if i + 1 < args.len() => {
+                lie_growth_step = args[i + 1].parse().expect("--lie-growth-step takes an integer");
+                i += 2;
+            }
+            "--lie-split-mode" if i + 1 < args.len() => {
+                lie_split_mode = match args[i + 1].as_str() {
+                    "coset" => 0,
+                    "random" => 1,
+                    other => panic!("--lie-split-mode takes coset or random (got {other})"),
+                };
+                i += 2;
+            }
+            "--active-experts" if i + 1 < args.len() => {
+                active_experts = args[i + 1].parse().expect("--active-experts takes an integer");
+                i += 2;
+            }
+            "--harmonic-growth-steps" if i + 1 < args.len() => {
+                harmonic_growth_steps = args[i + 1]
+                    .split(',')
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.trim().parse().expect("--harmonic-growth-steps takes comma-separated integers"))
+                    .collect();
+                i += 2;
+            }
+            "--cl06-holonomy" if i + 1 < args.len() => {
+                cl06_holonomy = match args[i + 1].as_str() {
+                    "off" => 0,
+                    "exact" => 1,
+                    "shuffled" => 2,
+                    other => panic!("--cl06-holonomy takes off, exact or shuffled (got {other})"),
+                };
+                i += 2;
+            }
+            "--cl06-heads" if i + 1 < args.len() => {
+                cl06_heads = args[i + 1].parse().expect("--cl06-heads takes an integer");
+                i += 2;
+            }
             _ => i += 1,
         }
     }
@@ -895,6 +939,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             mem_mode,
             v10_run,
             v10_data,
+            lie_growth_step,
+            lie_split_mode,
+            active_experts,
+            harmonic_growth_steps,
+            cl06_holonomy,
+            cl06_heads,
         };
         gate1::run_gate1(gcfg)
     } else {

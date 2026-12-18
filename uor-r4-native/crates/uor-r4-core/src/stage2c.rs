@@ -465,6 +465,67 @@ pub fn parallel_transport_violations(gen_slots: &[u8], frames: &[u8]) -> usize {
     violations
 }
 
+/// Exact pull representation of `Cl+(0,6)` frame `frame ∈ 0..64` on an 8D vector.
+///
+/// Uses `inv = cl06.inverse[frame]` so `out[i] = sign[inv][i] * x[perm[inv][i]]`, matching
+/// `Cl06Group::apply_8d_i32(frame, x, &mut out)` bit-for-bit while reading sequentially per output lane.
+#[inline]
+pub fn apply_cl06_frame_i32(x: &[i32; 8], frame: u8) -> [i32; 8] {
+    let cl06 = Cl06Group::get();
+    let inv = cl06.inverse[(frame as usize) & 63] as usize;
+    let mut out = [0i32; 8];
+    for i in 0..8 {
+        let j = cl06.perm[inv][i] as usize;
+        out[i] = (cl06.sign[inv][i] as i32) * x[j];
+    }
+    out
+}
+
+/// Exact inverse (transpose) pull representation of `Cl+(0,6)` frame `frame ∈ 0..64`.
+///
+/// Satisfies `unapply_cl06_frame_i32(&apply_cl06_frame_i32(x, f), f) == *x` bit-for-bit.
+#[inline]
+pub fn unapply_cl06_frame_i32(y: &[i32; 8], frame: u8) -> [i32; 8] {
+    let cl06 = Cl06Group::get();
+    let f = (frame as usize) & 63;
+    let mut out = [0i32; 8];
+    for j in 0..8 {
+        let i = cl06.perm[f][j] as usize;
+        out[j] = (cl06.sign[f][j] as i32) * y[i];
+    }
+    out
+}
+
+/// Rotates a `d_model`-length router row by a unit `2I` coset quaternion `[w, x, y, z]` across
+/// 4D quaternion chunks, blending `(1 - alpha) * q + alpha * (q * coset_quat)`.
+///
+/// When `alpha == 0.0` or `coset_quat == [1.0, 0.0, 0.0, 0.0]`, returns `parent_row` bit-identically.
+pub fn rotate_wgate_coset_f32(parent_row: &[f32], coset_quat: [f32; 4], alpha: f32) -> Vec<f32> {
+    assert_eq!(
+        parent_row.len() % 4,
+        0,
+        "router row length must be divisible by 4 for 4D quaternion rotation"
+    );
+    if alpha == 0.0 || coset_quat == [1.0, 0.0, 0.0, 0.0] {
+        return parent_row.to_vec();
+    }
+    let [qw, qx, qy, qz] = coset_quat;
+    let one_minus_alpha = 1.0f32 - alpha;
+    let mut out = Vec::with_capacity(parent_row.len());
+    for chunk in parent_row.chunks_exact(4) {
+        let (a, b, c, d) = (chunk[0], chunk[1], chunk[2], chunk[3]);
+        let r0 = a * qw - b * qx - c * qy - d * qz;
+        let r1 = a * qx + b * qw + c * qz - d * qy;
+        let r2 = a * qy - b * qz + c * qw + d * qx;
+        let r3 = a * qz + b * qy - c * qx + d * qw;
+        out.push(one_minus_alpha * a + alpha * r0);
+        out.push(one_minus_alpha * b + alpha * r1);
+        out.push(one_minus_alpha * c + alpha * r2);
+        out.push(one_minus_alpha * d + alpha * r3);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,5 +668,70 @@ mod tests {
             "ShuffledFrame equal-budget null control must break Cl+(0,6) parallel transport"
         );
         assert!(parallel_transport_violations(&slots, &id_frames) > 0);
+    }
+
+    #[test]
+    fn stage2c_cl06_pull_action_is_exact_orthogonal_representation() {
+        let cl06 = Cl06Group::get();
+        let x: [i32; 8] = [3, -7, 11, -13, 17, -19, 23, -29];
+        let y: [i32; 8] = [-5, 9, -2, 14, -8, 6, -12, 4];
+        let dot = |a: &[i32; 8], b: &[i32; 8]| -> i64 {
+            a.iter()
+                .zip(b.iter())
+                .map(|(&u, &v)| (u as i64) * (v as i64))
+                .sum()
+        };
+        let xy_dot = dot(&x, &y);
+
+        for f in 0u8..64u8 {
+            let fx = apply_cl06_frame_i32(&x, f);
+            let fy = apply_cl06_frame_i32(&y, f);
+            assert_eq!(unapply_cl06_frame_i32(&fx, f), x);
+            assert_eq!(dot(&fx, &fy), xy_dot);
+            let mut push_fx = [0i32; 8];
+            cl06.apply_8d_i32(f, &x, &mut push_fx);
+            assert_eq!(fx, push_fx);
+
+            for g in 0u8..64u8 {
+                let gfx = apply_cl06_frame_i32(&fx, g);
+                let comp = cl06.compose[g as usize][f as usize];
+                assert_eq!(gfx, apply_cl06_frame_i32(&x, comp));
+            }
+        }
+    }
+
+    #[test]
+    fn stage2c_wgate_coset_rotation_identity_and_distinct_children() {
+        let cb = Hopf2ICodebook::build();
+        let alg = Hopf2IGroupAlgebra::build(&cb);
+        let t2 = BinaryTetrahedral2T::build(&cb, &alg);
+        let parent_row: Vec<f32> = (0..16)
+            .map(|i| (((i * 19 + 5) % 31) as f32 - 15.0) * 0.05)
+            .collect();
+
+        let id_rot = rotate_wgate_coset_f32(
+            &parent_row,
+            cb.quats_f32[t2.coset_reps[0] as usize],
+            0.08,
+        );
+        assert_eq!(id_rot, parent_row);
+        assert_eq!(
+            rotate_wgate_coset_f32(&parent_row, cb.quats_f32[t2.coset_reps[1] as usize], 0.0),
+            parent_row
+        );
+
+        let mut children = Vec::new();
+        for c in 1..COSET_SPLIT_FACTOR {
+            let child = rotate_wgate_coset_f32(
+                &parent_row,
+                cb.quats_f32[t2.coset_reps[c] as usize],
+                0.08,
+            );
+            assert_ne!(child, parent_row);
+            for prev in &children {
+                assert_ne!(&child, prev);
+            }
+            children.push(child);
+        }
     }
 }
