@@ -1830,7 +1830,7 @@ fn verify_full_model_gpu_cpu_parity(
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
     cpu_v10: Option<&UorlV10Model>,
-    s3b_gpu: Option<(&Stage3BParams, &DeviceBuf<'_, i16>)>,
+    mut s3b_gpu: Option<(&Stage3BParams, &mut DeviceBuf<'_, i16>)>,
 ) -> Result<u64, String> {
     let t_len = 32usize;
     let d = cfg.d_model;
@@ -2063,7 +2063,7 @@ fn verify_full_model_gpu_cpu_parity(
             }
         }
 
-        if let Some((s3b, d_w_up_inj)) = s3b_gpu {
+        if let Some((s3b, ref mut d_w_up_inj)) = s3b_gpu {
             if fbi + 1 == s3b.n_low + s3b.n_up {
                 let mut st_i = s3b.stride as i32;
                 let mut inj_params = [
@@ -5838,7 +5838,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         if gcfg.save_steps.contains(&step) && !s3a_active {
             // A multiple of --eval-every (checked at start), so last_val is this step's val pass.
             let sp = format!("{}.step{}.uor-lut", gcfg.out_path.strip_suffix(".uor-lut").unwrap_or(&gcfg.out_path), step);
-            let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &s3_state.w_up_inj)) } else { None };
+            let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj)) } else { None };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &sp, (prev_steps + step) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
@@ -5870,7 +5870,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         if s3a_active {
             println!("[STAGE3] Skipping UORL v10 export (Stage 3A custom topology)");
         } else {
-            let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &s3_state.w_up_inj)) } else { None };
+            let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj)) } else { None };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &gcfg.out_path, (prev_steps + steps_done) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
@@ -6232,7 +6232,7 @@ fn export_v10(
     d_voc_neg: &mut DeviceBuf<'_, u64>,
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
-    s3b_export: Option<((usize, usize, usize), usize, &DeviceBuf<'_, i16>)>,
+    s3b_export: Option<((usize, usize, usize), usize, &mut DeviceBuf<'_, i16>)>,
 ) -> Result<u64, Box<dyn std::error::Error>> {
     let (d, inter, ne, nb) = (cfg.d_model, cfg.expert_inter, cfg.num_experts, gpu_blocks.len());
     let n_w = ne * inter * d;
@@ -6349,8 +6349,8 @@ fn export_v10(
         train_steps, val_bpb_x1000, 0,
     )?;
     base.mem_mode = gcfg.mem_mode;
-    if let Some(((n_low, n_up, n_post), stride, d_w_up_inj)) = s3b_export {
-        let w_up_inj_q10 = drv.dtoh_copy(d_w_up_inj)?;
+    if let Some(((n_low, n_up, n_post), stride, ref d_w_up_inj)) = s3b_export {
+        let w_up_inj_q10 = drv.dtoh_copy(*d_w_up_inj)?;
         let s3b = Stage3BParams { n_low, n_up, n_post, stride, w_up_inj_q10 };
         s3b.validate(nb, d)?;
         base.stage3b = Some(s3b);
