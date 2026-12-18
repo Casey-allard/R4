@@ -148,6 +148,47 @@ test('Python streaming corpus chunker exports deterministic UORD v1 shards reada
     assert.equal(bench.passed_count, 5);
     assert.equal(bench.failed_count, 1);
     assert.ok(bench.tasks_per_sec > 0);
+
+    const bench32Json = execFileSync(
+      'python3',
+      ['scripts/lane2/distill_and_rlvr.py', '--bench-rlvr', '--tasks', '32', '--workers', '4'],
+      { encoding: 'utf8' }
+    );
+    const bench32 = JSON.parse(bench32Json) as {
+      task_count: number;
+      passed_count: number;
+      failed_count: number;
+      tasks_per_sec: number;
+      domains: Record<string, { total: number; passed: number }>;
+    };
+    assert.equal(bench32.task_count, 32);
+    assert.equal(bench32.passed_count, 28);
+    assert.equal(bench32.failed_count, 4);
+    assert.ok(bench32.tasks_per_sec > 0);
+    assert.ok(Object.keys(bench32.domains).length >= 5);
+
+    const corpusSrc = path.join(tmpRoot, 'src_sample');
+    const corpusPacked = path.join(tmpRoot, 'packed_corpus');
+    fs.mkdirSync(corpusSrc, { recursive: true });
+    fs.writeFileSync(path.join(corpusSrc, 'one.ts'), 'export const one = 1;\n', 'utf8');
+    fs.writeFileSync(path.join(corpusSrc, 'dup.ts'), 'export const one = 1;\n', 'utf8');
+    fs.writeFileSync(path.join(corpusSrc, 'two.py'), 'def two():\n    return 2\n', 'utf8');
+
+    const packJson = execFileSync(
+      'python3',
+      ['scripts/lane2/distill_and_rlvr.py', '--pack-coding-corpus', corpusSrc, corpusPacked],
+      { encoding: 'utf8' }
+    );
+    const packedManifest = JSON.parse(packJson) as {
+      uniqueFiles: number;
+      deduplicatedFiles: number;
+      totalChunks: number;
+      corpusSha256: string;
+    };
+    assert.equal(packedManifest.uniqueFiles, 2);
+    assert.equal(packedManifest.deduplicatedFiles, 1);
+    assert.equal(packedManifest.totalChunks, 2);
+    assert.equal(packedManifest.corpusSha256.length, 64);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
