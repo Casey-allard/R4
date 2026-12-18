@@ -15,6 +15,13 @@ import {
   saveTileBankToOpfs,
 } from './uorAddrCodebook.ts';
 import { OpfsChunkPager, createMemoryOpfsBackend } from './uorOpfsStore.ts';
+import { sha256HexSyncV10 } from './uorlV10E8.ts';
+
+const RUST_STAGE3C_CONTAINER_LEN = 1375;
+const RUST_STAGE3C_UNIQUE_TILES = 4;
+const RUST_STAGE3C_TOTAL_SLOTS = 192;
+const RUST_STAGE3C_CONTAINER_SHA256 =
+  'f20bd04e3cef213e94dc464e28cadea6f7fefa2950bc288bc6a26afc10fafe73';
 
 test('2I Cayley word-distance table satisfies diameter 5, 12-regular symmetry, triangle inequality, and angle monotonicity', () => {
   const table = getHopf2ICayleyTable();
@@ -161,6 +168,10 @@ test('Stage 3C tile bank fixture deduplicates cleanly, persists packageKind meta
   const stats = bank.getCompressionStats();
   assert.ok(stats.dedupRatio >= 8, `expected >= 8x dedup, got ${stats.dedupRatio}`);
   assert.ok(stats.effectiveBitsPerWeight < 1.5, `expected < 1.5 bpw, got ${stats.effectiveBitsPerWeight}`);
+  assert.equal(raw.byteLength, RUST_STAGE3C_CONTAINER_LEN);
+  assert.equal(stats.uniqueTiles, RUST_STAGE3C_UNIQUE_TILES);
+  assert.equal(stats.totalTileSlots, RUST_STAGE3C_TOTAL_SLOTS);
+  assert.equal(sha256HexSyncV10(raw), RUST_STAGE3C_CONTAINER_SHA256);
 
   const opfs = createMemoryOpfsBackend();
   const pkg = await saveTileBankToOpfs(bank, 'stage3c-fixture.uort', {

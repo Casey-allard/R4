@@ -6,6 +6,8 @@
 
 pub mod hopf2i;
 pub mod model;
+pub mod stage2c;
+pub mod tilebank;
 pub mod v10;
 pub mod v9;
 pub mod weight_codes;
