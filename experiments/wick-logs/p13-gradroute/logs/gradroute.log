@@ -1,0 +1,20 @@
+=== 2026-12-18T21:33:17Z P13 S3 Gradient-Routing 3-Arm Ablation start | head=2bd1480
+[BUILD] Rebuilding uor-r4-cuda-train at 2bd1480 (bin_ts=1797629449 < commit_ts=1797629590)
+   Compiling uor-r4-cuda-train v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/crates/uor-r4-cuda-train)
+    Finished `release` profile [optimized] target(s) in 18.03s
+--- 2026-12-18T21:33:35Z Launching arm A1-L8-RotorOnly (--s3-harmonics-native --s3-bandlimit 8 --s3-grad-route rotor-only --tc-trunk)
+  arm A1-L8-RotorOnly DONE: NaN=0 dhmem=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 507.2s (48452 train tok/s) | train NLL 8.4400 -> 3.0003 | val NLL 8.4396 -> 3.3043 | [VAL   step=2000/20000] NLL=3.3043 | BPT=4.767 | est_BPB=2.567 (vs Uni=-2.143, Bi=-0.550) | Serve_Top1=36.80% (n=64926)
+  arm A1-L8-RotorOnly S3-P13: [S3-P13 step=2000] L_max=8 null=none grad_route=rotor-only | grad_g=6.933e-3 grad_c=2.394e-3 grad_rotor=2.419e-2 (oh=8.040e-3 wrot=2.281e-2 om_blk0=3.079e-3) grad_gate=6.050e-3
+--- 2026-12-18T21:42:35Z Launching arm A2-L8-Damped01 (--s3-harmonics-native --s3-bandlimit 8 --s3-grad-route damped-0.1 --tc-trunk)
+  arm A2-L8-Damped01 DONE: NaN=0 dhmem=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 509.4s (48246 train tok/s) | train NLL 8.4400 -> 3.0099 | val NLL 8.4397 -> 3.3044 | [VAL   step=2000/20000] NLL=3.3044 | BPT=4.767 | est_BPB=2.567 (vs Uni=-2.143, Bi=-0.550) | Serve_Top1=36.74% (n=64926)
+  arm A2-L8-Damped01 S3-P13: [S3-P13 step=2000] L_max=8 null=none grad_route=damped-0.1 | grad_g=1.331e-2 grad_c=4.959e-3 grad_rotor=3.198e-2 (oh=1.191e-2 wrot=2.968e-2 om_blk0=3.733e-3) grad_gate=8.288e-3
+--- 2026-12-18T21:51:35Z Launching arm A3-Null-RotorOnly (--s3-harmonics-native --s3-bandlimit 8 --s3-null permuted-class-live --s3-grad-route rotor-only --tc-trunk)
+  arm A3-Null-RotorOnly DONE: NaN=0 dhmem=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 507.8s (48401 train tok/s) | train NLL 8.4415 -> 3.0034 | val NLL 8.4396 -> 3.3017 | [VAL   step=2000/20000] NLL=3.3017 | BPT=4.763 | est_BPB=2.565 (vs Uni=-2.145, Bi=-0.553) | Serve_Top1=36.90% (n=64926)
+  arm A3-Null-RotorOnly S3-P13: [S3-P13 step=2000] L_max=8 null=permuted-class-live grad_route=rotor-only | grad_g=1.294e-2 grad_c=2.233e-3 grad_rotor=1.883e-2 (oh=6.620e-3 wrot=1.763e-2 om_blk0=1.561e-3) grad_gate=1.223e-2
+=== 2026-12-18T22:00:35Z Summary Table
+| Arm | Val2000 NLL | BPB | Train tok/s | Wall s | dhmem | d_v | d_qk | NaN | S3-P13 step=2000 |
+|---|---|---|---|---|---|---|---|---|---|
+| A1-L8-RotorOnly | 3.3043 | 2.567 | 48452 | 507.2 | 0 | 1 | 1 | 0 | [S3-P13 step=2000] L_max=8 null=none grad_route=rotor-only | grad_g=6.933e-3 grad_c=2.394e-3 grad_rotor=2.419e-2 (oh=8.040e-3 wrot=2.281e-2 om_blk0=3.079e-3) grad_gate=6.050e-3 |
+| A2-L8-Damped01 | 3.3044 | 2.567 | 48246 | 509.4 | 0 | 0 | 1 | 0 | [S3-P13 step=2000] L_max=8 null=none grad_route=damped-0.1 | grad_g=1.331e-2 grad_c=4.959e-3 grad_rotor=3.198e-2 (oh=1.191e-2 wrot=2.968e-2 om_blk0=3.733e-3) grad_gate=8.288e-3 |
+| A3-Null-RotorOnly | 3.3017 | 2.565 | 48401 | 507.8 | 0 | 0 | 2 | 0 | [S3-P13 step=2000] L_max=8 null=permuted-class-live grad_route=rotor-only | grad_g=1.294e-2 grad_c=2.233e-3 grad_rotor=1.883e-2 (oh=6.620e-3 wrot=1.763e-2 om_blk0=1.561e-3) grad_gate=1.223e-2 |
+P13_GRADROUTE_DONE 2026-12-18T22:00:36Z
