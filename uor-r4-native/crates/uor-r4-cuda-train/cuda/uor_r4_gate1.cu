@@ -4460,9 +4460,10 @@ __device__ __forceinline__ void expert_fwd_i8_body(
     const int32_t* __restrict__ perm, const int32_t* __restrict__ starts, const int32_t* __restrict__ expert_w_q15,
     int32_t* __restrict__ saved_hidden, int8_t* __restrict__ hq8, int32_t* __restrict__ contrib, int32_t N, int32_t K) {
     using namespace nvcuda;
-    __shared__ __align__(16) int8_t As[64][80];
-    __shared__ __align__(16) int8_t Bs[64][80];
-    __shared__ __align__(16) int32_t Ps[64][68];
+    // One [64][16] slice per 16-wide k step, so every wmma pointer is 32-byte aligned as load_matrix_sync requires.
+    __shared__ __align__(32) int8_t As[4][64][16];
+    __shared__ __align__(32) int8_t Bs[4][64][16];
+    __shared__ __align__(32) int32_t Ps[64][72];
     __shared__ int64_t Gs[64];
     const int e = blockIdx.x;
     const int n0 = blockIdx.y * 64;
@@ -4489,8 +4490,8 @@ __device__ __forceinline__ void expert_fwd_i8_body(
                     const size_t arow = (MODE == 0) ? static_cast<size_t>(route >> 1) : static_cast<size_t>(route);
                     av = *reinterpret_cast<const int4*>(a_src + arow * K + kc * 64 + col);
                 }
-                *reinterpret_cast<int4*>(&As[row][col]) = av;
-                *reinterpret_cast<int4*>(&Bs[row][col]) =
+                *reinterpret_cast<int4*>(&As[col >> 4][row][0]) = av;
+                *reinterpret_cast<int4*>(&Bs[col >> 4][row][0]) =
                     *reinterpret_cast<const int4*>(we + static_cast<size_t>(n0 + row) * K + kc * 64 + col);
             }
             if (threadIdx.x < 64) Gs[threadIdx.x] = ge[static_cast<size_t>(n0 + threadIdx.x) * ngr + kc];
@@ -4505,9 +4506,9 @@ __device__ __forceinline__ void expert_fwd_i8_body(
                 wmma::fragment<wmma::matrix_a, 16, 16, 16, signed char, wmma::row_major> fa[2];
                 wmma::fragment<wmma::matrix_b, 16, 16, 16, signed char, wmma::col_major> fb[2];
                 #pragma unroll
-                for (int i = 0; i < 2; ++i) wmma::load_matrix_sync(fa[i], &As[wm + i * 16][kk], 80);
+                for (int i = 0; i < 2; ++i) wmma::load_matrix_sync(fa[i], &As[kk >> 4][wm + i * 16][0], 16);
                 #pragma unroll
-                for (int j = 0; j < 2; ++j) wmma::load_matrix_sync(fb[j], &Bs[wn + j * 16][kk], 80);
+                for (int j = 0; j < 2; ++j) wmma::load_matrix_sync(fb[j], &Bs[kk >> 4][wn + j * 16][0], 16);
                 #pragma unroll
                 for (int i = 0; i < 2; ++i)
                     #pragma unroll
@@ -4517,7 +4518,7 @@ __device__ __forceinline__ void expert_fwd_i8_body(
             for (int i = 0; i < 2; ++i)
                 #pragma unroll
                 for (int j = 0; j < 2; ++j)
-                    wmma::store_matrix_sync(&Ps[wm + i * 16][wn + j * 16], c[i][j], 68, wmma::mem_row_major);
+                    wmma::store_matrix_sync(&Ps[wm + i * 16][wn + j * 16], c[i][j], 72, wmma::mem_row_major);
             __syncthreads();
             #pragma unroll
             for (int j = 0; j < 32; ++j) {
