@@ -2374,12 +2374,16 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     if b1 && (inter > 256 || d > 512) {
         return Err(format!("the expert backward needs expert_inter <= 256 and d_model <= 512 (inter={inter} d={d})").into());
     }
-    if s_inter > 384 || d > 512 {
-        return Err(format!("the B2 input-gradient kernels need shared_inter <= 384 and d_model <= 512 (s_inter={s_inter} d={d})").into());
+    // The old per-token input-gradient kernels already hold d_model <= 512 and shared_inter <= 512 in shared memory.
+    if s_inter > 512 || d > 512 {
+        return Err(format!("the input-gradient kernels need shared_inter <= 512 and d_model <= 512 (s_inter={s_inter} d={d})").into());
     }
-    if ne > 256 {
+    if b1 && ne > 256 {
         return Err(format!("the expert route buckets support at most 256 experts ({ne})").into());
     }
+    // B2 kernels where their limits hold, else the old ones (weight code 0 only reaches the second case).
+    let b2_shared = s_inter <= 384;
+    let b2_buckets = ne <= 256;
     let r_routes = 2 * n_tok;
     let n_chunks = r_routes.div_ceil(ROUTE_CHUNK);
     let sz = |n: usize| if b1 { n } else { 1 };
@@ -3205,10 +3209,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut sinter_i32),
             ];
             unsafe {
-                launch_b2_pair(
-                    &drv, gc_now, "shared_dcarrier", bi, kernels.shared_bwd_dcarrier, n_tok, kernels.shared_bwd_dcarrier_t16,
-                    n_tok.div_ceil(B2_TOK_SH), 128, &sh_dc_params, &[(8, &d_shared_dhid), (9, &d_shared_din)],
-                )?;
+                if b2_shared {
+                    launch_b2_pair(
+                        &drv, gc_now, "shared_dcarrier", bi, kernels.shared_bwd_dcarrier, n_tok, kernels.shared_bwd_dcarrier_t16,
+                        n_tok.div_ceil(B2_TOK_SH), 128, &sh_dc_params, &[(8, &d_shared_dhid), (9, &d_shared_din)],
+                    )?;
+                } else {
+                    let mut p = sh_dc_params;
+                    drv.launch(kernels.shared_bwd_dcarrier, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                }
             }
 
             let sh_gu_params = [
@@ -3258,8 +3267,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
 
             // Stable expert buckets of this block's routes, for every weight code (B1 GEMMs, B2 router gradient).
-            unsafe {
-                launch_route_buckets(&drv, &kernels, gb.expert_ids.as_param(), &mut b1_bufs, n_tok, ne)?;
+            if b2_buckets {
+                unsafe {
+                    launch_route_buckets(&drv, &kernels, gb.expert_ids.as_param(), &mut b1_bufs, n_tok, ne)?;
+                }
             }
 
             let mut ebwd_params = [
@@ -3402,7 +3413,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut ne_i32),
                 ];
-                if gc_now {
+                if !b2_buckets {
+                    let mut p = rgrad_params;
+                    unsafe {
+                        drv.launch(kernels.h4_router_grad, (ne as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                    }
+                }
+                if b2_buckets && gc_now {
                     let mut po = rgrad_params;
                     po[3] = gc2_out.as_param();
                     unsafe {
@@ -3420,10 +3437,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut ne_i32),
                 ];
-                unsafe {
-                    drv.launch(kernels.router_grad_bucketed, (ne as u32, 1, 1), (256, 1, 1), 0, &mut rb_params)?;
+                if b2_buckets {
+                    unsafe {
+                        drv.launch(kernels.router_grad_bucketed, (ne as u32, 1, 1), (256, 1, 1), 0, &mut rb_params)?;
+                    }
                 }
-                if gc_now {
+                if b2_buckets && gc_now {
                     b2_compare_print(&drv, "router", bi as i64, d_grad_wgate, &gc2_out, ne * d)?;
                 }
 

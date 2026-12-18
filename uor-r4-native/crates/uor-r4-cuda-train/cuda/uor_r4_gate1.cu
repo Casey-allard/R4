@@ -4995,9 +4995,9 @@ extern "C" __global__ __launch_bounds__(256) void h4_experts_bwd_combine_kernel(
 // shared_expert_bwd_dcarrier_kernel, 16 tokens per 128-thread block. Bit-identical to the old kernel because:
 //  - each term s_dc[i] * (scale_i / 256) * wt is (P = s_dc[i] * (scale_i / 256)) * wt with wt = +-1, so P * wt is exact and
 //    the add (fused or not) rounds the same value; P is the same rounded product, computed once into shared memory;
-//  - the old kernel skips r with hv <= 0 (output 0) and, in the second sum, terms with s_dhid == 0. Here the first sum is
-//    computed for every token and replaced by 0 when hv <= 0, and the second adds the +-0 terms: an accumulator that
-//    starts at +0 never becomes -0 (x + (-x) = +0 in round-to-nearest), so adding +-0 leaves it bit-identical.
+//  - the old kernel skips r with hv <= 0 (output +0): here the first sum is computed for every token and replaced by +0
+//    when hv <= 0. The second sum keeps the old skip of s_dhid == 0 terms and the old expression (s_dhid * c) * wt (with
+//    flush-to-zero a partial sum can flush to -0, which adding a +0 term would turn into +0).
 #define B2_TOK_SH 16
 extern "C" __global__ __launch_bounds__(128) void shared_expert_bwd_dcarrier_t16_kernel(
     const int32_t* __restrict__ saved_shared_hidden,
@@ -5021,7 +5021,7 @@ extern "C" __global__ __launch_bounds__(128) void shared_expert_bwd_dcarrier_t16
     int wpr_sh = s_inter >> 6;
     float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
     float inv_sqrt_s = rsqrtf(static_cast<float>(s_inter));
-    // P[t][i] in stage 1, then Q[t][r] = s_dhid[t][r] * (scale_r / 256) in stage 2 (same storage).
+    // P[t][i] in stage 1, then s_dhid[t][r] in stage 2 (same storage).
     __shared__ float sm[B2_TOK_SH][512];
 
     for (int x = threadIdx.x; x < B2_TOK_SH * d_model; x += blockDim.x) {
@@ -5065,9 +5065,8 @@ extern "C" __global__ __launch_bounds__(128) void shared_expert_bwd_dcarrier_t16
     for (int rp = 0; rp < 3; ++rp) {
         const int r = threadIdx.x + rp * blockDim.x;
         if (r < s_inter) {
-            const float c = static_cast<float>(shared_up_scale[r]) * (1.0f / 256.0f);
             #pragma unroll
-            for (int t = 0; t < B2_TOK_SH; ++t) sm[t][r] = dh_keep[rp][t] * c;
+            for (int t = 0; t < B2_TOK_SH; ++t) sm[t][r] = dh_keep[rp][t];
         }
     }
     __syncthreads();
@@ -5083,9 +5082,11 @@ extern "C" __global__ __launch_bounds__(128) void shared_expert_bwd_dcarrier_t16
             int wt = static_cast<int>((shared_up_pos[base] >> bit) & 1ULL)
                    - static_cast<int>((shared_up_neg[base] >> bit) & 1ULL);
             if (wt == 0) continue;
-            const float fw = static_cast<float>(wt);
+            const float c = static_cast<float>(shared_up_scale[r]) * (1.0f / 256.0f);
             #pragma unroll
-            for (int t = 0; t < B2_TOK_SH; ++t) acc[t] += sm[t][r] * fw;
+            for (int t = 0; t < B2_TOK_SH; ++t) {
+                if (sm[t][r] != 0.0f) acc[t] += sm[t][r] * c * static_cast<float>(wt);
+            }
         }
         #pragma unroll
         for (int t = 0; t < B2_TOK_SH; ++t) {

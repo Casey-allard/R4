@@ -84,7 +84,7 @@ grep -qE " 0 keep the resumed file's planes, 0 stray, overflow_groups=0$" <<< "$
 g_say "S2 pass: fresh e8v10 smoke parity $p | $pl"
 commit_of $O/s2.log $HB && commit_of $O/x1.log $OM || g_stop "X1 the smoke exports were not written by trainers built from HEAD and origin/main"
 [ "$(g_parity $O/x1.log)" = "$p" ] || g_stop "X1 main parity $(g_parity $O/x1.log), B2 $p"
-[ "$(val_line $O/x1.log 20)" = "$(val_line $O/s2.log 20)" ] || g_stop "X1 step-20 VAL lines differ: main [$(val_line $O/x1.log 20)] B2 [$(val_line $O/s2.log 20)]"
+[ -n "$(val_line $O/s2.log 20)" ] && [ "$(val_line $O/x1.log 20)" = "$(val_line $O/s2.log 20)" ] || g_stop "X1 step-20 VAL lines differ: main [$(val_line $O/x1.log 20)] B2 [$(val_line $O/s2.log 20)]"
 g_v10_weights_equal $O/x1.uor-lut $O/s2.uor-lut || g_stop "X1 main's and B2's smoke exports differ outside the manifest"
 g_say "X1 pass: main's smoke gives the same parity and step-20 VAL line, and byte-identical weights"
 
@@ -114,7 +114,8 @@ for ds in clean_direct:$CD recall-interleaved-16-512:$RI; do dn=${ds%%:*}; dd=${
   for s in 50 100; do
     [ -n "$(val_line $O/x2-b2-$dn.log $s)" ] && [ "$(val_line $O/x2-b2-$dn.log $s)" = "$(val_line $O/x2-main-$dn.log $s)" ] || g_stop "X2 $dn step-$s VAL lines differ: main [$(val_line $O/x2-main-$dn.log $s)] B2 [$(val_line $O/x2-b2-$dn.log $s)]"
   done
-  [ "$(g_parity $O/x2-b2-$dn.log)" = "$(g_parity $O/x2-main-$dn.log)" ] || g_stop "X2 $dn parity differs"
+  px=$(g_parity $O/x2-b2-$dn.log) || g_stop "X2 $dn B2 parity"
+  [ "$px" = "$(g_parity $O/x2-main-$dn.log)" ] || g_stop "X2 $dn parity differs"
   g_v10_weights_equal $O/x2-main-$dn.uor-lut $O/x2-b2-$dn.uor-lut || g_stop "X2 $dn: after 100 steps main's and B2's exports differ outside the manifest"
   g_say "X2 pass ($dn): 100 steps from V11-F give byte-identical weights and the same VAL lines (step 100: $(val_at $O/x2-b2-$dn.log 100)) | $(grep 'DONE TRAIN' $O/x2-main-$dn.log | grep -oE '[0-9]+ train tok/s') main, $(grep 'DONE TRAIN' $O/x2-b2-$dn.log | grep -oE '[0-9]+ train tok/s') B2"
 done
@@ -193,6 +194,7 @@ vm=$(val_at $O/n1-main.log 2000); vb=$(val_at $O/n1-b2.log 2000)
 [ -n "$vm" ] && [ -n "$vb" ] || g_stop "N1 step-2000 val NLL missing (main [$vm], B2 [$vb])"
 awk -v m=$vm -v b=$vb 'BEGIN { exit !(b <= m + 0.005) }' || g_stop "N1 B2 val NLL $vb > main $vm + 0.005"
 tm=$(grep 'DONE TRAIN' $O/n1-main.log | grep -oE '[0-9]+ train tok/s'); tb=$(grep 'DONE TRAIN' $O/n1-b2.log | grep -oE '[0-9]+ train tok/s')
+[ -n "$tm" ] && [ -n "$tb" ] || g_stop "N1 tok/s missing (main [$tm], B2 [$tb])"
 if g_v10_weights_equal $O/n1-main.uor-lut $O/n1-b2.uor-lut; then we="byte-identical"; else we="NOT byte-identical"; fi
 g_say "N1 pass: step-2000 val NLL B2 $vb vs main $vm (bar $(awk -v m=$vm 'BEGIN{printf "%.4f", m + 0.005}')) | main $tm, B2 $tb | step-2000 weights $we | dhmem main $(g_fuse $O/n1-main.log dhmem) B2 $(g_fuse $O/n1-b2.log dhmem)"
 for s in 250 500 1000 1500 2000; do g_say "N1 val step $s: main $(val_at $O/n1-main.log $s) | B2 $(val_at $O/n1-b2.log $s)"; done
