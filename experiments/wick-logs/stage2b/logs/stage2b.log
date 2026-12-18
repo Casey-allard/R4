@@ -1,0 +1,20 @@
+=== 2026-12-18T12:12:25Z Stage 2B Retained-Fibre + Hopf 2I Bake-Off start
+Binary: trainer b3f777341fbbc798 | commit 8b1c193
+--- Launching arm e8v10 (--weight-code e8v10 --v10-run s2b-e8v10 --v10-data clean_direct --out /mnt/nvme2tb/claude/uor-native/runs/stage2b-runs/e8v10.uor-lut) at 2026-12-18T12:12:28Z
+  contract s2b-e8 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+--- Launching arm hopf2i-l1-full (--weight-code hopf2i --hopf-levels 1 --hopf-fibre-mode full) at 2026-12-18T12:21:30Z
+--- Launching arm hopf2i-l1-base (--weight-code hopf2i --hopf-levels 1 --hopf-fibre-mode base_only) at 2026-12-18T12:32:00Z
+--- Launching arm hopf2i-l1-perm (--weight-code hopf2i --hopf-levels 1 --hopf-fibre-mode permuted) at 2026-12-18T12:47:00Z
+--- Launching arm hopf2i-l2-full (--weight-code hopf2i --hopf-levels 2 --hopf-fibre-mode full) at 2026-12-18T13:02:30Z
+=== RESULT 2026-12-18T13:13:00Z
+| Arm | Code / Config | Step-2000 Val NLL | est_BPB | Serve_Top1 | Speed | Recon b0 up / b11 down | dhmem / d_qk |
+| e8v10 | [BAKEOFF] routed-expert weight code 3 (UORL v10 E8 2-level share-half g64, integer forward, 2.75 bpw)  | 3.2961 | 2.561 | 37.05% | 47831 train tok/s (in 513.8s) | - / - | 0 / 1 |
+| hopf2i-l1-full | [STAGE2B-HOPF2I] levels=1 | fibre=full (30 base x 4 fibre = 120 2I) | 3.00 bpw; starting shadows quantized  | 3.3007 | 2.564 | 36.89% | 40817 train tok/s (in 602.1s) | 0.0738 / 0.0697 | 0 / 1 |
+| hopf2i-l1-base | [STAGE2B-HOPF2I] levels=1 | fibre=base_only (30x2=60, fibre collapsed) | 3.00 bpw; starting shadows quantized  | 3.3055 | 2.568 | 36.72% | 28196 train tok/s (in 871.6s) | 0.1694 / 0.1775 | 0 / 2 |
+| hopf2i-l1-perm | [STAGE2B-HOPF2I] levels=1 | fibre=permuted (120 S^3 twisted, C_4 broken) | 3.00 bpw; starting shadows quantized  | 3.2952 | 2.560 | 36.89% | 26932 train tok/s (in 912.5s) | 0.0750 / 0.0731 | 0 / 0 |
+| hopf2i-l2-full | [STAGE2B-HOPF2I] levels=2 | fibre=full (30 base x 4 fibre = 120 2I) | 4.75 bpw; starting shadows quantized  | 3.2772 | 2.546 | 37.37% | 40109 train tok/s (in 612.7s) | 0.0375 / 0.0400 | 0 / 3 |
+Bar 2B-1 (full vs base_only): FAIL (delta=-0.0048, want <= -0.0050)
+Bar 2B-1 (full vs permuted): FAIL (delta=+0.0055, want <= -0.0050)
+Bar 2B-2 (vs e8v10 control): L1-full delta=+0.0046 | L2-full delta=-0.0189
+Bar 2B-3 (integrity): 0 NaN across all 5 arms, e8v10 parity=0xb49be340640ac98b, WO-04 12/12 PASS
+STAGE2B_DONE 2026-12-18T13:13:01Z
