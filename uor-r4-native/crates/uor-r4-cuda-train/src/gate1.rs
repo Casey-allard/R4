@@ -271,6 +271,59 @@ fn seqred_pick(f64_: CUfunction, f32_: CUfunction, p: usize, q: usize) -> (CUfun
     if b64 >= 128 { (f64_, b64 as u32) } else { (f32_, (p.div_ceil(32) * q.div_ceil(32)) as u32) }
 }
 
+/// B2(b) scratch for the int8 expert forward (one set, reused block by block).
+struct FwdI8Bufs<'a> {
+    up_w8: DeviceBuf<'a, i8>,
+    down_w8: DeviceBuf<'a, i8>,
+    hq8: DeviceBuf<'a, i8>,
+    contrib: DeviceBuf<'a, i32>,
+    bad: DeviceBuf<'a, i32>,
+}
+
+/// B2(b): the v10 routed-expert forward of one block. `exp_params` are h4_routed_experts_fwd_e8v10_kernel's 25 parameters
+/// (index 16 carriers, 18 saved_hidden, 23 up_deq, 24 down_deq). Buckets the routes, factors the decoded weights into
+/// G x int8 (pack), runs the up and down products per expert on tensor cores, then the per-token combine (shared expert,
+/// routed contributions, carrier update).
+#[allow(clippy::too_many_arguments)]
+unsafe fn launch_expert_fwd_i8(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    exp_params: &[*mut c_void],
+    act_i8: *mut c_void,
+    up_g: *mut c_void,
+    down_g: *mut c_void,
+    bb: &mut B1Bufs<'_>,
+    fb: &mut FwdI8Bufs<'_>,
+    n_tok: usize,
+    d: usize,
+    inter: usize,
+    ne: usize,
+) -> Result<(), String> {
+    launch_route_buckets(drv, k, exp_params[2], bb, n_tok, ne)?;
+    let total = ne * inter * d;
+    let mut tot_i = total as i64;
+    let pgrid = (total.div_ceil(256) as u32, 1, 1);
+    let mut pp = [exp_params[23], up_g, fb.up_w8.as_param(), arg_ptr(&mut tot_i), fb.bad.as_param()];
+    drv.launch(k.e8v10_pack_i8, pgrid, (256, 1, 1), 0, &mut pp)?;
+    let mut pp2 = [exp_params[24], down_g, fb.down_w8.as_param(), arg_ptr(&mut tot_i), fb.bad.as_param()];
+    drv.launch(k.e8v10_pack_i8, pgrid, (256, 1, 1), 0, &mut pp2)?;
+    let (mut inter_i, mut d_i) = (inter as i32, d as i32);
+    let mut pu = [
+        act_i8, fb.up_w8.as_param(), up_g, bb.perm.as_param(), bb.starts.as_param(), exp_params[18], fb.hq8.as_param(),
+        arg_ptr(&mut inter_i), arg_ptr(&mut d_i),
+    ];
+    drv.launch(k.expert_fwd_up_i8, (ne as u32, (inter / 64) as u32, 1), (128, 1, 1), 0, &mut pu)?;
+    let (mut d_j, mut inter_j) = (d as i32, inter as i32);
+    let mut pd = [
+        fb.hq8.as_param(), fb.down_w8.as_param(), down_g, bb.perm.as_param(), bb.starts.as_param(), exp_params[3],
+        fb.contrib.as_param(), arg_ptr(&mut d_j), arg_ptr(&mut inter_j),
+    ];
+    drv.launch(k.expert_fwd_down_i8, (ne as u32, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
+    let mut pc = exp_params.to_vec();
+    pc.push(fb.contrib.as_param());
+    drv.launch(k.experts_combine_e8v10, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pc)
+}
+
 /// B2(c): adamw_ste_commit_v10_kernel as two launches. `p` holds that kernel's 19 parameters (shadow, m, v, grad, deq, rows,
 /// cols, lr, inv_tokens, wd, bc1_inv, bc2_inv, max_row_scale, code, init_only, idx, q, g, overflow). The update pass runs the
 /// old per-row code and marks the rows it changed; the quantize pass then runs one thread per 64-weight group over those
@@ -350,6 +403,15 @@ unsafe fn adamw_v10_compare(
         "[GRAD-COMPARE-B2] step=1 block={block} commit_{name} bit_mismatches={total}/{} shadow={e_sh} m={e_m} v={e_v} deq={e_dq} idx={e_ix} q={e_qn} g={e_gg} ovf={e_ov}",
         rows * cols
     );
+    Ok(())
+}
+
+/// B2 --grad-compare: two integer buffers bit for bit (the int8 expert forward against the old kernel).
+fn b2_compare_bits_i32(drv: &CudaDriver, name: &str, block: usize, new: &DeviceBuf<'_, i32>, old: &DeviceBuf<'_, i32>) -> Result<(), String> {
+    drv.synchronize()?;
+    let (a, b) = (drv.dtoh_copy(new)?, drv.dtoh_copy(old)?);
+    let mism = a.iter().zip(&b).filter(|(x, y)| x != y).count();
+    println!("[GRAD-COMPARE-B2] step=1 block={block} {name} bit_mismatches={mism}/{}", a.len());
     Ok(())
 }
 
@@ -577,6 +639,11 @@ struct Gate1Kernels {
     adamw_v10: CUfunction,
     // B2(c): the v10 commit as an update pass and a quantize pass with one thread per group (bit-identical).
     adamw_v10_update: CUfunction,
+    // B2(b): the v10 routed-expert forward as int8 tensor-core GEMMs over the expert buckets (bit-identical).
+    e8v10_pack_i8: CUfunction,
+    expert_fwd_up_i8: CUfunction,
+    expert_fwd_down_i8: CUfunction,
+    experts_combine_e8v10: CUfunction,
     e8v10_quantize_rows: CUfunction,
     /// Bake-off weight code (0 = ternary kernels).
     code: i32,
@@ -1848,6 +1915,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         experts_fwd_e8v10: drv.get_function(module, "h4_routed_experts_fwd_e8v10_kernel")?,
         adamw_v10: drv.get_function(module, "adamw_ste_commit_v10_kernel")?,
         adamw_v10_update: drv.get_function(module, "adamw_v10_update_kernel")?,
+        e8v10_pack_i8: drv.get_function(module, "e8v10_pack_i8_kernel")?,
+        expert_fwd_up_i8: drv.get_function(module, "expert_fwd_up_i8_kernel")?,
+        expert_fwd_down_i8: drv.get_function(module, "expert_fwd_down_i8_kernel")?,
+        experts_combine_e8v10: drv.get_function(module, "h4_experts_combine_e8v10_kernel")?,
         e8v10_quantize_rows: drv.get_function(module, "e8v10_quantize_rows_kernel")?,
         code: gcfg.weight_code,
         hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
@@ -2234,6 +2305,14 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         counts: drv.alloc_zeros::<i32>(n_chunks * ne)?,
         starts: drv.alloc_zeros::<i32>(ne + 1)?,
         perm: drv.alloc_zeros::<i32>(r_routes)?,
+    };
+    let fwd_i8_sz = |n: usize| if gcfg.weight_code == 3 { n } else { 1 };
+    let mut fwd_i8 = FwdI8Bufs {
+        up_w8: drv.alloc_zeros::<i8>(fwd_i8_sz(ne * inter * d))?,
+        down_w8: drv.alloc_zeros::<i8>(fwd_i8_sz(ne * d * inter))?,
+        hq8: drv.alloc_zeros::<i8>(fwd_i8_sz(r_routes * inter))?,
+        contrib: drv.alloc_zeros::<i32>(fwd_i8_sz(r_routes * d))?,
+        bad: drv.alloc_zeros::<i32>(1)?,
     };
     // B2 --grad-compare scratch: the old row-reduction kernels write here (sized for the largest replaced output).
     let gc2_len = (vocab * ro_dim).max(ro_dim * d).max(d * d).max(qk_dim * d).max(s_inter * d).max(ne * d);
@@ -2759,8 +2838,41 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let mut p2 = exp_params.to_vec();
                 p2.push(gb.up_deq.as_param());
                 p2.push(gb.down_deq.as_param());
-                unsafe {
-                    drv.launch(if kernels.code == 3 { kernels.experts_fwd_e8v10 } else { kernels.experts_fwd_deq }, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                if kernels.code == 3 {
+                    let fwd_cmp = gcfg.grad_compare && step == 1;
+                    // --grad-compare: the old kernel on copies of the three buffers it writes, compared after the new path.
+                    let old = if fwd_cmp {
+                        drv.synchronize()?;
+                        let c_car = drv.htod_copy(&drv.dtoh_copy(&d_carriers)?)?;
+                        let c_sh = drv.htod_copy(&drv.dtoh_copy(&gb.saved_shared_hidden)?)?;
+                        let c_hid = drv.htod_copy(&drv.dtoh_copy(&gb.saved_hidden)?)?;
+                        let mut po = p2.clone();
+                        let (mut a, mut b, mut c) = (c_car, c_sh, c_hid);
+                        po[16] = a.as_param();
+                        po[17] = b.as_param();
+                        po[18] = c.as_param();
+                        unsafe {
+                            drv.launch(kernels.experts_fwd_e8v10, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                        }
+                        Some((a, b, c))
+                    } else {
+                        None
+                    };
+                    unsafe {
+                        launch_expert_fwd_i8(
+                            &drv, &kernels, &p2, gb.saved_act_i8.as_param(), gb.up_g.as_param(), gb.down_g.as_param(),
+                            &mut b1_bufs, &mut fwd_i8, n_tok, d, inter, ne,
+                        )?;
+                    }
+                    if let Some((a, b, c)) = old {
+                        b2_compare_bits_i32(&drv, "expert_fwd_carriers", fbi, &d_carriers, &a)?;
+                        b2_compare_bits_i32(&drv, "expert_fwd_shared_hidden", fbi, &gb.saved_shared_hidden, &b)?;
+                        b2_compare_bits_i32(&drv, "expert_fwd_hidden", fbi, &gb.saved_hidden, &c)?;
+                    }
+                } else {
+                    unsafe {
+                        drv.launch(kernels.experts_fwd_deq, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                    }
                 }
             } else {
                 unsafe {
@@ -2860,6 +2972,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             arg_ptr(&mut vocab_i32),
         ];
         // B2(a): the same sums, tiled (seqred_readout takes full_readout_grad_voc_kernel's parameters in the same order).
+        // B2(b): refuse a step whose expert weights were not G x int8 (deq not decoded from its planes).
+        if gcfg.weight_code == 3 && drv.dtoh_copy(&fwd_i8.bad)?[0] != 0 {
+            return Err(format!("step {step}: a v10 expert weight is not its group scale times an int8 (deq does not decode from the planes); the int8 expert forward refuses").into());
+        }
         let gc_now = gcfg.grad_compare && step == 1;
         if gc_now {
             let mut po = gvoc_params;
