@@ -23,6 +23,7 @@ pub enum S3NullMode {
     None = 0,
     PermutedClass = 1,
     Shuffled2I = 2,
+    PermutedClassLive = 3,
 }
 
 impl S3NullMode {
@@ -31,6 +32,24 @@ impl S3NullMode {
             Self::None => "none",
             Self::PermutedClass => "permuted-class",
             Self::Shuffled2I => "shuffled-2i",
+            Self::PermutedClassLive => "permuted-class-live",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum S3GradRoute {
+    All = 0,
+    RotorOnly = 1,
+    Damped01 = 2,
+}
+
+impl S3GradRoute {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::RotorOnly => "rotor-only",
+            Self::Damped01 => "damped-0.1",
         }
     }
 }
@@ -151,11 +170,17 @@ pub struct S3NativeTables<'a> {
     pub j0_f32: DeviceBuf<'a, f32>,
     pub j0_q15: DeviceBuf<'a, i32>,
     pub null_mode: i32,
+    pub grad_route: i32,
     pub l_max: usize,
 }
 
 impl<'a> S3NativeTables<'a> {
-    pub fn build(drv: &'a CudaDriver, l_max: usize, null_mode: S3NullMode) -> Result<Self, String> {
+    pub fn build(
+        drv: &'a CudaDriver,
+        l_max: usize,
+        null_mode: S3NullMode,
+        grad_route: S3GradRoute,
+    ) -> Result<Self, String> {
         let cb = Hopf2ICodebook::build();
         let alg = Hopf2IGroupAlgebra::build(&cb);
         let tbl = S3HarmonicTable::build(&cb, &alg);
@@ -180,10 +205,12 @@ impl<'a> S3NativeTables<'a> {
         }
         let perm_bytes: Vec<u8> = match null_mode {
             S3NullMode::None => vec![0u8; 120],
-            S3NullMode::PermutedClass => match NullControlLut::new_permuted_class(0x5330_1001) {
-                NullControlLut::PermutedClass { class_perm } => class_perm.to_vec(),
-                _ => unreachable!(),
-            },
+            S3NullMode::PermutedClass | S3NullMode::PermutedClassLive => {
+                match NullControlLut::new_permuted_class(0x5330_1001) {
+                    NullControlLut::PermutedClass { class_perm } => class_perm.to_vec(),
+                    _ => unreachable!(),
+                }
+            }
             S3NullMode::Shuffled2I => match NullControlLut::new_shuffled_2i(0x5330_2002) {
                 NullControlLut::Shuffled2I { idx_perm } => idx_perm.to_vec(),
                 _ => unreachable!(),
@@ -199,6 +226,7 @@ impl<'a> S3NativeTables<'a> {
             j0_f32: drv.htod_copy(&[1.0f32, 0.0, 0.0])?,
             j0_q15: drv.htod_copy(&[Q15_ONE, 0, 0])?,
             null_mode: null_mode as i32,
+            grad_route: grad_route as i32,
             l_max,
         })
     }
@@ -509,6 +537,7 @@ pub unsafe fn launch_s3_native_bwd(
     drv.zero_buf(&mut sc.d_normed_s3)?;
     drv.zero_buf(&mut sc.grad_q_rotor)?;
 
+    let mut grad_route_i32 = tbl.grad_route;
     let mut bwd_attn_params = [
         saved_normed,
         sb.saved_k_proj.as_param(),
@@ -534,6 +563,7 @@ pub unsafe fn launch_s3_native_bwd(
         arg_ptr(&mut lmax_i32),
         arg_ptr(&mut null_m_i32),
         tbl.null_perm.as_param(),
+        arg_ptr(&mut grad_route_i32),
         arg_ptr(&mut b_i32),
         arg_ptr(&mut t_i32),
         arg_ptr(&mut d_i32),
@@ -596,22 +626,26 @@ pub unsafe fn launch_s3_native_bwd(
     ];
     drv.launch(pk.s3_rot_chunk_bwd_p3, (batch as u32, num_chunks as u32, 1), (32, 1, 1), 0, &mut rbp3_params)?;
 
-    let mut op_dc_params = [
-        sc.grad_omegas.as_param(),
-        sb.omegas_f32.as_param(),
-        sb.w_rotor_p13.as_param(),
-        sc.d_normed_s3.as_param(),
-        arg_ptr(&mut n_tok_i32),
-        arg_ptr(&mut d_i32),
-        arg_ptr(&mut h_i32),
-    ];
-    drv.launch(
-        pk.s3_omega_proj_bwd_dc,
-        ((n_tok * num_heads).div_ceil(8) as u32, 1, 1),
-        (128, 1, 1),
-        0,
-        &mut op_dc_params,
-    )?;
+    if tbl.grad_route != 1 {
+        let mut scale_f32 = if tbl.grad_route == 2 { 0.1f32 } else { 1.0f32 };
+        let mut op_dc_params = [
+            sc.grad_omegas.as_param(),
+            sb.omegas_f32.as_param(),
+            sb.w_rotor_p13.as_param(),
+            sc.d_normed_s3.as_param(),
+            arg_ptr(&mut scale_f32),
+            arg_ptr(&mut n_tok_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut h_i32),
+        ];
+        drv.launch(
+            pk.s3_omega_proj_bwd_dc,
+            ((n_tok * num_heads).div_ceil(8) as u32, 1, 1),
+            (128, 1, 1),
+            0,
+            &mut op_dc_params,
+        )?;
+    }
 
     let mut op_w_params = [
         saved_normed,
@@ -630,15 +664,17 @@ pub unsafe fn launch_s3_native_bwd(
         &mut op_w_params,
     )?;
 
-    let mut cnt_i64 = (n_tok * d_model) as i64;
-    let mut add_params = [cur_dc, sc.d_normed_s3.as_param(), arg_ptr(&mut cnt_i64)];
-    drv.launch(
-        pk.p13_add_f32,
-        ((n_tok * d_model).div_ceil(256) as u32, 1, 1),
-        (256, 1, 1),
-        0,
-        &mut add_params,
-    )?;
+    if tbl.grad_route != 1 {
+        let mut cnt_i64 = (n_tok * d_model) as i64;
+        let mut add_params = [cur_dc, sc.d_normed_s3.as_param(), arg_ptr(&mut cnt_i64)];
+        drv.launch(
+            pk.p13_add_f32,
+            ((n_tok * d_model).div_ceil(256) as u32, 1, 1),
+            (256, 1, 1),
+            0,
+            &mut add_params,
+        )?;
+    }
 
     Ok(())
 }
@@ -1076,7 +1112,7 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
     let cb = Hopf2ICodebook::build();
     let alg = Hopf2IGroupAlgebra::build(&cb);
     let tbl = S3HarmonicTable::build(&cb, &alg);
-    let mut s3_tables = S3NativeTables::build(&drv, 8, S3NullMode::None)?;
+    let mut s3_tables = S3NativeTables::build(&drv, 8, S3NullMode::None, S3GradRoute::All)?;
 
     let n_pairs = 64usize;
     let b_blocks = 16usize;
@@ -1440,7 +1476,8 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
         let mut d_cpref_a = drv.htod_copy(&cpref_init_a)?;
         let mut d_cprod_a = drv.alloc_zeros::<i32>(b_a * num_chk_a * h_a * 4)?;
 
-        let (mut lmax_a, mut nm_a, mut ba_i, mut ta_i, mut da_i, mut ha_i, mut nca_i) = (l_a as i32, 0i32, b_a as i32, t_a as i32, d_a as i32, h_a as i32, num_chk_a as i32);
+        let (mut lmax_a, mut nm_a, mut gr_a, mut ba_i, mut ta_i, mut da_i, mut ha_i, mut nca_i) =
+            (l_a as i32, 0i32, 0i32, b_a as i32, t_a as i32, d_a as i32, h_a as i32, num_chk_a as i32);
         let mut ck_zero_f = 0.0f32;
         let null_ptr_a: CUdeviceptr = 0;
 
@@ -1450,7 +1487,7 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
             d_qidx_a.as_param(), d_kidx_a.as_param(), d_rq_a.as_param(), d_rk_a.as_param(), d_meta_a.as_param(),
             d_dcin_a.as_param(), d_dcout_a.as_param(), d_dkp_a.as_param(), d_dvp_a.as_param(),
             d_gqrot_a.as_param(), d_gcls_a.as_param(), d_gg_a.as_param(), d_ggate_a.as_param(),
-            arg_ptr(&mut lmax_a), arg_ptr(&mut nm_a), s3_tables.null_perm.as_param(),
+            arg_ptr(&mut lmax_a), arg_ptr(&mut nm_a), s3_tables.null_perm.as_param(), arg_ptr(&mut gr_a),
             arg_ptr(&mut ba_i), arg_ptr(&mut ta_i), arg_ptr(&mut da_i), arg_ptr(&mut ha_i),
         ];
         let mut rbp1_a = [
@@ -1568,6 +1605,140 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
         assert!(live_om_norm > 1e-1 && live_oh_norm > 1e-1, "Live S3 attn+rotor grad too small: om={live_om_norm} oh={live_oh_norm}");
         println!(
             "  [G2-ATTN-LIVE] 2I quantized fwd -> U'_ell tangent bwd: |delta_Q8| max={max_abs_delta} rms={car_rms:.2} | |grad_omegas|={live_om_norm:.3e} | |grad_oh|={live_oh_norm:.3e} | PASS"
+        );
+
+        // [G2-GRAD-ROUTE] Verify grad_route=0/1/2 + null_mode=3 (PermutedClassLive) vs null_mode=1 (PermutedClass)
+        let mut tbl_perm_col = S3NativeTables::build(&drv, l_a, S3NullMode::PermutedClass, S3GradRoute::All)?;
+        let mut tbl_perm_live = S3NativeTables::build(&drv, l_a, S3NullMode::PermutedClassLive, S3GradRoute::All)?;
+        let mut run_route_case = |tbl_use: &mut S3NativeTables<'_>, route_val: i32| -> Result<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>), String> {
+            let mut d_qr = drv.htod_copy(&q_rot_f32)?;
+            let mut d_rq = drv.htod_copy(&rq_save)?;
+            let mut d_rk = drv.htod_copy(&rk_save)?;
+            let mut d_mt = drv.htod_copy(&meta_smooth)?;
+            drv.zero_buf(&mut d_dcout_a)?;
+            drv.zero_buf(&mut d_dkp_a)?;
+            drv.zero_buf(&mut d_dvp_a)?;
+            drv.zero_buf(&mut d_gqrot_a)?;
+            drv.zero_buf(&mut d_gcls_a)?;
+            drv.zero_buf(&mut d_gg_a)?;
+            drv.zero_buf(&mut d_ggate_a)?;
+            drv.zero_buf(&mut d_gc_loc_a)?;
+            drv.zero_buf(&mut d_cg_in_a)?;
+            drv.zero_buf(&mut d_gom_a)?;
+            drv.zero_buf(&mut d_goh_a)?;
+            let mut nm_v = tbl_use.null_mode;
+            let mut gr_v = route_val;
+            let (mut lm_v, mut nt_v, mut b_v, mut t_v, mut d_v, mut h_v, mut nc_v) =
+                (l_a as i32, n_a as i32, b_a as i32, t_a as i32, d_a as i32, h_a as i32, num_chk_a as i32);
+            let mut qp = [
+                d_norm_a.as_param(), d_kp_a.as_param(), d_qr.as_param(), tbl_use.quats_f32.as_param(), tbl_use.coset_table.as_param(),
+                arg_ptr(&mut nm_v), tbl_use.null_perm.as_param(), d_qidx_a.as_param(), d_kidx_a.as_param(), d_rq.as_param(), d_rk.as_param(),
+                arg_ptr(&mut nt_v), arg_ptr(&mut d_v), arg_ptr(&mut h_v),
+            ];
+            let mut bp = [
+                d_norm_a.as_param(), d_kp_a.as_param(), d_vp_a.as_param(), d_qr.as_param(),
+                tbl_use.rel_class_lut.as_param(), tbl_use.chi_f32.as_param(), d_gains_a.as_param(), d_gate_a.as_param(),
+                d_qidx_a.as_param(), d_kidx_a.as_param(), d_rq.as_param(), d_rk.as_param(), d_mt.as_param(),
+                d_dcin_a.as_param(), d_dcout_a.as_param(), d_dkp_a.as_param(), d_dvp_a.as_param(),
+                d_gqrot_a.as_param(), d_gcls_a.as_param(), d_gg_a.as_param(), d_ggate_a.as_param(),
+                arg_ptr(&mut lm_v), arg_ptr(&mut nm_v), tbl_use.null_perm.as_param(), arg_ptr(&mut gr_v),
+                arg_ptr(&mut b_v), arg_ptr(&mut t_v), arg_ptr(&mut d_v), arg_ptr(&mut h_v),
+            ];
+            let mut r1 = [
+                d_om_af.as_param(), d_oh_af.as_param(), d_j0_af.as_param(), d_qr.as_param(),
+                d_gqrot_a.as_param(), d_gc_loc_a.as_param(), arg_ptr(&mut b_v), arg_ptr(&mut t_v), arg_ptr(&mut h_v),
+            ];
+            let mut r2 = [
+                d_cunc_a.as_param(), d_cpref_a.as_param(), d_cprod_a.as_param(), d_j0_af.as_param(),
+                arg_ptr(&mut ck_zero_f), d_gc_loc_a.as_param(), d_cg_in_a.as_param(), null_param(&null_ptr_a),
+                arg_ptr(&mut b_v), arg_ptr(&mut nc_v), arg_ptr(&mut h_v),
+            ];
+            let mut r3 = [
+                d_cpref_a.as_param(), d_om_af.as_param(), d_oh_af.as_param(), d_j0_af.as_param(),
+                d_qr.as_param(), d_gqrot_a.as_param(), d_cg_in_a.as_param(), d_gom_a.as_param(), d_goh_a.as_param(),
+                arg_ptr(&mut b_v), arg_ptr(&mut t_v), arg_ptr(&mut h_v),
+            ];
+            unsafe {
+                drv.launch(pk.s3_quantize_qk_2i, ((n_a * h_a * 4).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)?;
+                drv.launch(pk.s3_attn_bwd, ((b_a * h_a) as u32, t_a.div_ceil(32) as u32, 1), (256, 1, 1), 0, &mut bp)?;
+                drv.launch(pk.s3_rot_chunk_bwd_p1, (b_a as u32, num_chk_a as u32, 1), (32, 1, 1), 0, &mut r1)?;
+                drv.launch(pk.s3_rot_chunk_bwd_p2, (b_a as u32, 1, 1), (32, 1, 1), 0, &mut r2)?;
+                drv.launch(pk.s3_rot_chunk_bwd_p3, (b_a as u32, num_chk_a as u32, 1), (32, 1, 1), 0, &mut r3)?;
+            }
+            drv.synchronize()?;
+            Ok((
+                drv.dtoh_copy(&d_dcout_a)?,
+                drv.dtoh_copy(&d_dkp_a)?,
+                drv.dtoh_copy(&d_dvp_a)?,
+                drv.dtoh_copy(&d_gqrot_a)?,
+                drv.dtoh_copy(&d_gcls_a)?,
+                drv.dtoh_copy(&d_gg_a)?,
+                drv.dtoh_copy(&d_ggate_a)?,
+                drv.dtoh_copy(&d_gom_a)?,
+                drv.dtoh_copy(&d_goh_a)?,
+            ))
+        };
+
+        let (dc0, dkp0, dvp0, gq0, gcls0, gg0, ggt0, gom0, goh0) = run_route_case(&mut s3_tables, 0)?;
+        let (dc1, dkp1, dvp1, gq1, gcls1, gg1, ggt1, gom1, goh1) = run_route_case(&mut s3_tables, 1)?;
+        let (dc2, dkp2, _dvp2, _gq2, _gcls2, _gg2, _ggt2, _gom2, _goh2) = run_route_case(&mut s3_tables, 2)?;
+
+        let max_abs_dc1 = dc1.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+        let max_abs_dkp1 = dkp1.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+        assert_eq!(max_abs_dc1, 0.0, "G2-GRAD-ROUTE rotor-only d_carrier_out != 0: {max_abs_dc1}");
+        assert_eq!(max_abs_dkp1, 0.0, "G2-GRAD-ROUTE rotor-only d_k_proj != 0: {max_abs_dkp1}");
+
+        let max_diff = |a: &[f32], b: &[f32]| -> f64 {
+            a.iter().zip(b.iter()).map(|(&x, &y)| ((x - y) as f64).abs()).fold(0.0f64, f64::max)
+        };
+        let mut r1_max_diff = 0.0f64;
+        for (name, a, b) in [
+            ("grad_q_rotor", &gq0, &gq1),
+            ("grad_omegas", &gom0, &gom1),
+            ("grad_omega_head", &goh0, &goh1),
+            ("grad_gains", &gg0, &gg1),
+            ("grad_gate_s3", &ggt0, &ggt1),
+            ("d_v_proj", &dvp0, &dvp1),
+            ("grad_class", &gcls0, &gcls1),
+        ] {
+            let d = max_diff(a, b);
+            assert!(d < 1e-6, "G2-GRAD-ROUTE rotor-only mismatch on {name}: max_diff={d}");
+            r1_max_diff = r1_max_diff.max(d);
+        }
+
+        let dc0_scaled: Vec<f64> = dc0.iter().map(|&v| 0.1 * v as f64).collect();
+        let dc2_f64: Vec<f64> = dc2.iter().map(|&v| v as f64).collect();
+        let dkp0_scaled: Vec<f64> = dkp0.iter().map(|&v| 0.1 * v as f64).collect();
+        let dkp2_f64: Vec<f64> = dkp2.iter().map(|&v| v as f64).collect();
+        let (rel_dc2, _) = rel_l2_and_cos_f64(&dc2_f64, &dc0_scaled);
+        let (rel_dkp2, _) = rel_l2_and_cos_f64(&dkp2_f64, &dkp0_scaled);
+        assert!(rel_dc2 < 1e-6 && rel_dkp2 < 1e-6, "G2-GRAD-ROUTE damped-0.1 failed: dc={rel_dc2} dkp={rel_dkp2}");
+
+        let (_, _, _, gq_col, _, _, _, gom_col, goh_col) = run_route_case(&mut tbl_perm_col, 0)?;
+        let (_, _, _, gq_live, _, _, _, gom_live, goh_live) = run_route_case(&mut tbl_perm_live, 0)?;
+        let tangent_norm = |gq: &[f32]| -> f64 {
+            let mut sum = 0.0f64;
+            for ht in 0..(n_a * h_a) {
+                let q = &q_rot_f32[ht * 4..ht * 4 + 4];
+                let g = &gq[ht * 4..ht * 4 + 4];
+                let dot: f64 = (0..4).map(|i| q[i] as f64 * g[i] as f64).sum();
+                for i in 0..4 {
+                    let t = g[i] as f64 - dot * (q[i] as f64);
+                    sum += t * t;
+                }
+            }
+            sum.sqrt()
+        };
+        let gq_tan_col = tangent_norm(&gq_col);
+        let gq_tan_live = tangent_norm(&gq_live);
+        let gom_col_norm = gom_col.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+        let gom_live_norm = gom_live.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+        let goh_live_norm = goh_live.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+        assert!(gq_tan_col < 1e-4 && gom_col_norm < 1e-4, "G2-GRAD-ROUTE PermutedClass expected collapsed tangent: gq_tan={gq_tan_col} gom={gom_col_norm}");
+        assert!(gq_tan_live > 1e-1 && gom_live_norm > 1e-1 && goh_live_norm > 1e-1, "G2-GRAD-ROUTE PermutedClassLive collapsed: gq_tan={gq_tan_live} gom={gom_live_norm} goh={goh_live_norm}");
+        let _ = goh_col;
+        println!(
+            "  [G2-GRAD-ROUTE] rotor-only: d_k_proj=0 d_carrier=0 rotor_max_diff={r1_max_diff:.2e} | damped-0.1: dc_rel={rel_dc2:.2e} dkp_rel={rel_dkp2:.2e} | null_mode=3 (PermutedClassLive) |gq_tan|={gq_tan_live:.3e} vs null_mode=1 |gq_tan|={gq_tan_col:.3e} | PASS"
         );
     }
 

@@ -11,8 +11,8 @@
 
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUstream, CudaDriver, DeviceBuf};
 use crate::p13_native::{
-    commit_s3_native_adamw, launch_s3_native_bwd, launch_s3_native_fwd, P13Kernels, S3NativeBlock,
-    S3NativeScratch, S3NativeTables, S3NullMode,
+    commit_s3_native_adamw, launch_s3_native_bwd, launch_s3_native_fwd, P13Kernels, S3GradRoute,
+    S3NativeBlock, S3NativeScratch, S3NativeTables, S3NullMode,
 };
 use std::f64::consts::LN_2;
 use std::ffi::c_void;
@@ -122,6 +122,7 @@ pub struct Gate1Config {
     pub s3_harmonics_native: bool,
     pub s3_bandlimit: usize,
     pub s3_null: S3NullMode,
+    pub s3_grad_route: S3GradRoute,
 }
 
 #[inline]
@@ -3092,15 +3093,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     let p13_tc = if gcfg.tc_trunk { p13_kernels.as_ref() } else { None };
     let mut s3_native_state = if gcfg.s3_harmonics_native {
-        let tbl = S3NativeTables::build(&drv, gcfg.s3_bandlimit, gcfg.s3_null)?;
+        let tbl = S3NativeTables::build(&drv, gcfg.s3_bandlimit, gcfg.s3_null, gcfg.s3_grad_route)?;
         let mut blks = Vec::with_capacity(nb);
         for bi in 0..nb {
             blks.push(S3NativeBlock::new(&drv, bi, gcfg.batch, block_t_len[bi], nh)?);
         }
         let sc = S3NativeScratch::new(&drv, n_tok, d, gcfg.batch, nh)?;
         println!(
-            "[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | L_max={} | null={} | tc_trunk={}",
-            gcfg.s3_bandlimit, gcfg.s3_null.as_str(), gcfg.tc_trunk
+            "[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | L_max={} | null={} | grad_route={} | tc_trunk={}",
+            gcfg.s3_bandlimit, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str(), gcfg.tc_trunk
         );
         Some((tbl, blks, sc))
     } else {
@@ -5862,8 +5863,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     let om_l2 = drv.dtoh_copy(&s3_sc.grad_omegas)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
                     let r2_sum = oh2_sum + wr2_sum;
                     println!(
-                        "[S3-P13 step={:4}] L_max={} null={} | grad_g={:.3e} grad_c={:.3e} grad_rotor={:.3e} (oh={:.3e} wrot={:.3e} om_blk0={:.3e}) grad_gate={:.3e}",
-                        step, tbl.l_max, gcfg.s3_null.as_str(),
+                        "[S3-P13 step={:4}] L_max={} null={} grad_route={} | grad_g={:.3e} grad_c={:.3e} grad_rotor={:.3e} (oh={:.3e} wrot={:.3e} om_blk0={:.3e}) grad_gate={:.3e}",
+                        step, tbl.l_max, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str(),
                         (g2_sum.sqrt()) * inv_tok_arg as f64,
                         (c2_sum.sqrt()) * inv_tok_arg as f64,
                         (r2_sum.sqrt()) * inv_tok_arg as f64,
@@ -6110,8 +6111,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         first_train_nll.unwrap_or(val_init.nll), last_train_nll, val_init.nll, last_val.nll
     );
     println!(
-        "[P13-SPEED] steps={} | {:.2} ms/step | {:.0} train tok/s | tc_trunk={} | s3_harmonics_native={} | L_max={} | null={}",
-        steps_done, ms_per_step, avg_train_tps, gcfg.tc_trunk, gcfg.s3_harmonics_native, gcfg.s3_bandlimit, gcfg.s3_null.as_str()
+        "[P13-SPEED] steps={} | {:.2} ms/step | {:.0} train tok/s | tc_trunk={} | s3_harmonics_native={} | L_max={} | null={} | grad_route={}",
+        steps_done, ms_per_step, avg_train_tps, gcfg.tc_trunk, gcfg.s3_harmonics_native, gcfg.s3_bandlimit, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str()
     );
 
     if gcfg.weight_code == 3 {

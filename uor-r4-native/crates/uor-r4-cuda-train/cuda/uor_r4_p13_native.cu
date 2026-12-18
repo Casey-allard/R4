@@ -1693,6 +1693,7 @@ extern "C" __global__ __launch_bounds__(128, 4) void s3_rotor_omega_proj_bwd_dca
     const float* __restrict__ omegas_f32,   // [N_tok, H, 3]
     const float* __restrict__ w_rotor_p13,  // [H, 3, 16]
     float* __restrict__ d_carrier,          // [N_tok, d_model] (in/out)
+    float scale,
     int32_t N_tok,
     int32_t d_model,
     int32_t H
@@ -1715,6 +1716,7 @@ extern "C" __global__ __launch_bounds__(128, 4) void s3_rotor_omega_proj_bwd_dca
             dc_add += grad_omegas[oidx] * w_rotor_p13[(h * 3 + c) * 16 + i];
         }
     }
+    dc_add *= scale;
     const size_t cidx = static_cast<size_t>(tok) * d_model + h * d_head + i;
     d_carrier[cidx] = fminf(fmaxf(d_carrier[cidx] + dc_add, -4.0f), 4.0f);
 }
@@ -2434,7 +2436,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_native_attn_fwd_kernel(
     if (b >= B || h >= H) return;
 
     for (int i = threadIdx.x; i < 14400; i += blockDim.x) s_rel_lut[0][i] = rel_class_lut[i];
-    if (null_mode == 1 && threadIdx.x < 9) s_perm[threadIdx.x] = null_perm[threadIdx.x];
+    if ((null_mode == 1 || null_mode == 3) && threadIdx.x < 9) s_perm[threadIdx.x] = null_perm[threadIdx.x];
     const int limit = (l_max < 8) ? l_max : 8;
     if (threadIdx.x < 9) {
         float acc = 0.0f;
@@ -2469,7 +2471,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_native_attn_fwd_kernel(
                 const uint8_t iq = saved_q_idx[ht_q * 4 + blk];
                 const uint8_t ik = saved_k_idx[ht_k * 4 + blk];
                 uint8_t cls = s_rel_lut[iq][ik];
-                if (null_mode == 1) cls = s_perm[cls];
+                if (null_mode == 1 || null_mode == 3) cls = s_perm[cls];
                 sc += saved_q_gain[ht_q * 4 + blk] * saved_k_gain[ht_k * 4 + blk] * s_c[cls];
             }
             s_dt = sc;
@@ -2554,6 +2556,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_native_attn_bwd_kernel(
     int32_t l_max,
     int32_t null_mode,
     const uint8_t* __restrict__ null_perm,
+    int32_t grad_route,
     int32_t B,
     int32_t T,
     int32_t d_model,
@@ -2577,8 +2580,9 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_native_attn_bwd_kernel(
     if (b >= B || h >= H) return;
 
     for (int i = threadIdx.x; i < 14400; i += blockDim.x) s_rel_lut[0][i] = rel_class_lut[i];
-    if (null_mode == 1 && threadIdx.x < 9) s_perm[threadIdx.x] = null_perm[threadIdx.x];
+    if ((null_mode == 1 || null_mode == 3) && threadIdx.x < 9) s_perm[threadIdx.x] = null_perm[threadIdx.x];
     const int limit = (l_max < 8) ? l_max : 8;
+    const float trunk_scale = (grad_route == 1) ? 0.0f : ((grad_route == 2) ? 0.1f : 1.0f);
     if (threadIdx.x < 9) {
         s_g[threadIdx.x] = gains[h * 9 + threadIdx.x];
         float acc = 0.0f;
@@ -2686,7 +2690,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_native_attn_bwd_kernel(
                 const uint8_t iq = saved_q_idx[ht_q * 4 + blk];
                 const uint8_t ik = saved_k_idx[ht_k * 4 + blk];
                 uint8_t cls = s_rel_lut[iq][ik];
-                if (null_mode == 1) cls = s_perm[cls];
+                if (null_mode == 1 || null_mode == 3) cls = s_perm[cls];
                 const float rq = saved_q_gain[ht_q * 4 + blk];
                 const float rk = saved_k_gain[ht_k * 4 + blk];
                 const float c_val = s_c[cls];
@@ -2714,7 +2718,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_native_attn_bwd_kernel(
                 const float uq2 = s_uq[warp_id][blk * 4 + 2];
                 const float uq3 = s_uq[warp_id][blk * 4 + 3];
                 const float x = uq0 * uk[0] + uq1 * uk[1] + uq2 * uk[2] + uq3 * uk[3];
-                const float df_dx = (null_mode == 0) ? p13_cheb_u_deriv_sum(x, s_g, limit) : 0.0f;
+                const float df_dx = (null_mode != 1) ? p13_cheb_u_deriv_sum(x, s_g, limit) : 0.0f;
 
                 const float sk_tan = ds_lane * rq * df_dx;
                 const float gkr[4] = {
@@ -2723,12 +2727,14 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_native_attn_bwd_kernel(
                     drk * uk[2] + sk_tan * (uq2 - x * uk[2]),
                     drk * uk[3] + sk_tan * (uq3 - x * uk[3])
                 };
-                const float conj_rk[4] = {rot_k[0], -rot_k[1], -rot_k[2], -rot_k[3]};
-                float gk_raw[4];
-                p13_qmul_f32(conj_rk, gkr, gk_raw);
-                #pragma unroll
-                for (int j = 0; j < 4; ++j) {
-                    atomicAdd(&d_k_proj[tok_k * (H * 16) + h * 16 + blk * 4 + j], gk_raw[j]);
+                if (trunk_scale != 0.0f) {
+                    const float conj_rk[4] = {rot_k[0], -rot_k[1], -rot_k[2], -rot_k[3]};
+                    float gk_raw[4];
+                    p13_qmul_f32(conj_rk, gkr, gk_raw);
+                    #pragma unroll
+                    for (int j = 0; j < 4; ++j) {
+                        atomicAdd(&d_k_proj[tok_k * (H * 16) + h * 16 + blk * 4 + j], gk_raw[j] * trunk_scale);
+                    }
                 }
                 const float conj_k[4] = {k_raw[0], -k_raw[1], -k_raw[2], -k_raw[3]};
                 float grk[4];
@@ -2765,12 +2771,14 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_native_attn_bwd_kernel(
                     drq * s_uq[warp_id][blk * 4 + 3] + s_gq_tan[warp_id][blk * 4 + 3]
                 };
                 if (gqr[0] != 0.0f || gqr[1] != 0.0f || gqr[2] != 0.0f || gqr[3] != 0.0f) {
-                    const float conj_rq[4] = {rot_q[0], -rot_q[1], -rot_q[2], -rot_q[3]};
-                    float gq_raw[4];
-                    p13_qmul_f32(conj_rq, gqr, gq_raw);
-                    #pragma unroll
-                    for (int j = 0; j < 4; ++j) {
-                        atomicAdd(&d_carrier_out[tok_q * d_model + h * d_head + blk * 4 + j], gq_raw[j]);
+                    if (trunk_scale != 0.0f) {
+                        const float conj_rq[4] = {rot_q[0], -rot_q[1], -rot_q[2], -rot_q[3]};
+                        float gq_raw[4];
+                        p13_qmul_f32(conj_rq, gqr, gq_raw);
+                        #pragma unroll
+                        for (int j = 0; j < 4; ++j) {
+                            atomicAdd(&d_carrier_out[tok_q * d_model + h * d_head + blk * 4 + j], gq_raw[j] * trunk_scale);
+                        }
                     }
                     const float conj_q[4] = {
                         s_qraw[warp_id][blk * 4 + 0], -s_qraw[warp_id][blk * 4 + 1],

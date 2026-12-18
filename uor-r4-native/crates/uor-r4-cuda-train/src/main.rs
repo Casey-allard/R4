@@ -589,6 +589,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut s3_harmonics_native = false;
     let mut s3_bandlimit: usize = 8;
     let mut s3_null = p13_native::S3NullMode::None;
+    let mut s3_grad_route = p13_native::S3GradRoute::All;
 
     let mut i = 1;
     while i < args.len() {
@@ -856,7 +857,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "none" => p13_native::S3NullMode::None,
                     "permuted-class" => p13_native::S3NullMode::PermutedClass,
                     "shuffled-2i" => p13_native::S3NullMode::Shuffled2I,
-                    other => panic!("--s3-null takes none, permuted-class, or shuffled-2i (got {other})"),
+                    "permuted-class-live" => p13_native::S3NullMode::PermutedClassLive,
+                    other => panic!(
+                        "--s3-null takes none, permuted-class, shuffled-2i, or permuted-class-live (got {other})"
+                    ),
+                };
+                i += 2;
+            }
+            "--s3-grad-route" if i + 1 < args.len() => {
+                s3_grad_route = match args[i + 1].as_str() {
+                    "all" => p13_native::S3GradRoute::All,
+                    "rotor-only" => p13_native::S3GradRoute::RotorOnly,
+                    "damped-0.1" => p13_native::S3GradRoute::Damped01,
+                    other => panic!("--s3-grad-route takes all, rotor-only, or damped-0.1 (got {other})"),
                 };
                 i += 2;
             }
@@ -988,6 +1001,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             s3_harmonics_native,
             s3_bandlimit,
             s3_null,
+            s3_grad_route,
         };
         gate1::run_gate1(gcfg)
     } else {
