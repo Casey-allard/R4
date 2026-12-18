@@ -2870,32 +2870,21 @@ export class ConvertedUorR4Model {
 
     if (this.webgpu) {
       let i = commonPrefix;
-      let pendingSync: Promise<void> | null = null;
-      let pendingSyncedTokens = commonPrefix;
+      const prewarmBatch = Math.min(16, MAX_PREFILL_BATCH);
       while (i < prefixIds.length) {
         if (options.shouldAbort?.()) {
           aborted = true;
           break;
         }
-        const chunkEnd = Math.min(prefixIds.length, i + MAX_PREFILL_BATCH);
+        const chunkEnd = Math.min(prefixIds.length, i + prewarmBatch);
         const chunk = prefixIds.slice(i, chunkEnd);
         await this.prefillBatchAsync(chunk, i, useSparsemax, preserve4D);
         for (const id of chunk) this.cachedTokenIds.push(id);
         i = chunkEnd;
-        if (pendingSync) {
-          await pendingSync;
-          pendingSync = null;
-          options.onProgress?.(pendingSyncedTokens, prefixIds.length);
-          await yieldToLoop();
-        }
-        pendingSyncedTokens = this.cachedTokenIds.length;
-        pendingSync = this.webgpu.syncQueue();
-      }
-      if (pendingSync) {
-        await pendingSync;
-        pendingSync = null;
+        await this.webgpu.syncQueue();
         options.onProgress?.(this.cachedTokenIds.length, prefixIds.length);
-        await yieldToLoop();
+        // Yield ~28ms between background prewarm chunks so macOS Metal WindowServer & UI remain fluid
+        await new Promise<void>((resolve) => setTimeout(resolve, 28));
       }
     } else {
       const stride = 6;
@@ -2988,8 +2977,6 @@ export class ConvertedUorR4Model {
     if (this.webgpu) {
       const lastIdx = promptIds.length - 1;
       let i = commonPrefix;
-      let pendingSync: Promise<void> | null = null;
-      let pendingSyncedDone = 0;
 
       while (i < lastIdx) {
         if (options.shouldAbort?.()) {
@@ -3001,22 +2988,9 @@ export class ConvertedUorR4Model {
         totalPopcountOps += await this.prefillBatchAsync(chunk, i, useSparsemax, preserve4D);
         for (const id of chunk) this.cachedTokenIds.push(id);
         i = chunkEnd;
-        if (pendingSync) {
-          await pendingSync;
-          pendingSync = null;
-          options.onPrefillProgress?.(pendingSyncedDone, prefillToCompute, commonPrefix);
-          await yieldToLoop();
-        }
-        pendingSyncedDone = i - commonPrefix;
-        pendingSync = this.webgpu.syncQueue();
-      }
-      if (pendingSync) {
-        await pendingSync;
-        pendingSync = null;
-        if (stoppedReason !== 'abort' && prefillToCompute > 0) {
-          options.onPrefillProgress?.(i - commonPrefix, prefillToCompute, commonPrefix);
-          await yieldToLoop();
-        }
+        await this.webgpu.syncQueue();
+        options.onPrefillProgress?.(i - commonPrefix, prefillToCompute, commonPrefix);
+        await yieldToLoop();
       }
 
       if (stoppedReason !== 'abort' && i <= lastIdx) {

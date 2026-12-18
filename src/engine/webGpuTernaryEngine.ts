@@ -20,7 +20,7 @@ export const GPU_ACT_PLANES_STRIDE = 5;
 // Maximum tokens verified simultaneously with logits in ONE single-weight-load GPU pass (1 anchor + up to 7 D11 draft tokens)
 export const MAX_SPEC_BATCH = 8;
 // Maximum prompt tokens prefilled simultaneously in ONE single-weight-load GPU pass (no LM head)
-export const MAX_PREFILL_BATCH = 64;
+export const MAX_PREFILL_BATCH = 32;
 // Compact GPU-reduced Top-K candidate count per token (512 bytes readback instead of 1+ MB full logits!)
 export const GPU_TOPK_K = 64;
 const GPU_TOPK_CHUNKS = 64;
@@ -1760,7 +1760,7 @@ fn main(
   let lane = lid.x & 15u;
   let r = wid.x * 8u + rowInWg;
 
-  let totalB = min(step.batchSize, 64u);
+  let totalB = min(step.batchSize, 32u);
   let kBase = wid.y * 8u;
   let localB = select(0u, min(8u, totalB - kBase), kBase < totalB);
   let scaleStride = step.actScaleStride;
@@ -4008,11 +4008,8 @@ export class WebGpuTernaryEngine {
 
       const maxStorage = Math.min(adapter.limits.maxStorageBufferBindingSize, 1024 * 1024 * 1024);
       const maxBuf = Math.min(adapter.limits.maxBufferSize, 2048 * 1024 * 1024);
-      const wantsSubgroups = Boolean(
-        adapter.features?.has('subgroups') &&
-          Number(adapter.info?.subgroupMinSize ?? adapter.limits.minSubgroupSize ?? 0) >= 16
-      );
-      const subgroupAttempts = wantsSubgroups ? [true, false] : [false];
+      // Use shared-memory 8x16 reduction by default: measured 36.4 GB/s vs 34.9 GB/s for subgroups on Apple Silicon Metal.
+      const subgroupAttempts: readonly boolean[] = [false];
 
       for (const trySubgroups of subgroupAttempts) {
         let device: GpuDeviceLike | null = null;

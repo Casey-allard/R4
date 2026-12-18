@@ -203,13 +203,13 @@ test('SpeculativeHopfDraftEngine.resetSequenceOnly keeps learned transitions war
   assert.equal(draft.getLearnedEntryCount(), 0);
 });
 
-test('WebGPU kernel config enables 64-token batched prefill, 4-bit activation planes, vec4 weight loads, fused kernels, and optional subgroups', () => {
-  assert.equal(MAX_PREFILL_BATCH, 64);
+test('WebGPU kernel config enables 32-token batched prefill, 4-bit activation planes, vec4 weight loads, fused kernels, and optional subgroups', () => {
+  assert.equal(MAX_PREFILL_BATCH, 32);
   assert.equal(GPU_ACT_PLANES_STRIDE, 5);
   assert.ok(TERNARY_MATVEC_WGSL.includes('wBits: array<vec4<u32>>'));
   assert.ok(TERNARY_MATVEC_WGSL.includes('wScales: array<u32>'));
   assert.ok(TERNARY_MATVEC_WGSL.includes('unpack2x16float'));
-  assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('min(step.batchSize, 64u)'));
+  assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('min(step.batchSize, 32u)'));
   assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('wBits: array<vec4<u32>>'));
   assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('xTilePlanes: array<u32, 640>'));
   assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('partialAcc4: array<vec4<f32>, 128>'));
