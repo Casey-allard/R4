@@ -5488,7 +5488,7 @@ extern "C" __global__ __launch_bounds__(128, 4) void hopf_qkn_m10_bwd_kq_post_ke
         for (int w = 0; w < warps_per_head; ++w) {
             sum_dq += bwd_kq_part[(ht * warps_per_head + w) * 32 + lane16];
         }
-        const float gq_own = sum_dq * inv_sqrt_dh;
+        const float gq_own = __fmul_rn(sum_dq, inv_sqrt_dh);
 
         float pend_own = 0.0f;
         if (t + 1 < T) {
@@ -5497,9 +5497,9 @@ extern "C" __global__ __launch_bounds__(128, 4) void hopf_qkn_m10_bwd_kq_post_ke
             for (int w = 0; w < warps_per_head; ++w) {
                 sum_dk_next += bwd_kq_part[(ht_next * warps_per_head + w) * 32 + 16 + lane16];
             }
-            pend_own = sum_dk_next * inv_sqrt_dh;
+            pend_own = __fmul_rn(sum_dk_next, inv_sqrt_dh);
         }
-        const float gt_own = pend_own + gq_own;
+        const float gt_own = __fadd_rn(pend_own, gq_own);
         const float uk_own = static_cast<float>(saved_kq_sh[ht * 32 + lane16]) * (1.0f / 256.0f);
 
         float dotk = 0.0f;
