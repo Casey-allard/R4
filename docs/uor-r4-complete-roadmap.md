@@ -31,11 +31,20 @@ Everything built and locked on `main` today is the exact foundation required by 
 
 - **Mixed-Curriculum Check (`mixgen`, `90%` prose + `10%` leak-free interleaved recall):**
   - Proves a single `V11-F` (`mode 10`) checkpoint maintains matched `6×2048` pure-prose fluency (`Bar 1`: `M ≤ P + 0.015`) alongside multi-lag associative recall (`Bar 2a/2b/2c`) and full `WO-04` browser parity (`Bar 3`).
-- **Gate:** Passes unlock **Stage 2B** immediately on the locked V11-F base.
+- **Gate:** Passes unlock **Stage 2B** immediately on the locked V11-F base. (Post-B2 execution rule: run the ~30-min Stage 1.5 Two-Stage check cleanly, skip B3 micro-tuning on legacy `E8`, and go straight into Stage 2B.)
+
+### Lean R&D Gate Policy [**OPERATING RULE**]
+- **R&D Iteration Gate (~3 min, zero quality compromise):** Run Rust/core unit tests + `--grad-compare` (0 mismatches) + active `WO-04` browser contract test on every feature-branch change.
+- **Full Milestone Merge Gate:** Reserve the 13 legacy pre-V11 smoke tests (`S1..V11-D`) and full multi-hour endurance checks exclusively for final milestone merges to `main`, eliminating ~1.5-hour gate bloat per R&D loop while keeping strict parity on active architectures.
 
 ---
 
 ## Stage 2 — Native Hopf Geometry, Harmonics & Lie Growth [**PLANNED — RECEIPT-GATED**]
+
+### 4090 Hardware Acceleration Baseline (Built Directly Into Stage 2B+)
+- **Forward `Z/256Z` Bit-Plane Execution (`and.popc` / `xor.popc` & `INT8 wmma`):** Execute discrete `2I` Hopf / `Z/256Z` bit-plane products natively on Ada Lovelace (`SM 8.9`, RTX 4090) 1-bit Binary Tensor Cores (`mma.sync ... b1.b1.s32.xor.popc`/`and.popc`, `~1,320–2,640 TOPS`) and INT8 Tensor Cores (`~660 TOPS`) instead of ~41 TOPS scalar CUDA-core popcnt — zero float matmuls and zero softmax.
+- **Fidelity-Preserving Backward Gradients:** Keep backward `dy` in **block-scaled INT8** on `INT8` Tensor Cores (`W^T @ dy`, `dy^T @ x`) so 1-bit/ternary forward speed never introduces 1-bit gradient noise that degrades convergence in later stages.
+- **Chunkwise-Parallel Memory Scan:** Replace the 48-block serial `T=2048` recurrence (which leaves ~62% of the 4090's 128 SMs idle) with a chunkwise-parallel scan paired with Stage 2B.
 
 ### Stage 2B — Native Hopf `S³ → S² × S¹` Weights (`≤ 2.5 bpw`)
 - Replace E8 weight codes in routed projections with native **`2I` orbit Hopf coding** (`30` base points on `S² × 4` fibre phases + log gain; two-level residual), trained via Hopf QAT.
@@ -98,3 +107,48 @@ The browser's `2–4 GB` WASM/WebGPU limit is a **RAM/buffer cap**, not a storag
 2. **Data & Training Economics:**
    - Validate all Stages 1–3 receipts at **`$0/hr` on `wick`** first.
    - Scale intelligence using **teacher logit/state distillation** (`10×–30×` token efficiency vs raw from-scratch) + **verifiable coding RL (RLVR)** against real compilers and unit tests on multi-GPU cloud runs.
+
+---
+
+## Stage 5 — R4 1-Day 4090 Training Architecture (Phase 2) [**PLANNED — RECEIPT-GATED**]
+
+**Goal:** Reinvent training specifically for R4 so that even **1T effective addressable parameters** trains/populates in **≤ 1 day on a single 24 GB RTX 4090 (`wick`)**, rather than inheriting dense Transformer FLOP (`6 · N · D`) and optimizer-state (`16 B/param`) equations.
+
+### Operating Rule: Make It Work Before Making It Fast
+- **Phase 1 (Current Track — Geometry First):** Prove `Stage 1.5` (Two-Stage), `Stage 2B` (Hopf `2I` + Cayley metric), and `Stage 2C` (`S³` harmonics + `Cl(0,6)`) under **boring, verified AdamW + backprop** (`B2` on `wick`). Never debug *new geometry* and *new training algorithms* at the same time; Phase 1 locks the exact BPB, recall, and `WO-04` ground-truth baseline.
+- **Phase 2 (Training Reinvention):** Once R4's geometry works end to end under AdamW, ablate each training breakthrough below **one at a time** against the locked Phase 1 AdamW baseline on `wick` at equal wall-clock 4090-hours.
+
+### The Five R4 1-Day 4090 Training Levers
+1. **Decouple 1T Addressable Capacity from ~50M–150M Active Params (`R4-on-R4` + `UOR-ADDR` Streaming):**
+   - Route only ~`0.01%` of capacity per token (`L=1` fast trunk handles predictable syntax/boilerplate; specialist cosets activate sparsely), dropping active compute per token by orders of magnitude while streaming cold domain shards from NVMe SSD so active 4090 VRAM stays `≤ 24 GB`.
+2. **One-Pass `UOR-ADDR` Memorization (Zero SGD for Raw Facts):**
+   - Populate canonical `UOR-ADDR` codebooks, API/syntax lookup tables, and domain tile banks on NVMe in **a single deterministic pass** (exact `BLAKE3` / Cayley-metric clustering + `V11-F` integer writes) rather than burning trillions of backprop steps memorizing static facts. Reserve gradient updates strictly for the small reasoning/composition/routing core.
+3. **Zero-AdamW Discrete Cayley-Hop Optimizer + Chunkwise/Block-Local Updates:**
+   - Replace `12–16 B/param` FP32 shadow + AdamW `m, v` tensors and serial `T=2048` global BPTT with **low-bit/integer Cayley-hop transitions on `2I ⊂ S³` / `Cl(0,6)`** paired with **chunkwise-parallel / block-local updates**, freeing 4×–8× VRAM and eliminating sequential scan bubbles.
+4. **Function-Preserving Lie & Harmonic Growth (`L = 1 → 2 → 4`, `2T → 2I → 2I×2I`):**
+   - Start training on the tiny `L=1` trunk at maximum 4090 throughput, then split cosets and raise harmonic degree in function-preserving steps so ~90% of capacity only runs during the final training phase (**≥ 20% → 3×–5× fewer GPU-hours** than full capacity from step 0).
+5. **Surprise-Gated Sparse Backprop + High-Density Distillation:**
+   - Gate backward passes with the cubic rational gate so predictable tokens already solved by the `L=1` trunk skip 70–80% of backward work, combined with top-K teacher logit/state distillation (**10×–30×** token efficiency over raw pretraining).
+
+### Phase 2 Gate Progression (Receipt Required Before Locking Each Lever)
+- **P2-A:** Surprise-gated sparse backprop achieves matched held-out BPB & recall vs locked AdamW baseline with **≥ 2.5× wall-clock speedup** on `wick`.
+- **P2-B:** Function-preserving Lie/harmonic growth (`L=1 → 2 → 4`) beats full-from-step-0 AdamW at equal 4090 GPU-hours.
+- **P2-C:** Chunkwise-parallel + discrete Cayley-hop / low-state optimizer replaces FP32 AdamW shadows within target BPB parity and cuts optimizer VRAM by **≥ 4×**.
+- **P2-D:** One-pass `UOR-ADDR` NVMe manifold population + core reasoning fine-tuning reaches multi-billion / 1T-addressable domain coverage inside **≤ 24 hours on a single RTX 4090**, verified bit-exact in Studio's OPFS streaming runtime.
+
+---
+
+## Target Timeline to `500B Effective / ~5 GB / 1,000+ tok/s` Browser Model [**PLANNED — ESTIMATES**]
+
+### Why `500B / ~5 GB / 1,000+ tok/s` Is Physically Possible
+- **Why ~5 GB instead of 150 GB:** Canonical `65,536 × 8×8` `UOR-ADDR` integer tile codebooks rotated losslessly via `2I ⊂ S³` and `Cl(0,6)` symmetries pack sparse specialist weights at **`~0.08–0.12 bits per effective param`** (`500B × 0.1 bits ≈ 6.25 GB` total, or `< 1 GB` trunk boot + `~4–5 GB` OPFS-resident symmetry bank + external lookup tables).
+- **Why 1,000+ tok/s on Apple Silicon WebGPU:** Apple M1 measures **`~36.4 GB/s`** sustained WebGPU storage read bandwidth. Standard 3-plane Qwen-3B reads `~1.8 GB/tok` (`~11–17 tok/s`). With `R4-on-R4` temporal/spatial routing firing a small `~150M` 1-plane/2-bit trunk (`~20–35 MB` active reads/tok) + `L=1` early exit on ~70–85% of syntax tokens + 4–8 token speculative batching, effective decode crosses **`36.4 GB/s ÷ ~25–35 MB ≈ 1,000+ tok/s`** inside the hardware memory wall.
+
+### Milestone Schedule (`PLANNED — ESTIMATES` assuming Lean R&D Gate Policy + `bmma`/`INT8` Tensor Cores)
+
+| Milestone | Scope & Receipt | Best-Case | Realistic |
+|---|---|---|---|
+| **M0 — B2 Merge + Stage 1.5 Lock** | Fix B2(c) commit-split, merge ~3.1× trainer, run 30-min Two-Stage prose+recall baseline | **1–2 days** | **2–3 days** |
+| **M1 — Stage 2B Playable Native Hopf** | `2I` Hopf (`≤ 2.5 bpw`), Cayley metric, `bmma`/`INT8` Tensor Cores, chunkwise scan + ~100M distilled Studio checkpoint | **~2–3 weeks** | **~4–5 weeks** |
+| **M2 — Stage 2C + Stage 3A/3B Core** | Nested `S³` harmonics, `Cl(0,6)` holonomy, Lie growth (`L=1→2→4`), `R4-on-R4` routing + P2-A/B/C training speedups on `wick` | **~6–8 weeks** | **~10–14 weeks** |
+| **M3 — Stage 3C + One-Pass `UOR-ADDR` (`100B–500B` Pack)** | `~5 GB` symmetry tile codebook + OPFS chunk streaming + distilled/RLVR coding core (`~1B–3B` active, `500B` effective) | **~3.5–5 months** | **~6–9 months** |

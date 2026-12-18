@@ -20,20 +20,35 @@ export const UOR_OPFS_MANIFEST_FILE = 'manifest.json';
 export const DEFAULT_UOR_OPFS_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB
 export const DEFAULT_HOT_CACHE_BUDGET_BYTES = 512 * 1024 * 1024; // 512 MiB
 
+export type OpfsPackageKind = 'uor-lut' | 'uor-tile-bank';
+
+export interface OpfsTileBankStats {
+  readonly uniqueTiles: number;
+  readonly totalTileSlots: number;
+  readonly dedupRatio: number;
+  readonly codebookBytes: number;
+  readonly slotBytes: number;
+  readonly logicalInt8Bytes: number;
+  readonly effectiveBitsPerWeight: number;
+}
+
 export interface OpfsPackageMeta {
   readonly filename: string;
   readonly version: number;
+  readonly packageKind?: OpfsPackageKind;
   readonly memMode?: number;
   readonly archSummary?: string;
   readonly trained?: boolean;
   readonly hotCoreBytes?: number;
   readonly chunkSizeBytes?: number;
+  readonly tileBankStats?: OpfsTileBankStats;
 }
 
 export interface OpfsStoredPackage {
   readonly id: string;
   readonly filename: string;
   readonly version: number;
+  readonly packageKind?: OpfsPackageKind;
   readonly memMode?: number;
   readonly archSummary?: string;
   readonly trained?: boolean;
@@ -44,6 +59,7 @@ export interface OpfsStoredPackage {
   readonly uniqueChunkCount: number;
   readonly dedupSavedBytes: number;
   readonly packageSha256: string;
+  readonly tileBankStats?: OpfsTileBankStats;
   readonly savedAtIso: string;
   readonly lastUsedIso: string;
 }
@@ -152,12 +168,46 @@ export function createMemoryOpfsBackend(): OpfsBackendAdapter {
 interface SyncAccessHandleLike {
   getSize(): number;
   read(buffer: ArrayBufferView, options?: { at?: number }): number;
+  write?(buffer: ArrayBufferView, options?: { at?: number }): number;
+  truncate?(newSize: number): void;
+  flush?(): void;
   close(): void;
 }
 
 type WorkerFileHandleLike = {
   createSyncAccessHandle?: () => Promise<SyncAccessHandleLike>;
+  createWritable?: () => Promise<FileSystemWritableFileStream>;
 };
+
+async function writeFileHandleBytes(
+  fh: FileSystemFileHandle,
+  bytes: Uint8Array
+): Promise<void> {
+  const handleLike = fh as unknown as WorkerFileHandleLike;
+  if (typeof handleLike.createWritable === 'function') {
+    const writable = await handleLike.createWritable();
+    try {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      await writable.write(copy.buffer);
+    } finally {
+      await writable.close();
+    }
+    return;
+  }
+  if (typeof handleLike.createSyncAccessHandle === 'function') {
+    const syncHandle = await handleLike.createSyncAccessHandle();
+    try {
+      syncHandle.truncate?.(0);
+      syncHandle.write?.(bytes, { at: 0 });
+      syncHandle.flush?.();
+    } finally {
+      syncHandle.close();
+    }
+    return;
+  }
+  throw new Error('OPFS FileSystemFileHandle supports neither createWritable nor createSyncAccessHandle.');
+}
 
 async function getBrowserOpfsDirs(): Promise<{
   pkgRoot: FileSystemDirectoryHandle;
@@ -213,14 +263,7 @@ export function createBrowserOpfsBackend(): OpfsBackendAdapter {
     async writeChunk(hash, bytes) {
       const { chunksDir } = await getBrowserOpfsDirs();
       const fh = await chunksDir.getFileHandle(chunkFileName(hash), { create: true });
-      const writable = await fh.createWritable();
-      try {
-        const copy = new Uint8Array(bytes.byteLength);
-        copy.set(bytes);
-        await writable.write(copy.buffer);
-      } finally {
-        await writable.close();
-      }
+      await writeFileHandleBytes(fh, bytes);
     },
     async deleteChunk(hash) {
       const { chunksDir } = await getBrowserOpfsDirs();
@@ -263,12 +306,8 @@ export function createBrowserOpfsBackend(): OpfsBackendAdapter {
     async writeIndex(next) {
       const { pkgRoot } = await getBrowserOpfsDirs();
       const fh = await pkgRoot.getFileHandle(UOR_OPFS_MANIFEST_FILE, { create: true });
-      const writable = await fh.createWritable();
-      try {
-        await writable.write(JSON.stringify(next, null, 2));
-      } finally {
-        await writable.close();
-      }
+      const encoded = new TextEncoder().encode(JSON.stringify(next, null, 2));
+      await writeFileHandleBytes(fh, encoded);
     },
     async estimateQuota() {
       try {
@@ -345,6 +384,7 @@ export async function savePackageToOpfs(
     id,
     filename: meta.filename,
     version: meta.version,
+    ...(meta.packageKind ? { packageKind: meta.packageKind } : {}),
     ...(meta.memMode !== undefined ? { memMode: meta.memMode } : {}),
     ...(meta.archSummary ? { archSummary: meta.archSummary } : {}),
     ...(meta.trained !== undefined ? { trained: meta.trained } : {}),
@@ -355,6 +395,7 @@ export async function savePackageToOpfs(
     uniqueChunkCount: uniqueLocal.size,
     dedupSavedBytes,
     packageSha256,
+    ...(meta.tileBankStats ? { tileBankStats: meta.tileBankStats } : {}),
     savedAtIso: nowIso,
     lastUsedIso: nowIso,
   };
@@ -379,8 +420,9 @@ export async function loadPackageBytesFromOpfs(
   opts?: {
     backend?: OpfsBackendAdapter;
     verifyHashes?: boolean;
+    pager?: OpfsChunkPager;
   }
-): Promise<{ pkg: OpfsStoredPackage; bytes: Uint8Array }> {
+): Promise<{ pkg: OpfsStoredPackage; bytes: Uint8Array; pagerStats?: OpfsChunkPagerStats }> {
   const adapter = getBackend(opts?.backend);
   const index = await adapter.readIndex();
   const pkg = index.packages.find((p) => p.id === id);
@@ -388,40 +430,48 @@ export async function loadPackageBytesFromOpfs(
     throw new Error(`OPFS package not found: ${id}`);
   }
 
-  const out = new Uint8Array(pkg.totalBytes);
   const verify = opts?.verifyHashes ?? true;
-  let offset = 0;
+  let out: Uint8Array;
+  let pagerStats: OpfsChunkPagerStats | undefined;
 
-  for (let i = 0; i < pkg.chunkHashes.length; i++) {
-    const hash = pkg.chunkHashes[i];
-    const chunk = await adapter.readChunk(hash);
-    if (!chunk) {
-      throw new Error(`Missing UOR-ADDR chunk ${formatUorAddr(hash)} for ${pkg.filename}`);
+  if (opts?.pager) {
+    out = await opts.pager.readFullPackage(pkg, { verifyFullSha256: verify });
+    pagerStats = opts.pager.getStats();
+  } else {
+    out = new Uint8Array(pkg.totalBytes);
+    let offset = 0;
+
+    for (let i = 0; i < pkg.chunkHashes.length; i++) {
+      const hash = pkg.chunkHashes[i];
+      const chunk = await adapter.readChunk(hash);
+      if (!chunk) {
+        throw new Error(`Missing UOR-ADDR chunk ${formatUorAddr(hash)} for ${pkg.filename}`);
+      }
+      if (verify) {
+        const actualHash = sha256HexSyncV10(chunk);
+        if (actualHash !== hash) {
+          throw new Error(
+            `UOR-ADDR integrity mismatch for chunk ${i}: expected ${hash.slice(0, 12)}, got ${actualHash.slice(0, 12)}`
+          );
+        }
+      }
+      if (offset + chunk.byteLength > out.byteLength) {
+        throw new Error(`Chunk ${i} exceeds declared package byte size (${pkg.totalBytes}).`);
+      }
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    if (offset !== pkg.totalBytes) {
+      throw new Error(`Reassembled ${offset} bytes, expected ${pkg.totalBytes} bytes.`);
     }
     if (verify) {
-      const actualHash = sha256HexSyncV10(chunk);
-      if (actualHash !== hash) {
+      const fullHash = sha256HexSyncV10(out);
+      if (fullHash !== pkg.packageSha256) {
         throw new Error(
-          `UOR-ADDR integrity mismatch for chunk ${i}: expected ${hash.slice(0, 12)}, got ${actualHash.slice(0, 12)}`
+          `Package SHA-256 mismatch for ${pkg.filename}: expected ${pkg.packageSha256.slice(0, 12)}, got ${fullHash.slice(0, 12)}`
         );
       }
-    }
-    if (offset + chunk.byteLength > out.byteLength) {
-      throw new Error(`Chunk ${i} exceeds declared package byte size (${pkg.totalBytes}).`);
-    }
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  if (offset !== pkg.totalBytes) {
-    throw new Error(`Reassembled ${offset} bytes, expected ${pkg.totalBytes} bytes.`);
-  }
-  if (verify) {
-    const fullHash = sha256HexSyncV10(out);
-    if (fullHash !== pkg.packageSha256) {
-      throw new Error(
-        `Package SHA-256 mismatch for ${pkg.filename}: expected ${pkg.packageSha256.slice(0, 12)}, got ${fullHash.slice(0, 12)}`
-      );
     }
   }
 
@@ -431,7 +481,9 @@ export async function loadPackageBytesFromOpfs(
     packages: index.packages.map((p) => (p.id === id ? updatedPkg : p)),
   });
 
-  return { pkg: updatedPkg, bytes: out };
+  return pagerStats
+    ? { pkg: updatedPkg, bytes: out, pagerStats }
+    : { pkg: updatedPkg, bytes: out };
 }
 
 export async function deleteOpfsPackage(
@@ -525,6 +577,10 @@ export interface OpfsChunkPagerStats {
   readonly hits: number;
   readonly misses: number;
   readonly evictions: number;
+  readonly bytesReadFromCache: number;
+  readonly bytesReadFromDisk: number;
+  readonly totalRequests: number;
+  readonly hitRate: number;
 }
 
 /**
@@ -541,6 +597,8 @@ export class OpfsChunkPager {
   private hits = 0;
   private misses = 0;
   private evictions = 0;
+  private bytesReadFromCache = 0;
+  private bytesReadFromDisk = 0;
 
   constructor(opts?: {
     maxHotBytes?: number;
@@ -582,6 +640,7 @@ export class OpfsChunkPager {
       this.cache.delete(hash);
       this.cache.set(hash, cached);
       this.hits++;
+      this.bytesReadFromCache += cached.byteLength;
       return cached;
     }
     this.misses++;
@@ -590,10 +649,40 @@ export class OpfsChunkPager {
       throw new Error(`Missing UOR-ADDR chunk ${formatUorAddr(hash)}`);
     }
     if (this.verifyHashes && sha256HexSyncV10(loaded) !== hash) {
-      throw new Error(`Corrupt UOR-ADDR chunk ${formatUorAddr(hash)}`);
+      throw new Error(`UOR-ADDR integrity mismatch for chunk ${formatUorAddr(hash)}`);
     }
+    this.bytesReadFromDisk += loaded.byteLength;
     this.putHot(hash, loaded);
     return loaded;
+  }
+
+  /** Streams and verifies an entire chunked OPFS package through the LRU hot-RAM cache. */
+  async readFullPackage(
+    pkg: OpfsStoredPackage,
+    opts?: { verifyFullSha256?: boolean }
+  ): Promise<Uint8Array> {
+    const out = new Uint8Array(pkg.totalBytes);
+    let offset = 0;
+    for (let i = 0; i < pkg.chunkHashes.length; i++) {
+      const chunk = await this.getChunk(pkg.chunkHashes[i]);
+      if (offset + chunk.byteLength > out.byteLength) {
+        throw new Error(`Chunk ${i} exceeds declared package byte size (${pkg.totalBytes}).`);
+      }
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    if (offset !== pkg.totalBytes) {
+      throw new Error(`Reassembled ${offset} bytes, expected ${pkg.totalBytes} bytes.`);
+    }
+    if (opts?.verifyFullSha256 ?? true) {
+      const fullHash = sha256HexSyncV10(out);
+      if (fullHash !== pkg.packageSha256) {
+        throw new Error(
+          `Package SHA-256 mismatch for ${pkg.filename}: expected ${pkg.packageSha256.slice(0, 12)}, got ${fullHash.slice(0, 12)}`
+        );
+      }
+    }
+    return out;
   }
 
   /** Reads an arbitrary byte range `[byteOffset, byteOffset + byteLength)` across chunked package storage. */
@@ -630,6 +719,7 @@ export class OpfsChunkPager {
   }
 
   getStats(): OpfsChunkPagerStats {
+    const totalRequests = this.hits + this.misses;
     return {
       hotBytes: this.hotBytes,
       maxHotBytes: this.maxHotBytes,
@@ -637,6 +727,10 @@ export class OpfsChunkPager {
       hits: this.hits,
       misses: this.misses,
       evictions: this.evictions,
+      bytesReadFromCache: this.bytesReadFromCache,
+      bytesReadFromDisk: this.bytesReadFromDisk,
+      totalRequests,
+      hitRate: totalRequests > 0 ? this.hits / totalRequests : 0,
     };
   }
 
@@ -644,4 +738,83 @@ export class OpfsChunkPager {
     this.cache.clear();
     this.hotBytes = 0;
   }
+}
+
+export interface OpfsRuntimeTelemetrySnapshot {
+  readonly pager: OpfsChunkPagerStats;
+  readonly activeTileBank: {
+    readonly filename: string;
+    readonly opfsPackageId?: string;
+    readonly fileBytes: number;
+    readonly verified: boolean;
+    readonly verifyMs: number;
+    readonly matrixCount: number;
+    readonly compression: OpfsTileBankStats;
+  } | null;
+  readonly decodeBatchSize: number;
+  readonly totalBatchedTokens: number;
+  readonly totalDecodeBatches: number;
+  readonly source: 'worker' | 'main' | 'idle';
+  readonly updatedAtIso: string;
+}
+
+function createInitialOpfsRuntimeTelemetry(): OpfsRuntimeTelemetrySnapshot {
+  return {
+    pager: {
+      hotBytes: 0,
+      maxHotBytes: DEFAULT_HOT_CACHE_BUDGET_BYTES,
+      cachedChunks: 0,
+      hits: 0,
+      misses: 0,
+      evictions: 0,
+      bytesReadFromCache: 0,
+      bytesReadFromDisk: 0,
+      totalRequests: 0,
+      hitRate: 0,
+    },
+    activeTileBank: null,
+    decodeBatchSize: 6,
+    totalBatchedTokens: 0,
+    totalDecodeBatches: 0,
+    source: 'idle',
+    updatedAtIso: new Date(0).toISOString(),
+  };
+}
+
+let latestOpfsRuntimeTelemetry: OpfsRuntimeTelemetrySnapshot = createInitialOpfsRuntimeTelemetry();
+const opfsTelemetryListeners = new Set<(snap: OpfsRuntimeTelemetrySnapshot) => void>();
+
+export function getLatestOpfsRuntimeTelemetry(): OpfsRuntimeTelemetrySnapshot {
+  return latestOpfsRuntimeTelemetry;
+}
+
+export function publishOpfsRuntimeTelemetry(
+  next: Partial<OpfsRuntimeTelemetrySnapshot>
+): OpfsRuntimeTelemetrySnapshot {
+  latestOpfsRuntimeTelemetry = {
+    ...latestOpfsRuntimeTelemetry,
+    ...next,
+    updatedAtIso: next.updatedAtIso ?? new Date().toISOString(),
+  };
+  for (const listener of opfsTelemetryListeners) {
+    try {
+      listener(latestOpfsRuntimeTelemetry);
+    } catch {
+      // Listener errors must never disrupt worker or pager updates
+    }
+  }
+  return latestOpfsRuntimeTelemetry;
+}
+
+export function subscribeOpfsRuntimeTelemetry(
+  listener: (snap: OpfsRuntimeTelemetrySnapshot) => void
+): () => void {
+  opfsTelemetryListeners.add(listener);
+  return () => {
+    opfsTelemetryListeners.delete(listener);
+  };
+}
+
+export function resetOpfsRuntimeTelemetryForTests(): void {
+  latestOpfsRuntimeTelemetry = createInitialOpfsRuntimeTelemetry();
 }

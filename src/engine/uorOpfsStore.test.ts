@@ -110,9 +110,39 @@ test('OpfsChunkPager stays strictly under maxHotBytes budget via LRU eviction', 
   assert.ok(pStats.hotBytes <= 4096, `hotBytes ${pStats.hotBytes} exceeded budget`);
   assert.equal(pStats.cachedChunks, 2);
   assert.ok(pStats.evictions >= 2);
+  assert.ok(pStats.bytesReadFromDisk > 0);
+  assert.equal(pStats.totalRequests, pStats.hits + pStats.misses);
 
   // Re-reading chunk 2 + chunk 3 hits hot cache; chunk 0 misses and re-hydrates from SSD
   const hitBytes = await pager.readPackageRange(saved, 4500, 200);
   assert.deepEqual(hitBytes, raw.subarray(4500, 4700));
-  assert.ok(pager.getStats().hits >= 1);
+  const afterHit = pager.getStats();
+  assert.ok(afterHit.hits >= 1);
+  assert.ok(afterHit.bytesReadFromCache >= 2048);
+  assert.ok(afterHit.hitRate > 0 && afterHit.hitRate <= 1);
+});
+
+test('loadPackageBytesFromOpfs streams through shared OpfsChunkPager and hits hot cache on warm reload', async () => {
+  const backend = createMemoryOpfsBackend();
+  const raw = makeDeterministicBytes(6144, 515);
+  const saved = await savePackageToOpfs(
+    raw,
+    { filename: 'pager-warm.uor-lut', version: 10, memMode: 10, chunkSizeBytes: 2048 },
+    { backend }
+  );
+
+  const pager = new OpfsChunkPager({ maxHotBytes: 65536, backend });
+  const cold = await loadPackageBytesFromOpfs(saved.id, { backend, pager });
+  assert.deepEqual(cold.bytes, raw);
+  assert.equal(cold.pagerStats?.misses, 3);
+  assert.equal(cold.pagerStats?.hits, 0);
+  assert.equal(cold.pagerStats?.bytesReadFromDisk, 6144);
+  assert.equal(cold.pagerStats?.bytesReadFromCache, 0);
+
+  const warm = await loadPackageBytesFromOpfs(saved.id, { backend, pager });
+  assert.deepEqual(warm.bytes, raw);
+  assert.equal(warm.pagerStats?.misses, 3);
+  assert.equal(warm.pagerStats?.hits, 3);
+  assert.equal(warm.pagerStats?.bytesReadFromCache, 6144);
+  assert.equal(warm.pagerStats?.hitRate, 0.5);
 });

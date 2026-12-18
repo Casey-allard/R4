@@ -59,6 +59,17 @@ export interface NativeUorlLoadedSession {
   readonly workerClient?: NativeUorlWorkerClient;
 }
 
+export const MIN_DECODE_BATCH_SIZE = 4;
+export const MAX_DECODE_BATCH_SIZE = 8;
+export const DEFAULT_DECODE_BATCH_SIZE = 6;
+
+export function clampDecodeBatchSize(batchSize?: number): number {
+  if (typeof batchSize !== 'number' || !Number.isFinite(batchSize)) {
+    return DEFAULT_DECODE_BATCH_SIZE;
+  }
+  return Math.max(MIN_DECODE_BATCH_SIZE, Math.min(MAX_DECODE_BATCH_SIZE, Math.round(batchSize)));
+}
+
 export interface NativeUorlTokenStats {
   tokensGenerated: number;
   tokensPerSec: number;
@@ -69,6 +80,12 @@ export interface NativeUorlTokenStats {
   headMemRms?: readonly number[];
 }
 
+export interface NativeUorlTokenBatchEvent extends NativeUorlTokenStats {
+  readonly text: string;
+  readonly batchTokenCount: number;
+  readonly decodeBatchSize: number;
+}
+
 export interface NativeUorlGenerateOptions {
   readonly maxNewTokens?: number;
   readonly repPenaltyQ8?: number;
@@ -76,8 +93,10 @@ export interface NativeUorlGenerateOptions {
   readonly rawPrompt?: boolean;
   readonly chatTemplate?: string;
   readonly stopSequences?: readonly string[];
+  readonly decodeBatchSize?: number;
   readonly signal?: AbortSignal;
   readonly onToken?: (piece: string, stats: NativeUorlTokenStats) => void;
+  readonly onTokenBatch?: (batch: NativeUorlTokenBatchEvent) => void;
 }
 
 export type NativeUorlGenerateResult = NativeUorlWorkerGenerateResult;
@@ -205,6 +224,10 @@ export async function runInProcessNativeUorlGenerate(
   const repWindow = opts.repWindow ?? 24;
   const yieldEvery = opts.yieldEveryTokens ?? 8;
   const yieldMinMs = opts.yieldMinMs ?? 0;
+  const useBatchedDecode =
+    opts.onTokenBatch !== undefined || opts.decodeBatchSize !== undefined;
+  const decodeBatchSize = clampDecodeBatchSize(opts.decodeBatchSize);
+  let decodeBatchCount = 0;
 
   const vocabSize = session.v9Model
     ? session.v9Model.header.vocabSize
@@ -243,55 +266,144 @@ export async function runInProcessNativeUorlGenerate(
     tPrefillEnd = performance.now();
 
     const recent: number[] = [];
-    for (let step = 0; step < maxNewTokens; step++) {
-      if (opts.signal?.aborted) break;
-      if (repPenaltyQ8 > 0 && recent.length > 0) {
-        const logits = runner.getLogitsSlice();
-        let bestId = nextTok;
-        let bestVal = -2147483648;
-        for (let v = 0; v < vocabSize; v++) {
-          let val = logits[v];
-          if (recent.includes(v)) val -= repPenaltyQ8 << 3;
-          if (val > bestVal) {
-            bestVal = val;
-            bestId = v;
+    if (useBatchedDecode) {
+      let step = 0;
+      let stopped = false;
+      while (step < maxNewTokens && !stopped) {
+        if (opts.signal?.aborted) break;
+        const textBeforeBatch = generatedText;
+        let batchTokenCount = 0;
+
+        for (let b = 0; b < decodeBatchSize && step < maxNewTokens; b++, step++) {
+          if (opts.signal?.aborted) {
+            stopped = true;
+            break;
+          }
+          if (repPenaltyQ8 > 0 && recent.length > 0) {
+            const logits = runner.getLogitsSlice();
+            let bestId = nextTok;
+            let bestVal = -2147483648;
+            for (let v = 0; v < vocabSize; v++) {
+              let val = logits[v];
+              if (recent.includes(v)) val -= repPenaltyQ8 << 3;
+              if (val > bestVal) {
+                bestVal = val;
+                bestId = v;
+              }
+            }
+            nextTok = bestId;
+          }
+
+          if (nextTok === 2) {
+            stopped = true;
+            break;
+          }
+          generatedIds.push(nextTok);
+          batchTokenCount++;
+          recent.push(nextTok);
+          if (recent.length > repWindow) recent.shift();
+
+          const piece = decodeTokenPiece(nextTok, session.tokenizer);
+          generatedText += piece;
+          cl06Frame = runner.lastCl06Frame;
+          sparsemaxSupport = runner.lastSparsemaxSupport;
+
+          const hitStop = stopSequences.find((s) => s && s !== '<EOS>' && generatedText.includes(s));
+          if (hitStop) {
+            generatedText = generatedText.split(hitStop)[0];
+            stopped = true;
+            break;
+          }
+
+          nextTok = runner.stepToken(nextTok);
+        }
+
+        if (batchTokenCount > 0) {
+          decodeBatchCount++;
+          const now = performance.now();
+          const elapsedMs = Math.max(0.1, now - t0);
+          const decodeElapsedMs = Math.max(0.1, now - tPrefillEnd);
+          const tokPerSec = Math.round((generatedIds.length / decodeElapsedMs) * 1000);
+          const batchText = generatedText.slice(textBeforeBatch.length);
+          const stats: NativeUorlTokenStats = {
+            tokensGenerated: generatedIds.length,
+            tokensPerSec: tokPerSec,
+            elapsedMs,
+            cl06Frame,
+            sparsemaxSupport,
+          };
+          if (opts.onTokenBatch) {
+            opts.onTokenBatch({
+              ...stats,
+              text: batchText,
+              batchTokenCount,
+              decodeBatchSize,
+            });
+          } else {
+            opts.onToken?.(batchText, stats);
+          }
+          if (
+            !stopped &&
+            step > 0 &&
+            generatedIds.length % yieldEvery < decodeBatchSize &&
+            now - lastYieldMs >= yieldMinMs
+          ) {
+            lastYieldMs = now;
+            await new Promise((r) => setTimeout(r, 0));
           }
         }
-        nextTok = bestId;
       }
+    } else {
+      for (let step = 0; step < maxNewTokens; step++) {
+        if (opts.signal?.aborted) break;
+        if (repPenaltyQ8 > 0 && recent.length > 0) {
+          const logits = runner.getLogitsSlice();
+          let bestId = nextTok;
+          let bestVal = -2147483648;
+          for (let v = 0; v < vocabSize; v++) {
+            let val = logits[v];
+            if (recent.includes(v)) val -= repPenaltyQ8 << 3;
+            if (val > bestVal) {
+              bestVal = val;
+              bestId = v;
+            }
+          }
+          nextTok = bestId;
+        }
 
-      if (nextTok === 2) break; // <EOS>
-      generatedIds.push(nextTok);
-      recent.push(nextTok);
-      if (recent.length > repWindow) recent.shift();
+        if (nextTok === 2) break; // <EOS>
+        generatedIds.push(nextTok);
+        recent.push(nextTok);
+        if (recent.length > repWindow) recent.shift();
 
-      const piece = decodeTokenPiece(nextTok, session.tokenizer);
-      generatedText += piece;
-      cl06Frame = runner.lastCl06Frame;
-      sparsemaxSupport = runner.lastSparsemaxSupport;
+        const piece = decodeTokenPiece(nextTok, session.tokenizer);
+        generatedText += piece;
+        cl06Frame = runner.lastCl06Frame;
+        sparsemaxSupport = runner.lastSparsemaxSupport;
 
-      const now = performance.now();
-      const elapsedMs = Math.max(0.1, now - t0);
-      const decodeElapsedMs = Math.max(0.1, now - tPrefillEnd);
-      const tokPerSec = Math.round((generatedIds.length / decodeElapsedMs) * 1000);
-      opts.onToken?.(piece, {
-        tokensGenerated: generatedIds.length,
-        tokensPerSec: tokPerSec,
-        elapsedMs,
-        cl06Frame,
-        sparsemaxSupport,
-      });
+        const now = performance.now();
+        const elapsedMs = Math.max(0.1, now - t0);
+        const decodeElapsedMs = Math.max(0.1, now - tPrefillEnd);
+        const tokPerSec = Math.round((generatedIds.length / decodeElapsedMs) * 1000);
+        opts.onToken?.(piece, {
+          tokensGenerated: generatedIds.length,
+          tokensPerSec: tokPerSec,
+          elapsedMs,
+          cl06Frame,
+          sparsemaxSupport,
+        });
 
-      const hitStop = stopSequences.find((s) => s && s !== '<EOS>' && generatedText.includes(s));
-      if (hitStop) {
-        generatedText = generatedText.split(hitStop)[0];
-        break;
-      }
+        const hitStop = stopSequences.find((s) => s && s !== '<EOS>' && generatedText.includes(s));
+        if (hitStop) {
+          generatedText = generatedText.split(hitStop)[0];
+          break;
+        }
 
-      nextTok = runner.stepToken(nextTok);
-      if (step % yieldEvery === yieldEvery - 1 && now - lastYieldMs >= yieldMinMs) {
-        lastYieldMs = now;
-        await new Promise((r) => setTimeout(r, 0));
+        nextTok = runner.stepToken(nextTok);
+        if (step % yieldEvery === yieldEvery - 1 && now - lastYieldMs >= yieldMinMs) {
+          lastYieldMs = now;
+          await new Promise((r) => setTimeout(r, 0));
+        }
       }
     }
   } else if (session.v2Model) {
@@ -304,49 +416,132 @@ export async function runInProcessNativeUorlGenerate(
     tPrefillEnd = performance.now();
 
     const recentV2: number[] = [];
-    for (let step = 0; step < maxNewTokens; step++) {
-      if (opts.signal?.aborted) break;
-      if (nextTok === 2) break;
-      generatedIds.push(nextTok);
-      recentV2.push(nextTok);
-      if (recentV2.length > repWindow) recentV2.shift();
-      const piece = decodeTokenPiece(nextTok, session.tokenizer);
-      generatedText += piece;
+    if (useBatchedDecode) {
+      let step = 0;
+      let stopped = false;
+      while (step < maxNewTokens && !stopped) {
+        if (opts.signal?.aborted) break;
+        const textBeforeBatch = generatedText;
+        let batchTokenCount = 0;
 
-      const now = performance.now();
-      const elapsedMs = Math.max(0.1, now - t0);
-      const decodeElapsedMs = Math.max(0.1, now - tPrefillEnd);
-      const tokPerSec = Math.round((generatedIds.length / decodeElapsedMs) * 1000);
-      latestHeadBetaQ8 = Array.from(state.lastHeadBetaQ8);
-      latestHeadMemRms = Array.from(state.lastHeadMemRms);
-      cl06Frame = state.cl06Frames[Math.max(0, state.cl06Frames.length - 1)] ?? 0;
-      opts.onToken?.(piece, {
-        tokensGenerated: generatedIds.length,
-        tokensPerSec: tokPerSec,
-        elapsedMs,
-        cl06Frame,
-        sparsemaxSupport: 0,
-        headBetaQ8: latestHeadBetaQ8,
-        headMemRms: latestHeadMemRms,
-      });
+        for (let b = 0; b < decodeBatchSize && step < maxNewTokens; b++, step++) {
+          if (opts.signal?.aborted) {
+            stopped = true;
+            break;
+          }
+          if (nextTok === 2) {
+            stopped = true;
+            break;
+          }
+          generatedIds.push(nextTok);
+          batchTokenCount++;
+          recentV2.push(nextTok);
+          if (recentV2.length > repWindow) recentV2.shift();
+          const piece = decodeTokenPiece(nextTok, session.tokenizer);
+          generatedText += piece;
 
-      const hitStop = stopSequences.find((s) => s && s !== '<EOS>' && generatedText.includes(s));
-      if (hitStop) {
-        generatedText = generatedText.split(hitStop)[0];
-        break;
+          const hitStop = stopSequences.find((s) => s && s !== '<EOS>' && generatedText.includes(s));
+          if (hitStop) {
+            generatedText = generatedText.split(hitStop)[0];
+            stopped = true;
+            break;
+          }
+
+          nextTok = forwardStepWithRepPenaltyUorlV2(
+            model,
+            state,
+            nextTok,
+            true,
+            recentV2,
+            repPenaltyQ8
+          );
+        }
+
+        if (batchTokenCount > 0) {
+          decodeBatchCount++;
+          const now = performance.now();
+          const elapsedMs = Math.max(0.1, now - t0);
+          const decodeElapsedMs = Math.max(0.1, now - tPrefillEnd);
+          const tokPerSec = Math.round((generatedIds.length / decodeElapsedMs) * 1000);
+          latestHeadBetaQ8 = Array.from(state.lastHeadBetaQ8);
+          latestHeadMemRms = Array.from(state.lastHeadMemRms);
+          cl06Frame = state.cl06Frames[Math.max(0, state.cl06Frames.length - 1)] ?? 0;
+          const batchText = generatedText.slice(textBeforeBatch.length);
+          const stats: NativeUorlTokenStats = {
+            tokensGenerated: generatedIds.length,
+            tokensPerSec: tokPerSec,
+            elapsedMs,
+            cl06Frame,
+            sparsemaxSupport: 0,
+            headBetaQ8: latestHeadBetaQ8,
+            headMemRms: latestHeadMemRms,
+          };
+          if (opts.onTokenBatch) {
+            opts.onTokenBatch({
+              ...stats,
+              text: batchText,
+              batchTokenCount,
+              decodeBatchSize,
+            });
+          } else {
+            opts.onToken?.(batchText, stats);
+          }
+          if (
+            !stopped &&
+            step > 0 &&
+            generatedIds.length % yieldEvery < decodeBatchSize &&
+            now - lastYieldMs >= yieldMinMs
+          ) {
+            lastYieldMs = now;
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
       }
+    } else {
+      for (let step = 0; step < maxNewTokens; step++) {
+        if (opts.signal?.aborted) break;
+        if (nextTok === 2) break;
+        generatedIds.push(nextTok);
+        recentV2.push(nextTok);
+        if (recentV2.length > repWindow) recentV2.shift();
+        const piece = decodeTokenPiece(nextTok, session.tokenizer);
+        generatedText += piece;
 
-      nextTok = forwardStepWithRepPenaltyUorlV2(
-        model,
-        state,
-        nextTok,
-        true,
-        recentV2,
-        repPenaltyQ8
-      );
-      if (step % yieldEvery === yieldEvery - 1 && now - lastYieldMs >= yieldMinMs) {
-        lastYieldMs = now;
-        await new Promise((r) => setTimeout(r, 0));
+        const now = performance.now();
+        const elapsedMs = Math.max(0.1, now - t0);
+        const decodeElapsedMs = Math.max(0.1, now - tPrefillEnd);
+        const tokPerSec = Math.round((generatedIds.length / decodeElapsedMs) * 1000);
+        latestHeadBetaQ8 = Array.from(state.lastHeadBetaQ8);
+        latestHeadMemRms = Array.from(state.lastHeadMemRms);
+        cl06Frame = state.cl06Frames[Math.max(0, state.cl06Frames.length - 1)] ?? 0;
+        opts.onToken?.(piece, {
+          tokensGenerated: generatedIds.length,
+          tokensPerSec: tokPerSec,
+          elapsedMs,
+          cl06Frame,
+          sparsemaxSupport: 0,
+          headBetaQ8: latestHeadBetaQ8,
+          headMemRms: latestHeadMemRms,
+        });
+
+        const hitStop = stopSequences.find((s) => s && s !== '<EOS>' && generatedText.includes(s));
+        if (hitStop) {
+          generatedText = generatedText.split(hitStop)[0];
+          break;
+        }
+
+        nextTok = forwardStepWithRepPenaltyUorlV2(
+          model,
+          state,
+          nextTok,
+          true,
+          recentV2,
+          repPenaltyQ8
+        );
+        if (step % yieldEvery === yieldEvery - 1 && now - lastYieldMs >= yieldMinMs) {
+          lastYieldMs = now;
+          await new Promise((r) => setTimeout(r, 0));
+        }
       }
     }
   } else {
@@ -439,6 +634,12 @@ export async function runInProcessNativeUorlGenerate(
           'uor.decode_tok_per_sec': tokensPerSec,
           'uor.cl06_frame': cl06Frame,
           'uor.sparsemax_support': sparsemaxSupport,
+          ...(useBatchedDecode
+            ? {
+                'uor.decode_batch_size': decodeBatchSize,
+                'uor.decode_batches': decodeBatchCount,
+              }
+            : {}),
         },
         events: [],
       },
@@ -467,6 +668,7 @@ export async function runInProcessNativeUorlGenerate(
     sparsemaxSupport,
     ...(latestHeadBetaQ8 ? { headBetaQ8: latestHeadBetaQ8 } : {}),
     ...(latestHeadMemRms ? { headMemRms: latestHeadMemRms } : {}),
+    ...(useBatchedDecode ? { decodeBatchSize, decodeBatchCount } : {}),
     trace,
   };
 }
@@ -479,6 +681,7 @@ export async function generateNativeUorlReply(
   if (session.workerClient) {
     const manifestTpl = getManifestTemplateConfig(session);
     const maxNewTokens = Math.max(8, Math.min(2048, opts.maxNewTokens ?? 128));
+    const requestedBatchSize = clampDecodeBatchSize(opts.decodeBatchSize);
     return session.workerClient.generate(
       {
         prompt,
@@ -488,10 +691,11 @@ export async function generateNativeUorlReply(
         rawPrompt: opts.rawPrompt,
         chatTemplate: opts.chatTemplate ?? manifestTpl.chatTemplate,
         stopSequences: opts.stopSequences ?? manifestTpl.stopSequences,
+        decodeBatchSize: requestedBatchSize,
         signal: opts.signal,
       },
       (batch) => {
-        opts.onToken?.(batch.text, {
+        const stats: NativeUorlTokenStats = {
           tokensGenerated: batch.tokensGenerated,
           tokensPerSec: batch.tokensPerSec,
           elapsedMs: batch.elapsedMs,
@@ -499,7 +703,14 @@ export async function generateNativeUorlReply(
           sparsemaxSupport: batch.sparsemaxSupport,
           headBetaQ8: batch.headBetaQ8,
           headMemRms: batch.headMemRms,
+        };
+        opts.onTokenBatch?.({
+          ...stats,
+          text: batch.text,
+          batchTokenCount: batch.batchTokenCount ?? 1,
+          decodeBatchSize: batch.decodeBatchSize ?? requestedBatchSize,
         });
+        opts.onToken?.(batch.text, stats);
       }
     );
   }

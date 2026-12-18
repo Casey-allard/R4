@@ -10,6 +10,38 @@ import type {
 } from './uorLutWasmEngine.ts';
 import type { UorlV10Manifest } from './uorlV10E8.ts';
 import type { OtelUorTrace } from './telemetry.ts';
+import type { OpfsChunkPagerStats, OpfsTileBankStats } from './uorOpfsStore.ts';
+
+export interface WorkerTileBankMatrixSummary {
+  readonly name: string;
+  readonly rows: number;
+  readonly cols: number;
+  readonly tilesY: number;
+  readonly tilesX: number;
+  readonly slotCount: number;
+}
+
+export interface WorkerTileBankMetadata {
+  readonly id: string;
+  readonly filename: string;
+  readonly fileBytes: number;
+  readonly opfsPackageId?: string;
+  readonly verified: boolean;
+  readonly verifyMs: number;
+  readonly compression: OpfsTileBankStats;
+  readonly matrices: readonly WorkerTileBankMatrixSummary[];
+  readonly pagerStats: OpfsChunkPagerStats;
+}
+
+export interface WorkerRuntimeTelemetrySnapshot {
+  readonly opfsPager: OpfsChunkPagerStats;
+  readonly activeTileBank: WorkerTileBankMetadata | null;
+  readonly defaultDecodeBatchSize: number;
+  readonly lastDecodeBatchSize: number;
+  readonly totalBatchedTokens: number;
+  readonly totalDecodeBatches: number;
+  readonly updatedAtIso: string;
+}
 
 export interface NativeUorlBenchmarkReceipt {
   readonly filename: string;
@@ -61,6 +93,7 @@ export interface NativeUorlWorkerLoadedMetadata {
   readonly v9Integrity?: UorlPackageIntegrityReport;
   readonly v2Report?: UorlV2VerificationReport;
   readonly opfsPackageId?: string;
+  readonly pagerStats?: OpfsChunkPagerStats;
 }
 
 export interface NativeUorlWorkerTokenBatch {
@@ -70,6 +103,8 @@ export interface NativeUorlWorkerTokenBatch {
   readonly elapsedMs: number;
   readonly cl06Frame: number;
   readonly sparsemaxSupport: number;
+  readonly batchTokenCount?: number;
+  readonly decodeBatchSize?: number;
   readonly headBetaQ8?: readonly number[];
   readonly headMemRms?: readonly number[];
 }
@@ -87,6 +122,8 @@ export interface NativeUorlWorkerGenerateResult {
   readonly backendLabel: string;
   readonly cl06Frame: number;
   readonly sparsemaxSupport: number;
+  readonly decodeBatchSize?: number;
+  readonly decodeBatchCount?: number;
   readonly headBetaQ8?: readonly number[];
   readonly headMemRms?: readonly number[];
   readonly trace: OtelUorTrace;
@@ -109,6 +146,35 @@ export type NativeUorlWorkerRequest =
       tokenizerJson?: string | null;
     }
   | {
+      type: 'LOAD_TILE_BANK_BYTES';
+      reqId: number;
+      id: string;
+      filename: string;
+      bytes: ArrayBuffer;
+      opfsPackageId?: string;
+    }
+  | {
+      type: 'LOAD_TILE_BANK_OPFS';
+      reqId: number;
+      packageId: string;
+    }
+  | {
+      type: 'SAVE_TILE_BANK_OPFS';
+      reqId: number;
+      filename: string;
+      bytes: ArrayBuffer;
+      chunkSizeBytes?: number;
+    }
+  | {
+      type: 'RUN_STAGE3C_SELFTEST';
+      reqId: number;
+      chunkSizeBytes?: number;
+    }
+  | {
+      type: 'GET_TELEMETRY';
+      reqId: number;
+    }
+  | {
       type: 'SET_TOKENIZER';
       reqId: number;
       tokenizerJson: string | null;
@@ -123,6 +189,7 @@ export type NativeUorlWorkerRequest =
       rawPrompt?: boolean;
       chatTemplate?: string;
       stopSequences?: readonly string[];
+      decodeBatchSize?: number;
     }
   | {
       type: 'BENCHMARK';
@@ -143,6 +210,17 @@ export type NativeUorlWorkerResponse =
       type: 'LOADED';
       reqId: number;
       meta: NativeUorlWorkerLoadedMetadata;
+    }
+  | {
+      type: 'TILE_BANK_LOADED';
+      reqId: number;
+      tileBank: WorkerTileBankMetadata;
+      telemetry: WorkerRuntimeTelemetrySnapshot;
+    }
+  | {
+      type: 'TELEMETRY';
+      reqId: number;
+      telemetry: WorkerRuntimeTelemetrySnapshot;
     }
   | {
       type: 'TOKEN_BATCH';
