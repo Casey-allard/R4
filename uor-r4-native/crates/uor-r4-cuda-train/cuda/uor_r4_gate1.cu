@@ -5585,3 +5585,469 @@ extern "C" __global__ __launch_bounds__(256, 4) void b3_hmem_coalesced_to_stride
     const size_t src = ((tok_idx * num_heads + head) * 16 + m) * d_head + c;
     strided_hmem[idx] = coalesced_hmem[src];
 }
+
+// =============================================================================================
+// Stage 3 (R4-on-R4): Spatial phi-scale adaptive routing (3A) & Temporal Chunk-Rate Upper R4 (3B)
+// All Stage 3 flags default OFF; zero changes to existing kernels above.
+// =============================================================================================
+
+extern "C" __global__ __launch_bounds__(256, 4) void stage3a_copy_i32_kernel(
+    const int32_t* __restrict__ src,
+    int32_t* __restrict__ dst,
+    int64_t count
+) {
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx < count) {
+        dst[idx] = src[idx];
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void stage3a_gate_score_kernel(
+    const int32_t* __restrict__ carriers,   // [n_tok * d_model]
+    const int16_t* __restrict__ w_s3a_q8,   // [d_model]
+    int32_t b_s3a_q8,
+    int32_t* __restrict__ z_out,            // [n_tok]
+    uint8_t* __restrict__ active_out,       // [n_tok]
+    uint16_t* __restrict__ gq8_out,         // [n_tok]
+    float* __restrict__ rms_out,            // [n_tok]
+    int16_t* __restrict__ hnorm_out,        // [n_tok * d_model]
+    int32_t n_tok,
+    int32_t d_model,
+    int32_t random_mode,
+    uint32_t seed_lo,
+    uint32_t seed_hi,
+    int32_t p_target_bps
+) {
+    const int tok = blockIdx.x;
+    if (tok >= n_tok) return;
+
+    if (random_mode != 0) {
+        if (threadIdx.x == 0) {
+            uint64_t h = ((static_cast<uint64_t>(seed_hi) << 32) | static_cast<uint64_t>(seed_lo))
+                       ^ (static_cast<uint64_t>(tok) * 0x9E3779B97F4A7C15ULL);
+            h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ULL;
+            h = (h ^ (h >> 27)) * 0x94D049BB133111EBULL;
+            h ^= (h >> 31);
+            const bool active = (h % 10000ULL) < static_cast<uint64_t>(p_target_bps);
+            z_out[tok] = active ? 4096 : -4096;
+            active_out[tok] = active ? 1 : 0;
+            gq8_out[tok] = active ? 256 : 0;
+            rms_out[tok] = 256.0f;
+        }
+        return;
+    }
+
+    __shared__ int64_t sh_red[256];
+    const int32_t* x_ptr = carriers + static_cast<size_t>(tok) * d_model;
+
+    int64_t loc_sum = 0;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        loc_sum += static_cast<int64_t>(x_ptr[i]);
+    }
+    sh_red[threadIdx.x] = loc_sum;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) sh_red[threadIdx.x] += sh_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    const int64_t mean_val = sh_red[0] / d_model;
+    __syncthreads();
+
+    int64_t loc_sq = 0;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        const int64_t xc = static_cast<int64_t>(x_ptr[i]) - mean_val;
+        loc_sq += xc * xc;
+    }
+    sh_red[threadIdx.x] = loc_sq;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) sh_red[threadIdx.x] += sh_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    const int64_t mean_sq = (sh_red[0] / d_model) + 64;
+    int64_t rms = static_cast<int64_t>(isqrt_u64_dev(static_cast<uint64_t>(mean_sq)));
+    if (rms < 1) rms = 1;
+    const int64_t inv_rms_q24 = (256LL << 16) / rms;
+    __syncthreads();
+
+    int64_t loc_acc = 0;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        const int64_t xc = static_cast<int64_t>(x_ptr[i]) - mean_val;
+        const int32_t xn = clamp_i32((xc * inv_rms_q24) >> 16, -2048, 2047);
+        if (hnorm_out != nullptr) {
+            hnorm_out[static_cast<size_t>(tok) * d_model + i] = static_cast<int16_t>(xn);
+        }
+        loc_acc += static_cast<int64_t>(xn) * static_cast<int64_t>(w_s3a_q8[i]);
+    }
+    sh_red[threadIdx.x] = loc_acc;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) sh_red[threadIdx.x] += sh_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        const int32_t z = clamp_i32((sh_red[0] >> 11) + static_cast<int64_t>(b_s3a_q8), -4096, 4096);
+        const bool active = z > 0;
+        z_out[tok] = z;
+        active_out[tok] = active ? 1 : 0;
+        gq8_out[tok] = active ? static_cast<uint16_t>(beta_gate_q8_v11e_dev(z)) : 0;
+        rms_out[tok] = static_cast<float>(rms);
+    }
+}
+
+extern "C" __global__ __launch_bounds__(32, 4) void stage3a_compact_index_kernel(
+    const uint8_t* __restrict__ active,     // [B * T]
+    int32_t* __restrict__ active_idx,       // [B * T]
+    int32_t* __restrict__ row_counts,       // [B]
+    int32_t B,
+    int32_t T
+) {
+    const int b = blockIdx.x;
+    if (b >= B || threadIdx.x != 0) return;
+    const uint8_t* row_a = active + static_cast<size_t>(b) * T;
+    int32_t* row_idx = active_idx + static_cast<size_t>(b) * T;
+    int32_t k = 0;
+    for (int32_t t = 0; t < T; ++t) {
+        if (row_a[t] != 0) {
+            row_idx[k++] = t;
+        }
+    }
+    row_counts[b] = k;
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void stage3a_gather_kernel(
+    const int32_t* __restrict__ pre_car,    // [B * T * d_model]
+    int32_t* __restrict__ sub_car,          // [B * k_max * d_model]
+    const int32_t* __restrict__ active_idx, // [B * T]
+    const int32_t* __restrict__ row_counts, // [B]
+    int32_t B,
+    int32_t T,
+    int32_t k_max,
+    int32_t d_model
+) {
+    const int sub_tok = blockIdx.x;
+    if (k_max <= 0 || sub_tok >= B * k_max) return;
+    const int b = sub_tok / k_max;
+    const int m = sub_tok - b * k_max;
+    const int32_t cnt = row_counts[b];
+    int32_t* dst = sub_car + static_cast<size_t>(sub_tok) * d_model;
+    if (m < cnt) {
+        const int t = active_idx[static_cast<size_t>(b) * T + m];
+        const int32_t* src = pre_car + (static_cast<size_t>(b) * T + t) * d_model;
+        for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+            dst[i] = src[i];
+        }
+    } else {
+        for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+            dst[i] = 0;
+        }
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void stage3a_scatter_blend_fwd_kernel(
+    const int32_t* __restrict__ pre_car,    // [B * T * d_model]
+    const int32_t* __restrict__ sub_car,    // [B * k_max * d_model]
+    int32_t* __restrict__ carriers_out,     // [B * T * d_model] (initialized to pre_car)
+    const int32_t* __restrict__ active_idx, // [B * T]
+    const int32_t* __restrict__ row_counts, // [B]
+    const uint16_t* __restrict__ gq8,       // [B * T]
+    int32_t B,
+    int32_t T,
+    int32_t k_max,
+    int32_t d_model
+) {
+    const int sub_tok = blockIdx.x;
+    if (k_max <= 0 || sub_tok >= B * k_max) return;
+    const int b = sub_tok / k_max;
+    const int m = sub_tok - b * k_max;
+    if (m >= row_counts[b]) return;
+
+    const int t = active_idx[static_cast<size_t>(b) * T + m];
+    const size_t tok = static_cast<size_t>(b) * T + t;
+    const int64_t g = static_cast<int64_t>(gq8[tok]);
+    const int32_t* pre_ptr = pre_car + tok * d_model;
+    const int32_t* sub_ptr = sub_car + static_cast<size_t>(sub_tok) * d_model;
+    int32_t* out_ptr = carriers_out + tok * d_model;
+
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        const int64_t pre = static_cast<int64_t>(pre_ptr[i]);
+        const int64_t delta = static_cast<int64_t>(sub_ptr[i]) - pre;
+        out_ptr[i] = clamp_i32(pre + ((delta * g + 128) >> 8), -32767, 32767);
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void stage3a_scatter_blend_bwd_kernel(
+    const int32_t* __restrict__ pre_car,    // [B * T * d_model]
+    const int32_t* __restrict__ sub_car,    // [B * k_max * d_model]
+    float* __restrict__ d_carrier,          // [B * T * d_model] (in/out)
+    float* __restrict__ sub_d_carrier,      // [B * k_max * d_model] (zeroed before launch)
+    const int32_t* __restrict__ active_idx, // [B * T]
+    const int32_t* __restrict__ row_counts, // [B]
+    const int32_t* __restrict__ z_in,       // [B * T]
+    const uint16_t* __restrict__ gq8,       // [B * T]
+    const float* __restrict__ rms_in,       // [B * T]
+    const int16_t* __restrict__ hnorm_in,   // [B * T * d_model]
+    const int16_t* __restrict__ w_s3a_q8,   // [d_model]
+    float* __restrict__ grad_w_s3a,         // [d_model]
+    int32_t B,
+    int32_t T,
+    int32_t k_max,
+    int32_t d_model,
+    int32_t random_mode
+) {
+    const int sub_tok = blockIdx.x;
+    if (k_max <= 0 || sub_tok >= B * k_max) return;
+    const int b = sub_tok / k_max;
+    const int m = sub_tok - b * k_max;
+    if (m >= row_counts[b]) return;
+
+    const int t = active_idx[static_cast<size_t>(b) * T + m];
+    const size_t tok = static_cast<size_t>(b) * T + t;
+    const uint16_t g_tok = gq8[tok];
+    const int64_t g_i = static_cast<int64_t>(g_tok);
+    const float g_f = static_cast<float>(g_tok) * (1.0f / 256.0f);
+
+    const int32_t* pre_ptr = pre_car + tok * d_model;
+    const int32_t* sub_ptr = sub_car + static_cast<size_t>(sub_tok) * d_model;
+    float* dc_ptr = d_carrier + tok * d_model;
+    float* sub_dc_ptr = sub_d_carrier + static_cast<size_t>(sub_tok) * d_model;
+
+    __shared__ float sh_a[256];
+    __shared__ float sh_b[256];
+    __shared__ float s_dz;
+
+    float loc_dot_delta = 0.0f;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        const int64_t pre = static_cast<int64_t>(pre_ptr[i]);
+        const int64_t delta = static_cast<int64_t>(sub_ptr[i]) - pre;
+        const int64_t raw = pre + ((delta * g_i + 128) >> 8);
+        const float cm = (raw < -32767 || raw > 32767) ? 0.0f : 1.0f;
+        const float dc_eff = dc_ptr[i] * cm;
+        sub_dc_ptr[i] = dc_eff * g_f;
+        loc_dot_delta += dc_eff * (static_cast<float>(delta) * (1.0f / 256.0f));
+        if (random_mode != 0 || g_tok == 0) {
+            dc_ptr[i] = dc_eff * (1.0f - g_f);
+        }
+    }
+    if (random_mode != 0 || g_tok == 0) return;
+
+    sh_a[threadIdx.x] = loc_dot_delta;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) sh_a[threadIdx.x] += sh_a[threadIdx.x + stride];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        const int32_t z = z_in[tok];
+        const float den = 128.0f + static_cast<float>(z < 0 ? -z : z);
+        const float r = 128.0f / den;
+        const float dbeta_dz = 1.5f * r * r * r / den;
+        s_dz = sh_a[0] * dbeta_dz;
+    }
+    __syncthreads();
+
+    const float dz = s_dz;
+    const int16_t* hn_ptr = hnorm_in + tok * d_model;
+    float loc_sum_dh = 0.0f;
+    float loc_dot_ydh = 0.0f;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        const float dh = dz * (static_cast<float>(w_s3a_q8[i]) * 0.125f);
+        const float y = static_cast<float>(hn_ptr[i]) * (1.0f / 256.0f);
+        loc_sum_dh += dh;
+        loc_dot_ydh += dh * y;
+        atomicAdd(&grad_w_s3a[i], dz * (static_cast<float>(hn_ptr[i]) * 0.125f));
+    }
+    sh_a[threadIdx.x] = loc_sum_dh;
+    sh_b[threadIdx.x] = loc_dot_ydh;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) {
+            sh_a[threadIdx.x] += sh_a[threadIdx.x + stride];
+            sh_b[threadIdx.x] += sh_b[threadIdx.x + stride];
+        }
+        __syncthreads();
+    }
+    const float inv_d = 1.0f / static_cast<float>(d_model);
+    const float mean_dh = sh_a[0] * inv_d;
+    const float dot_y_dh = sh_b[0] * inv_d;
+    const float scale = fminf(fmaxf(256.0f / fmaxf(rms_in[tok], 1.0f), 0.0625f), 16.0f);
+
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        const int64_t pre = static_cast<int64_t>(pre_ptr[i]);
+        const int64_t delta = static_cast<int64_t>(sub_ptr[i]) - pre;
+        const int64_t raw = pre + ((delta * g_i + 128) >> 8);
+        const float cm = (raw < -32767 || raw > 32767) ? 0.0f : 1.0f;
+        const float dc_eff = dc_ptr[i] * cm;
+        const float dh = dz * (static_cast<float>(w_s3a_q8[i]) * 0.125f);
+        const float y = static_cast<float>(hn_ptr[i]) * (1.0f / 256.0f);
+        dc_ptr[i] = dc_eff * (1.0f - g_f) + ((dh - mean_dh) - dot_y_dh * y) * scale;
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void stage3a_gather_bwd_add_kernel(
+    float* __restrict__ d_carrier,          // [B * T * d_model]
+    const float* __restrict__ sub_d_carrier,// [B * k_max * d_model]
+    const int32_t* __restrict__ active_idx, // [B * T]
+    const int32_t* __restrict__ row_counts, // [B]
+    int32_t B,
+    int32_t T,
+    int32_t k_max,
+    int32_t d_model
+) {
+    const int sub_tok = blockIdx.x;
+    if (k_max <= 0 || sub_tok >= B * k_max) return;
+    const int b = sub_tok / k_max;
+    const int m = sub_tok - b * k_max;
+    if (m >= row_counts[b]) return;
+
+    const int t = active_idx[static_cast<size_t>(b) * T + m];
+    float* dst = d_carrier + (static_cast<size_t>(b) * T + t) * d_model;
+    const float* src = sub_d_carrier + static_cast<size_t>(sub_tok) * d_model;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        dst[i] += src[i];
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void stage3b_chunk_pool_fwd_kernel(
+    const int32_t* __restrict__ carriers,   // [B * T * d_model]
+    int32_t* __restrict__ lower_car_out,    // [B * T * d_model]
+    int32_t* __restrict__ up_car_out,       // [B * (T / stride) * d_model]
+    int32_t B,
+    int32_t T,
+    int32_t stride,
+    int32_t d_model
+) {
+    const int t_up = T / stride;
+    const int blk = blockIdx.x;
+    if (blk >= B * t_up) return;
+    const int b = blk / t_up;
+    const int c = blk - b * t_up;
+    const int64_t half = stride / 2;
+    const int64_t s_i = stride;
+
+    int32_t* up_dst = up_car_out + static_cast<size_t>(blk) * d_model;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        int64_t sum = 0;
+        for (int j = 0; j < stride; ++j) {
+            const size_t tok = static_cast<size_t>(b) * T + static_cast<size_t>(c) * stride + j;
+            const int32_t val = carriers[tok * d_model + i];
+            lower_car_out[tok * d_model + i] = val;
+            sum += static_cast<int64_t>(val);
+        }
+        const int64_t q = (sum >= 0) ? ((sum + half) / s_i) : ((sum - half) / s_i);
+        up_dst[i] = clamp_i32(q, -32767, 32767);
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void stage3b_chunk_inject_fwd_kernel(
+    const int32_t* __restrict__ lower_car,    // [B * T * d_model]
+    const int32_t* __restrict__ up_car,       // [B * (T / stride) * d_model]
+    const int16_t* __restrict__ w_up_inj_q10, // [d_model]
+    int32_t* __restrict__ carriers_out,       // [B * T * d_model]
+    int32_t B,
+    int32_t T,
+    int32_t stride,
+    int32_t d_model
+) {
+    const int tok = blockIdx.x;
+    if (tok >= B * T) return;
+    const int b = tok / T;
+    const int t = tok - b * T;
+    const int c = t / stride;
+    const int t_up = T / stride;
+
+    const int32_t* low_ptr = lower_car + static_cast<size_t>(tok) * d_model;
+    int32_t* out_ptr = carriers_out + static_cast<size_t>(tok) * d_model;
+    if (c == 0) {
+        for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+            out_ptr[i] = low_ptr[i];
+        }
+        return;
+    }
+
+    const int32_t* up_ptr = up_car + (static_cast<size_t>(b) * t_up + (c - 1)) * d_model;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        const int64_t inj = (static_cast<int64_t>(up_ptr[i]) * static_cast<int64_t>(w_up_inj_q10[i])) >> 10;
+        out_ptr[i] = clamp_i32(static_cast<int64_t>(low_ptr[i]) + inj, -32767, 32767);
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void stage3b_chunk_inject_bwd_kernel(
+    const int32_t* __restrict__ lower_car,    // [B * T * d_model]
+    const int32_t* __restrict__ up_car,       // [B * (T / stride) * d_model]
+    const int16_t* __restrict__ w_up_inj_q10, // [d_model]
+    const float* __restrict__ d_carrier,      // [B * T * d_model]
+    float* __restrict__ lower_dc_out,         // [B * T * d_model]
+    float* __restrict__ up_dc_out,            // [B * (T / stride) * d_model]
+    float* __restrict__ grad_w_up_inj,        // [d_model]
+    int32_t B,
+    int32_t T,
+    int32_t stride,
+    int32_t d_model
+) {
+    const int t_up = T / stride;
+    const int blk = blockIdx.x;
+    if (blk >= B * t_up) return;
+    const int b = blk / t_up;
+    const int c_prev = blk - b * t_up;
+
+    if (c_prev == 0) {
+        for (int j = 0; j < stride; ++j) {
+            const size_t tok = static_cast<size_t>(b) * T + j;
+            for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+                lower_dc_out[tok * d_model + i] = d_carrier[tok * d_model + i];
+            }
+        }
+    }
+
+    float* up_dc_ptr = up_dc_out + static_cast<size_t>(blk) * d_model;
+    if (c_prev >= t_up - 1) {
+        for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+            up_dc_ptr[i] = 0.0f;
+        }
+        return;
+    }
+
+    const int c = c_prev + 1;
+    const int32_t* up_ptr = up_car + static_cast<size_t>(blk) * d_model;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        const int64_t u_val = static_cast<int64_t>(up_ptr[i]);
+        const int64_t inj = (u_val * static_cast<int64_t>(w_up_inj_q10[i])) >> 10;
+        float sum_dc = 0.0f;
+        for (int j = 0; j < stride; ++j) {
+            const size_t tok = static_cast<size_t>(b) * T + static_cast<size_t>(c) * stride + j;
+            const int64_t raw = static_cast<int64_t>(lower_car[tok * d_model + i]) + inj;
+            const float cm = (raw < -32767 || raw > 32767) ? 0.0f : 1.0f;
+            const float dc_eff = d_carrier[tok * d_model + i] * cm;
+            lower_dc_out[tok * d_model + i] = dc_eff;
+            sum_dc += dc_eff;
+        }
+        up_dc_ptr[i] = sum_dc * (static_cast<float>(w_up_inj_q10[i]) * (1.0f / 1024.0f));
+        atomicAdd(&grad_w_up_inj[i], sum_dc * (static_cast<float>(u_val) * (1.0f / 256.0f)));
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void stage3b_chunk_pool_bwd_kernel(
+    const float* __restrict__ lower_dc,       // [B * T * d_model]
+    const float* __restrict__ up_dc,          // [B * (T / stride) * d_model]
+    float* __restrict__ d_carrier_out,        // [B * T * d_model]
+    int32_t B,
+    int32_t T,
+    int32_t stride,
+    int32_t d_model
+) {
+    const int tok = blockIdx.x;
+    if (tok >= B * T) return;
+    const int b = tok / T;
+    const int t = tok - b * T;
+    const int c = t / stride;
+    const int t_up = T / stride;
+    const float inv_s = 1.0f / static_cast<float>(stride);
+
+    const float* low_ptr = lower_dc + static_cast<size_t>(tok) * d_model;
+    const float* up_ptr = up_dc + (static_cast<size_t>(b) * t_up + c) * d_model;
+    float* out_ptr = d_carrier_out + static_cast<size_t>(tok) * d_model;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        out_ptr[i] = low_ptr[i] + up_ptr[i] * inv_s;
+    }
+}

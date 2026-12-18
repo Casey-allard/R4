@@ -577,6 +577,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut conv_bound_selftest = false;
     let mut v10_run: Option<String> = None;
     let mut v10_data: Option<String> = None;
+    let mut num_blocks_override: Option<usize> = None;
+    let mut stage3a_split_block: usize = 0;
+    let mut stage3a_target_frac: f32 = 1.0 / 3.0;
+    let mut stage3a_random: bool = false;
+    let mut stage3b_layout: Option<(usize, usize, usize)> = None;
+    let mut stage3b_stride: usize = 4;
 
     let mut i = 1;
     while i < args.len() {
@@ -780,6 +786,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 mem_equiv = true;
                 i += 1;
             }
+            "--num-blocks" if i + 1 < args.len() => {
+                num_blocks_override = Some(args[i + 1].parse().expect("--num-blocks takes an integer"));
+                i += 2;
+            }
+            "--stage3a-split-block" if i + 1 < args.len() => {
+                stage3a_split_block = args[i + 1].parse().expect("--stage3a-split-block takes an integer");
+                i += 2;
+            }
+            "--stage3a-target-frac" if i + 1 < args.len() => {
+                stage3a_target_frac = args[i + 1].parse().expect("--stage3a-target-frac takes a float");
+                i += 2;
+            }
+            "--stage3a-mode" if i + 1 < args.len() => {
+                stage3a_random = match args[i + 1].as_str() {
+                    "gate" => false,
+                    "random" => true,
+                    other => panic!("--stage3a-mode takes gate or random (got {other})"),
+                };
+                i += 2;
+            }
+            "--stage3b-layout" if i + 1 < args.len() => {
+                let parts: Vec<usize> = args[i + 1]
+                    .split(',')
+                    .map(|s| s.trim().parse().expect("--stage3b-layout takes N_LOW,N_UP,N_POST"))
+                    .collect();
+                assert_eq!(parts.len(), 3, "--stage3b-layout requires exactly 3 comma-separated integers");
+                stage3b_layout = Some((parts[0], parts[1], parts[2]));
+                i += 2;
+            }
+            "--stage3b-stride" if i + 1 < args.len() => {
+                stage3b_stride = args[i + 1].parse().expect("--stage3b-stride takes an integer");
+                i += 2;
+            }
             _ => i += 1,
         }
     }
@@ -895,6 +934,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             mem_mode,
             v10_run,
             v10_data,
+            num_blocks_override,
+            stage3a_split_block,
+            stage3a_target_frac,
+            stage3a_random,
+            stage3b_layout,
+            stage3b_stride,
         };
         gate1::run_gate1(gcfg)
     } else {

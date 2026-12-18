@@ -7,6 +7,7 @@
 pub mod hopf2i;
 pub mod model;
 pub mod stage2c;
+pub mod stage3;
 pub mod tilebank;
 pub mod v10;
 pub mod v9;
