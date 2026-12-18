@@ -161,11 +161,16 @@ struct B1Bufs<'a> {
     counts: DeviceBuf<'a, i32>,
     starts: DeviceBuf<'a, i32>,
     perm: DeviceBuf<'a, i32>,
+    // B2(e): per-route rows of the bucketed prep (unmasked dhid, the rdot terms, the s_din sums).
+    dhid_rows: DeviceBuf<'a, f32>,
+    rd_rows: DeviceBuf<'a, f32>,
+    din_rows: DeviceBuf<'a, f32>,
 }
 
 /// B1 routed-expert backward for weight codes 1-3. `ebwd_params` are the old kernel's 18 leading parameters (the grad_up
-/// and grad_down slots are ignored by the prep kernel); `up_deq`/`down_deq` follow. The prep kernel writes d_carrier and
-/// d_gate_diff exactly as h4_routed_experts_bwd_deq_kernel does, then two grouped GEMMs over the expert buckets
+/// and grad_down slots are ignored); `up_deq`/`down_deq` follow. B2(e): the prep runs over the expert buckets
+/// (exbwd_p1/p2 tiles, then h4_experts_bwd_combine_kernel per token) and writes d_carrier and d_gate_diff exactly as
+/// h4_routed_experts_bwd_deq_kernel does, and the GEMM rows exactly as h4_routed_experts_bwd_deq_prep_kernel; then two grouped GEMMs over the expert buckets
 /// (launch_route_buckets, run earlier for this block) store grad_down [ne][d][inter] and grad_up [ne][inter][d].
 #[allow(clippy::too_many_arguments)]
 unsafe fn launch_expert_bwd_b1(
@@ -183,9 +188,24 @@ unsafe fn launch_expert_bwd_b1(
     inter: usize,
     ne: usize,
 ) -> Result<(), String> {
-    let mut p = ebwd_params.to_vec();
-    p.extend([up_deq, down_deq, bb.gd_rows.as_param(), bb.gu_rows.as_param(), bb.hq_rows.as_param()]);
-    drv.launch(k.experts_bwd_prep, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+    let (mut d_i, mut inter_i) = (d as i32, inter as i32);
+    let mut p1 = [
+        ebwd_params[11], down_deq, bb.perm.as_param(), bb.starts.as_param(), ebwd_params[1], ebwd_params[3],
+        bb.gu_rows.as_param(), bb.hq_rows.as_param(), bb.dhid_rows.as_param(), bb.rd_rows.as_param(),
+        arg_ptr(&mut d_i), arg_ptr(&mut inter_i),
+    ];
+    drv.launch(k.exbwd_p1, (ne as u32, (inter / 64) as u32, 1), (256, 1, 1), 0, &mut p1)?;
+    let (mut d_j, mut inter_j) = (d as i32, inter as i32);
+    let mut p2 = [
+        bb.dhid_rows.as_param(), up_deq, bb.perm.as_param(), bb.starts.as_param(), bb.din_rows.as_param(),
+        arg_ptr(&mut d_j), arg_ptr(&mut inter_j),
+    ];
+    drv.launch(k.exbwd_p2, (ne as u32, (d / 64) as u32, 1), (256, 1, 1), 0, &mut p2)?;
+    let mut pc = [
+        ebwd_params[10], ebwd_params[11], ebwd_params[14], ebwd_params[3], bb.rd_rows.as_param(), bb.din_rows.as_param(),
+        bb.gd_rows.as_param(), ebwd_params[15], ebwd_params[16], ebwd_params[17],
+    ];
+    drv.launch(k.exbwd_combine, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pc)?;
     let ne_i = ne as i32;
     gemm_expert_grads(drv, k, act_i8, grad_up, grad_down, bb, d, inter, ne_i)
 }
@@ -670,6 +690,10 @@ struct Gate1Kernels {
     experts_bwd_deq: CUfunction,
     // B1: routed-expert weight gradients as a grouped GEMM (h4_routed_experts_bwd_deq_prep_kernel + bucketing + GEMM).
     experts_bwd_prep: CUfunction,
+    // B2(e): the prep's expert products over the buckets, and its per-token remainder (bit-identical).
+    exbwd_p1: CUfunction,
+    exbwd_p2: CUfunction,
+    exbwd_combine: CUfunction,
     route_count: CUfunction,
     route_scan: CUfunction,
     route_scatter: CUfunction,
@@ -1951,6 +1975,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         experts_fwd_deq: drv.get_function(module, "h4_routed_experts_fwd_deq_kernel")?,
         experts_bwd_deq: drv.get_function(module, "h4_routed_experts_bwd_deq_kernel")?,
         experts_bwd_prep: drv.get_function(module, "h4_routed_experts_bwd_deq_prep_kernel")?,
+        exbwd_p1: drv.get_function(module, "exbwd_p1_kernel")?,
+        exbwd_p2: drv.get_function(module, "exbwd_p2_kernel")?,
+        exbwd_combine: drv.get_function(module, "h4_experts_bwd_combine_kernel")?,
         route_count: drv.get_function(module, "expert_route_count_kernel")?,
         route_scan: drv.get_function(module, "expert_route_scan_kernel")?,
         route_scatter: drv.get_function(module, "expert_route_scatter_kernel")?,
@@ -2341,6 +2368,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     if b1 && (d % 64 != 0 || inter % 64 != 0) {
         return Err(format!("B1 expert backward needs d_model and expert_inter multiples of 64 (d={d} inter={inter})").into());
     }
+    if b1 && (inter > 256 || d > 512) {
+        return Err(format!("the expert backward needs expert_inter <= 256 and d_model <= 512 (inter={inter} d={d})").into());
+    }
     if ne > 256 {
         return Err(format!("the expert route buckets support at most 256 experts ({ne})").into());
     }
@@ -2355,6 +2385,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         counts: drv.alloc_zeros::<i32>(n_chunks * ne)?,
         starts: drv.alloc_zeros::<i32>(ne + 1)?,
         perm: drv.alloc_zeros::<i32>(r_routes)?,
+        dhid_rows: drv.alloc_zeros::<f32>(sz(r_routes * inter))?,
+        rd_rows: drv.alloc_zeros::<f32>(sz(r_routes * inter))?,
+        din_rows: drv.alloc_zeros::<f32>(sz(r_routes * d))?,
     };
     let fwd_i8_sz = |n: usize| if gcfg.weight_code == 3 { n } else { 1 };
     let mut fwd_i8 = FwdI8Bufs {
@@ -3245,9 +3278,11 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             ];
             if kernels.code != 0 {
                 let compare = gcfg.grad_compare && step == 1;
+                let mut dc_before: Vec<f32> = Vec::new();
                 if compare {
                     // The old atomicAdd kernel on a copy of d_carrier, into zeroed scratch gradients and gate output.
                     let dc_host = drv.dtoh_copy(&d_dcarrier)?;
+                    dc_before = dc_host.clone();
                     drv.htod_copy_into(&dc_host, &mut gc_dc)?;
                     drv.zero_buf(&mut gc_up)?;
                     drv.zero_buf(&mut gc_down)?;
@@ -3268,6 +3303,26 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         &drv, &kernels, &ebwd_params, gb.up_deq.as_param(), gb.down_deq.as_param(),
                         gb.saved_act_i8.as_param(), d_grad_up.as_param(), d_grad_down.as_param(), &mut b1_bufs, n_tok, d, inter, ne,
                     )?;
+                }
+                if compare {
+                    // B2(e): the B1 prep kernel on a copy of the starting d_carrier, against the bucketed prep, bit for bit.
+                    let mut t_dc = drv.htod_copy(&dc_before)?;
+                    let mut t_gate = drv.alloc_zeros::<f32>(n_tok)?;
+                    let mut t_gd = drv.alloc_zeros::<f32>(2 * n_tok * d)?;
+                    let mut t_gu = drv.alloc_zeros::<f32>(2 * n_tok * inter)?;
+                    let mut t_hq = drv.alloc_zeros::<f32>(2 * n_tok * inter)?;
+                    let mut pp = ebwd_params.to_vec();
+                    pp[11] = t_dc.as_param();
+                    pp[14] = t_gate.as_param();
+                    pp.extend([gb.up_deq.as_param(), gb.down_deq.as_param(), t_gd.as_param(), t_gu.as_param(), t_hq.as_param()]);
+                    unsafe {
+                        drv.launch(kernels.experts_bwd_prep, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pp)?;
+                    }
+                    b2_compare_print(&drv, "expert_bwd_dcarrier", bi as i64, &d_dcarrier, &t_dc, n_tok * d)?;
+                    b2_compare_print(&drv, "expert_bwd_gate", bi as i64, &d_gate_diff, &t_gate, n_tok)?;
+                    b2_compare_print(&drv, "expert_bwd_gd_rows", bi as i64, &b1_bufs.gd_rows, &t_gd, 2 * n_tok * d)?;
+                    b2_compare_print(&drv, "expert_bwd_gu_rows", bi as i64, &b1_bufs.gu_rows, &t_gu, 2 * n_tok * inter)?;
+                    b2_compare_print(&drv, "expert_bwd_hq_rows", bi as i64, &b1_bufs.hq_rows, &t_hq, 2 * n_tok * inter)?;
                 }
                 if compare {
                     drv.synchronize()?;

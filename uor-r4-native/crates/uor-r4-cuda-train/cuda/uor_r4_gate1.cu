@@ -4913,3 +4913,175 @@ extern "C" __global__ __launch_bounds__(256) void qk_proj_bwd_add_dcarrier_tok_k
         }
     }
 }
+
+// ---- B2(e): h4_routed_experts_bwd_deq_prep_kernel's expert products over the expert buckets (bit-identical) ----
+// The prep kernel reads each route's decoded expert matrices once per token. Its two expert-dependent sums are per-output
+// sequential chains, so they run here per expert over 64-route x 64-output tiles in the same order and expressions:
+//   P1 (MODE 0): acc[m][r] = sum_{i ascending} dc[n][i] * 2 * down[e][i][r]                      (K = d, Q = inter)
+//                then, as the old kernel: hv <= 0 -> dhid = 0, hq = 0, rdot term 0; else hq = mag/3, dhid = acc*wf*inv_sqrt_d,
+//                rdot term = 0 + acc * hq (each thread of the old block held one r, inter <= 256).
+//   P2 (MODE 1): acc[m][j] = sum_{r ascending, dhid != 0} dhid[m][r] * 2 * up[e][r][j]           (K = inter, Q = d)
+// h4_experts_bwd_combine_kernel then does the old per-token rest: the 256-wide rdot tree, the slot-ordered s_din adds, the
+// gd_rows mask, d_gate_diff and the d_carrier update. Grid (num_experts, Q / 64), 256 threads (4 x 4 outputs each).
+template <int MODE>
+__device__ __forceinline__ void exbwd_tile_body(
+    const float* __restrict__ a_src, const float* __restrict__ w_all, const int32_t* __restrict__ perm,
+    const int32_t* __restrict__ starts, int32_t K, int32_t Q,
+    const int32_t* __restrict__ saved_hidden, const int32_t* __restrict__ expert_w_q15,
+    float* __restrict__ gu_rows, float* __restrict__ hq_rows, float* __restrict__ dhid_rows, float* __restrict__ rd_rows,
+    float* __restrict__ din_rows) {
+    __shared__ float As[16][65];
+    __shared__ float Bs[16][64];
+    __shared__ int s_route[64];
+    const int e = blockIdx.x;
+    const int q0 = blockIdx.y * 64;
+    const int s0 = starts[e], s1 = starts[e + 1];
+    const int tx = threadIdx.x & 15, ty = threadIdx.x >> 4;
+    const float* we = w_all + static_cast<size_t>(e) * K * Q;
+    const float inv_sqrt_d = rsqrtf(static_cast<float>(K));
+    for (int mt = s0; mt < s1; mt += 64) {
+        __syncthreads();
+        if (threadIdx.x < 64) s_route[threadIdx.x] = (mt + threadIdx.x < s1) ? perm[mt + threadIdx.x] : -1;
+        __syncthreads();
+        float acc[4][4];
+        #pragma unroll
+        for (int a = 0; a < 4; ++a)
+            #pragma unroll
+            for (int b = 0; b < 4; ++b) acc[a][b] = 0.0f;
+        for (int k0 = 0; k0 < K; k0 += 16) {
+            #pragma unroll
+            for (int l = 0; l < 4; ++l) {
+                const int idx = threadIdx.x + l * 256;
+                const int kk = idx & 15, col = idx >> 4;
+                const int route = s_route[col];
+                float av = 0.0f;
+                if (route >= 0 && k0 + kk < K) {
+                    const size_t row = (MODE == 0) ? static_cast<size_t>(route >> 1) : static_cast<size_t>(route);
+                    av = a_src[row * K + k0 + kk];
+                }
+                As[kk][col] = av;
+                const int kb = idx >> 6, qb = idx & 63;
+                Bs[kb][qb] = (k0 + kb < K) ? we[static_cast<size_t>(k0 + kb) * Q + q0 + qb] : 0.0f;
+            }
+            __syncthreads();
+            const int kmax = min(16, K - k0);
+            for (int kk = 0; kk < kmax; ++kk) {
+                float ar[4], br[4];
+                #pragma unroll
+                for (int a = 0; a < 4; ++a) ar[a] = As[kk][ty * 4 + a];
+                #pragma unroll
+                for (int b = 0; b < 4; ++b) br[b] = Bs[kk][tx * 4 + b];
+                #pragma unroll
+                for (int a = 0; a < 4; ++a) {
+                    if (MODE == 1 && ar[a] == 0.0f) continue;
+                    #pragma unroll
+                    for (int b = 0; b < 4; ++b) acc[a][b] += ar[a] * 2.0f * br[b];
+                }
+            }
+            __syncthreads();
+        }
+        #pragma unroll
+        for (int a = 0; a < 4; ++a) {
+            const int route = s_route[ty * 4 + a];
+            if (route < 0) continue;
+            #pragma unroll
+            for (int b = 0; b < 4; ++b) {
+                const int q = q0 + tx * 4 + b;
+                const size_t o = static_cast<size_t>(route) * Q + q;
+                if (MODE == 0) {
+                    const int32_t hv = saved_hidden[o];
+                    float hq = 0.0f, dh = 0.0f, rd = 0.0f;
+                    if (hv > 0) {
+                        const float wf = static_cast<float>(expert_w_q15[route]) * (1.0f / 32768.0f);
+                        hq = fminf(static_cast<float>((hv * 3 + 128) >> 8), 7.0f) * (1.0f / 3.0f);
+                        dh = acc[a][b] * wf * inv_sqrt_d;
+                        float local_rdot = 0.0f;
+                        local_rdot += acc[a][b] * hq;
+                        rd = local_rdot;
+                    }
+                    hq_rows[o] = hq;
+                    gu_rows[o] = (fabsf(dh) > 5e-4f) ? dh : 0.0f;
+                    dhid_rows[o] = dh;
+                    rd_rows[o] = rd;
+                } else {
+                    din_rows[o] = acc[a][b];
+                }
+            }
+        }
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256) void exbwd_p1_kernel(
+    const float* __restrict__ d_carrier, const float* __restrict__ down_deq, const int32_t* __restrict__ perm,
+    const int32_t* __restrict__ starts, const int32_t* __restrict__ saved_hidden, const int32_t* __restrict__ expert_w_q15,
+    float* __restrict__ gu_rows, float* __restrict__ hq_rows, float* __restrict__ dhid_rows, float* __restrict__ rd_rows,
+    int32_t d_model, int32_t inter) {
+    exbwd_tile_body<0>(d_carrier, down_deq, perm, starts, d_model, inter, saved_hidden, expert_w_q15,
+                       gu_rows, hq_rows, dhid_rows, rd_rows, nullptr);
+}
+
+extern "C" __global__ __launch_bounds__(256) void exbwd_p2_kernel(
+    const float* __restrict__ dhid_rows, const float* __restrict__ up_deq, const int32_t* __restrict__ perm,
+    const int32_t* __restrict__ starts, float* __restrict__ din_rows, int32_t d_model, int32_t inter) {
+    exbwd_tile_body<1>(dhid_rows, up_deq, perm, starts, inter, d_model, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                       din_rows);
+}
+
+/// The prep kernel's per-token remainder (grid N, 256 threads; inter <= 256 as the prep kernel's shared arrays require).
+extern "C" __global__ __launch_bounds__(256) void h4_experts_bwd_combine_kernel(
+    const float* __restrict__ d_shared_din,
+    float* __restrict__ d_carrier,
+    float* __restrict__ d_gate_diff,
+    const int32_t* __restrict__ expert_w_q15,
+    const float* __restrict__ rd_rows,
+    const float* __restrict__ din_rows,
+    float* __restrict__ gd_rows,
+    int32_t N,
+    int32_t d_model,
+    int32_t inter
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+    float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
+    float inv_sqrt_h = rsqrtf(static_cast<float>(inter));
+    __shared__ float s_dc[512];
+    __shared__ float s_din[512];
+    __shared__ float s_rdot[256];
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        s_dc[i] = d_carrier[static_cast<size_t>(n) * d_model + i];
+        s_din[i] = (d_shared_din != nullptr) ? d_shared_din[static_cast<size_t>(n) * d_model + i] : 0.0f;
+    }
+    __syncthreads();
+    float dot_k0 = 0.0f;
+    float dot_k1 = 0.0f;
+    for (int k = 0; k < 2; ++k) {
+        float wf = static_cast<float>(expert_w_q15[static_cast<size_t>(n) * 2 + k]) * (1.0f / 32768.0f);
+        const size_t m = static_cast<size_t>(n) * 2 + k;
+        s_rdot[threadIdx.x] = (static_cast<int>(threadIdx.x) < inter) ? rd_rows[m * inter + threadIdx.x] : 0.0f;
+        __syncthreads();
+        for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+            if (threadIdx.x < stride) s_rdot[threadIdx.x] += s_rdot[threadIdx.x + stride];
+            __syncthreads();
+        }
+        if (threadIdx.x == 0) {
+            float dk_val = s_rdot[0] * inv_sqrt_d * inv_sqrt_h;
+            if (k == 0) dot_k0 = dk_val; else dot_k1 = dk_val;
+        }
+        for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+            float g = s_dc[i] * wf;
+            gd_rows[m * d_model + i] = (fabsf(g) > 5e-4f) ? g : 0.0f;
+        }
+        for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+            float acc = din_rows[m * d_model + j];
+            s_din[j] += acc * inv_sqrt_h;
+        }
+        __syncthreads();
+    }
+    if (d_gate_diff != nullptr && threadIdx.x == 0) {
+        d_gate_diff[n] = fminf(fmaxf((dot_k0 - dot_k1) * 0.5f, -1.0f), 1.0f);
+    }
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        d_carrier[static_cast<size_t>(n) * d_model + i] =
+            fminf(fmaxf(s_dc[i] + s_din[i] * 0.25f, -4.0f), 4.0f);
+    }
+}
