@@ -411,6 +411,10 @@ fn b2_compare_bits_i32(drv: &CudaDriver, name: &str, block: usize, new: &DeviceB
     drv.synchronize()?;
     let (a, b) = (drv.dtoh_copy(new)?, drv.dtoh_copy(old)?);
     let mism = a.iter().zip(&b).filter(|(x, y)| x != y).count();
+    let first: Vec<(usize, i32, i32)> = a.iter().zip(&b).enumerate().filter(|(_, (x, y))| x != y).take(6).map(|(i, (x, y))| (i, *x, *y)).collect();
+    if mism > 0 {
+        println!("[GRAD-COMPARE-B2] {name} first mismatches (index, new, old): {first:?}");
+    }
     println!("[GRAD-COMPARE-B2] step=1 block={block} {name} bit_mismatches={mism}/{}", a.len());
     Ok(())
 }
