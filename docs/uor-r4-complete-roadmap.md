@@ -98,3 +98,31 @@ The browser's `2–4 GB` WASM/WebGPU limit is a **RAM/buffer cap**, not a storag
 2. **Data & Training Economics:**
    - Validate all Stages 1–3 receipts at **`$0/hr` on `wick`** first.
    - Scale intelligence using **teacher logit/state distillation** (`10×–30×` token efficiency vs raw from-scratch) + **verifiable coding RL (RLVR)** against real compilers and unit tests on multi-GPU cloud runs.
+
+---
+
+## Stage 5 — R4 1-Day 4090 Training Architecture (Phase 2) [**PLANNED — RECEIPT-GATED**]
+
+**Goal:** Reinvent training specifically for R4 so that even **1T effective addressable parameters** trains/populates in **≤ 1 day on a single 24 GB RTX 4090 (`wick`)**, rather than inheriting dense Transformer FLOP (`6 · N · D`) and optimizer-state (`16 B/param`) equations.
+
+### Operating Rule: Make It Work Before Making It Fast
+- **Phase 1 (Current Track — Geometry First):** Prove `Stage 1.5` (Two-Stage), `Stage 2B` (Hopf `2I` + Cayley metric), and `Stage 2C` (`S³` harmonics + `Cl(0,6)`) under **boring, verified AdamW + backprop** (`B2` on `wick`). Never debug *new geometry* and *new training algorithms* at the same time; Phase 1 locks the exact BPB, recall, and `WO-04` ground-truth baseline.
+- **Phase 2 (Training Reinvention):** Once R4's geometry works end to end under AdamW, ablate each training breakthrough below **one at a time** against the locked Phase 1 AdamW baseline on `wick` at equal wall-clock 4090-hours.
+
+### The Five R4 1-Day 4090 Training Levers
+1. **Decouple 1T Addressable Capacity from ~50M–150M Active Params (`R4-on-R4` + `UOR-ADDR` Streaming):**
+   - Route only ~`0.01%` of capacity per token (`L=1` fast trunk handles predictable syntax/boilerplate; specialist cosets activate sparsely), dropping active compute per token by orders of magnitude while streaming cold domain shards from NVMe SSD so active 4090 VRAM stays `≤ 24 GB`.
+2. **One-Pass `UOR-ADDR` Memorization (Zero SGD for Raw Facts):**
+   - Populate canonical `UOR-ADDR` codebooks, API/syntax lookup tables, and domain tile banks on NVMe in **a single deterministic pass** (exact `BLAKE3` / Cayley-metric clustering + `V11-F` integer writes) rather than burning trillions of backprop steps memorizing static facts. Reserve gradient updates strictly for the small reasoning/composition/routing core.
+3. **Zero-AdamW Discrete Cayley-Hop Optimizer + Chunkwise/Block-Local Updates:**
+   - Replace `12–16 B/param` FP32 shadow + AdamW `m, v` tensors and serial `T=2048` global BPTT with **low-bit/integer Cayley-hop transitions on `2I ⊂ S³` / `Cl(0,6)`** paired with **chunkwise-parallel / block-local updates**, freeing 4×–8× VRAM and eliminating sequential scan bubbles.
+4. **Function-Preserving Lie & Harmonic Growth (`L = 1 → 2 → 4`, `2T → 2I → 2I×2I`):**
+   - Start training on the tiny `L=1` trunk at maximum 4090 throughput, then split cosets and raise harmonic degree in function-preserving steps so ~90% of capacity only runs during the final training phase (**≥ 20% → 3×–5× fewer GPU-hours** than full capacity from step 0).
+5. **Surprise-Gated Sparse Backprop + High-Density Distillation:**
+   - Gate backward passes with the cubic rational gate so predictable tokens already solved by the `L=1` trunk skip 70–80% of backward work, combined with top-K teacher logit/state distillation (**10×–30×** token efficiency over raw pretraining).
+
+### Phase 2 Gate Progression (Receipt Required Before Locking Each Lever)
+- **P2-A:** Surprise-gated sparse backprop achieves matched held-out BPB & recall vs locked AdamW baseline with **≥ 2.5× wall-clock speedup** on `wick`.
+- **P2-B:** Function-preserving Lie/harmonic growth (`L=1 → 2 → 4`) beats full-from-step-0 AdamW at equal 4090 GPU-hours.
+- **P2-C:** Chunkwise-parallel + discrete Cayley-hop / low-state optimizer replaces FP32 AdamW shadows within target BPB parity and cuts optimizer VRAM by **≥ 4×**.
+- **P2-D:** One-pass `UOR-ADDR` NVMe manifold population + core reasoning fine-tuning reaches multi-billion / 1T-addressable domain coverage inside **≤ 24 hours on a single RTX 4090**, verified bit-exact in Studio's OPFS streaming runtime.
