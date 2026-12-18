@@ -15,6 +15,7 @@ pub type CUcontext = *mut c_void;
 pub type CUmodule = *mut c_void;
 pub type CUfunction = *mut c_void;
 pub type CUstream = *mut c_void;
+pub type CUevent = *mut c_void;
 pub type CUdeviceptr = u64;
 
 const RTLD_LAZY: c_int = 1;
@@ -49,6 +50,12 @@ type FnCuLaunchKernel = unsafe extern "C" fn(
     *mut *mut c_void,
     *mut *mut c_void,
 ) -> CUresult;
+type FnCuStreamCreate = unsafe extern "C" fn(*mut CUstream, c_uint) -> CUresult;
+type FnCuStreamDestroy = unsafe extern "C" fn(CUstream) -> CUresult;
+type FnCuEventCreate = unsafe extern "C" fn(*mut CUevent, c_uint) -> CUresult;
+type FnCuEventDestroy = unsafe extern "C" fn(CUevent) -> CUresult;
+type FnCuEventRecord = unsafe extern "C" fn(CUevent, CUstream) -> CUresult;
+type FnCuStreamWaitEvent = unsafe extern "C" fn(CUstream, CUevent, c_uint) -> CUresult;
 type FnCuGetErrorName = unsafe extern "C" fn(CUresult, *mut *const c_char) -> CUresult;
 
 pub struct CudaDriver {
@@ -65,6 +72,12 @@ pub struct CudaDriver {
     cu_memcpy_htod: FnCuMemcpyHtoD,
     cu_memcpy_dtoh: FnCuMemcpyDtoH,
     cu_launch_kernel: FnCuLaunchKernel,
+    cu_stream_create: FnCuStreamCreate,
+    cu_stream_destroy: FnCuStreamDestroy,
+    cu_event_create: FnCuEventCreate,
+    cu_event_destroy: FnCuEventDestroy,
+    cu_event_record: FnCuEventRecord,
+    cu_stream_wait_event: FnCuStreamWaitEvent,
     cu_get_error_name: Option<FnCuGetErrorName>,
     _ctx: CUcontext,
 }
@@ -108,6 +121,12 @@ impl CudaDriver {
             let cu_memcpy_htod: FnCuMemcpyHtoD = load_sym(lib, "cuMemcpyHtoD_v2")?;
             let cu_memcpy_dtoh: FnCuMemcpyDtoH = load_sym(lib, "cuMemcpyDtoH_v2")?;
             let cu_launch_kernel: FnCuLaunchKernel = load_sym(lib, "cuLaunchKernel")?;
+            let cu_stream_create: FnCuStreamCreate = load_sym(lib, "cuStreamCreate")?;
+            let cu_stream_destroy: FnCuStreamDestroy = load_sym(lib, "cuStreamDestroy_v2")?;
+            let cu_event_create: FnCuEventCreate = load_sym(lib, "cuEventCreate")?;
+            let cu_event_destroy: FnCuEventDestroy = load_sym(lib, "cuEventDestroy_v2")?;
+            let cu_event_record: FnCuEventRecord = load_sym(lib, "cuEventRecord")?;
+            let cu_stream_wait_event: FnCuStreamWaitEvent = load_sym(lib, "cuStreamWaitEvent")?;
             let cu_get_error_name: Option<FnCuGetErrorName> = load_sym(lib, "cuGetErrorName").ok();
 
             let mut drv = Self {
@@ -124,6 +143,12 @@ impl CudaDriver {
                 cu_memcpy_htod,
                 cu_memcpy_dtoh,
                 cu_launch_kernel,
+                cu_stream_create,
+                cu_stream_destroy,
+                cu_event_create,
+                cu_event_destroy,
+                cu_event_record,
+                cu_stream_wait_event,
                 cu_get_error_name,
                 _ctx: null_mut(),
             };
@@ -286,6 +311,18 @@ impl CudaDriver {
         shared_mem_bytes: u32,
         params: &mut [*mut c_void],
     ) -> Result<(), String> {
+        self.launch_on_stream(func, grid, block, shared_mem_bytes, null_mut(), params)
+    }
+
+    pub unsafe fn launch_on_stream(
+        &self,
+        func: CUfunction,
+        grid: (u32, u32, u32),
+        block: (u32, u32, u32),
+        shared_mem_bytes: u32,
+        stream: CUstream,
+        params: &mut [*mut c_void],
+    ) -> Result<(), String> {
         self.check(
             (self.cu_launch_kernel)(
                 func,
@@ -296,7 +333,7 @@ impl CudaDriver {
                 block.1,
                 block.2,
                 shared_mem_bytes,
-                null_mut(),
+                stream,
                 params.as_mut_ptr(),
                 null_mut(),
             ),
@@ -304,8 +341,62 @@ impl CudaDriver {
         )
     }
 
+    pub fn create_stream(&self) -> Result<CudaStream<'_>, String> {
+        let mut s: CUstream = null_mut();
+        // CU_STREAM_NON_BLOCKING = 1
+        unsafe { self.check((self.cu_stream_create)(&mut s, 1), "cuStreamCreate")? };
+        Ok(CudaStream { drv: self, raw: s })
+    }
+
+    pub fn create_event(&self) -> Result<CudaEvent<'_>, String> {
+        let mut e: CUevent = null_mut();
+        // CU_EVENT_DISABLE_TIMING = 2
+        unsafe { self.check((self.cu_event_create)(&mut e, 2), "cuEventCreate")? };
+        Ok(CudaEvent { drv: self, raw: e })
+    }
+
+    pub fn record_event(&self, ev: &CudaEvent<'_>, stream: CUstream) -> Result<(), String> {
+        unsafe { self.check((self.cu_event_record)(ev.raw, stream), "cuEventRecord") }
+    }
+
+    pub fn stream_wait_event(&self, stream: CUstream, ev: &CudaEvent<'_>) -> Result<(), String> {
+        unsafe { self.check((self.cu_stream_wait_event)(stream, ev.raw, 0), "cuStreamWaitEvent") }
+    }
+
     pub fn synchronize(&self) -> Result<(), String> {
         unsafe { self.check((self.cu_ctx_synchronize)(), "cuCtxSynchronize") }
+    }
+}
+
+pub struct CudaStream<'a> {
+    drv: &'a CudaDriver,
+    pub raw: CUstream,
+}
+
+impl<'a> Drop for CudaStream<'a> {
+    fn drop(&mut self) {
+        if !self.raw.is_null() {
+            unsafe {
+                let _ = (self.drv.cu_stream_destroy)(self.raw);
+            }
+            self.raw = null_mut();
+        }
+    }
+}
+
+pub struct CudaEvent<'a> {
+    drv: &'a CudaDriver,
+    pub raw: CUevent,
+}
+
+impl<'a> Drop for CudaEvent<'a> {
+    fn drop(&mut self) {
+        if !self.raw.is_null() {
+            unsafe {
+                let _ = (self.drv.cu_event_destroy)(self.raw);
+            }
+            self.raw = null_mut();
+        }
     }
 }
 
