@@ -20,6 +20,41 @@ pub struct Stage3BConfig {
     pub stride: usize,
 }
 
+/// Serialized Stage 3B (`R4-on-R4`) parameters stored in UORL v10 checkpoints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stage3BParams {
+    pub n_low: usize,
+    pub n_up: usize,
+    pub n_post: usize,
+    pub stride: usize,
+    pub w_up_inj_q10: Vec<i16>,
+}
+
+impl Stage3BParams {
+    pub fn validate(&self, num_blocks: usize, d_model: usize) -> Result<(), String> {
+        if self.n_low + self.n_up + self.n_post != num_blocks {
+            return Err(format!(
+                "Stage 3B block sum {}+{}+{} != num_blocks {}",
+                self.n_low, self.n_up, self.n_post, num_blocks
+            ));
+        }
+        if self.n_up == 0 {
+            return Err("Stage 3B requires n_up >= 1".into());
+        }
+        if self.stride < 2 {
+            return Err(format!("Stage 3B requires stride >= 2, got {}", self.stride));
+        }
+        if self.w_up_inj_q10.len() != d_model {
+            return Err(format!(
+                "Stage 3B w_up_inj_q10 len {} != d_model {}",
+                self.w_up_inj_q10.len(),
+                d_model
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Average active blocks per token for Stage 3A.
 #[inline]
 pub fn effective_active_blocks_3a(nb: usize, split_block: usize, frac: f32) -> f64 {
@@ -592,6 +627,112 @@ mod tests {
                 let expected = l_dc[t * d3b + i] + u_dc[i] / (stride as f32);
                 assert!((p_dc[t * d3b + i] - expected).abs() < 1e-6);
             }
+        }
+    }
+
+    #[test]
+    fn test_stage3b_streaming_matches_batched_and_causal() {
+        use crate::model::{forward_step_exact, UorlV2Model, UorlV2State};
+        use crate::{SpeakerPhase, TIER_1_5M};
+
+        let mut cfg = TIER_1_5M;
+        cfg.num_blocks = 3;
+        cfg.vocab_size = 256;
+        let d = cfg.d_model;
+        let stride = 4usize;
+        let t_len = 16usize;
+
+        let mut model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008);
+        model.to_v11c(0x554F_524C_2026_0008);
+        model.mem_mode = 10;
+        let w_up_inj_q10: Vec<i16> = (0..d).map(|i| 192 + ((i as i16 * 17) % 128)).collect();
+        let params = Stage3BParams {
+            n_low: 1,
+            n_up: 1,
+            n_post: 1,
+            stride,
+            w_up_inj_q10: w_up_inj_q10.clone(),
+        };
+        params.validate(cfg.num_blocks, d).unwrap();
+        model.stage3b = Some(params);
+
+        let tokens: Vec<u32> = (0..t_len).map(|t| ((t * 71 + 13) % cfg.vocab_size) as u32).collect();
+        let mut st_stream = UorlV2State::new(&model.header);
+        let mut stream_preds = Vec::with_capacity(t_len);
+        let mut stream_carriers = Vec::with_capacity(t_len * d);
+        for (t, &tok) in tokens.iter().enumerate() {
+            let phase = if t & 1 == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+            let (pred, _, _) = forward_step_exact(&model, &mut st_stream, tok, phase, false);
+            stream_preds.push(pred);
+            stream_carriers.extend_from_slice(&st_stream.carrier);
+        }
+
+        // Strict causality: mutating future tokens (t > 6) must not alter outputs at t <= 6.
+        let t_obs = 6usize;
+        let mut tokens_mut = tokens.clone();
+        for tok in &mut tokens_mut[t_obs + 1..] {
+            *tok = (*tok + 57) % (cfg.vocab_size as u32);
+        }
+        let mut st_causal = UorlV2State::new(&model.header);
+        for (t, &tok) in tokens_mut.iter().enumerate() {
+            let phase = if t & 1 == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+            let (pred, _, _) = forward_step_exact(&model, &mut st_causal, tok, phase, false);
+            if t <= t_obs {
+                assert_eq!(pred, stream_preds[t], "causality violated at pred t={t}");
+                assert_eq!(
+                    st_causal.carrier.as_slice(),
+                    &stream_carriers[t * d..(t + 1) * d],
+                    "causality violated at carrier t={t}"
+                );
+            }
+        }
+
+        // Batched verification: run Lower block (block 0), pool, Upper block (block 1), inject, Post block (block 2).
+        let mut m_low = model.clone();
+        m_low.stage3b = None;
+        m_low.blocks = vec![model.blocks[0].clone()];
+        m_low.header.num_blocks = 1;
+        let mut st_low = UorlV2State::new(&m_low.header);
+        let mut lower_car = Vec::with_capacity(t_len * d);
+        for (t, &tok) in tokens.iter().enumerate() {
+            let phase = if t & 1 == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+            let _ = forward_step_exact(&m_low, &mut st_low, tok, phase, false);
+            lower_car.extend_from_slice(&st_low.carrier);
+        }
+        let up_in = stage3b_chunk_pool_fwd_cpu(&lower_car, 1, t_len, stride, d);
+
+        let mut up_state = UorlV2State::new(&model.header);
+        let t_up = t_len / stride;
+        let mut up_out = Vec::with_capacity(t_up * d);
+        for c in 0..t_up {
+            up_state.carrier.copy_from_slice(&up_in[c * d..(c + 1) * d]);
+            let _ = crate::model::forward_block_step_exact(
+                &model,
+                &crate::model::V8RoutedExperts(&model),
+                1,
+                &mut up_state,
+                SpeakerPhase::User,
+            );
+            up_out.extend_from_slice(&up_state.carrier);
+        }
+        let post_in = stage3b_chunk_inject_fwd_cpu(&lower_car, &up_out, &w_up_inj_q10, 1, t_len, stride, d);
+
+        let mut post_state = UorlV2State::new(&model.header);
+        for t in 0..t_len {
+            let phase = if t & 1 == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+            post_state.carrier.copy_from_slice(&post_in[t * d..(t + 1) * d]);
+            let _ = crate::model::forward_block_step_exact(
+                &model,
+                &crate::model::V8RoutedExperts(&model),
+                2,
+                &mut post_state,
+                phase,
+            );
+            assert_eq!(
+                post_state.carrier.as_slice(),
+                &stream_carriers[t * d..(t + 1) * d],
+                "streaming vs batched carrier mismatch at t={t}"
+            );
         }
     }
 }

@@ -3,9 +3,13 @@ import test from 'node:test';
 import {
   E8_MAX_GROUP_SCALE,
   E8_ZERO_SENTINEL,
+  UORL_V10_FLAG_MEM_MODE,
+  UORL_V10_FLAG_STAGE3B,
   UORL_V10_FLAG_TOKENIZER_EMBEDDED,
+  UORL_V10_MEM_MODE_SHIFT,
   UORL_V10_PARITY_SEED,
   UORL_V10_VERSION,
+  type UorlStage3BConfig,
   type UorlV10ExpertSection,
   type UorlV10Manifest,
   WasmSimd128E8Engine,
@@ -88,14 +92,15 @@ function packQuantizedGroup(
   planeG[groupIdx] = enc.G;
 }
 
-function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean }): {
+function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean; stage3b?: boolean }): {
   bytes: Uint8Array;
   tokenizerJson: string;
   model: UorlV2Model;
 } {
   const embedTokenizer = opts?.embedTokenizer ?? true;
+  const isS3b = opts?.stage3b ?? false;
   const rng = makeRng(0x554f520a);
-  const numBlocks = 2;
+  const numBlocks = isS3b ? 3 : 2;
   const dModel = 64;
   const expertInter = 64;
   const sharedInter = 64;
@@ -104,7 +109,7 @@ function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean }): {
   const numHeads = 4;
   const vocabSize = 64;
   const roDim = 64;
-  const shModes = 8;
+  const shModes = isS3b ? 16 : 8;
 
   // Minimal valid GPT-2 byte-level BPE tokenizer JSON covering printable ASCII
   const vocabObj: Record<string, number> = { '<PAD>': 0, '<BOS>': 1, '<EOS>': 2 };
@@ -163,7 +168,7 @@ function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean }): {
       wShQ: makeI16(numHeads * shModes * 25, 160, rng),
       wShOut: makeI16(dModel, 160, rng),
       routerBias: makeI16(numExperts, 120, rng),
-      wAttnQ: makeBitPlaneMatrix(numHeads * shModes, dModel, rng),
+      wAttnQ: makeBitPlaneMatrix(isS3b ? numHeads : numHeads * shModes, dModel, rng),
       wAttnK: makeBitPlaneMatrix(numHeads * shModes, dModel, rng),
       wAttnV: makeBitPlaneMatrix(dModel, dModel, rng),
       wGate: makeBitPlaneMatrix(numExperts, dModel, rng),
@@ -192,7 +197,9 @@ function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean }): {
     created_utc: '2026-04-19T00:00:00Z',
   };
   const manifestJson = formatCanonicalV10ManifestJson(manifest);
-  const flags = embedTokenizer ? UORL_V10_FLAG_TOKENIZER_EMBEDDED : 0;
+  const flags =
+    (embedTokenizer ? UORL_V10_FLAG_TOKENIZER_EMBEDDED : 0) |
+    (isS3b ? UORL_V10_FLAG_STAGE3B | UORL_V10_FLAG_MEM_MODE | (10 << UORL_V10_MEM_MODE_SHIFT) : 0);
 
   const baseHeader: UorlV2Header = {
     version: UORL_V10_VERSION,
@@ -214,8 +221,19 @@ function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean }): {
     parityChecksumHex: '0x0000000000000000',
   };
 
+  const stage3b: UorlStage3BConfig | undefined = isS3b
+    ? {
+        nLow: 1,
+        nUp: 1,
+        nPost: 1,
+        stride: 4,
+        wUpInjQ10: makeI16(dModel, 320, rng),
+      }
+    : undefined;
+
   const draftModel: UorlV2Model = {
     header: baseHeader,
+    ...(isS3b ? { memMode: 10, stage3b } : {}),
     fileBytes: 0,
     embedQ8: makeI16(vocabSize * dModel, 240, rng),
     blocks,
@@ -239,6 +257,8 @@ function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean }): {
       flags,
       trained: false,
       tokenizerEmbedded: embedTokenizer,
+      stage3b: isS3b,
+      ...(isS3b ? { memMode: 10 } : {}),
       valNllX10000: 0,
       manifestBytes: new TextEncoder().encode(manifestJson).byteLength,
       tokenizerBytes: embedTokenizer ? new TextEncoder().encode(tokenizerJson).byteLength : 0,
@@ -894,4 +914,38 @@ test('Full WASM SIMD128: v10 rep-penalty + multi-state swap and v8 odd wordsPerR
     assert.equal(tokV8W, tokV8S, `v8 odd-wordsPerRow mismatch at step ${step}`);
   }
   assert.deepEqual(Array.from(v8W.carrier), Array.from(v8S.carrier));
+});
+
+test('Stage 3B v10 roundtrip, parity probe, and WASM==scalar 20-tok rollout', async () => {
+  const { bytes, model } = buildSyntheticV10ModelBytes({ embedTokenizer: true, stage3b: true });
+  assert.ok(model.stage3b);
+  assert.equal(model.stage3b.nLow, 1);
+  assert.equal(model.stage3b.nUp, 1);
+  assert.equal(model.stage3b.nPost, 1);
+  assert.equal(model.stage3b.stride, 4);
+  assert.equal(model.memMode, 10);
+  assert.ok(model.v10Ext?.stage3b);
+  assert.ok(model.fullWasmEngine, 'Stage 3B WasmSimd128FullUorlEngine must instantiate');
+
+  const reserialized = serializeUorlV10Model(model);
+  assert.deepEqual(reserialized, bytes, 'Stage 3B v10 byte-identical roundtrip failed');
+
+  const verify = verifyLoadedUorlV2Model(model, 's3b_synthetic.uor-lut');
+  assert.equal(verify.parityMatchesGpuHeader, true);
+
+  // Compare WASM SIMD128 vs scalar BigInt token-by-token over 20 steps (5 full stride=4 chunks)
+  const stWasm = new UorlV2RuntimeState(model.header);
+  const stScalar = new UorlV2RuntimeState(model.header);
+  let tokW = 1;
+  let tokS = 1;
+  for (let step = 0; step < 20; step++) {
+    tokW = forwardStepExactUorlV2(model, stWasm, tokW, (step & 1) === 1, false);
+    tokS = forwardStepExactUorlV2(model, stScalar, tokS, (step & 1) === 1, true);
+    assert.equal(tokW, tokS, `Stage 3B WASM vs scalar pred mismatch at step ${step}`);
+    assert.deepEqual(
+      Array.from(stWasm.carrier),
+      Array.from(stScalar.carrier),
+      `Stage 3B WASM vs scalar carrier mismatch at step ${step}`
+    );
+  }
 });

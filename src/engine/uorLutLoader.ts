@@ -10,8 +10,10 @@
  */
 
 import {
+  UORL_V10_FLAG_STAGE3B,
   UORL_V10_PARITY_SEED,
   UORL_V10_VERSION,
+  type UorlStage3BConfig,
   type UorlV10ExpertSection,
   type UorlV10ExtHeader,
   type UorlV10Manifest,
@@ -170,6 +172,7 @@ export interface UorlV2Model {
   v10ManifestJson?: string;
   v10EmbeddedTokenizerJson?: string | null;
   v10Experts?: UorlV10ExpertSection;
+  stage3b?: UorlStage3BConfig;
   fullWasmEngine?: WasmSimd128FullUorlEngine;
 }
 
@@ -493,6 +496,14 @@ export function parseUorlV2Model(
     };
   };
 
+  const s3bTrailerBytes = v10 && v10.ext.stage3b ? 16 + 2 * dModel : 0;
+  const expectedCoreBodyBytes = v10 ? v10.ext.bodyBytes - s3bTrailerBytes : 0;
+  if (v10 && expectedCoreBodyBytes < 0) {
+    throw new Error(
+      `UORL v10 Stage 3B body_bytes too small: ${v10.ext.bodyBytes} < ${s3bTrailerBytes}`
+    );
+  }
+
   let parsedBody: ReturnType<typeof readBodyWithQRows> | null = null;
   if (v10 && shModes === ASSOC_MODES_V11B) {
     const requestedMode = recordedMode ?? opts?.memMode ?? manifestMemMode;
@@ -509,7 +520,7 @@ export function parseUorlV2Model(
       try {
         const attempt = readBodyWithQRows(qRows);
         lastRead = attempt.bodyReadBytes;
-        if (attempt.bodyReadBytes === v10.ext.bodyBytes) {
+        if (attempt.bodyReadBytes === expectedCoreBodyBytes) {
           parsedBody = attempt;
           break;
         }
@@ -524,11 +535,28 @@ export function parseUorlV2Model(
     }
   } else {
     parsedBody = readBodyWithQRows(qkRows);
-    if (v10 && parsedBody.bodyReadBytes !== v10.ext.bodyBytes) {
+    if (v10 && parsedBody.bodyReadBytes !== expectedCoreBodyBytes) {
       throw new Error(
         `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${parsedBody.bodyReadBytes}`
       );
     }
+  }
+
+  let stage3b: UorlStage3BConfig | undefined;
+  if (v10 && v10.ext.stage3b) {
+    const tPos = v10.ext.bodyOffset + expectedCoreBodyBytes;
+    const nLow = dv.getUint32(tPos + 0, true);
+    const nUp = dv.getUint32(tPos + 4, true);
+    const nPost = dv.getUint32(tPos + 8, true);
+    const stride = dv.getUint32(tPos + 12, true);
+    if (nLow + nUp + nPost !== numBlocks || nUp === 0 || stride < 2) {
+      throw new Error(
+        `UORL v10 invalid Stage 3B config (${nLow},${nUp},${nPost})@${stride} for numBlocks=${numBlocks}`
+      );
+    }
+    const wCursor = { pos: tPos + 16 };
+    const wUpInjQ10 = readI16Array(dv, wCursor, dModel);
+    stage3b = { nLow, nUp, nPost, stride, wUpInjQ10 };
   }
 
   const {
@@ -587,6 +615,7 @@ export function parseUorlV2Model(
           v10Experts: v10.experts,
         }
       : {}),
+    ...(stage3b ? { stage3b } : {}),
   };
 
   if (canFullWasm) {
@@ -714,6 +743,17 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
     bitPlaneMatrixByteLength(model.roProj) +
     bitPlaneMatrixByteLength(model.vocabRows) +
     model.vocabBiasQ8.length * 2;
+  if (model.stage3b) {
+    if (
+      model.stage3b.nLow + model.stage3b.nUp + model.stage3b.nPost !== h.numBlocks ||
+      model.stage3b.nUp === 0 ||
+      model.stage3b.stride < 2 ||
+      model.stage3b.wUpInjQ10.length !== h.dModel
+    ) {
+      throw new Error('Invalid Stage 3B config in serializeUorlV10Model');
+    }
+    bodyLen += 16 + 2 * h.dModel;
+  }
 
   const bodyBytes = new Uint8Array(bodyLen);
   const bdv = new DataView(bodyBytes.buffer);
@@ -738,10 +778,20 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
   writeBitPlaneMatrix(bodyBytes, bdv, cursor, model.roProj);
   writeBitPlaneMatrix(bodyBytes, bdv, cursor, model.vocabRows);
   writeI16Array(bodyBytes, bdv, cursor, model.vocabBiasQ8);
+  let extFlags = model.v10Ext.flags;
+  if (model.stage3b) {
+    bdv.setUint32(cursor.pos + 0, model.stage3b.nLow >>> 0, true);
+    bdv.setUint32(cursor.pos + 4, model.stage3b.nUp >>> 0, true);
+    bdv.setUint32(cursor.pos + 8, model.stage3b.nPost >>> 0, true);
+    bdv.setUint32(cursor.pos + 12, model.stage3b.stride >>> 0, true);
+    cursor.pos += 16;
+    writeI16Array(bodyBytes, bdv, cursor, model.stage3b.wUpInjQ10);
+    extFlags = (extFlags | UORL_V10_FLAG_STAGE3B) >>> 0;
+  }
 
   return assembleUorlV10Bytes({
     headerV8Bytes,
-    extFlags: model.v10Ext.flags,
+    extFlags,
     valNllX10000: model.v10Ext.valNllX10000,
     manifestJson: model.v10ManifestJson,
     tokenizerJson: model.v10EmbeddedTokenizerJson ?? null,
@@ -1015,6 +1065,10 @@ export class UorlV2RuntimeState {
   lastHeadMemRms: Float32Array;
   actI16: Int16Array;
   hidI16: Int16Array;
+  s3bTokPos: number;
+  s3bChunkAccum: BigInt64Array;
+  s3bPrevUp: Int32Array;
+  s3bScratch: Int32Array;
 
   constructor(header: UorlV2Header) {
     const nb = header.numBlocks;
@@ -1054,6 +1108,10 @@ export class UorlV2RuntimeState {
     this.lastHeadMemRms = new Float32Array(nh);
     this.actI16 = new Int16Array(d);
     this.hidI16 = new Int16Array(inter);
+    this.s3bTokPos = 0;
+    this.s3bChunkAccum = new BigInt64Array(d);
+    this.s3bPrevUp = new Int32Array(d);
+    this.s3bScratch = new Int32Array(d);
   }
 }
 
@@ -1107,7 +1165,7 @@ export function forwardStepExactUorlV2(
   const dqRaw = [0n, 0n, 0n, 0n];
   const qkRows = nh * shm;
 
-  for (let b = 0; b < model.blocks.length; b++) {
+  const runBlock = (b: number): void => {
     const blk = model.blocks[b];
     rmsNormQ8(state.carrier, state.normed, useReciprocalRms, isV4);
 
@@ -1571,6 +1629,46 @@ export function forwardStepExactUorlV2(
       const expVal = isV4 ? Math.max(-resLim, Math.min(resLim, state.expertOut[i])) : state.expertOut[i];
       const baseExp = isV5 ? state.normed[i] : state.carrier[i];
       state.carrier[i] = clampI32(BigInt(baseExp + expVal), -32767, 32767);
+    }
+  };
+
+  if (model.stage3b) {
+    const s3b = model.stage3b;
+    for (let b = 0; b < s3b.nLow; b++) {
+      runBlock(b);
+    }
+    for (let i = 0; i < d; i++) {
+      state.s3bChunkAccum[i] += BigInt(state.carrier[i]);
+    }
+    if (state.s3bTokPos >= s3b.stride) {
+      for (let i = 0; i < d; i++) {
+        const inj = (BigInt(state.s3bPrevUp[i]) * BigInt(s3b.wUpInjQ10[i])) >> 10n;
+        state.carrier[i] = clampI32(BigInt(state.carrier[i]) + inj, -32767, 32767);
+      }
+    }
+    if (state.s3bTokPos % s3b.stride === s3b.stride - 1) {
+      state.s3bScratch.set(state.carrier);
+      const half = BigInt(s3b.stride >> 1);
+      const sI = BigInt(s3b.stride);
+      for (let i = 0; i < d; i++) {
+        const sum = state.s3bChunkAccum[i];
+        const q = sum >= 0n ? (sum + half) / sI : (sum - half) / sI;
+        state.carrier[i] = clampI32(q, -32767, 32767);
+        state.s3bChunkAccum[i] = 0n;
+      }
+      for (let b = s3b.nLow; b < s3b.nLow + s3b.nUp; b++) {
+        runBlock(b);
+      }
+      state.s3bPrevUp.set(state.carrier);
+      state.carrier.set(state.s3bScratch);
+    }
+    for (let b = s3b.nLow + s3b.nUp; b < model.blocks.length; b++) {
+      runBlock(b);
+    }
+    state.s3bTokPos += 1;
+  } else {
+    for (let b = 0; b < model.blocks.length; b++) {
+      runBlock(b);
     }
   }
 

@@ -24,7 +24,7 @@ use uor_r4_core::model::{
     run_rung1_recall_suite, LearnedBlock, SimpleVocabDecoder, UorlV2Header, UorlV2Model,
     UorlV2State, UortDataset, ACT_PLANES, ASSOC_MODES_V11B, ASSOC_MODES_V6, CONV_TAPS, UORL_V8_VERSION,
 };
-use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8};
+use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3BParams};
 use uor_r4_core::v10::{
     sha256_hex, E8ExpertMatrix, UorlV10Model, V10Manifest, V10_GROUP_SIZE, V10_PARITY_SEED,
 };
@@ -1316,6 +1316,7 @@ fn download_model_from_gpu(
         vocab_rows,
         vocab_bias_q8,
         mem_mode: 0,
+        stage3b: None,
     })
 }
 
@@ -1829,6 +1830,7 @@ fn verify_full_model_gpu_cpu_parity(
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
     cpu_v10: Option<&UorlV10Model>,
+    s3b_gpu: Option<(&Stage3BParams, &DeviceBuf<'_, i16>)>,
 ) -> Result<u64, String> {
     let t_len = 32usize;
     let d = cfg.d_model;
@@ -1850,6 +1852,9 @@ fn verify_full_model_gpu_cpu_parity(
     let mut d_msk = drv.htod_copy(&test_mask)?;
     let qk_dim = cfg.num_heads * k.shm;
     let mut d_carriers = drv.alloc_zeros::<i32>(t_len * d)?;
+    let s3b_t_up = s3b_gpu.map_or(1, |(p, _)| (t_len / p.stride).max(1));
+    let mut d_s3b_lower = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { t_len * d } else { 1 })?;
+    let mut d_s3b_up = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { s3b_t_up * d } else { 1 })?;
     let mut d_pre_normed = drv.alloc_zeros::<i32>(t_len * d)?;
     let mut d_q_proj = drv.alloc_zeros::<i32>(t_len * qk_dim)?;
     let mut d_k_proj = drv.alloc_zeros::<i32>(t_len * qk_dim)?;
@@ -1889,19 +1894,46 @@ fn verify_full_model_gpu_cpu_parity(
         drv.launch(k.embed_fwd, (t_len as u32, 1, 1), (d.min(256) as u32, 1, 1), 0, &mut emb_params)?;
     }
 
-    for gb in gpu_blocks.iter_mut() {
+    for (fbi, gb) in gpu_blocks.iter_mut().enumerate() {
+        let mut t_blk = t_len;
+        let mut use_s3b_up = false;
+        if let Some((s3b, _)) = s3b_gpu {
+            if fbi == s3b.n_low {
+                let mut st_i = s3b.stride as i32;
+                let mut pool_params = [
+                    d_carriers.as_param(),
+                    d_s3b_lower.as_param(),
+                    d_s3b_up.as_param(),
+                    arg_ptr(&mut b_i32),
+                    arg_ptr(&mut t_i32),
+                    arg_ptr(&mut st_i),
+                    arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(k.s3b_chunk_pool_fwd, (s3b_t_up as u32, 1, 1), (256, 1, 1), 0, &mut pool_params)?;
+                }
+            }
+            if fbi >= s3b.n_low && fbi < s3b.n_low + s3b.n_up {
+                t_blk = s3b_t_up;
+                use_s3b_up = true;
+            }
+        }
+        let mut t_blk_i32 = t_blk as i32;
+        let mut n_blk_i32 = t_blk as i32;
+        let cur_car: &mut DeviceBuf<'_, i32> = if use_s3b_up { &mut d_s3b_up } else { &mut d_carriers };
+
         let mut pre_pack_params = [
-            d_carriers.as_param(),
+            cur_car.as_param(),
             d_ap.as_param(),
             d_an.as_param(),
             null_param(&null_ptr),
             d_pre_normed.as_param(),
             arg_ptr(&mut ov_no),
-            arg_ptr(&mut n_i32),
+            arg_ptr(&mut n_blk_i32),
             arg_ptr(&mut d_i32),
         ];
         unsafe {
-            drv.launch(k.pack_rms_int4, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut pre_pack_params)?;
+            drv.launch(k.pack_rms_int4, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut pre_pack_params)?;
         }
 
         let mut qk_params = [
@@ -1915,12 +1947,12 @@ fn verify_full_model_gpu_cpu_parity(
             gb.wk_scale.as_param(),
             d_q_proj.as_param(),
             d_k_proj.as_param(),
-            arg_ptr(&mut n_i32),
+            arg_ptr(&mut n_blk_i32),
             arg_ptr(&mut d_i32),
             arg_ptr(&mut qk_i32),
         ];
         unsafe {
-            drv.launch(k.qk_proj_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut qk_params)?;
+            drv.launch(k.qk_proj_fwd, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut qk_params)?;
         }
 
         let mut v_params = [
@@ -1930,17 +1962,17 @@ fn verify_full_model_gpu_cpu_parity(
             gb.wv_neg.as_param(),
             gb.wv_scale.as_param(),
             d_v_proj.as_param(),
-            arg_ptr(&mut n_i32),
+            arg_ptr(&mut n_blk_i32),
             arg_ptr(&mut d_i32),
             arg_ptr(&mut d_i32),
         ];
         unsafe {
-            drv.launch(k.ro_proj_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut v_params)?;
+            drv.launch(k.ro_proj_fwd, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut v_params)?;
         }
 
         let mut hopf_params = [
             d_pre_normed.as_param(),
-            d_carriers.as_param(),
+            cur_car.as_param(),
             d_q_proj.as_param(),
             d_k_proj.as_param(),
             d_v_proj.as_param(),
@@ -1953,7 +1985,7 @@ fn verify_full_model_gpu_cpu_parity(
             null_param(&null_ptr),
             null_param(&null_ptr),
             arg_ptr(&mut b_i32),
-            arg_ptr(&mut t_i32),
+            arg_ptr(&mut t_blk_i32),
             arg_ptr(&mut d_i32),
             arg_ptr(&mut nh_i32),
         ];
@@ -1962,17 +1994,17 @@ fn verify_full_model_gpu_cpu_parity(
         }
 
         let mut pack_params = [
-            d_carriers.as_param(),
+            cur_car.as_param(),
             d_ap.as_param(),
             d_an.as_param(),
             null_param(&null_ptr),
             null_param(&null_ptr),
             arg_ptr(&mut ov_yes),
-            arg_ptr(&mut n_i32),
+            arg_ptr(&mut n_blk_i32),
             arg_ptr(&mut d_i32),
         ];
         unsafe {
-            drv.launch(k.pack_rms_int4, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut pack_params)?;
+            drv.launch(k.pack_rms_int4, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut pack_params)?;
         }
 
         let mut router_params = [
@@ -1985,12 +2017,12 @@ fn verify_full_model_gpu_cpu_parity(
             d_eids.as_param(),
             d_ew.as_param(),
             null_param(&null_ptr),
-            arg_ptr(&mut n_i32),
+            arg_ptr(&mut n_blk_i32),
             arg_ptr(&mut d_i32),
             arg_ptr(&mut ne_i32),
         ];
         unsafe {
-            drv.launch(k.h4_router_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut router_params)?;
+            drv.launch(k.h4_router_fwd, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut router_params)?;
         }
 
         let mut exp_params = [
@@ -2010,10 +2042,10 @@ fn verify_full_model_gpu_cpu_parity(
             gb.down_pos.as_param(),
             gb.down_neg.as_param(),
             gb.down_scale.as_param(),
-            d_carriers.as_param(),
+            cur_car.as_param(),
             null_param(&null_ptr),
             null_param(&null_ptr),
-            arg_ptr(&mut n_i32),
+            arg_ptr(&mut n_blk_i32),
             arg_ptr(&mut d_i32),
             arg_ptr(&mut sinter_i32),
             arg_ptr(&mut inter_i32),
@@ -2023,11 +2055,30 @@ fn verify_full_model_gpu_cpu_parity(
             p2.push(gb.up_deq.as_param());
             p2.push(gb.down_deq.as_param());
             unsafe {
-                drv.launch(k.experts_fwd_e8v10, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                drv.launch(k.experts_fwd_e8v10, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
             }
         } else {
             unsafe {
-                drv.launch(k.experts_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut exp_params)?;
+                drv.launch(k.experts_fwd, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut exp_params)?;
+            }
+        }
+
+        if let Some((s3b, d_w_up_inj)) = s3b_gpu {
+            if fbi + 1 == s3b.n_low + s3b.n_up {
+                let mut st_i = s3b.stride as i32;
+                let mut inj_params = [
+                    d_s3b_lower.as_param(),
+                    d_s3b_up.as_param(),
+                    d_w_up_inj.as_param(),
+                    d_carriers.as_param(),
+                    arg_ptr(&mut b_i32),
+                    arg_ptr(&mut t_i32),
+                    arg_ptr(&mut st_i),
+                    arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(k.s3b_chunk_inject_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut inj_params)?;
+                }
             }
         }
     }
@@ -2359,8 +2410,11 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     if s3a_active && s3b_active {
         return Err("--stage3a-split-block and --stage3b-layout are mutually exclusive".into());
     }
-    if (s3a_active || s3b_active) && (gcfg.resume_path.is_some() || gcfg.diag_bigram || gcfg.freeze_blocks) {
-        return Err("Stage 3A/3B require a fresh run without --resume, --diag-bigram, or --freeze-blocks".into());
+    if s3a_active && (gcfg.resume_path.is_some() || gcfg.diag_bigram || gcfg.freeze_blocks) {
+        return Err("Stage 3A requires a fresh run without --resume, --diag-bigram, or --freeze-blocks".into());
+    }
+    if s3b_active && (gcfg.diag_bigram || gcfg.freeze_blocks) {
+        return Err("Stage 3B cannot be combined with --diag-bigram or --freeze-blocks".into());
     }
     if s3a_active {
         if gcfg.stage3a_split_block >= nb {
@@ -2395,6 +2449,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     // A v10 resume (modes 7-10, weight code 3) loads a trained .uor-lut v10 file and keeps every learned weight,
     // memory weights included; every other mem mode still needs a fresh init.
     let v10_resume = gcfg.resume_path.is_some() && (7..=10).contains(&gcfg.mem_mode) && gcfg.weight_code == 3;
+    if s3b_active && gcfg.resume_path.is_some() && !v10_resume {
+        return Err("Stage 3B --resume requires a UORL v10 checkpoint (--mem-mode v11c..v11f and --weight-code e8v10)".into());
+    }
     if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || (gcfg.resume_path.is_some() && !v10_resume) || gcfg.mem_mode > 10) {
         return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f needs --carrier-exact-bwd and a fresh init (no --resume); --resume works with v11c|v11d|v11e|v11f and --weight-code e8v10 only".into());
     }
@@ -2420,6 +2477,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     // v10 resume: the file's E8 expert planes, `[block][expert]`, uploaded as the live planes instead of the
     // starting quantization (see the bake-off block below).
     let mut resume_e8: Option<(Vec<Vec<E8ExpertMatrix>>, Vec<Vec<E8ExpertMatrix>>)> = None;
+    let mut resume_w_up_inj: Option<Vec<i16>> = None;
     let (mut init_model, prev_steps) = if v10_resume {
         let rpath = gcfg.resume_path.as_deref().unwrap();
         let loaded = UorlV10Model::load_file(rpath)?;
@@ -2428,6 +2486,29 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 "RESUME: {rpath} records mem_mode {} (recorded={}), but this run asks for --mem-mode {}",
                 loaded.base.mem_mode, loaded.mem_mode_recorded, gcfg.mem_mode
             ).into());
+        }
+        match (&loaded.base.stage3b, gcfg.stage3b_layout) {
+            (Some(s3b), Some((nl, nu, np))) => {
+                if (s3b.n_low, s3b.n_up, s3b.n_post, s3b.stride) != (nl, nu, np, gcfg.stage3b_stride) {
+                    return Err(format!(
+                        "RESUME: {rpath} has stage3b ({},{},{})@{}, but CLI requested ({nl},{nu},{np})@{}",
+                        s3b.n_low, s3b.n_up, s3b.n_post, s3b.stride, gcfg.stage3b_stride
+                    ).into());
+                }
+                resume_w_up_inj = Some(s3b.w_up_inj_q10.clone());
+            }
+            (Some(s3b), None) => {
+                return Err(format!(
+                    "RESUME: {rpath} is a Stage 3B checkpoint ({},{},{})@{}; pass matching --stage3b-layout and --stage3b-stride",
+                    s3b.n_low, s3b.n_up, s3b.n_post, s3b.stride
+                ).into());
+            }
+            (None, Some((nl, nu, np))) => {
+                return Err(format!(
+                    "RESUME: {rpath} is a flat checkpoint, cannot resume with --stage3b-layout {nl},{nu},{np}"
+                ).into());
+            }
+            (None, None) => {}
         }
         let tok_path = gcfg.tokenizer_path.as_deref().ok_or("--resume of a v10 file needs --tokenizer")?;
         let tok_sha = sha256_hex(&std::fs::read(tok_path)?);
@@ -2911,7 +2992,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let s3b_sz = |n: usize| if s3b_active { n } else { 1 };
     let w_s3a_init = if s3a_active && !gcfg.stage3a_random { init_stage3a_w_q8(d) } else { vec![0i16; 1] };
     let w_s3a_shadow_init: Vec<f32> = w_s3a_init.iter().map(|&x| x as f32 / 256.0f32).collect();
-    let w_up_inj_init = if s3b_active { vec![256i16; d] } else { vec![0i16; 1] };
+    let w_up_inj_init = if let Some(ref w) = resume_w_up_inj {
+        w.clone()
+    } else if s3b_active {
+        vec![256i16; d]
+    } else {
+        vec![0i16; 1]
+    };
     let w_up_inj_shadow_init: Vec<f32> = w_up_inj_init.iter().map(|&x| x as f32 / 1024.0f32).collect();
     let mut s3_state = Stage3State {
         s3a_active,
@@ -5738,7 +5825,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let cand_chk = verify_full_model_gpu_cpu_parity(
                     &drv, &kernels, cfg, s_inter, ro_dim, &cand, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                    None,
+                    None, None,
                 )?;
                 cand.header.parity_checksum = cand_chk;
                 println!(
@@ -5748,13 +5835,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 best_ckpt = Some((step, last_val, cand));
             }
         }
-        if gcfg.save_steps.contains(&step) && !s3a_active && !s3b_active {
+        if gcfg.save_steps.contains(&step) && !s3a_active {
             // A multiple of --eval-every (checked at start), so last_val is this step's val pass.
             let sp = format!("{}.step{}.uor-lut", gcfg.out_path.strip_suffix(".uor-lut").unwrap_or(&gcfg.out_path), step);
+            let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &s3_state.w_up_inj)) } else { None };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &sp, (prev_steps + step) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                s3b_exp,
             )?;
         }
         if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
@@ -5778,13 +5867,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     if gcfg.weight_code == 3 {
-        if s3a_active || s3b_active {
-            println!("[STAGE3] Skipping UORL v10 export (Stage 3 custom topology)");
+        if s3a_active {
+            println!("[STAGE3] Skipping UORL v10 export (Stage 3A custom topology)");
         } else {
+            let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &s3_state.w_up_inj)) } else { None };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &gcfg.out_path, (prev_steps + steps_done) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                s3b_exp,
             )?;
         }
         return Ok(());
@@ -5890,7 +5981,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             let parity_checksum = verify_full_model_gpu_cpu_parity(
                 &drv, &kernels, cfg, s_inter, ro_dim, &reloaded, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                None,
+                None, None,
             )?;
             exported.header.parity_checksum = parity_checksum;
             let final_bytes = exported.save_file(&gcfg.out_path)?;
@@ -6141,6 +6232,7 @@ fn export_v10(
     d_voc_neg: &mut DeviceBuf<'_, u64>,
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
+    s3b_export: Option<((usize, usize, usize), usize, &DeviceBuf<'_, i16>)>,
 ) -> Result<u64, Box<dyn std::error::Error>> {
     let (d, inter, ne, nb) = (cfg.d_model, cfg.expert_inter, cfg.num_experts, gpu_blocks.len());
     let n_w = ne * inter * d;
@@ -6257,6 +6349,12 @@ fn export_v10(
         train_steps, val_bpb_x1000, 0,
     )?;
     base.mem_mode = gcfg.mem_mode;
+    if let Some(((n_low, n_up, n_post), stride, d_w_up_inj)) = s3b_export {
+        let w_up_inj_q10 = drv.dtoh_copy(d_w_up_inj)?;
+        let s3b = Stage3BParams { n_low, n_up, n_post, stride, w_up_inj_q10 };
+        s3b.validate(nb, d)?;
+        base.stage3b = Some(s3b);
+    }
     for blk in base.blocks.iter_mut() {
         blk.experts_up.clear();
         blk.experts_down.clear();
@@ -6291,10 +6389,12 @@ fn export_v10(
         created_utc: utc_now_iso8601(),
     };
     let mut model = UorlV10Model { base, manifest, tokenizer: None, e8_up, e8_down, mem_mode_recorded: true };
+    let s3b_parity_ref = s3b_export.and_then(|(_, _, buf)| model.base.stage3b.as_ref().map(|p| (p, buf)));
     let chk = verify_full_model_gpu_cpu_parity(
         drv, kernels, cfg, s_inter, ro_dim, &model.base, d_embed_q8, gpu_blocks,
         d_ro_pos, d_ro_neg, d_ro_scale, d_voc_pos, d_voc_neg, d_voc_scale, d_voc_bias,
         Some(&model),
+        s3b_parity_ref,
     )?;
     model.base.header.parity_checksum = chk;
     let bytes = model.save_file(out_path)?;
@@ -6303,14 +6403,21 @@ fn export_v10(
     if !reloaded.mem_mode_recorded || reloaded.base.mem_mode != gcfg.mem_mode {
         return Err(format!("V10 EXPORT: the file records mem_mode {}, trained {}", reloaded.base.mem_mode, gcfg.mem_mode).into());
     }
+    if reloaded.base.stage3b != model.base.stage3b {
+        return Err("V10 EXPORT: reloaded Stage 3B config does not match exported model".into());
+    }
     let disk_chk = reloaded.parity_probe();
     if disk_chk != chk {
         return Err(format!("V10 DISK RELOAD PARITY MISMATCH: disk=0x{disk_chk:016x} vs gpu=0x{chk:016x}").into());
     }
+    let s3b_tag = match &reloaded.base.stage3b {
+        Some(s) => format!(" | stage3b=({},{},{})@{}", s.n_low, s.n_up, s.n_post, s.stride),
+        None => String::new(),
+    };
     println!(
-        "[V10-EXPORT] {} | {} bytes | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file)",
+        "[V10-EXPORT] {} | {} bytes | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}",
         out_path, bytes, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
-        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode
+        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag
     );
     Ok(chk)
 }

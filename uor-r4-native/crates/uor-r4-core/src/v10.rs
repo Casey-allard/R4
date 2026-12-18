@@ -9,6 +9,7 @@ use crate::model::{
     forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State, ASSOC_MODES_V11B,
     HEADER_BYTES_V2,
 };
+use crate::stage3::Stage3BParams;
 use crate::{HopfFiberPointQ30, SpeakerPhase};
 use std::fmt;
 
@@ -22,6 +23,8 @@ pub const V10_G_MAX: u16 = 32_767;
 pub const V10_ZERO_INDEX: u8 = 240;
 pub const V10_FLAG_TRAINED: u32 = 1;
 pub const V10_FLAG_TOKENIZER_EMBEDDED: u32 = 2;
+/// The file appends the Stage 3B temporal `R4-on-R4` header & `w_up_inj_q10` trailer to the body.
+pub const V10_FLAG_STAGE3B: u32 = 1 << 6;
 /// The file records its `mem_mode` in flags bits 8..=15. Files from before this bit have it clear: the mode is then
 /// unknown and the caller must give it (`UorlV10Model::resolve_mem_mode`). Readers from before it reject the file.
 pub const V10_FLAG_MEM_MODE: u32 = 1 << 7;
@@ -765,6 +768,15 @@ impl UorlV10Model {
         let manifest = man.to_json()?;
         let mut body = Vec::new();
         self.base.write_body(&mut body, false);
+        if let Some(ref s3b) = self.base.stage3b {
+            s3b.validate(nb, d).map_err(V10Error::ShapeMismatch)?;
+            for &v in &[s3b.n_low as u32, s3b.n_up as u32, s3b.n_post as u32, s3b.stride as u32] {
+                body.extend_from_slice(&v.to_le_bytes());
+            }
+            for &w in &s3b.w_up_inj_q10 {
+                body.extend_from_slice(&w.to_le_bytes());
+            }
+        }
         let total = v10_total_groups(h).ok_or(V10Error::UnsupportedShape {
             what: "routed-expert group count",
             value: u64::MAX,
@@ -785,6 +797,7 @@ impl UorlV10Model {
         );
         let flags = (man.trained as u32) * V10_FLAG_TRAINED
             + (self.tokenizer.is_some() as u32) * V10_FLAG_TOKENIZER_EMBEDDED
+            + (self.base.stage3b.is_some() as u32) * V10_FLAG_STAGE3B
             + (self.mem_mode_recorded as u32)
                 * (V10_FLAG_MEM_MODE | (self.base.mem_mode as u32) << V10_MEM_MODE_SHIFT);
         let ext = UorlV10Ext {
@@ -875,13 +888,23 @@ impl UorlV10Model {
                 });
             }
         }
-        let known = V10_FLAG_TRAINED | V10_FLAG_TOKENIZER_EMBEDDED | V10_FLAG_MEM_MODE | V10_MEM_MODE_MASK;
+        let known = V10_FLAG_TRAINED
+            | V10_FLAG_TOKENIZER_EMBEDDED
+            | V10_FLAG_STAGE3B
+            | V10_FLAG_MEM_MODE
+            | V10_MEM_MODE_MASK;
         if ext.flags & !known != 0 {
             return Err(V10Error::BadExtField {
                 field: "flags",
                 value: ext.flags as u64,
             });
         }
+        let has_s3b = ext.flags & V10_FLAG_STAGE3B != 0;
+        let s3b_trailer_bytes = if has_s3b {
+            16u64 + 2u64 * (header.d_model as u64)
+        } else {
+            0
+        };
         let mem_mode_recorded = ext.flags & V10_FLAG_MEM_MODE != 0;
         let mem_mode = ((ext.flags & V10_MEM_MODE_MASK) >> V10_MEM_MODE_SHIFT) as u8;
         if mem_mode > V10_MEM_MODE_MAX || (!mem_mode_recorded && mem_mode != 0) {
@@ -900,7 +923,7 @@ impl UorlV10Model {
 
         // Every offset below is a sum of these terms; bounding each by the file length first keeps
         // the arithmetic far from u64 overflow on hostile headers.
-        if ext.body_bytes > len {
+        if ext.body_bytes > len || (has_s3b && ext.body_bytes < s3b_trailer_bytes) {
             return Err(V10Error::BadExtField {
                 field: "body_bytes",
                 value: ext.body_bytes,
@@ -952,15 +975,39 @@ impl UorlV10Model {
         check_zero(bytes, lay.i_offset + lay.i_bytes, lay.q_offset)?;
         check_zero(bytes, lay.q_offset + lay.q_bytes, lay.g_offset)?;
 
+        let core_body_end = body_end - s3b_trailer_bytes;
         let mut pos = lay.body_offset as usize;
-        let mut base = UorlV2Model::read_body(header, &bytes[..body_end as usize], &mut pos, false)
+        let mut base = UorlV2Model::read_body(header, &bytes[..core_body_end as usize], &mut pos, false)
             .map_err(V10Error::Body)?;
-        if pos as u64 != body_end {
+        if pos as u64 != core_body_end {
             return Err(V10Error::OffsetMismatch {
                 what: "body_bytes",
-                expected: pos as u64 - lay.body_offset,
+                expected: (pos as u64 - lay.body_offset) + s3b_trailer_bytes,
                 found: lay.body_bytes,
             });
+        }
+        if has_s3b {
+            let t = &bytes[core_body_end as usize..body_end as usize];
+            let r_u32 = |off: usize| u32::from_le_bytes(t[off..off + 4].try_into().unwrap()) as usize;
+            let n_low = r_u32(0);
+            let n_up = r_u32(4);
+            let n_post = r_u32(8);
+            let stride = r_u32(12);
+            let d = base.header.d_model as usize;
+            let w_up_inj_q10: Vec<i16> = t[16..16 + 2 * d]
+                .chunks_exact(2)
+                .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            let s3b = Stage3BParams {
+                n_low,
+                n_up,
+                n_post,
+                stride,
+                w_up_inj_q10,
+            };
+            s3b.validate(base.header.num_blocks as usize, d)
+                .map_err(V10Error::ShapeMismatch)?;
+            base.stage3b = Some(s3b);
         }
         if mem_mode_recorded {
             check_mem_mode(&base, mem_mode)?;

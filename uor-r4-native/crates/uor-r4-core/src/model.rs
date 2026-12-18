@@ -619,6 +619,8 @@ pub struct UorlV2Model {
     /// `HEAD_DECAY_Q10_V11D`; same tensors); 9 = V11-E (V11-D with the cubic write gate `beta_gate_q8_v11e`; same
     /// tensors); 10 = V11-F (V11-E with a per-head Q8 gate bias, kept in `w_sh_q[0..num_heads]`). Set by the trainer (`--mem-mode`) and by the probes.
     pub mem_mode: u8,
+    /// Optional Stage 3B (`R4-on-R4`) temporal chunk-rate configuration + learned `w_up_inj_q10`.
+    pub stage3b: Option<crate::stage3::Stage3BParams>,
 }
 
 fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16) -> TernaryBitPlaneMatrix {
@@ -758,6 +760,7 @@ impl UorlV2Model {
             vocab_rows,
             vocab_bias_q8,
             mem_mode: 0,
+            stage3b: None,
         }
     }
 
@@ -942,6 +945,7 @@ impl UorlV2Model {
             vocab_rows,
             vocab_bias_q8,
             mem_mode: 0,
+            stage3b: None,
         })
     }
 
@@ -1058,6 +1062,11 @@ pub struct UorlV2State {
     /// --mem-mode 3|4 (training/probe only): per block, the previous token's QK-normed key k_hat[t-1] [nh * shm],
     /// the 1-step-lagged write key. Zero before token 0, so token 0 writes nothing.
     pub prev_k_hat: Vec<Vec<i64>>,
+    /// Stage 3B streaming `O(1)` state: current token index, chunk carrier accumulator, previous Upper output, scratch.
+    pub s3b_tok_pos: usize,
+    pub s3b_chunk_accum: Vec<i64>,
+    pub s3b_prev_up: Vec<i32>,
+    pub s3b_scratch: Vec<i32>,
 }
 
 impl UorlV2State {
@@ -1098,6 +1107,10 @@ impl UorlV2State {
             v_proj: vec![0i32; d],
             mix_acc: vec![0i32; d],
             prev_k_hat: vec![vec![0i64; nh * shm]; nb],
+            s3b_tok_pos: 0,
+            s3b_chunk_accum: vec![0i64; d],
+            s3b_prev_up: vec![0i32; d],
+            s3b_scratch: vec![0i32; d],
         }
     }
 }
@@ -1157,6 +1170,291 @@ fn forward_backbone_exact(
     forward_backbone_with(model, &V8RoutedExperts(model), state, token_id, speaker, use_clifford_store)
 }
 
+/// Runs a single geometric block `b` on `state.carrier` (shared by flat and Stage 3B execution).
+pub fn forward_block_step_exact<E: RoutedExperts>(
+    model: &UorlV2Model,
+    experts: &E,
+    b: usize,
+    state: &mut UorlV2State,
+    speaker: SpeakerPhase,
+) -> HopfFiberPointQ30 {
+    let d = model.header.d_model as usize;
+    let nh = model.header.num_heads as usize;
+    let shm = (model.header.sh_modes as usize).max(1);
+    let d_head = d / nh.max(1);
+    let u1_sign: i64 = match speaker {
+        SpeakerPhase::User => 1,
+        SpeakerPhase::Assistant => -1,
+        SpeakerPhase::ToolResponse => 1,
+        SpeakerPhase::System => -1,
+    };
+    let mut sh_basis = [0i16; SPHERICAL_HARMONICS_L4];
+    let is_v5 = model.header.version >= UORL_V5_VERSION;
+    let is_v6 = model.header.version >= UORL_V6_VERSION;
+    let is_v7 = model.header.version >= UORL_V7_VERSION;
+    let is_v8 = model.header.version >= UORL_V8_VERSION;
+    let res_lim: i32 = if is_v8 { 512 } else if is_v5 { 192 } else { 512 };
+    let qk_dim = nh * shm;
+
+    let blk = &model.blocks[b];
+    rms_norm_q8(&state.carrier, &mut state.normed);
+    let tied_qk = shm == ASSOC_MODES_V11B
+        && (blk.w_attn_q.rows == 0 || blk.w_attn_q.rows == nh)
+        && blk.w_attn_k.rows == qk_dim;
+    if is_v6 && (blk.w_attn_q.rows == qk_dim || tied_qk) {
+        encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
+        if blk.w_attn_q.rows > 0 {
+            let q_rows = blk.w_attn_q.rows;
+            matvec_int4_q8_clamped(&blk.w_attn_q, &state.act_pos, &state.act_neg, &mut state.q_proj[..q_rows]);
+        }
+        matvec_int4_q8_clamped(&blk.w_attn_k, &state.act_pos, &state.act_neg, &mut state.k_proj[..qk_dim]);
+        if is_v8 && blk.w_attn_v.rows == d {
+            matvec_int4_q8_clamped(&blk.w_attn_v, &state.act_pos, &state.act_neg, &mut state.v_proj[..d]);
+        }
+    }
+
+    // 2a. 4-tap causal integer shift-conv (instant local n-gram mixing!) + S^3 rotor update
+    let chist = &mut state.conv_hist[b];
+    let mut dq_raw = [0i64; 4];
+    for c in 0..4 {
+        let row = &blk.w_rotor[c * d..(c + 1) * d];
+        let mut acc: i64 = 0;
+        for i in 0..d {
+            acc += (state.normed[i] as i64) * (row[i] as i64);
+        }
+        dq_raw[c] = acc >> 10;
+    }
+    dq_raw[0] += 4096;
+    let norm_sq = (dq_raw[0] * dq_raw[0]
+        + dq_raw[1] * dq_raw[1]
+        + dq_raw[2] * dq_raw[2]
+        + dq_raw[3] * dq_raw[3]) as u64;
+    let norm = isqrt_u64(norm_sq.max(1)) as i64;
+    let dq: UnitS3Q30 = [
+        ((dq_raw[0] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
+        ((dq_raw[1] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
+        ((dq_raw[2] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
+        ((dq_raw[3] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
+    ];
+    state.s3_states[b] = mul_s3_q30(state.s3_states[b], dq);
+    let hopf = hopf_project_q30(state.s3_states[b]);
+    let radial_shell = ((hopf.fiber_u1[0] < 0) as u8) | (((hopf.fiber_u1[1] < 0) as u8) << 1);
+    state.cl06_frames[b] =
+        (state.cl06_frames[b].wrapping_add(1 + (((hopf.base_s2[0] >> 27) & 3) as u8))) & 63;
+
+    // 2b. O(1) 4-tap shift-conv + Content-Addressed Hopf Associative Memory Mixer
+    eval_spherical_harmonics_l4_q15(hopf.base_s2, &mut sh_basis);
+    let hmem = &mut state.harmonic_mem[b];
+    for h in 0..nh {
+        let decay = if is_v6 {
+            let d_idx = if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 };
+            HEAD_DECAY_Q8_V6[d_idx]
+        } else {
+            HEAD_DECAY_Q8[h & 7]
+        };
+        let mut k_sh = [0i64; ASSOC_MODES_MAX];
+        let mut q_sh = [0i64; ASSOC_MODES_MAX];
+        for m in 0..shm {
+            let hm_idx = h * shm + m;
+            let w_off = hm_idx * SPHERICAL_HARMONICS_L4;
+            let wk = &blk.w_sh_k[w_off..w_off + SPHERICAL_HARMONICS_L4];
+            let wq = &blk.w_sh_q[w_off..w_off + SPHERICAL_HARMONICS_L4];
+            let mut ks: i64 = 0;
+            let mut qs: i64 = 0;
+            for j in 0..SPHERICAL_HARMONICS_L4 {
+                let shj = sh_basis[j] as i64;
+                ks += (wk[j] as i64) * shj;
+                qs += (wq[j] as i64) * shj;
+            }
+            let phase_sign = if is_v8 { 1 } else if (m & 1) == 1 { u1_sign } else { 1 };
+            let k_raw = (ks >> 19) + if is_v6 { state.k_proj[hm_idx] as i64 } else { 0 };
+            let q_raw = (qs >> 19) + if is_v6 { state.q_proj[hm_idx] as i64 } else { 0 };
+            k_sh[m] = (k_raw * phase_sign).clamp(-256, 256);
+            q_sh[m] = (q_raw * phase_sign).clamp(-256, 256);
+        }
+        let qkn_modes = if model.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 };
+        let qkn = model.mem_mode != 0 && is_v8 && blk.w_attn_v.rows == d && shm == qkn_modes;
+        if qkn {
+            qk_norm_head_q8_into(&state.k_proj[h * shm..(h + 1) * shm], &mut k_sh);
+            qk_norm_head_q8_into(&state.q_proj[h * shm..(h + 1) * shm], &mut q_sh);
+            if model.mem_mode >= 3 {
+                let prev = &mut state.prev_k_hat[b][h * shm..(h + 1) * shm];
+                if model.mem_mode >= 4 {
+                    q_sh = k_sh;
+                }
+                let cur = k_sh;
+                k_sh[..shm].copy_from_slice(prev);
+                prev.copy_from_slice(&cur[..shm]);
+            }
+        }
+
+        let c_start = h * d_head;
+        let x_slice = &state.normed[c_start..c_start + d_head];
+        let acc_h = &mut state.mix_acc[c_start..c_start + d_head];
+        acc_h.fill(0);
+
+        if qkn {
+            let q18 = model.mem_mode >= 5;
+            let decay_q10 = HEAD_DECAY_Q10_V11D[if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 }];
+            let q10_decay = model.mem_mode >= 8;
+            let gated = model.mem_mode >= 7 && blk.w_attn_q.rows == nh;
+            let beta_q8 = if gated && model.mem_mode >= 10 {
+                beta_gate_q8_v11e(gate_z_eff(state.q_proj[h], blk.w_sh_q[h]))
+            } else if gated && model.mem_mode == 9 {
+                beta_gate_q8_v11e(state.q_proj[h])
+            } else if gated {
+                beta_gate_q8(state.q_proj[h])
+            } else {
+                128
+            };
+            let hm_shift = if q18 { 18 } else { 10 };
+            let v_slice = &state.v_proj[c_start..c_start + d_head];
+            for c in 0..d_head {
+                let v0 = (v_slice[c] as i64).clamp(-2048, 2048);
+                let mut dm = [0i64; ASSOC_MODES_MAX];
+                for m in 0..shm {
+                    let x = hmem[(h * shm + m) * d_head + c] as i64;
+                    dm[m] = if q10_decay { decay_q18_q10(x, decay_q10) } else if q18 { decay_q18(x, decay) } else { (x * decay) >> 8 };
+                }
+                let err = if model.mem_mode >= 2 {
+                    let mut vold = 0i64;
+                    for m in 0..shm {
+                        vold += k_sh[m] * dm[m];
+                    }
+                    (v0 - (vold >> hm_shift)).clamp(-2048, 2048)
+                } else {
+                    v0
+                };
+                let mut acc = 0i64;
+                for m in 0..shm {
+                    let next = if q18 {
+                        (dm[m] + ((beta_q8 * k_sh[m] * err) >> 6)).clamp(-HMEM_Q18_MAX, HMEM_Q18_MAX)
+                    } else {
+                        (dm[m] + ((128 * k_sh[m] * err) >> 14)).clamp(-16384, 16384)
+                    };
+                    hmem[(h * shm + m) * d_head + c] = next as i32;
+                    acc += q_sh[m] * next;
+                }
+                acc_h[c] = (acc >> hm_shift) as i32;
+            }
+        } else if is_v7 {
+            let decay_i32 = decay as i32;
+            let use_v_proj = is_v8 && blk.w_attn_v.rows == d;
+            let v_slice = if use_v_proj {
+                &state.v_proj[c_start..c_start + d_head]
+            } else {
+                x_slice
+            };
+            for m in 0..shm {
+                let kv = k_sh[m] as i32;
+                let qv = q_sh[m] as i32;
+                let keep = 256 - kv.abs();
+                let hm_off = (h * shm + m) * d_head;
+                let hslice = &mut hmem[hm_off..hm_off + d_head];
+                for c in 0..d_head {
+                    let prev = hslice[c];
+                    let v0 = if use_v_proj { v_slice[c].clamp(-2048, 2048) } else { x_slice[c] };
+                    let decayed = (prev * decay_i32) >> 8;
+                    let wr = (kv * v0) >> 6;
+                    let next = (((decayed * keep) >> 8) + wr).clamp(-16384, 16384);
+                    hslice[c] = next;
+                    acc_h[c] += (qv * next) >> 12;
+                }
+            }
+        } else if is_v6 {
+            for m in 0..shm {
+                let kv = k_sh[m];
+                let qv = q_sh[m];
+                let keep = 256 - kv.abs();
+                let hm_off = (h * shm + m) * d_head;
+                let hslice = &mut hmem[hm_off..hm_off + d_head];
+                for c in 0..d_head {
+                    let prev = hslice[c] as i64;
+                    let x0 = x_slice[c] as i64;
+                    let decayed = (prev * decay) / 256;
+                    let wr = (kv * x0) / 16;
+                    let next = ((decayed * keep) / 256 + wr).clamp(-16384, 16384);
+                    hslice[c] = next as i32;
+                    acc_h[c] += ((qv * next) / 16384) as i32;
+                }
+            }
+        } else {
+            let alpha = 256 - decay;
+            for m in 0..shm {
+                let kv = k_sh[m];
+                let qv = q_sh[m];
+                let hm_off = (h * shm + m) * d_head;
+                let hslice = &mut hmem[hm_off..hm_off + d_head];
+                for c in 0..d_head {
+                    let prev = hslice[c] as i64;
+                    let x0 = x_slice[c] as i64;
+                    let inp = (kv * x0) >> 4;
+                    let next = (((prev * decay) + (inp * alpha)) >> 8).clamp(-32767, 32767);
+                    hslice[c] = next as i32;
+                    acc_h[c] += ((qv * next) >> 12) as i32;
+                }
+            }
+        }
+
+        let wc0 = &blk.w_conv[c_start..c_start + d_head];
+        let wc1 = &blk.w_conv[d + c_start..d + c_start + d_head];
+        let wc2 = &blk.w_conv[2 * d + c_start..2 * d + c_start + d_head];
+        let wc3 = &blk.w_conv[3 * d + c_start..3 * d + c_start + d_head];
+        let wsho = &blk.w_sh_out[c_start..c_start + d_head];
+        for c in 0..d_head {
+            let dim = c_start + c;
+            let x0 = x_slice[c] as i64;
+            let h1 = chist[dim] as i64;
+            let h2 = chist[d + dim] as i64;
+            let h3 = chist[2 * d + dim] as i64;
+            let conv_acc = x0 * (wc0[c] as i64)
+                + h1 * (wc1[c] as i64)
+                + h2 * (wc2[c] as i64)
+                + h3 * (wc3[c] as i64);
+            let conv_out = (conv_acc >> 10).clamp(-res_lim as i64, res_lim as i64) as i32;
+            chist[2 * d + dim] = h2 as i32;
+            chist[d + dim] = h1 as i32;
+            chist[dim] = x0 as i32;
+
+            let mix_out = (((acc_h[c] as i64) * (wsho[c] as i64)) >> 10)
+                .clamp(-res_lim as i64, res_lim as i64) as i32;
+            let base_c = if is_v5 { x_slice[c] } else { state.carrier[dim] };
+            state.carrier[dim] = (base_c + conv_out + mix_out).clamp(-32767, 32767);
+        }
+    }
+
+    // 2c. 3-Plane INT4 Shared Expert + Top-2 H4 120-Icosian 2-Bit Sparse Experts
+    rms_norm_q8(&state.carrier, &mut state.normed);
+    encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
+    let (e_ids, e_w) = if is_v8 && blk.w_gate.rows == experts.num_experts(b) {
+        route_h4_learned(&blk.w_gate, &state.act_pos, &state.act_neg, &blk.router_bias)
+    } else {
+        route_h4_with_bias(state.s3_states[b], radial_shell, state.cl06_frames[b], &blk.router_bias)
+    };
+    for v in state.expert_out.iter_mut() {
+        *v = 0;
+    }
+
+    let s_inter = blk.shared_up.rows;
+    if s_inter > 0 {
+        let shid = &mut state.shared_hidden[..s_inter];
+        matvec_int4_relu_q6(&blk.shared_up, &state.act_pos, &state.act_neg, shid);
+        encode_uint4_bitplane(shid, &mut state.shid_pos);
+        matvec_uint4_accum(&blk.shared_down, &state.shid_pos, 0, &mut state.expert_out);
+    }
+
+    for k in 0..2 {
+        experts.apply(b, e_ids[k], e_w[k] as i64, state);
+    }
+
+    for i in 0..d {
+        let exp_clamped = state.expert_out[i].clamp(-res_lim, res_lim);
+        let base_c = if is_v5 { state.normed[i] } else { state.carrier[i] };
+        state.carrier[i] = (base_c + exp_clamped).clamp(-32767, 32767);
+    }
+    hopf
+}
+
 /// The exact integer backbone with the routed experts taken from `experts`; every other tensor
 /// comes from `model`.
 pub fn forward_backbone_with<E: RoutedExperts>(
@@ -1168,9 +1466,6 @@ pub fn forward_backbone_with<E: RoutedExperts>(
     use_clifford_store: bool,
 ) -> (HopfFiberPointQ30, Option<u32>) {
     let d = model.header.d_model as usize;
-    let nh = model.header.num_heads as usize;
-    let shm = (model.header.sh_modes as usize).max(1);
-    let d_head = d / nh.max(1);
     let vocab = model.header.vocab_size as usize;
     let ro_dim = model.header.ro_dim as usize;
     let tid = (token_id as usize) % vocab;
@@ -1186,298 +1481,44 @@ pub fn forward_backbone_with<E: RoutedExperts>(
         base_s2: [0, 0, Q30_ONE],
         fiber_u1: speaker.u1_phasor_q30(),
     };
-    let u1_sign: i64 = match speaker {
-        SpeakerPhase::User => 1,
-        SpeakerPhase::Assistant => -1,
-        SpeakerPhase::ToolResponse => 1,
-        SpeakerPhase::System => -1,
-    };
 
-    let mut sh_basis = [0i16; SPHERICAL_HARMONICS_L4];
-
-    let is_v5 = model.header.version >= UORL_V5_VERSION;
-    let is_v6 = model.header.version >= UORL_V6_VERSION;
-    let is_v7 = model.header.version >= UORL_V7_VERSION;
-    let is_v8 = model.header.version >= UORL_V8_VERSION;
-    let res_lim: i32 = if is_v8 { 512 } else if is_v5 { 192 } else { 512 };
-    let qk_dim = nh * shm;
-
-    // 2. Geometric blocks (0 blocks for Bigram Diagnostic Control, 6-12 blocks for full models!)
-    for b in 0..model.blocks.len() {
-        let blk = &model.blocks[b];
-        rms_norm_q8(&state.carrier, &mut state.normed);
-        // sh_modes 16: tied keys. w_attn_q has 0 rows (V11-B) or num_heads rows (V11-C: the write-gate input z,
-        // computed into q_proj[..nh]).
-        let tied_qk = shm == ASSOC_MODES_V11B
-            && (blk.w_attn_q.rows == 0 || blk.w_attn_q.rows == nh)
-            && blk.w_attn_k.rows == qk_dim;
-        if is_v6 && (blk.w_attn_q.rows == qk_dim || tied_qk) {
-            encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
-            if blk.w_attn_q.rows > 0 {
-                let q_rows = blk.w_attn_q.rows;
-                matvec_int4_q8_clamped(&blk.w_attn_q, &state.act_pos, &state.act_neg, &mut state.q_proj[..q_rows]);
-            }
-            matvec_int4_q8_clamped(&blk.w_attn_k, &state.act_pos, &state.act_neg, &mut state.k_proj[..qk_dim]);
-            if is_v8 && blk.w_attn_v.rows == d {
-                matvec_int4_q8_clamped(&blk.w_attn_v, &state.act_pos, &state.act_neg, &mut state.v_proj[..d]);
-            }
+    // 2. Geometric blocks (flat 0..nb, or Stage 3B temporal R4-on-R4 streaming O(1) schedule)
+    if let Some(ref s3b) = model.stage3b {
+        for b in 0..s3b.n_low {
+            last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
         }
-
-        // 2a. 4-tap causal integer shift-conv (instant local n-gram mixing!) + S^3 rotor update
-        let chist = &mut state.conv_hist[b];
-        let mut dq_raw = [0i64; 4];
-        for c in 0..4 {
-            let row = &blk.w_rotor[c * d..(c + 1) * d];
-            let mut acc: i64 = 0;
-            for i in 0..d {
-                acc += (state.normed[i] as i64) * (row[i] as i64);
-            }
-            dq_raw[c] = acc >> 10;
-        }
-        dq_raw[0] += 4096;
-        let norm_sq = (dq_raw[0] * dq_raw[0]
-            + dq_raw[1] * dq_raw[1]
-            + dq_raw[2] * dq_raw[2]
-            + dq_raw[3] * dq_raw[3]) as u64;
-        let norm = isqrt_u64(norm_sq.max(1)) as i64;
-        let dq: UnitS3Q30 = [
-            ((dq_raw[0] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
-            ((dq_raw[1] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
-            ((dq_raw[2] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
-            ((dq_raw[3] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
-        ];
-        state.s3_states[b] = mul_s3_q30(state.s3_states[b], dq);
-        let hopf = hopf_project_q30(state.s3_states[b]);
-        last_hopf = hopf;
-        let radial_shell = ((hopf.fiber_u1[0] < 0) as u8) | (((hopf.fiber_u1[1] < 0) as u8) << 1);
-        state.cl06_frames[b] =
-            (state.cl06_frames[b].wrapping_add(1 + (((hopf.base_s2[0] >> 27) & 3) as u8))) & 63;
-
-        // 2b. O(1) 4-tap shift-conv + Content-Addressed Hopf Associative Memory Mixer
-        eval_spherical_harmonics_l4_q15(hopf.base_s2, &mut sh_basis);
-        let hmem = &mut state.harmonic_mem[b];
-        for h in 0..nh {
-            let decay = if is_v6 {
-                let d_idx = if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 };
-                HEAD_DECAY_Q8_V6[d_idx]
-            } else {
-                HEAD_DECAY_Q8[h & 7]
-            };
-            let mut k_sh = [0i64; ASSOC_MODES_MAX];
-            let mut q_sh = [0i64; ASSOC_MODES_MAX];
-            for m in 0..shm {
-                let hm_idx = h * shm + m;
-                let w_off = hm_idx * SPHERICAL_HARMONICS_L4;
-                let wk = &blk.w_sh_k[w_off..w_off + SPHERICAL_HARMONICS_L4];
-                let wq = &blk.w_sh_q[w_off..w_off + SPHERICAL_HARMONICS_L4];
-                let mut ks: i64 = 0;
-                let mut qs: i64 = 0;
-                for j in 0..SPHERICAL_HARMONICS_L4 {
-                    let shj = sh_basis[j] as i64;
-                    ks += (wk[j] as i64) * shj;
-                    qs += (wq[j] as i64) * shj;
-                }
-                let phase_sign = if is_v8 { 1 } else if (m & 1) == 1 { u1_sign } else { 1 };
-                let k_raw = (ks >> 19) + if is_v6 { state.k_proj[hm_idx] as i64 } else { 0 };
-                let q_raw = (qs >> 19) + if is_v6 { state.q_proj[hm_idx] as i64 } else { 0 };
-                k_sh[m] = (k_raw * phase_sign).clamp(-256, 256);
-                q_sh[m] = (q_raw * phase_sign).clamp(-256, 256);
-            }
-            // --mem-mode 1|2 (training/probe only): pure content keys/queries, per-head QK-Norm, no S^2 terms.
-            // V11-B|C|D|E (mem_mode 6|7|8|9): the same path at 16 modes per head.
-            let qkn_modes = if model.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 };
-            let qkn = model.mem_mode != 0 && is_v8 && blk.w_attn_v.rows == d && shm == qkn_modes;
-            if qkn {
-                qk_norm_head_q8_into(&state.k_proj[h * shm..(h + 1) * shm], &mut k_sh);
-                qk_norm_head_q8_into(&state.q_proj[h * shm..(h + 1) * shm], &mut q_sh);
-                // S1 (mem_mode 3): write with k_hat[t-1], read with q_hat[t]. S2 (mem_mode 4): the same, with tied
-                // Q = K (q_read[t] = k_hat[t]). Both use the D2 delta rule. k_sh becomes the write key.
-                if model.mem_mode >= 3 {
-                    let prev = &mut state.prev_k_hat[b][h * shm..(h + 1) * shm];
-                    if model.mem_mode >= 4 {
-                        q_sh = k_sh;
-                    }
-                    let cur = k_sh;
-                    k_sh[..shm].copy_from_slice(prev);
-                    prev.copy_from_slice(&cur[..shm]);
-                }
-            }
-
-            let c_start = h * d_head;
-            let x_slice = &state.normed[c_start..c_start + d_head];
-            let acc_h = &mut state.mix_acc[c_start..c_start + d_head];
-            acc_h.fill(0);
-
-            if qkn {
-                // D1 (mem_mode 1): hmem = decay*hmem + 0.5*k_hat*v0. D2 (mem_mode 2): rank-1 integer delta rule,
-                // err = v0 - k_hat.(decay*hmem), hmem = decay*hmem + 0.5*k_hat*err. Read: accumulate q_hat*next over
-                // the 8 modes, then one >> 10 (unit gain), stored in mix_acc for the shared w_sh_out step below.
-                // V11-A (mem_mode 5): hmem Q18, round-half-away decay, read-back and read >> 18, write >> 6,
-                // clamp +-HMEM_Q18_MAX. Modes 1-4: Q10, floor decay, >> 10, write >> 14, clamp +-16384.
-                let q18 = model.mem_mode >= 5;  // V11-A to V11-E
-                // V11-D|E (mem_mode 8|9): the per-head decay is Q10 (/1024) instead of Q8.
-                let decay_q10 = HEAD_DECAY_Q10_V11D[if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 }];
-                let q10_decay = model.mem_mode >= 8;
-                // V11-C|D|E (mem_mode 7|8|9): learned per-head write strength; every other mode writes with 128/256.
-                let gated = model.mem_mode >= 7 && blk.w_attn_q.rows == nh;
-                let beta_q8 = if gated && model.mem_mode >= 10 {
-                    beta_gate_q8_v11e(gate_z_eff(state.q_proj[h], blk.w_sh_q[h]))
-                } else if gated && model.mem_mode == 9 {
-                    beta_gate_q8_v11e(state.q_proj[h])
-                } else if gated {
-                    beta_gate_q8(state.q_proj[h])
-                } else {
-                    128
-                };
-                let hm_shift = if q18 { 18 } else { 10 };
-                let v_slice = &state.v_proj[c_start..c_start + d_head];
-                for c in 0..d_head {
-                    let v0 = (v_slice[c] as i64).clamp(-2048, 2048);
-                    let mut dm = [0i64; ASSOC_MODES_MAX];
-                    for m in 0..shm {
-                        let x = hmem[(h * shm + m) * d_head + c] as i64;
-                        dm[m] = if q10_decay { decay_q18_q10(x, decay_q10) } else if q18 { decay_q18(x, decay) } else { (x * decay) >> 8 };
-                    }
-                    let err = if model.mem_mode >= 2 {
-                        let mut vold = 0i64;
-                        for m in 0..shm {
-                            vold += k_sh[m] * dm[m];
-                        }
-                        (v0 - (vold >> hm_shift)).clamp(-2048, 2048)
-                    } else {
-                        v0
-                    };
-                    let mut acc = 0i64;
-                    for m in 0..shm {
-                        let next = if q18 {
-                            (dm[m] + ((beta_q8 * k_sh[m] * err) >> 6)).clamp(-HMEM_Q18_MAX, HMEM_Q18_MAX)
-                        } else {
-                            (dm[m] + ((128 * k_sh[m] * err) >> 14)).clamp(-16384, 16384)
-                        };
-                        hmem[(h * shm + m) * d_head + c] = next as i32;
-                        acc += q_sh[m] * next;
-                    }
-                    acc_h[c] = (acc >> hm_shift) as i32;
-                }
-            } else if is_v7 {
-                // UORL v7/v8 Bounded Shift-Only Gated Delta-Rule (mode-major i32 NEON/AVX2 vectorized):
-                // Zero signed divisions! |wr| <= (256 * 2048) >> 6 = 8192 -> mathematically impossible to saturate ±16384!
-                // In UORL v8, writes learned value projection `v_proj` clamped to [-2048, 2048] instead of raw x_norm.
-                let decay_i32 = decay as i32;
-                let use_v_proj = is_v8 && blk.w_attn_v.rows == d;
-                let v_slice = if use_v_proj {
-                    &state.v_proj[c_start..c_start + d_head]
-                } else {
-                    x_slice
-                };
-                for m in 0..shm {
-                    let kv = k_sh[m] as i32;
-                    let qv = q_sh[m] as i32;
-                    let keep = 256 - kv.abs();
-                    let hm_off = (h * shm + m) * d_head;
-                    let hslice = &mut hmem[hm_off..hm_off + d_head];
-                    for c in 0..d_head {
-                        let prev = hslice[c];
-                        let v0 = if use_v_proj { v_slice[c].clamp(-2048, 2048) } else { x_slice[c] };
-                        let decayed = (prev * decay_i32) >> 8;
-                        let wr = (kv * v0) >> 6;
-                        let next = (((decayed * keep) >> 8) + wr).clamp(-16384, 16384);
-                        hslice[c] = next;
-                        acc_h[c] += (qv * next) >> 12;
-                    }
-                }
-            } else if is_v6 {
-                // Legacy UORL v6 (v17) bit-exact path preserved for cross-version checkpoint compatibility
-                for m in 0..shm {
-                    let kv = k_sh[m];
-                    let qv = q_sh[m];
-                    let keep = 256 - kv.abs();
-                    let hm_off = (h * shm + m) * d_head;
-                    let hslice = &mut hmem[hm_off..hm_off + d_head];
-                    for c in 0..d_head {
-                        let prev = hslice[c] as i64;
-                        let x0 = x_slice[c] as i64;
-                        let decayed = (prev * decay) / 256;
-                        let wr = (kv * x0) / 16;
-                        let next = ((decayed * keep) / 256 + wr).clamp(-16384, 16384);
-                        hslice[c] = next as i32;
-                        acc_h[c] += ((qv * next) / 16384) as i32;
-                    }
-                }
-            } else {
-                // Legacy UORL v4/v5 (v12..v15) bit-exact convex-EMA path
-                let alpha = 256 - decay;
-                for m in 0..shm {
-                    let kv = k_sh[m];
-                    let qv = q_sh[m];
-                    let hm_off = (h * shm + m) * d_head;
-                    let hslice = &mut hmem[hm_off..hm_off + d_head];
-                    for c in 0..d_head {
-                        let prev = hslice[c] as i64;
-                        let x0 = x_slice[c] as i64;
-                        let inp = (kv * x0) >> 4;
-                        let next = (((prev * decay) + (inp * alpha)) >> 8).clamp(-32767, 32767);
-                        hslice[c] = next as i32;
-                        acc_h[c] += ((qv * next) >> 12) as i32;
-                    }
-                }
-            }
-
-            let wc0 = &blk.w_conv[c_start..c_start + d_head];
-            let wc1 = &blk.w_conv[d + c_start..d + c_start + d_head];
-            let wc2 = &blk.w_conv[2 * d + c_start..2 * d + c_start + d_head];
-            let wc3 = &blk.w_conv[3 * d + c_start..3 * d + c_start + d_head];
-            let wsho = &blk.w_sh_out[c_start..c_start + d_head];
-            for c in 0..d_head {
-                let dim = c_start + c;
-                let x0 = x_slice[c] as i64;
-                let h1 = chist[dim] as i64;
-                let h2 = chist[d + dim] as i64;
-                let h3 = chist[2 * d + dim] as i64;
-                let conv_acc = x0 * (wc0[c] as i64)
-                    + h1 * (wc1[c] as i64)
-                    + h2 * (wc2[c] as i64)
-                    + h3 * (wc3[c] as i64);
-                let conv_out = (conv_acc >> 10).clamp(-res_lim as i64, res_lim as i64) as i32;
-                chist[2 * d + dim] = h2 as i32;
-                chist[d + dim] = h1 as i32;
-                chist[dim] = x0 as i32;
-
-                let mix_out = (((acc_h[c] as i64) * (wsho[c] as i64)) >> 10)
-                    .clamp(-res_lim as i64, res_lim as i64) as i32;
-                let base_c = if is_v5 { x_slice[c] } else { state.carrier[dim] };
-                state.carrier[dim] = (base_c + conv_out + mix_out).clamp(-32767, 32767);
-            }
-        }
-
-        // 2c. 3-Plane INT4 Shared Expert + Top-2 H4 120-Icosian 2-Bit Sparse Experts
-        rms_norm_q8(&state.carrier, &mut state.normed);
-        encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
-        let (e_ids, e_w) = if is_v8 && blk.w_gate.rows == experts.num_experts(b) {
-            route_h4_learned(&blk.w_gate, &state.act_pos, &state.act_neg, &blk.router_bias)
-        } else {
-            route_h4_with_bias(state.s3_states[b], radial_shell, state.cl06_frames[b], &blk.router_bias)
-        };
-        for v in state.expert_out.iter_mut() {
-            *v = 0;
-        }
-
-        let s_inter = blk.shared_up.rows;
-        if s_inter > 0 {
-            let shid = &mut state.shared_hidden[..s_inter];
-            matvec_int4_relu_q6(&blk.shared_up, &state.act_pos, &state.act_neg, shid);
-            encode_uint4_bitplane(shid, &mut state.shid_pos);
-            matvec_uint4_accum(&blk.shared_down, &state.shid_pos, 0, &mut state.expert_out);
-        }
-
-        for k in 0..2 {
-            experts.apply(b, e_ids[k], e_w[k] as i64, state);
-        }
-
         for i in 0..d {
-            let exp_clamped = state.expert_out[i].clamp(-res_lim, res_lim);
-            let base_c = if is_v5 { state.normed[i] } else { state.carrier[i] };
-            state.carrier[i] = (base_c + exp_clamped).clamp(-32767, 32767);
+            state.s3b_chunk_accum[i] += state.carrier[i] as i64;
+        }
+        if state.s3b_tok_pos >= s3b.stride {
+            for i in 0..d {
+                let inj = ((state.s3b_prev_up[i] as i64) * (s3b.w_up_inj_q10[i] as i64)) >> 10;
+                state.carrier[i] = ((state.carrier[i] as i64) + inj).clamp(-32767, 32767) as i32;
+            }
+        }
+        if (state.s3b_tok_pos % s3b.stride) == s3b.stride - 1 {
+            state.s3b_scratch[..d].copy_from_slice(&state.carrier[..d]);
+            let half = (s3b.stride as i64) / 2;
+            let s_i = s3b.stride as i64;
+            for i in 0..d {
+                let sum = state.s3b_chunk_accum[i];
+                let q = if sum >= 0 { (sum + half) / s_i } else { (sum - half) / s_i };
+                state.carrier[i] = q.clamp(-32767, 32767) as i32;
+                state.s3b_chunk_accum[i] = 0;
+            }
+            for b in s3b.n_low..(s3b.n_low + s3b.n_up) {
+                last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
+            }
+            state.s3b_prev_up[..d].copy_from_slice(&state.carrier[..d]);
+            state.carrier[..d].copy_from_slice(&state.s3b_scratch[..d]);
+        }
+        for b in (s3b.n_low + s3b.n_up)..model.blocks.len() {
+            last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
+        }
+        state.s3b_tok_pos += 1;
+    } else {
+        for b in 0..model.blocks.len() {
+            last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
         }
     }
 
