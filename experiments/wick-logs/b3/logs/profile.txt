@@ -1,0 +1,52 @@
+=== no_overlap: wall_diff=15.40s (256.7 ms/step, 47875 steady tok/s) | sum_kern=255.8 ms/step ===
+   75.49 ms ( 720x)  hopf_qkn_m10_seq_bwd_scan_kernel
+   27.15 ms (2940x)  seqred_proj_grad32_kernel
+   18.50 ms ( 720x)  hopf_qkn_m10_seq_fwd_scan_kernel
+   18.02 ms ( 720x)  shared_expert_bwd_dcarrier_t16_kernel
+   15.17 ms (1440x)  e8v10_quantize_rows_kernel
+   11.48 ms ( 720x)  exbwd_p1_kernel
+    9.75 ms ( 720x)  v_proj_bwd_add_dcarrier_tok_kernel
+    8.23 ms (1440x)  adamw_v10_update_kernel
+    7.80 ms ( 720x)  seqred_shared_down_grad32_kernel
+    6.13 ms ( 720x)  h4_router_grad_bucketed_kernel
+    5.60 ms (  60x)  full_readout_fwd_kernel
+    5.59 ms ( 720x)  exbwd_p2_kernel
+    5.18 ms (1440x)  expert_grad_gemm_kernel
+    5.09 ms ( 720x)  h4_experts_combine_e8v10_kernel
+    4.91 ms (8880x)  grad_sumsq_partial_kernel
+    4.87 ms ( 720x)  qk_proj_bwd_add_dcarrier_tok_kernel
+    3.21 ms (1560x)  pack_rms_int4_kernel
+    3.07 ms ( 780x)  ro_proj_fwd_kernel
+    2.28 ms ( 720x)  h4_experts_bwd_combine_kernel
+    2.12 ms ( 720x)  expert_fwd_down_i8_kernel
+    2.09 ms (1440x)  centered_rmsnorm_bwd_inscale_kernel
+    1.97 ms (1440x)  e8v10_pack_i8_kernel
+    1.79 ms ( 720x)  expert_fwd_up_i8_kernel
+    1.47 ms (1440x)  expert_route_scatter_kernel
+    1.43 ms ( 720x)  qk_proj_fwd_kernel
+=== overlap: wall_diff=15.10s (251.7 ms/step, 48826 steady tok/s) | sum_kern=265.0 ms/step ===
+   78.91 ms ( 720x)  hopf_qkn_m10_seq_bwd_scan_kernel
+   27.19 ms (2940x)  seqred_proj_grad32_kernel
+   18.50 ms ( 720x)  hopf_qkn_m10_seq_fwd_scan_kernel
+   18.03 ms ( 720x)  shared_expert_bwd_dcarrier_t16_kernel
+   15.16 ms (1440x)  e8v10_quantize_rows_kernel
+   11.55 ms ( 720x)  exbwd_p1_kernel
+   10.15 ms (1440x)  expert_grad_gemm_kernel
+    9.76 ms ( 720x)  v_proj_bwd_add_dcarrier_tok_kernel
+    8.23 ms (1440x)  adamw_v10_update_kernel
+    7.81 ms ( 720x)  seqred_shared_down_grad32_kernel
+    6.16 ms ( 720x)  h4_router_grad_bucketed_kernel
+    5.60 ms (  60x)  full_readout_fwd_kernel
+    5.58 ms ( 720x)  exbwd_p2_kernel
+    5.09 ms ( 720x)  h4_experts_combine_e8v10_kernel
+    4.92 ms (8880x)  grad_sumsq_partial_kernel
+    4.88 ms ( 720x)  qk_proj_bwd_add_dcarrier_tok_kernel
+    3.22 ms (1560x)  pack_rms_int4_kernel
+    3.08 ms ( 780x)  ro_proj_fwd_kernel
+    2.28 ms ( 720x)  h4_experts_bwd_combine_kernel
+    2.15 ms (1440x)  centered_rmsnorm_bwd_inscale_kernel
+    2.13 ms ( 720x)  expert_fwd_down_i8_kernel
+    1.97 ms (1440x)  e8v10_pack_i8_kernel
+    1.80 ms ( 720x)  expert_fwd_up_i8_kernel
+    1.47 ms (1440x)  expert_route_scatter_kernel
+    1.43 ms ( 720x)  qk_proj_fwd_kernel
