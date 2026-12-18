@@ -1478,7 +1478,7 @@ fn run_eval_pass(
                         drv.launch(k.s3a_compact_index, (b_size as u32, 1, 1), (32, 1, 1), 0, &mut ci_params)?;
                     }
                     drv.synchronize()?;
-                    let counts = drv.dtoh_copy(s3.s3a_counts)?;
+                    let counts = drv.dtoh_copy(&s3.s3a_counts)?;
                     let tot_act: u64 = counts.iter().take(b_size).map(|&c| c.max(0) as u64).sum();
                     s3.s3a_eval_active_sum += tot_act;
                     s3.s3a_eval_tok_sum += n_tok as u64;
@@ -2187,9 +2187,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         "BIGRAM-CONTROL (0-block)"
     } else if gcfg.freeze_blocks {
         "FROZEN-BLOCKS CONTROL (identity highway)"
-    } else if s3a_active {
+    } else if gcfg.stage3a_split_block > 0 {
         if gcfg.stage3a_random { "STAGE-3A-RANDOM" } else { "STAGE-3A-GATE" }
-    } else if s3b_active {
+    } else if gcfg.stage3b_layout.is_some() {
         "STAGE-3B-R4-ON-R4"
     } else if gcfg.smoke_test {
         "SMOKE-TEST"
