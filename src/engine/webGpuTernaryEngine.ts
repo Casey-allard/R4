@@ -13,14 +13,14 @@ import type { ConvertedModelConfig, ConvertedUorR4Checkpoint } from './converted
 import { packFloat32ScalesToFp16U32 } from './incrementalDecoder';
 import { TernaryBitPlaneMatrix } from './ternaryBitPlaneKernel';
 
-// WebGPU uses full 6-bit signed Z/256Z activation planes ({-63..+63}, 7 u32s/block)
-// for +12 dB higher activation SNR at practically zero GPU latency cost (memory-bandwidth bound).
-const GPU_ACT_PLANES_STRIDE = 7;
+// WebGPU uses 4-bit signed Z/256Z activation planes ({-15..+15}, 5 u32s/block: sign + m0..m3)
+// cutting popcount ALU ops 33% and activation memory traffic 29% with high quantization SNR.
+export const GPU_ACT_PLANES_STRIDE = 5;
 
 // Maximum tokens verified simultaneously with logits in ONE single-weight-load GPU pass (1 anchor + up to 7 D11 draft tokens)
 export const MAX_SPEC_BATCH = 8;
 // Maximum prompt tokens prefilled simultaneously in ONE single-weight-load GPU pass (no LM head)
-export const MAX_PREFILL_BATCH = 32;
+export const MAX_PREFILL_BATCH = 64;
 // Compact GPU-reduced Top-K candidate count per token (512 bytes readback instead of 1+ MB full logits!)
 export const GPU_TOPK_K = 64;
 const GPU_TOPK_CHUNKS = 64;
@@ -89,11 +89,18 @@ interface GpuDeviceLike {
 }
 
 interface GpuAdapterLike {
+  readonly features?: { has(name: string): boolean };
+  readonly info?: {
+    readonly subgroupMinSize?: number;
+    readonly subgroupMaxSize?: number;
+  };
   readonly limits: {
     readonly maxStorageBufferBindingSize: number;
     readonly maxBufferSize: number;
+    readonly minSubgroupSize?: number;
   };
   requestDevice(desc?: {
+    requiredFeatures?: readonly string[];
     requiredLimits?: Record<string, number>;
   }): Promise<GpuDeviceLike | null>;
 }
@@ -190,7 +197,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (av > maxAbs) { maxAbs = av; }
   }
 
-  let scale = maxAbs / 63.0;
+  let scale = maxAbs / 15.0;
   xScales[b] = scale;
 
   var signBits: u32 = 0u;
@@ -198,14 +205,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var m1: u32 = 0u;
   var m2: u32 = 0u;
   var m3: u32 = 0u;
-  var m4: u32 = 0u;
-  var m5: u32 = 0u;
 
   if (scale > 1e-12) {
     let invScale = 1.0 / scale;
     for (var c = colStart; c < colEnd; c = c + 1u) {
       let v = xVec[c];
-      let q = u32(min(63.0, round(abs(v) * invScale)));
+      let q = u32(min(15.0, round(abs(v) * invScale)));
       if (q > 0u) {
         let bit = 1u << (c - colStart);
         if (v < 0.0) { signBits = signBits | bit; }
@@ -213,20 +218,106 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if ((q & 2u) != 0u) { m1 = m1 | bit; }
         if ((q & 4u) != 0u) { m2 = m2 | bit; }
         if ((q & 8u) != 0u) { m3 = m3 | bit; }
-        if ((q & 16u) != 0u) { m4 = m4 | bit; }
-        if ((q & 32u) != 0u) { m5 = m5 | bit; }
       }
     }
   }
 
-  let off = b * 7u;
+  let off = b * 5u;
   xPlanes[off] = signBits;
   xPlanes[off + 1u] = m0;
   xPlanes[off + 2u] = m1;
   xPlanes[off + 3u] = m2;
   xPlanes[off + 4u] = m3;
-  xPlanes[off + 5u] = m4;
-  xPlanes[off + 6u] = m5;
+}
+`;
+
+export const RMSNORM_QUANTIZE_WGSL = /* wgsl */ `
+struct RmsQuantParams {
+  n: u32,
+  eps: f32,
+  blocks: u32,
+  pad0: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: RmsQuantParams;
+@group(0) @binding(1) var<storage, read> xIn: array<f32>;
+@group(0) @binding(2) var<storage, read> weight: array<f32>;
+@group(0) @binding(3) var<storage, read_write> xPlanes: array<u32>;
+@group(0) @binding(4) var<storage, read_write> xScales: array<f32>;
+
+var<workgroup> partialSum: array<f32, 64>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
+  let tid = lid.x;
+  let n = params.n;
+  var ss: f32 = 0.0;
+  var i = tid;
+  while (i < n) {
+    let v = xIn[i];
+    ss = ss + v * v;
+    i = i + 64u;
+  }
+  partialSum[tid] = ss;
+  workgroupBarrier();
+
+  var stride: u32 = 32u;
+  while (stride > 0u) {
+    if (tid < stride) {
+      partialSum[tid] = partialSum[tid] + partialSum[tid + stride];
+    }
+    workgroupBarrier();
+    stride = stride >> 1u;
+  }
+
+  let invRms = inverseSqrt(partialSum[0] / f32(n) + params.eps);
+  var b = tid;
+  while (b < params.blocks) {
+    let colStart = b * 32u;
+    let colEnd = min(colStart + 32u, n);
+    var vals: array<f32, 32>;
+    var maxAbs: f32 = 0.0;
+    for (var c = colStart; c < colEnd; c = c + 1u) {
+      let nv = xIn[c] * invRms * weight[c];
+      vals[c - colStart] = nv;
+      let av = abs(nv);
+      if (av > maxAbs) { maxAbs = av; }
+    }
+
+    let scale = maxAbs / 15.0;
+    xScales[b] = scale;
+
+    var signBits: u32 = 0u;
+    var m0: u32 = 0u;
+    var m1: u32 = 0u;
+    var m2: u32 = 0u;
+    var m3: u32 = 0u;
+
+    if (scale > 1e-12) {
+      let invScale = 1.0 / scale;
+      let count = colEnd - colStart;
+      for (var k = 0u; k < count; k = k + 1u) {
+        let v = vals[k];
+        let q = u32(min(15.0, round(abs(v) * invScale)));
+        if (q > 0u) {
+          let bit = 1u << k;
+          if (v < 0.0) { signBits = signBits | bit; }
+          if ((q & 1u) != 0u) { m0 = m0 | bit; }
+          if ((q & 2u) != 0u) { m1 = m1 | bit; }
+          if ((q & 4u) != 0u) { m2 = m2 | bit; }
+          if ((q & 8u) != 0u) { m3 = m3 | bit; }
+        }
+      }
+    }
+
+    let off = b * 5u;
+    xPlanes[off] = signBits;
+    xPlanes[off + 1u] = m0;
+    xPlanes[off + 2u] = m1;
+    xPlanes[off + 3u] = m2;
+    xPlanes[off + 4u] = m3;
+    b = b + 64u;
+  }
 }
 `;
 
@@ -242,7 +333,7 @@ struct MatVecParams {
 };
 
 @group(0) @binding(0) var<uniform> params: MatVecParams;
-@group(0) @binding(1) var<storage, read> wBits: array<u32>;
+@group(0) @binding(1) var<storage, read> wBits: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> wScales: array<u32>; // FP16 packed pairs (2x bandwidth & VRAM savings)
 @group(0) @binding(3) var<storage, read> xPlanes: array<u32>;
 @group(0) @binding(4) var<storage, read> xScales: array<f32>;
@@ -257,7 +348,7 @@ fn main(
   @builtin(local_invocation_id) lid: vec3<u32>
 ) {
   // 8 output rows per workgroup x 16 contiguous block lanes per row:
-  // Adjacent warp lanes read contiguous 16-byte weight blocks (100% coalesced VRAM bursts)
+  // Adjacent warp lanes issue coalesced 128-bit vec4<u32> weight loads
   // while sharing xPlanes/xScales across all 8 rows in L1 cache.
   let rowInWg = lid.x >> 4u;
   let lane = lid.x & 15u;
@@ -270,19 +361,18 @@ fn main(
 
     if (params.numPlanes == 3u) {
       for (var b: u32 = lane; b < blocks; b = b + 16u) {
-        let wOff = (rowBlockBase + b) * 4u;
-        let xOff = b * 7u;
-        let diffSign = wBits[wOff] ^ xPlanes[xOff];
+        let blockIdx = rowBlockBase + b;
+        let w4 = wBits[blockIdx];
+        let xOff = b * 5u;
+        let diffSign = w4.x ^ xPlanes[xOff];
 
         let x0 = xPlanes[xOff + 1u];
         let x1 = xPlanes[xOff + 2u];
         let x2 = xPlanes[xOff + 3u];
         let x3 = xPlanes[xOff + 4u];
-        let x4 = xPlanes[xOff + 5u];
-        let x5 = xPlanes[xOff + 6u];
 
         // Plane 0 (weight x1)
-        let wm0 = wBits[wOff + 1u];
+        let wm0 = w4.y;
         var both = wm0 & x0;
         var p0 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
         both = wm0 & x1;
@@ -291,13 +381,9 @@ fn main(
         p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
         both = wm0 & x3;
         p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-        both = wm0 & x4;
-        p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-        both = wm0 & x5;
-        p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
         // Plane 1 (weight x2)
-        let wm1 = wBits[wOff + 2u];
+        let wm1 = w4.z;
         both = wm1 & x0;
         var p1 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
         both = wm1 & x1;
@@ -306,13 +392,9 @@ fn main(
         p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
         both = wm1 & x3;
         p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-        both = wm1 & x4;
-        p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-        both = wm1 & x5;
-        p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
         // Plane 2 (weight x4)
-        let wm2 = wBits[wOff + 3u];
+        let wm2 = w4.w;
         both = wm2 & x0;
         var p2 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
         both = wm2 & x1;
@@ -321,23 +403,21 @@ fn main(
         p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
         both = wm2 & x3;
         p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-        both = wm2 & x4;
-        p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-        both = wm2 & x5;
-        p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
         let blockDot = p0 + (p1 << 1u) + (p2 << 2u);
-        let wsIdx = rowBlockBase + b;
-        let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
-        let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
+        let wsPair = unpack2x16float(wScales[blockIdx >> 1u]);
+        let wScale = select(wsPair.x, wsPair.y, (blockIdx & 1u) != 0u);
         acc = acc + f32(blockDot) * (wScale * xScales[b]);
       }
     } else {
       for (var b: u32 = lane; b < blocks; b = b + 16u) {
-        let wOff = (rowBlockBase + b) * 2u;
-        let xOff = b * 7u;
-        let diffSign = wBits[wOff] ^ xPlanes[xOff];
-        let wm0 = wBits[wOff + 1u];
+        let blockIdx = rowBlockBase + b;
+        let w4 = wBits[blockIdx >> 1u];
+        let hi = (blockIdx & 1u) != 0u;
+        let wSign = select(w4.x, w4.z, hi);
+        let wm0 = select(w4.y, w4.w, hi);
+        let xOff = b * 5u;
+        let diffSign = wSign ^ xPlanes[xOff];
 
         var both = wm0 & xPlanes[xOff + 1u];
         var p0 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
@@ -347,14 +427,9 @@ fn main(
         p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
         both = wm0 & xPlanes[xOff + 4u];
         p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-        both = wm0 & xPlanes[xOff + 5u];
-        p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-        both = wm0 & xPlanes[xOff + 6u];
-        p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
-        let wsIdx = rowBlockBase + b;
-        let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
-        let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
+        let wsPair = unpack2x16float(wScales[blockIdx >> 1u]);
+        let wScale = select(wsPair.x, wsPair.y, (blockIdx & 1u) != 0u);
         acc = acc + f32(p0) * (wScale * xScales[b]);
       }
     }
@@ -372,6 +447,131 @@ fn main(
 
   if (lane == 0u && r < params.rows) {
     var total = partialAcc[lid.x] + partialAcc[lid.x + 1u];
+    if ((params.flags & 2u) != 0u) {
+      total = total + biasVec[r];
+    }
+    if ((params.flags & 1u) != 0u) {
+      outVec[r] = outVec[r] + total;
+    } else {
+      outVec[r] = total;
+    }
+  }
+}
+`;
+
+export const TERNARY_MATVEC_SUBGROUP_WGSL = /* wgsl */ `
+enable subgroups;
+
+struct MatVecParams {
+  rows: u32,
+  blocksPerRow: u32,
+  numPlanes: u32,
+  flags: u32, // bit0 = addResidual, bit1 = hasBias
+};
+
+@group(0) @binding(0) var<uniform> params: MatVecParams;
+@group(0) @binding(1) var<storage, read> wBits: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> wScales: array<u32>; // FP16 packed pairs
+@group(0) @binding(3) var<storage, read> xPlanes: array<u32>;
+@group(0) @binding(4) var<storage, read> xScales: array<f32>;
+@group(0) @binding(5) var<storage, read> biasVec: array<f32>;
+@group(0) @binding(6) var<storage, read_write> outVec: array<f32>;
+
+@compute @workgroup_size(128)
+fn main(
+  @builtin(workgroup_id) wid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>
+) {
+  let rowInWg = lid.x >> 4u;
+  let lane = lid.x & 15u;
+  let r = wid.x * 8u + rowInWg;
+
+  var acc: f32 = 0.0;
+  if (r < params.rows) {
+    let blocks = params.blocksPerRow;
+    let rowBlockBase = r * blocks;
+
+    if (params.numPlanes == 3u) {
+      for (var b: u32 = lane; b < blocks; b = b + 16u) {
+        let blockIdx = rowBlockBase + b;
+        let w4 = wBits[blockIdx];
+        let xOff = b * 5u;
+        let diffSign = w4.x ^ xPlanes[xOff];
+
+        let x0 = xPlanes[xOff + 1u];
+        let x1 = xPlanes[xOff + 2u];
+        let x2 = xPlanes[xOff + 3u];
+        let x3 = xPlanes[xOff + 4u];
+
+        let wm0 = w4.y;
+        var both = wm0 & x0;
+        var p0 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
+        both = wm0 & x1;
+        p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 1u);
+        both = wm0 & x2;
+        p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
+        both = wm0 & x3;
+        p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
+
+        let wm1 = w4.z;
+        both = wm1 & x0;
+        var p1 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
+        both = wm1 & x1;
+        p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 1u);
+        both = wm1 & x2;
+        p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
+        both = wm1 & x3;
+        p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
+
+        let wm2 = w4.w;
+        both = wm2 & x0;
+        var p2 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
+        both = wm2 & x1;
+        p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 1u);
+        both = wm2 & x2;
+        p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
+        both = wm2 & x3;
+        p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
+
+        let blockDot = p0 + (p1 << 1u) + (p2 << 2u);
+        let wsPair = unpack2x16float(wScales[blockIdx >> 1u]);
+        let wScale = select(wsPair.x, wsPair.y, (blockIdx & 1u) != 0u);
+        acc = acc + f32(blockDot) * (wScale * xScales[b]);
+      }
+    } else {
+      for (var b: u32 = lane; b < blocks; b = b + 16u) {
+        let blockIdx = rowBlockBase + b;
+        let w4 = wBits[blockIdx >> 1u];
+        let hi = (blockIdx & 1u) != 0u;
+        let wSign = select(w4.x, w4.z, hi);
+        let wm0 = select(w4.y, w4.w, hi);
+        let xOff = b * 5u;
+        let diffSign = wSign ^ xPlanes[xOff];
+
+        var both = wm0 & xPlanes[xOff + 1u];
+        var p0 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
+        both = wm0 & xPlanes[xOff + 2u];
+        p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 1u);
+        both = wm0 & xPlanes[xOff + 3u];
+        p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
+        both = wm0 & xPlanes[xOff + 4u];
+        p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
+
+        let wsPair = unpack2x16float(wScales[blockIdx >> 1u]);
+        let wScale = select(wsPair.x, wsPair.y, (blockIdx & 1u) != 0u);
+        acc = acc + f32(p0) * (wScale * xScales[b]);
+      }
+    }
+  }
+
+  // Zero-barrier 16-lane hardware subgroup butterfly reduction (requires minSubgroupSize >= 16)
+  acc = acc + subgroupShuffleXor(acc, 8u);
+  acc = acc + subgroupShuffleXor(acc, 4u);
+  acc = acc + subgroupShuffleXor(acc, 2u);
+  acc = acc + subgroupShuffleXor(acc, 1u);
+
+  if (lane == 0u && r < params.rows) {
+    var total = acc;
     if ((params.flags & 2u) != 0u) {
       total = total + biasVec[r];
     }
@@ -849,6 +1049,80 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
+export const SWIGLU_QUANTIZE_WGSL = /* wgsl */ `
+struct SwiQuantParams {
+  n: u32,
+  actType: u32, // 0 = SiLU (SwiGLU), 1 = gelu_pytorch_tanh (Gemma-4 GeGLU)
+  blocks: u32,
+  pad0: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: SwiQuantParams;
+@group(0) @binding(1) var<storage, read> gateBuf: array<f32>;
+@group(0) @binding(2) var<storage, read> upBuf: array<f32>;
+@group(0) @binding(3) var<storage, read_write> xPlanes: array<u32>;
+@group(0) @binding(4) var<storage, read_write> xScales: array<f32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let b = gid.x;
+  if (b >= params.blocks) { return; }
+
+  let colStart = b * 32u;
+  let colEnd = min(colStart + 32u, params.n);
+  var vals: array<f32, 32>;
+  var maxAbs: f32 = 0.0;
+
+  for (var c = colStart; c < colEnd; c = c + 1u) {
+    let g = gateBuf[c];
+    var act: f32 = 0.0;
+    if (params.actType == 1u) {
+      let inner = clamp(0.7978845608028654 * (g + 0.044715 * g * g * g), -15.0, 15.0);
+      act = 0.5 * g * (1.0 + tanh(inner));
+    } else {
+      act = g / (1.0 + exp(-g));
+    }
+    let v = act * upBuf[c];
+    vals[c - colStart] = v;
+    let av = abs(v);
+    if (av > maxAbs) { maxAbs = av; }
+  }
+
+  let scale = maxAbs / 15.0;
+  xScales[b] = scale;
+
+  var signBits: u32 = 0u;
+  var m0: u32 = 0u;
+  var m1: u32 = 0u;
+  var m2: u32 = 0u;
+  var m3: u32 = 0u;
+
+  if (scale > 1e-12) {
+    let invScale = 1.0 / scale;
+    let count = colEnd - colStart;
+    for (var k = 0u; k < count; k = k + 1u) {
+      let v = vals[k];
+      let q = u32(min(15.0, round(abs(v) * invScale)));
+      if (q > 0u) {
+        let bit = 1u << k;
+        if (v < 0.0) { signBits = signBits | bit; }
+        if ((q & 1u) != 0u) { m0 = m0 | bit; }
+        if ((q & 2u) != 0u) { m1 = m1 | bit; }
+        if ((q & 4u) != 0u) { m2 = m2 | bit; }
+        if ((q & 8u) != 0u) { m3 = m3 | bit; }
+      }
+    }
+  }
+
+  let off = b * 5u;
+  xPlanes[off] = signBits;
+  xPlanes[off + 1u] = m0;
+  xPlanes[off + 2u] = m1;
+  xPlanes[off + 3u] = m2;
+  xPlanes[off + 4u] = m3;
+}
+`;
+
 const HOPF_MOE_ROUTER_WGSL = /* wgsl */ `
 struct RouterParams {
   hiddenSize: u32,
@@ -956,7 +1230,7 @@ struct MoeMatVecParams {
 };
 
 @group(0) @binding(0) var<uniform> params: MoeMatVecParams;
-@group(0) @binding(1) var<storage, read> wBits: array<u32>;
+@group(0) @binding(1) var<storage, read> wBits: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> wScales: array<u32>; // FP16 packed pairs
 @group(0) @binding(3) var<storage, read> xPlanes: array<u32>;
 @group(0) @binding(4) var<storage, read> xScales: array<f32>;
@@ -977,18 +1251,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   if (params.numPlanes == 3u) {
     for (var b: u32 = 0u; b < blocks; b = b + 1u) {
-      let wOff = (rowBlockBase + b) * 4u;
-      let xOff = b * 7u;
-      let diffSign = wBits[wOff] ^ xPlanes[xOff];
+      let blockIdx = rowBlockBase + b;
+      let w4 = wBits[blockIdx];
+      let xOff = b * 5u;
+      let diffSign = w4.x ^ xPlanes[xOff];
 
       let x0 = xPlanes[xOff + 1u];
       let x1 = xPlanes[xOff + 2u];
       let x2 = xPlanes[xOff + 3u];
       let x3 = xPlanes[xOff + 4u];
-      let x4 = xPlanes[xOff + 5u];
-      let x5 = xPlanes[xOff + 6u];
 
-      let wm0 = wBits[wOff + 1u];
+      let wm0 = w4.y;
       var both = wm0 & x0;
       var p0 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
       both = wm0 & x1;
@@ -997,12 +1270,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
       both = wm0 & x3;
       p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-      both = wm0 & x4;
-      p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-      both = wm0 & x5;
-      p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
-      let wm1 = wBits[wOff + 2u];
+      let wm1 = w4.z;
       both = wm1 & x0;
       var p1 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
       both = wm1 & x1;
@@ -1011,12 +1280,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
       both = wm1 & x3;
       p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-      both = wm1 & x4;
-      p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-      both = wm1 & x5;
-      p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
-      let wm2 = wBits[wOff + 3u];
+      let wm2 = w4.w;
       both = wm2 & x0;
       var p2 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
       both = wm2 & x1;
@@ -1025,23 +1290,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
       both = wm2 & x3;
       p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-      both = wm2 & x4;
-      p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-      both = wm2 & x5;
-      p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
       let blockDot = p0 + (p1 << 1u) + (p2 << 2u);
-      let wsIdx = rowBlockBase + b;
-      let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
-      let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
+      let wsPair = unpack2x16float(wScales[blockIdx >> 1u]);
+      let wScale = select(wsPair.x, wsPair.y, (blockIdx & 1u) != 0u);
       acc = acc + f32(blockDot) * (wScale * xScales[b]);
     }
   } else {
     for (var b: u32 = 0u; b < blocks; b = b + 1u) {
-      let wOff = (rowBlockBase + b) * 2u;
-      let xOff = b * 7u;
-      let diffSign = wBits[wOff] ^ xPlanes[xOff];
-      let wm0 = wBits[wOff + 1u];
+      let blockIdx = rowBlockBase + b;
+      let w4 = wBits[blockIdx >> 1u];
+      let hi = (blockIdx & 1u) != 0u;
+      let wSign = select(w4.x, w4.z, hi);
+      let wm0 = select(w4.y, w4.w, hi);
+      let xOff = b * 5u;
+      let diffSign = wSign ^ xPlanes[xOff];
 
       var both = wm0 & xPlanes[xOff + 1u];
       var p0 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
@@ -1051,14 +1314,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
       both = wm0 & xPlanes[xOff + 4u];
       p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-      both = wm0 & xPlanes[xOff + 5u];
-      p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-      both = wm0 & xPlanes[xOff + 6u];
-      p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
-      let wsIdx = rowBlockBase + b;
-      let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
-      let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
+      let wsPair = unpack2x16float(wScales[blockIdx >> 1u]);
+      let wScale = select(wsPair.x, wsPair.y, (blockIdx & 1u) != 0u);
       acc = acc + f32(p0) * (wScale * xScales[b]);
     }
   }
@@ -1165,7 +1423,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (av > maxAbs) { maxAbs = av; }
   }
 
-  let scale = maxAbs / 63.0;
+  let scale = maxAbs / 15.0;
   let sIdx = tok * step.actScaleStride + b;
   xScales[sIdx] = scale;
 
@@ -1174,14 +1432,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var m1: u32 = 0u;
   var m2: u32 = 0u;
   var m3: u32 = 0u;
-  var m4: u32 = 0u;
-  var m5: u32 = 0u;
 
   if (scale > 1e-12) {
     let invScale = 1.0 / scale;
     for (var c = colStart; c < colEnd; c = c + 1u) {
       let v = xVec[xBase + c];
-      let q = u32(min(63.0, round(abs(v) * invScale)));
+      let q = u32(min(15.0, round(abs(v) * invScale)));
       if (q > 0u) {
         let bit = 1u << (c - colStart);
         if (v < 0.0) { signBits = signBits | bit; }
@@ -1189,20 +1445,211 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if ((q & 2u) != 0u) { m1 = m1 | bit; }
         if ((q & 4u) != 0u) { m2 = m2 | bit; }
         if ((q & 8u) != 0u) { m3 = m3 | bit; }
-        if ((q & 16u) != 0u) { m4 = m4 | bit; }
-        if ((q & 32u) != 0u) { m5 = m5 | bit; }
       }
     }
   }
 
-  let off = sIdx * 7u;
+  let off = sIdx * 5u;
   xPlanes[off] = signBits;
   xPlanes[off + 1u] = m0;
   xPlanes[off + 2u] = m1;
   xPlanes[off + 3u] = m2;
   xPlanes[off + 4u] = m3;
-  xPlanes[off + 5u] = m4;
-  xPlanes[off + 6u] = m5;
+}
+`;
+
+export const RMSNORM_QUANTIZE_BATCH_WGSL = /* wgsl */ `
+struct RmsNormQuantParams {
+  n: u32,
+  eps: f32,
+  blocks: u32,
+  pad0: u32,
+};
+
+struct BatchStepParams {
+  startPos: u32,
+  batchSize: u32,
+  useSparsemax: u32,
+  actScaleStride: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: RmsNormQuantParams;
+@group(0) @binding(1) var<uniform> step: BatchStepParams;
+@group(0) @binding(2) var<storage, read> xVec: array<f32>;
+@group(0) @binding(3) var<storage, read> weight: array<f32>;
+@group(0) @binding(4) var<storage, read_write> xPlanes: array<u32>;
+@group(0) @binding(5) var<storage, read_write> xScales: array<f32>;
+
+var<workgroup> sharedSum: array<f32, 128>;
+
+@compute @workgroup_size(128)
+fn main(
+  @builtin(workgroup_id) wid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>
+) {
+  let tok = wid.y;
+  let tid = lid.x;
+  let inBounds = tok < step.batchSize;
+  let xBase = tok * params.n;
+
+  var ss: f32 = 0.0;
+  if (inBounds) {
+    for (var i = tid; i < params.n; i = i + 128u) {
+      let v = xVec[xBase + i];
+      ss = ss + v * v;
+    }
+  }
+  sharedSum[tid] = ss;
+  workgroupBarrier();
+
+  if (tid < 64u) { sharedSum[tid] = sharedSum[tid] + sharedSum[tid + 64u]; }
+  workgroupBarrier();
+  if (tid < 32u) { sharedSum[tid] = sharedSum[tid] + sharedSum[tid + 32u]; }
+  workgroupBarrier();
+  if (tid < 16u) { sharedSum[tid] = sharedSum[tid] + sharedSum[tid + 16u]; }
+  workgroupBarrier();
+  if (tid < 8u) { sharedSum[tid] = sharedSum[tid] + sharedSum[tid + 8u]; }
+  workgroupBarrier();
+  if (tid < 4u) { sharedSum[tid] = sharedSum[tid] + sharedSum[tid + 4u]; }
+  workgroupBarrier();
+  if (tid < 2u) { sharedSum[tid] = sharedSum[tid] + sharedSum[tid + 2u]; }
+  workgroupBarrier();
+
+  if (tid == 0u) {
+    let meanSq = (sharedSum[0] + sharedSum[1]) / f32(max(params.n, 1u));
+    sharedSum[0] = inverseSqrt(meanSq + params.eps);
+  }
+  workgroupBarrier();
+
+  if (inBounds) {
+    let invRms = sharedSum[0];
+    for (var b = tid; b < params.blocks; b = b + 128u) {
+      let colStart = b * 32u;
+      let colEnd = min(colStart + 32u, params.n);
+
+      var maxAbs: f32 = 0.0;
+      for (var c = colStart; c < colEnd; c = c + 1u) {
+        let nv = xVec[xBase + c] * invRms * weight[c];
+        let av = abs(nv);
+        if (av > maxAbs) { maxAbs = av; }
+      }
+
+      let scale = maxAbs / 15.0;
+      let sIdx = tok * step.actScaleStride + b;
+      xScales[sIdx] = scale;
+
+      var signBits: u32 = 0u;
+      var m0: u32 = 0u;
+      var m1: u32 = 0u;
+      var m2: u32 = 0u;
+      var m3: u32 = 0u;
+
+      if (scale > 1e-12) {
+        let invScale = 1.0 / scale;
+        for (var c = colStart; c < colEnd; c = c + 1u) {
+          let v = xVec[xBase + c] * invRms * weight[c];
+          let q = u32(min(15.0, round(abs(v) * invScale)));
+          if (q > 0u) {
+            let bit = 1u << (c - colStart);
+            if (v < 0.0) { signBits = signBits | bit; }
+            if ((q & 1u) != 0u) { m0 = m0 | bit; }
+            if ((q & 2u) != 0u) { m1 = m1 | bit; }
+            if ((q & 4u) != 0u) { m2 = m2 | bit; }
+            if ((q & 8u) != 0u) { m3 = m3 | bit; }
+          }
+        }
+      }
+
+      let off = sIdx * 5u;
+      xPlanes[off] = signBits;
+      xPlanes[off + 1u] = m0;
+      xPlanes[off + 2u] = m1;
+      xPlanes[off + 3u] = m2;
+      xPlanes[off + 4u] = m3;
+    }
+  }
+}
+`;
+
+export const SWIGLU_QUANTIZE_BATCH_WGSL = /* wgsl */ `
+struct SwigluQuantParams {
+  n: u32,
+  actType: u32,
+  blocks: u32,
+  pad0: u32,
+};
+
+struct BatchStepParams {
+  startPos: u32,
+  batchSize: u32,
+  useSparsemax: u32,
+  actScaleStride: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: SwigluQuantParams;
+@group(0) @binding(1) var<uniform> step: BatchStepParams;
+@group(0) @binding(2) var<storage, read> gateVec: array<f32>;
+@group(0) @binding(3) var<storage, read> upVec: array<f32>;
+@group(0) @binding(4) var<storage, read_write> xPlanes: array<u32>;
+@group(0) @binding(5) var<storage, read_write> xScales: array<f32>;
+
+fn evalGatedAct(g: f32, u: f32, actType: u32) -> f32 {
+  if (actType == 1u) {
+    let k = clamp(0.7978845608028654 * (g + 0.044715 * g * g * g), -15.0, 15.0);
+    return (0.5 * g * (1.0 + tanh(k))) * u;
+  }
+  return (g / (1.0 + exp(-g))) * u;
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let b = gid.x;
+  let tok = gid.y;
+  if (b >= params.blocks || tok >= step.batchSize) { return; }
+
+  let colStart = b * 32u;
+  let colEnd = min(colStart + 32u, params.n);
+  let xBase = tok * params.n;
+
+  var maxAbs: f32 = 0.0;
+  for (var c = colStart; c < colEnd; c = c + 1u) {
+    let v = evalGatedAct(gateVec[xBase + c], upVec[xBase + c], params.actType);
+    let av = abs(v);
+    if (av > maxAbs) { maxAbs = av; }
+  }
+
+  let scale = maxAbs / 15.0;
+  let sIdx = tok * step.actScaleStride + b;
+  xScales[sIdx] = scale;
+
+  var signBits: u32 = 0u;
+  var m0: u32 = 0u;
+  var m1: u32 = 0u;
+  var m2: u32 = 0u;
+  var m3: u32 = 0u;
+
+  if (scale > 1e-12) {
+    let invScale = 1.0 / scale;
+    for (var c = colStart; c < colEnd; c = c + 1u) {
+      let v = evalGatedAct(gateVec[xBase + c], upVec[xBase + c], params.actType);
+      let q = u32(min(15.0, round(abs(v) * invScale)));
+      if (q > 0u) {
+        let bit = 1u << (c - colStart);
+        if (v < 0.0) { signBits = signBits | bit; }
+        if ((q & 1u) != 0u) { m0 = m0 | bit; }
+        if ((q & 2u) != 0u) { m1 = m1 | bit; }
+        if ((q & 4u) != 0u) { m2 = m2 | bit; }
+        if ((q & 8u) != 0u) { m3 = m3 | bit; }
+      }
+    }
+  }
+
+  let off = sIdx * 5u;
+  xPlanes[off] = signBits;
+  xPlanes[off + 1u] = m0;
+  xPlanes[off + 2u] = m1;
+  xPlanes[off + 3u] = m2;
+  xPlanes[off + 4u] = m3;
 }
 `;
 
@@ -1222,7 +1669,7 @@ struct BatchStepParams {
 };
 
 @group(0) @binding(0) var<uniform> params: MatVecParams;
-@group(0) @binding(1) var<storage, read> wBits: array<u32>;
+@group(0) @binding(1) var<storage, read> wBits: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> wScales: array<u32>; // FP16 packed pairs
 @group(0) @binding(3) var<storage, read> xPlanes: array<u32>;
 @group(0) @binding(4) var<storage, read> xScales: array<f32>;
@@ -1230,25 +1677,26 @@ struct BatchStepParams {
 @group(0) @binding(6) var<storage, read_write> outVec: array<f32>;
 @group(0) @binding(7) var<uniform> step: BatchStepParams;
 
-var<workgroup> partialAcc: array<f32, 128>;
+// Shared staging tile for 8 tokens x 16 blocks (5 u32 planes + 1 scale per block) + 4-way vec4 reduction
+var<workgroup> xTilePlanes: array<u32, 640>;
+var<workgroup> xTileScales: array<f32, 128>;
+var<workgroup> partialAcc4: array<vec4<f32>, 128>;
 
-fn dot3Block(
+fn dot3Tile(
   wSign: u32,
   wm0: u32,
   wm1: u32,
   wm2: u32,
   wScale: f32,
-  sIdx: u32
+  tileSlot: u32
 ) -> f32 {
-  let xOff = sIdx * 7u;
-  let diffSign = wSign ^ xPlanes[xOff];
+  let xOff = tileSlot * 5u;
+  let diffSign = wSign ^ xTilePlanes[xOff];
 
-  let x0 = xPlanes[xOff + 1u];
-  let x1 = xPlanes[xOff + 2u];
-  let x2 = xPlanes[xOff + 3u];
-  let x3 = xPlanes[xOff + 4u];
-  let x4 = xPlanes[xOff + 5u];
-  let x5 = xPlanes[xOff + 6u];
+  let x0 = xTilePlanes[xOff + 1u];
+  let x1 = xTilePlanes[xOff + 2u];
+  let x2 = xTilePlanes[xOff + 3u];
+  let x3 = xTilePlanes[xOff + 4u];
 
   var both = wm0 & x0;
   var p0 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
@@ -1258,10 +1706,6 @@ fn dot3Block(
   p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
   both = wm0 & x3;
   p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-  both = wm0 & x4;
-  p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-  both = wm0 & x5;
-  p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
   both = wm1 & x0;
   var p1 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
@@ -1271,10 +1715,6 @@ fn dot3Block(
   p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
   both = wm1 & x3;
   p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-  both = wm1 & x4;
-  p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-  both = wm1 & x5;
-  p1 = p1 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
   both = wm2 & x0;
   var p2 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
@@ -1284,38 +1724,30 @@ fn dot3Block(
   p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
   both = wm2 & x3;
   p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-  both = wm2 & x4;
-  p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-  both = wm2 & x5;
-  p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
   let blockDot = p0 + (p1 << 1u) + (p2 << 2u);
-  return f32(blockDot) * (wScale * xScales[sIdx]);
+  return f32(blockDot) * (wScale * xTileScales[tileSlot]);
 }
 
-fn dot1Block(
+fn dot1Tile(
   wSign: u32,
   wm0: u32,
   wScale: f32,
-  sIdx: u32
+  tileSlot: u32
 ) -> f32 {
-  let xOff = sIdx * 7u;
-  let diffSign = wSign ^ xPlanes[xOff];
+  let xOff = tileSlot * 5u;
+  let diffSign = wSign ^ xTilePlanes[xOff];
 
-  var both = wm0 & xPlanes[xOff + 1u];
+  var both = wm0 & xTilePlanes[xOff + 1u];
   var p0 = i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u);
-  both = wm0 & xPlanes[xOff + 2u];
+  both = wm0 & xTilePlanes[xOff + 2u];
   p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 1u);
-  both = wm0 & xPlanes[xOff + 3u];
+  both = wm0 & xTilePlanes[xOff + 3u];
   p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 2u);
-  both = wm0 & xPlanes[xOff + 4u];
+  both = wm0 & xTilePlanes[xOff + 4u];
   p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 3u);
-  both = wm0 & xPlanes[xOff + 5u];
-  p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 4u);
-  both = wm0 & xPlanes[xOff + 6u];
-  p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
-  return f32(p0) * (wScale * xScales[sIdx]);
+  return f32(p0) * (wScale * xTileScales[tileSlot]);
 }
 
 @compute @workgroup_size(128)
@@ -1324,12 +1756,11 @@ fn main(
   @builtin(local_invocation_id) lid: vec3<u32>
 ) {
   // 8 rows x 16 coalesced lanes per workgroup, up to 8 tokens per wid.y tile
-  // using pure scalar GPU registers (a0..a7) so compilers never spill to scratch VRAM.
   let rowInWg = lid.x >> 4u;
   let lane = lid.x & 15u;
   let r = wid.x * 8u + rowInWg;
 
-  let totalB = min(step.batchSize, 32u);
+  let totalB = min(step.batchSize, 64u);
   let kBase = wid.y * 8u;
   let localB = select(0u, min(8u, totalB - kBase), kBase < totalB);
   let scaleStride = step.actScaleStride;
@@ -1343,86 +1774,135 @@ fn main(
   var a6: f32 = 0.0;
   var a7: f32 = 0.0;
 
-  if (r < params.rows && localB > 0u) {
-    let blocks = params.blocksPerRow;
-    let rowBlockBase = r * blocks;
+  let blocks = params.blocksPerRow;
+  let rowBlockBase = r * blocks;
+  let tileTok = lid.x >> 4u;
+  let tileLane = lid.x & 15u;
 
-    if (params.numPlanes == 3u) {
-      for (var b: u32 = lane; b < blocks; b = b + 16u) {
-        let wOff = (rowBlockBase + b) * 4u;
-        let wSign = wBits[wOff];
-        let wm0 = wBits[wOff + 1u];
-        let wm1 = wBits[wOff + 2u];
-        let wm2 = wBits[wOff + 3u];
-        let wsIdx = rowBlockBase + b;
-        let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
-        let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
-        let baseIdx = kBase * scaleStride + b;
+  for (var bBase: u32 = 0u; bBase < blocks; bBase = bBase + 16u) {
+    let tBlk = bBase + tileLane;
+    if (tileTok < localB && tBlk < blocks) {
+      let sIdx = (kBase + tileTok) * scaleStride + tBlk;
+      xTileScales[lid.x] = xScales[sIdx];
+      let srcOff = sIdx * 5u;
+      let dstOff = lid.x * 5u;
+      xTilePlanes[dstOff] = xPlanes[srcOff];
+      xTilePlanes[dstOff + 1u] = xPlanes[srcOff + 1u];
+      xTilePlanes[dstOff + 2u] = xPlanes[srcOff + 2u];
+      xTilePlanes[dstOff + 3u] = xPlanes[srcOff + 3u];
+      xTilePlanes[dstOff + 4u] = xPlanes[srcOff + 4u];
+    }
+    workgroupBarrier();
 
-        if (localB > 0u) { a0 = a0 + dot3Block(wSign, wm0, wm1, wm2, wScale, baseIdx); }
-        if (localB > 1u) { a1 = a1 + dot3Block(wSign, wm0, wm1, wm2, wScale, baseIdx + scaleStride); }
-        if (localB > 2u) { a2 = a2 + dot3Block(wSign, wm0, wm1, wm2, wScale, baseIdx + scaleStride * 2u); }
-        if (localB > 3u) { a3 = a3 + dot3Block(wSign, wm0, wm1, wm2, wScale, baseIdx + scaleStride * 3u); }
-        if (localB > 4u) { a4 = a4 + dot3Block(wSign, wm0, wm1, wm2, wScale, baseIdx + scaleStride * 4u); }
-        if (localB > 5u) { a5 = a5 + dot3Block(wSign, wm0, wm1, wm2, wScale, baseIdx + scaleStride * 5u); }
-        if (localB > 6u) { a6 = a6 + dot3Block(wSign, wm0, wm1, wm2, wScale, baseIdx + scaleStride * 6u); }
-        if (localB > 7u) { a7 = a7 + dot3Block(wSign, wm0, wm1, wm2, wScale, baseIdx + scaleStride * 7u); }
-      }
-    } else {
-      for (var b: u32 = lane; b < blocks; b = b + 16u) {
-        let wOff = (rowBlockBase + b) * 2u;
-        let wSign = wBits[wOff];
-        let wm0 = wBits[wOff + 1u];
-        let wsIdx = rowBlockBase + b;
-        let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
-        let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
-        let baseIdx = kBase * scaleStride + b;
+    let b = bBase + lane;
+    if (r < params.rows && b < blocks && localB > 0u) {
+      let wsIdx = rowBlockBase + b;
+      let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
+      let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
 
-        if (localB > 0u) { a0 = a0 + dot1Block(wSign, wm0, wScale, baseIdx); }
-        if (localB > 1u) { a1 = a1 + dot1Block(wSign, wm0, wScale, baseIdx + scaleStride); }
-        if (localB > 2u) { a2 = a2 + dot1Block(wSign, wm0, wScale, baseIdx + scaleStride * 2u); }
-        if (localB > 3u) { a3 = a3 + dot1Block(wSign, wm0, wScale, baseIdx + scaleStride * 3u); }
-        if (localB > 4u) { a4 = a4 + dot1Block(wSign, wm0, wScale, baseIdx + scaleStride * 4u); }
-        if (localB > 5u) { a5 = a5 + dot1Block(wSign, wm0, wScale, baseIdx + scaleStride * 5u); }
-        if (localB > 6u) { a6 = a6 + dot1Block(wSign, wm0, wScale, baseIdx + scaleStride * 6u); }
-        if (localB > 7u) { a7 = a7 + dot1Block(wSign, wm0, wScale, baseIdx + scaleStride * 7u); }
+      if (params.numPlanes == 3u) {
+        let w4 = wBits[wsIdx];
+        let wSign = w4.x;
+        let wm0 = w4.y;
+        let wm1 = w4.z;
+        let wm2 = w4.w;
+
+        if (localB > 0u) { a0 = a0 + dot3Tile(wSign, wm0, wm1, wm2, wScale, lane); }
+        if (localB > 1u) { a1 = a1 + dot3Tile(wSign, wm0, wm1, wm2, wScale, 16u + lane); }
+        if (localB > 2u) { a2 = a2 + dot3Tile(wSign, wm0, wm1, wm2, wScale, 32u + lane); }
+        if (localB > 3u) { a3 = a3 + dot3Tile(wSign, wm0, wm1, wm2, wScale, 48u + lane); }
+        if (localB > 4u) { a4 = a4 + dot3Tile(wSign, wm0, wm1, wm2, wScale, 64u + lane); }
+        if (localB > 5u) { a5 = a5 + dot3Tile(wSign, wm0, wm1, wm2, wScale, 80u + lane); }
+        if (localB > 6u) { a6 = a6 + dot3Tile(wSign, wm0, wm1, wm2, wScale, 96u + lane); }
+        if (localB > 7u) { a7 = a7 + dot3Tile(wSign, wm0, wm1, wm2, wScale, 112u + lane); }
+      } else {
+        let w4 = wBits[wsIdx >> 1u];
+        let odd = (wsIdx & 1u) != 0u;
+        let wSign = select(w4.x, w4.z, odd);
+        let wm0 = select(w4.y, w4.w, odd);
+
+        if (localB > 0u) { a0 = a0 + dot1Tile(wSign, wm0, wScale, lane); }
+        if (localB > 1u) { a1 = a1 + dot1Tile(wSign, wm0, wScale, 16u + lane); }
+        if (localB > 2u) { a2 = a2 + dot1Tile(wSign, wm0, wScale, 32u + lane); }
+        if (localB > 3u) { a3 = a3 + dot1Tile(wSign, wm0, wScale, 48u + lane); }
+        if (localB > 4u) { a4 = a4 + dot1Tile(wSign, wm0, wScale, 64u + lane); }
+        if (localB > 5u) { a5 = a5 + dot1Tile(wSign, wm0, wScale, 80u + lane); }
+        if (localB > 6u) { a6 = a6 + dot1Tile(wSign, wm0, wScale, 96u + lane); }
+        if (localB > 7u) { a7 = a7 + dot1Tile(wSign, wm0, wScale, 112u + lane); }
       }
     }
+    workgroupBarrier();
   }
 
   let hasBias = (params.flags & 2u) != 0u;
   let addRes = (params.flags & 1u) != 0u;
 
-  // Uniform reduction loop over localB (depends only on uniform step.batchSize and wid.y)
-  for (var j: u32 = 0u; j < localB; j = j + 1u) {
-    var laneVal: f32 = a0;
-    if (j == 1u) { laneVal = a1; }
-    else if (j == 2u) { laneVal = a2; }
-    else if (j == 3u) { laneVal = a3; }
-    else if (j == 4u) { laneVal = a4; }
-    else if (j == 5u) { laneVal = a5; }
-    else if (j == 6u) { laneVal = a6; }
-    else if (j == 7u) { laneVal = a7; }
-
-    partialAcc[lid.x] = laneVal;
+  // 2-pass vec4<f32> reduction (8 total barriers vs 40 for 8 scalar passes)
+  if (localB > 0u) {
+    partialAcc4[lid.x] = vec4<f32>(a0, a1, a2, a3);
     workgroupBarrier();
-    if (lane < 8u) { partialAcc[lid.x] = partialAcc[lid.x] + partialAcc[lid.x + 8u]; }
+    if (lane < 8u) { partialAcc4[lid.x] = partialAcc4[lid.x] + partialAcc4[lid.x + 8u]; }
     workgroupBarrier();
-    if (lane < 4u) { partialAcc[lid.x] = partialAcc[lid.x] + partialAcc[lid.x + 4u]; }
+    if (lane < 4u) { partialAcc4[lid.x] = partialAcc4[lid.x] + partialAcc4[lid.x + 4u]; }
     workgroupBarrier();
-    if (lane < 2u) { partialAcc[lid.x] = partialAcc[lid.x] + partialAcc[lid.x + 2u]; }
+    if (lane < 2u) { partialAcc4[lid.x] = partialAcc4[lid.x] + partialAcc4[lid.x + 2u]; }
     workgroupBarrier();
 
     if (lane == 0u && r < params.rows) {
-      let outIdx = (kBase + j) * params.rows + r;
-      var v = partialAcc[lid.x] + partialAcc[lid.x + 1u];
-      if (hasBias) {
-        v = v + biasVec[r];
+      let v4 = partialAcc4[lid.x] + partialAcc4[lid.x + 1u];
+      let bias = select(0.0, biasVec[r], hasBias);
+      let v0 = v4.x + bias;
+      let o0 = kBase * params.rows + r;
+      outVec[o0] = select(v0, outVec[o0] + v0, addRes);
+      if (localB > 1u) {
+        let v1 = v4.y + bias;
+        let o1 = (kBase + 1u) * params.rows + r;
+        outVec[o1] = select(v1, outVec[o1] + v1, addRes);
       }
-      if (addRes) {
-        outVec[outIdx] = outVec[outIdx] + v;
-      } else {
-        outVec[outIdx] = v;
+      if (localB > 2u) {
+        let v2 = v4.z + bias;
+        let o2 = (kBase + 2u) * params.rows + r;
+        outVec[o2] = select(v2, outVec[o2] + v2, addRes);
+      }
+      if (localB > 3u) {
+        let v3 = v4.w + bias;
+        let o3 = (kBase + 3u) * params.rows + r;
+        outVec[o3] = select(v3, outVec[o3] + v3, addRes);
+      }
+    }
+    workgroupBarrier();
+  }
+
+  if (localB > 4u) {
+    partialAcc4[lid.x] = vec4<f32>(a4, a5, a6, a7);
+    workgroupBarrier();
+    if (lane < 8u) { partialAcc4[lid.x] = partialAcc4[lid.x] + partialAcc4[lid.x + 8u]; }
+    workgroupBarrier();
+    if (lane < 4u) { partialAcc4[lid.x] = partialAcc4[lid.x] + partialAcc4[lid.x + 4u]; }
+    workgroupBarrier();
+    if (lane < 2u) { partialAcc4[lid.x] = partialAcc4[lid.x] + partialAcc4[lid.x + 2u]; }
+    workgroupBarrier();
+
+    if (lane == 0u && r < params.rows) {
+      let v4 = partialAcc4[lid.x] + partialAcc4[lid.x + 1u];
+      let bias = select(0.0, biasVec[r], hasBias);
+      let v4_0 = v4.x + bias;
+      let o4 = (kBase + 4u) * params.rows + r;
+      outVec[o4] = select(v4_0, outVec[o4] + v4_0, addRes);
+      if (localB > 5u) {
+        let v4_1 = v4.y + bias;
+        let o5 = (kBase + 5u) * params.rows + r;
+        outVec[o5] = select(v4_1, outVec[o5] + v4_1, addRes);
+      }
+      if (localB > 6u) {
+        let v4_2 = v4.z + bias;
+        let o6 = (kBase + 6u) * params.rows + r;
+        outVec[o6] = select(v4_2, outVec[o6] + v4_2, addRes);
+      }
+      if (localB > 7u) {
+        let v4_3 = v4.w + bias;
+        let o7 = (kBase + 7u) * params.rows + r;
+        outVec[o7] = select(v4_3, outVec[o7] + v4_3, addRes);
       }
     }
     workgroupBarrier();
@@ -2063,6 +2543,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 interface LayerGpuBindGroups {
   inNormBg: unknown;
+  inNormQuantBg: unknown;
   qBg: unknown;
   kBg?: unknown;
   vBg?: unknown;
@@ -2080,6 +2561,7 @@ interface LayerGpuBindGroups {
   oBg: unknown;
   postAttnResBg?: unknown;
   postNormBg: unknown; // Pre-FFN norm (postAttnNorm for v1/v2; preFeedforwardNorm for v3 Gemma-4)
+  postNormQuantBg?: unknown;
   postFfnResBg?: unknown;
   pleGateBg?: unknown;
   pleGateActBg?: unknown;
@@ -2106,6 +2588,7 @@ interface LayerGpuBindGroups {
   // Batched K-token single-weight-load speculative verification bind groups (dense v1 & Gemma-4 v3)
   batch?: {
     inNormBg: unknown;
+    inNormQuantBg: unknown;
     qBg: unknown;
     kBg?: unknown;
     vBg?: unknown;
@@ -2118,6 +2601,7 @@ interface LayerGpuBindGroups {
     oBg: unknown;
     postAttnResBg?: unknown;
     postNormBg: unknown;
+    postNormQuantBg: unknown;
     gateBg: unknown;
     upBg: unknown;
     downBg: unknown;
@@ -2138,6 +2622,7 @@ export class WebGpuTernaryEngine {
 
   // Pipelines
   private readonly rmsNormPipeline: unknown;
+  private readonly rmsNormQuantizePipeline: unknown;
   private readonly headNormPipeline: unknown;
   private readonly residualNormAddPipeline: unknown;
   private readonly pleCombinePipeline: unknown;
@@ -2147,6 +2632,7 @@ export class WebGpuTernaryEngine {
   private readonly ropeKvPipeline: unknown;
   private readonly attnPipeline: unknown;
   private readonly swigluPipeline: unknown;
+  private readonly swigluQuantizePipeline: unknown;
   private readonly moeRouterPipeline: unknown;
   private readonly moeMatvecPipeline: unknown;
 
@@ -2166,7 +2652,9 @@ export class WebGpuTernaryEngine {
   private readonly pleModelProjBg: unknown | null;
   private readonly pleCombineBg: unknown | null;
   private readonly swigluBg: unknown;
+  private readonly swigluQuantizeBg: unknown;
   private readonly finalNormBg: unknown;
+  private readonly finalNormQuantBg: unknown;
   private readonly lmHeadBg: unknown;
   private readonly layers: LayerGpuBindGroups[] = [];
 
@@ -2184,6 +2672,7 @@ export class WebGpuTernaryEngine {
   private readonly hasBatchSupport: boolean;
   private readonly maxBlocks: number;
   private readonly rmsNormBatchPipeline: unknown | null = null;
+  private readonly rmsNormQuantizeBatchPipeline: unknown | null = null;
   private readonly headNormBatchPipeline: unknown | null = null;
   private readonly residualNormAddBatchPipeline: unknown | null = null;
   private readonly pleCombineBatchPipeline: unknown | null = null;
@@ -2193,6 +2682,7 @@ export class WebGpuTernaryEngine {
   private readonly ropeKvBatchPipeline: unknown | null = null;
   private readonly attnBatchPipeline: unknown | null = null;
   private readonly swigluBatchPipeline: unknown | null = null;
+  private readonly swigluQuantizeBatchPipeline: unknown | null = null;
 
   private readonly xBatchBuf: GpuBufferLike | null = null;
   private readonly pleTokBatchBuf: GpuBufferLike | null = null;
@@ -2206,7 +2696,9 @@ export class WebGpuTernaryEngine {
   private readonly pleModelProjBatchBg: unknown | null = null;
   private readonly pleCombineBatchBg: unknown | null = null;
   private readonly swigluBatchBg: unknown | null = null;
+  private readonly swigluQuantizeBatchBg: unknown | null = null;
   private readonly finalNormBatchBg: unknown | null = null;
+  private readonly finalNormQuantBatchBg: unknown | null = null;
   private readonly lmHeadBatchBg: unknown | null = null;
 
   // GPU-side Top-64 reduction pipelines & tiny 512B/token readback buffers
@@ -2240,7 +2732,8 @@ export class WebGpuTernaryEngine {
   private constructor(
     device: GpuDeviceLike,
     checkpoint: ConvertedUorR4Checkpoint,
-    maxCacheLen: number
+    maxCacheLen: number,
+    useSubgroups = false
   ) {
     this.device = device;
     this.config = checkpoint.config;
@@ -2285,15 +2778,19 @@ export class WebGpuTernaryEngine {
 
     // Compile all WGSL pipelines (dense + Sparse 4D Hopf-MoE + Gemma-4 E4B)
     const rmsMod = device.createShaderModule({ code: RMSNORM_WGSL });
+    const rmsQuantMod = device.createShaderModule({ code: RMSNORM_QUANTIZE_WGSL });
     const headNormMod = device.createShaderModule({ code: PER_HEAD_RMSNORM_WGSL });
     const resNormMod = device.createShaderModule({ code: RESIDUAL_NORM_ADD_WGSL });
     const pleCombMod = device.createShaderModule({ code: PLE_COMBINE_WGSL });
     const pleGateMod = device.createShaderModule({ code: PLE_GATE_WGSL });
     const quantMod = device.createShaderModule({ code: QUANTIZE_ACT_Z256_WGSL });
-    const matvecMod = device.createShaderModule({ code: TERNARY_MATVEC_WGSL });
+    const matvecMod = device.createShaderModule({
+      code: useSubgroups ? TERNARY_MATVEC_SUBGROUP_WGSL : TERNARY_MATVEC_WGSL,
+    });
     const ropeMod = device.createShaderModule({ code: ROPE_AND_KV_WRITE_WGSL });
     const attnMod = device.createShaderModule({ code: TSALLIS16_GQA_ATTN_WGSL });
     const swigluMod = device.createShaderModule({ code: SWIGLU_WGSL });
+    const swigluQuantMod = device.createShaderModule({ code: SWIGLU_QUANTIZE_WGSL });
     const moeRouterMod = device.createShaderModule({ code: HOPF_MOE_ROUTER_WGSL });
     const moeMatvecMod = device.createShaderModule({ code: MOE_TERNARY_MATVEC_WGSL });
     const topK1Mod = device.createShaderModule({ code: TOPK_STAGE1_WGSL });
@@ -2306,6 +2803,7 @@ export class WebGpuTernaryEngine {
       });
 
     const rmsPipe = mkPipe(rmsMod);
+    const rmsQuantPipe = mkPipe(rmsQuantMod);
     const headNormPipe = mkPipe(headNormMod);
     const resNormPipe = mkPipe(resNormMod);
     const pleCombPipe = mkPipe(pleCombMod);
@@ -2315,12 +2813,14 @@ export class WebGpuTernaryEngine {
     const ropePipe = mkPipe(ropeMod);
     const attnPipe = mkPipe(attnMod);
     const swigluPipe = mkPipe(swigluMod);
+    const swigluQuantPipe = mkPipe(swigluQuantMod);
     const moeRouterPipe = mkPipe(moeRouterMod);
     const moeMatvecPipe = mkPipe(moeMatvecMod);
     const topK1Pipe = mkPipe(topK1Mod);
     const topK2Pipe = mkPipe(topK2Mod);
 
     this.rmsNormPipeline = rmsPipe;
+    this.rmsNormQuantizePipeline = rmsQuantPipe;
     this.headNormPipeline = headNormPipe;
     this.residualNormAddPipeline = resNormPipe;
     this.pleCombinePipeline = pleCombPipe;
@@ -2330,6 +2830,7 @@ export class WebGpuTernaryEngine {
     this.ropeKvPipeline = ropePipe;
     this.attnPipeline = attnPipe;
     this.swigluPipeline = swigluPipe;
+    this.swigluQuantizePipeline = swigluQuantPipe;
     this.moeRouterPipeline = moeRouterPipe;
     this.moeMatvecPipeline = moeMatvecPipe;
     this.topKStage1Pipeline = topK1Pipe;
@@ -2402,6 +2903,9 @@ export class WebGpuTernaryEngine {
     const rmsBatchPipe = this.hasBatchSupport
       ? mkPipe(device.createShaderModule({ code: RMSNORM_BATCH_WGSL }))
       : null;
+    const rmsQuantBatchPipe = this.hasBatchSupport
+      ? mkPipe(device.createShaderModule({ code: RMSNORM_QUANTIZE_BATCH_WGSL }))
+      : null;
     const headNormBatchPipe = this.hasBatchSupport
       ? mkPipe(device.createShaderModule({ code: PER_HEAD_RMSNORM_BATCH_WGSL }))
       : null;
@@ -2429,8 +2933,12 @@ export class WebGpuTernaryEngine {
     const swigluBatchPipe = this.hasBatchSupport
       ? mkPipe(device.createShaderModule({ code: SWIGLU_BATCH_WGSL }))
       : null;
+    const swigluQuantBatchPipe = this.hasBatchSupport
+      ? mkPipe(device.createShaderModule({ code: SWIGLU_QUANTIZE_BATCH_WGSL }))
+      : null;
 
     this.rmsNormBatchPipeline = rmsBatchPipe;
+    this.rmsNormQuantizeBatchPipeline = rmsQuantBatchPipe;
     this.headNormBatchPipeline = headNormBatchPipe;
     this.residualNormAddBatchPipeline = resNormBatchPipe;
     this.pleCombineBatchPipeline = pleCombBatchPipe;
@@ -2440,6 +2948,7 @@ export class WebGpuTernaryEngine {
     this.ropeKvBatchPipeline = ropeBatchPipe;
     this.attnBatchPipeline = attnBatchPipe;
     this.swigluBatchPipeline = swigluBatchPipe;
+    this.swigluQuantizeBatchPipeline = swigluQuantBatchPipe;
 
     const xBatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * hiddenSize * 4) : null;
     const xbBatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * hiddenSize * 4) : null;
@@ -2584,9 +3093,46 @@ export class WebGpuTernaryEngine {
     new Float32Array(rmsParamData, 4, 1)[0] = rmsNormEps;
     const rmsParamsBuf = uploadUniform(new Uint32Array(rmsParamData));
 
+    const rmsQuantParamData = new ArrayBuffer(16);
+    new Uint32Array(rmsQuantParamData, 0, 1)[0] = hiddenSize;
+    new Float32Array(rmsQuantParamData, 4, 1)[0] = rmsNormEps;
+    new Uint32Array(rmsQuantParamData, 8, 1)[0] = this.hiddenBlocks;
+    const rmsQuantParamsBuf = uploadUniform(new Uint32Array(rmsQuantParamData));
+
     const swigluParamsBuf = uploadUniform(
       new Uint32Array([mlpInterSize, useGelu ? 1 : 0, 0, 0])
     );
+    const swigluQuantParamsBuf = uploadUniform(
+      new Uint32Array([mlpInterSize, useGelu ? 1 : 0, this.interBlocks, 0])
+    );
+
+    const makeRmsQuantBg = (weightBuf: GpuBufferLike) => {
+      const bg = device.createBindGroup({
+        layout: rmsQuantPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: rmsQuantParamsBuf } },
+          { binding: 1, resource: { buffer: this.xBuf } },
+          { binding: 2, resource: { buffer: weightBuf } },
+          { binding: 3, resource: { buffer: actPlanesBuf } },
+          { binding: 4, resource: { buffer: actScalesBuf } },
+        ],
+      });
+      const batchBg =
+        rmsQuantBatchPipe && batchStepUniformBuf && xBatchBuf && actPlanesBatchBuf && actScalesBatchBuf
+          ? device.createBindGroup({
+              layout: rmsQuantBatchPipe.getBindGroupLayout(0),
+              entries: [
+                { binding: 0, resource: { buffer: rmsQuantParamsBuf } },
+                { binding: 1, resource: { buffer: batchStepUniformBuf } },
+                { binding: 2, resource: { buffer: xBatchBuf } },
+                { binding: 3, resource: { buffer: weightBuf } },
+                { binding: 4, resource: { buffer: actPlanesBatchBuf } },
+                { binding: 5, resource: { buffer: actScalesBatchBuf } },
+              ],
+            })
+          : null;
+      return { bg, batchBg };
+    };
 
     // Quantization bind groups for xbBuf, xBuf, attnOutBuf (sliding & global), gateBuf, pleGateBuf
     const makeQuantBg = (cols: number, blocks: number, srcBuf: GpuBufferLike) => {
@@ -2663,6 +3209,36 @@ export class WebGpuTernaryEngine {
               { binding: 0, resource: { buffer: swigluParamsBuf } },
               { binding: 1, resource: { buffer: gateBatchBuf } },
               { binding: 2, resource: { buffer: upBatchBuf } },
+            ],
+          })
+        : null;
+
+    this.swigluQuantizeBg = device.createBindGroup({
+      layout: swigluQuantPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: swigluQuantParamsBuf } },
+        { binding: 1, resource: { buffer: gateBuf } },
+        { binding: 2, resource: { buffer: upBuf } },
+        { binding: 3, resource: { buffer: actPlanesBuf } },
+        { binding: 4, resource: { buffer: actScalesBuf } },
+      ],
+    });
+    this.swigluQuantizeBatchBg =
+      swigluQuantBatchPipe &&
+      batchStepUniformBuf &&
+      gateBatchBuf &&
+      upBatchBuf &&
+      actPlanesBatchBuf &&
+      actScalesBatchBuf
+        ? device.createBindGroup({
+            layout: swigluQuantBatchPipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: swigluQuantParamsBuf } },
+              { binding: 1, resource: { buffer: batchStepUniformBuf } },
+              { binding: 2, resource: { buffer: gateBatchBuf } },
+              { binding: 3, resource: { buffer: upBatchBuf } },
+              { binding: 4, resource: { buffer: actPlanesBatchBuf } },
+              { binding: 5, resource: { buffer: actScalesBatchBuf } },
             ],
           })
         : null;
@@ -2884,6 +3460,7 @@ export class WebGpuTernaryEngine {
       vCacheBufs.push(vCacheBuf);
 
       const inNormW = uploadStorage(layer.inputNorm);
+      const inNormQuant = makeRmsQuantBg(inNormW);
       const inNormBg = device.createBindGroup({
         layout: rmsPipe.getBindGroupLayout(0),
         entries: [
@@ -2909,6 +3486,8 @@ export class WebGpuTernaryEngine {
       const preFfnNormW = uploadStorage(
         isFourNorm ? (layer.preFeedforwardNorm ?? layer.postAttnNorm) : layer.postAttnNorm
       );
+      const isMoeLayer = Boolean(layer.experts && layer.experts.length > 0);
+      const postNormQuant = !isMoeLayer ? makeRmsQuantBg(preFfnNormW) : null;
       const postNormBg = device.createBindGroup({
         layout: rmsPipe.getBindGroupLayout(0),
         entries: [
@@ -3224,6 +3803,7 @@ export class WebGpuTernaryEngine {
 
         this.layers.push({
           inNormBg,
+          inNormQuantBg: inNormQuant.bg,
           qBg: qRes.bg,
           kBg,
           vBg,
@@ -3284,6 +3864,7 @@ export class WebGpuTernaryEngine {
 
         this.layers.push({
           inNormBg,
+          inNormQuantBg: inNormQuant.bg,
           qBg: qRes.bg,
           kBg,
           vBg,
@@ -3301,6 +3882,7 @@ export class WebGpuTernaryEngine {
           oBg: oRes.bg,
           postAttnResBg: postAttnResObj?.bg,
           postNormBg,
+          postNormQuantBg: postNormQuant?.bg,
           postFfnResBg: postFfnResObj?.bg,
           pleGateBg,
           pleGateActBg,
@@ -3322,17 +3904,20 @@ export class WebGpuTernaryEngine {
           batch:
             this.hasBatchSupport &&
             inNormBatchBg &&
+            inNormQuant.batchBg &&
             qRes.batchBg &&
             ropeKvBatchBg &&
             attnBatchBg &&
             quantAttnOutBatchBg &&
             oRes.batchBg &&
             postNormBatchBg &&
+            postNormQuant?.batchBg &&
             gateRes.batchBg &&
             upRes.batchBg &&
             downRes.batchBg
               ? {
                   inNormBg: inNormBatchBg,
+                  inNormQuantBg: inNormQuant.batchBg,
                   qBg: qRes.batchBg,
                   kBg: kBatchBg,
                   vBg: vBatchBg,
@@ -3345,6 +3930,7 @@ export class WebGpuTernaryEngine {
                   oBg: oRes.batchBg,
                   postAttnResBg: postAttnResObj?.batchBg,
                   postNormBg: postNormBatchBg,
+                  postNormQuantBg: postNormQuant.batchBg,
                   gateBg: gateRes.batchBg,
                   upBg: upRes.batchBg,
                   downBg: downRes.batchBg,
@@ -3361,6 +3947,9 @@ export class WebGpuTernaryEngine {
 
     // Final Norm + LM Head
     const finalNormW = uploadStorage(checkpoint.finalNorm);
+    const finalNormQuant = makeRmsQuantBg(finalNormW);
+    this.finalNormQuantBg = finalNormQuant.bg;
+    this.finalNormQuantBatchBg = finalNormQuant.batchBg;
     this.finalNormBg = device.createBindGroup({
       layout: rmsPipe.getBindGroupLayout(0),
       entries: [
@@ -3419,36 +4008,58 @@ export class WebGpuTernaryEngine {
 
       const maxStorage = Math.min(adapter.limits.maxStorageBufferBindingSize, 1024 * 1024 * 1024);
       const maxBuf = Math.min(adapter.limits.maxBufferSize, 2048 * 1024 * 1024);
-      const device = await adapter.requestDevice({
-        requiredLimits: {
-          maxStorageBufferBindingSize: maxStorage,
-          maxBufferSize: maxBuf,
-        },
-      });
-      if (!device) return null;
+      const wantsSubgroups = Boolean(
+        adapter.features?.has('subgroups') &&
+          Number(adapter.info?.subgroupMinSize ?? adapter.limits.minSubgroupSize ?? 0) >= 16
+      );
+      const subgroupAttempts = wantsSubgroups ? [true, false] : [false];
 
-      if (
-        Math.ceil(checkpoint.config.vocabSize / MATVEC_ROWS_PER_WG) >
-        device.limits.maxComputeWorkgroupsPerDimension
-      ) {
-        device.destroy();
-        return null;
-      }
+      for (const trySubgroups of subgroupAttempts) {
+        let device: GpuDeviceLike | null = null;
+        try {
+          device = await adapter.requestDevice({
+            ...(trySubgroups ? { requiredFeatures: ['subgroups'] } : {}),
+            requiredLimits: {
+              maxStorageBufferBindingSize: maxStorage,
+              maxBufferSize: maxBuf,
+            },
+          });
+        } catch {
+          device = null;
+        }
+        if (!device) continue;
 
-      device.pushErrorScope('validation');
-      device.pushErrorScope('out-of-memory');
+        if (
+          Math.ceil(checkpoint.config.vocabSize / MATVEC_ROWS_PER_WG) >
+          device.limits.maxComputeWorkgroupsPerDimension
+        ) {
+          device.destroy();
+          return null;
+        }
 
-      const engine = new WebGpuTernaryEngine(device, checkpoint, maxCacheLen);
+        device.pushErrorScope('validation');
+        device.pushErrorScope('out-of-memory');
 
-      await device.queue.onSubmittedWorkDone();
-      const oomErr = await device.popErrorScope();
-      const valErr = await device.popErrorScope();
-      if (oomErr || valErr) {
+        const engine = new WebGpuTernaryEngine(device, checkpoint, maxCacheLen, trySubgroups);
+
+        await device.queue.onSubmittedWorkDone();
+        const oomErr = await device.popErrorScope();
+        const valErr = await device.popErrorScope();
+        if (!oomErr && !valErr) {
+          return engine;
+        }
+        console.warn('[WebGpuTernaryEngine] validation/OOM error:', {
+          trySubgroups,
+          valErr: valErr?.message,
+          oomErr: oomErr?.message,
+        });
         engine.dispose();
-        return null;
+        if (oomErr && !trySubgroups) {
+          return null;
+        }
       }
 
-      return engine;
+      return null;
     } catch {
       return null;
     }
@@ -3599,14 +4210,10 @@ export class WebGpuTernaryEngine {
     for (let l = 0; l < this.layers.length; l++) {
       const layer = this.layers[l];
 
-      // 1. Pre-attention RMSNorm + Quantize xb -> Z/256Z 6-bit planes
-      pass.setPipeline(this.rmsNormPipeline);
-      pass.setBindGroup(0, layer.inNormBg);
+      // 1. Pre-attention RMSNorm + Quantize xb -> Z/256Z 4-bit planes (fused)
+      pass.setPipeline(this.rmsNormQuantizePipeline);
+      pass.setBindGroup(0, layer.inNormQuantBg);
       pass.dispatchWorkgroups(1);
-
-      pass.setPipeline(this.quantizePipeline);
-      pass.setBindGroup(0, this.quantHiddenBg);
-      pass.dispatchWorkgroups(qHiddenGroups);
 
       // 2. Q, (and K, V on non-KV-shared layers) via hardware GPU `countOneBits()`
       pass.setPipeline(this.matvecPipeline);
@@ -3663,13 +4270,12 @@ export class WebGpuTernaryEngine {
         pass.dispatchWorkgroups(1);
       }
 
-      // 6. Pre-FFN RMSNorm (postAttnNorm for v1/v2; preFeedforwardNorm for v3 Gemma-4)
-      pass.setPipeline(this.rmsNormPipeline);
-      pass.setBindGroup(0, layer.postNormBg);
-      pass.dispatchWorkgroups(1);
-
       if (layer.isMoe && layer.moeRouterBg && layer.moeGateBgs && layer.moeUpBgs && layer.moeDownBgs) {
-        // 7-MoE. 4D Hopf-Routed Sparse Ternary MoE (0 CPU sync, only Top-K experts execute!)
+        // 6-MoE. Pre-FFN RMSNorm to xbBuf for Hopf router + Sparse Ternary MoE
+        pass.setPipeline(this.rmsNormPipeline);
+        pass.setBindGroup(0, layer.postNormBg);
+        pass.dispatchWorkgroups(1);
+
         pass.setPipeline(this.moeRouterPipeline);
         pass.setBindGroup(0, layer.moeRouterBg);
         pass.dispatchWorkgroups(1);
@@ -3700,10 +4306,10 @@ export class WebGpuTernaryEngine {
           pass.dispatchWorkgroups(Math.ceil(layer.downRows / 64));
         }
       } else {
-        // 7-Dense. Quantize xb -> Gate + Up -> SwiGLU/GeGLU -> Down (+ optional post-FFN norm)
-        pass.setPipeline(this.quantizePipeline);
-        pass.setBindGroup(0, this.quantHiddenBg);
-        pass.dispatchWorkgroups(qHiddenGroups);
+        // 6-Dense & 7-Dense. Fused Pre-FFN RMSNorm+Quantize -> Gate + Up -> Fused SwiGLU/GeGLU+Quantize -> Down
+        pass.setPipeline(this.rmsNormQuantizePipeline);
+        pass.setBindGroup(0, layer.postNormQuantBg!);
+        pass.dispatchWorkgroups(1);
 
         pass.setPipeline(this.matvecPipeline);
         pass.setBindGroup(0, layer.gateBg);
@@ -3712,12 +4318,8 @@ export class WebGpuTernaryEngine {
         pass.setBindGroup(0, layer.upBg);
         pass.dispatchWorkgroups(Math.ceil(layer.upRows / MATVEC_ROWS_PER_WG));
 
-        pass.setPipeline(this.swigluPipeline);
-        pass.setBindGroup(0, this.swigluBg);
-        pass.dispatchWorkgroups(this.swigluDispatchGroups);
-
-        pass.setPipeline(this.quantizePipeline);
-        pass.setBindGroup(0, this.quantInterBg);
+        pass.setPipeline(this.swigluQuantizePipeline);
+        pass.setBindGroup(0, this.swigluQuantizeBg);
         pass.dispatchWorkgroups(qInterGroups);
 
         pass.setPipeline(this.matvecPipeline);
@@ -3760,14 +4362,10 @@ export class WebGpuTernaryEngine {
     }
 
     if (computeLogits) {
-      // Final RMSNorm + Quantize + LM Head via hardware GPU `countOneBits()`
-      pass.setPipeline(this.rmsNormPipeline);
-      pass.setBindGroup(0, this.finalNormBg);
+      // Fused Final RMSNorm+Quantize + LM Head via hardware GPU `countOneBits()`
+      pass.setPipeline(this.rmsNormQuantizePipeline);
+      pass.setBindGroup(0, this.finalNormQuantBg);
       pass.dispatchWorkgroups(1);
-
-      pass.setPipeline(this.quantizePipeline);
-      pass.setBindGroup(0, this.quantHiddenBg);
-      pass.dispatchWorkgroups(qHiddenGroups);
 
       pass.setPipeline(this.matvecPipeline);
       pass.setBindGroup(0, this.lmHeadBg);
@@ -3859,13 +4457,9 @@ export class WebGpuTernaryEngine {
 
     for (let l = 0; l < this.layers.length; l++) {
       const layer = this.layers[l];
-      pass.setPipeline(this.rmsNormPipeline);
-      pass.setBindGroup(0, layer.inNormBg);
+      pass.setPipeline(this.rmsNormQuantizePipeline);
+      pass.setBindGroup(0, layer.inNormQuantBg);
       pass.dispatchWorkgroups(1);
-
-      pass.setPipeline(this.quantizePipeline);
-      pass.setBindGroup(0, this.quantHiddenBg);
-      pass.dispatchWorkgroups(qHiddenGroups);
 
       pass.setPipeline(this.matvecPipeline);
       pass.setBindGroup(0, layer.qBg);
@@ -3915,20 +4509,19 @@ export class WebGpuTernaryEngine {
         pass.dispatchWorkgroups(1);
       }
 
-      pass.setPipeline(this.rmsNormPipeline);
-      pass.setBindGroup(0, layer.postNormBg);
-      pass.dispatchWorkgroups(1);
-
-      pass.setPipeline(this.quantizePipeline);
-      pass.setBindGroup(0, this.quantHiddenBg);
-      pass.dispatchWorkgroups(qHiddenGroups);
-
       if (layer.isMoe && layer.moeRouterBg && layer.moeGateBgs && layer.moeUpBgs && layer.moeDownBgs) {
+        pass.setPipeline(this.rmsNormPipeline);
+        pass.setBindGroup(0, layer.postNormBg);
+        pass.dispatchWorkgroups(1);
+
         pass.setPipeline(this.moeRouterPipeline);
         pass.setBindGroup(0, layer.moeRouterBg);
         pass.dispatchWorkgroups(1);
         const topK = layer.moeTopK ?? 2;
         for (let slot = 0; slot < topK; slot++) {
+          pass.setPipeline(this.quantizePipeline);
+          pass.setBindGroup(0, this.quantHiddenBg);
+          pass.dispatchWorkgroups(qHiddenGroups);
           pass.setPipeline(this.moeMatvecPipeline);
           pass.setBindGroup(0, layer.moeGateBgs[slot]);
           pass.dispatchWorkgroups(Math.ceil(layer.gateRows / 64));
@@ -3945,16 +4538,16 @@ export class WebGpuTernaryEngine {
           pass.dispatchWorkgroups(Math.ceil(layer.downRows / 64));
         }
       } else {
+        pass.setPipeline(this.rmsNormQuantizePipeline);
+        pass.setBindGroup(0, layer.postNormQuantBg!);
+        pass.dispatchWorkgroups(1);
         pass.setPipeline(this.matvecPipeline);
         pass.setBindGroup(0, layer.gateBg!);
         pass.dispatchWorkgroups(Math.ceil(layer.gateRows / MATVEC_ROWS_PER_WG));
         pass.setBindGroup(0, layer.upBg!);
         pass.dispatchWorkgroups(Math.ceil(layer.upRows / MATVEC_ROWS_PER_WG));
-        pass.setPipeline(this.swigluPipeline);
-        pass.setBindGroup(0, this.swigluBg);
-        pass.dispatchWorkgroups(this.swigluDispatchGroups);
-        pass.setPipeline(this.quantizePipeline);
-        pass.setBindGroup(0, this.quantInterBg);
+        pass.setPipeline(this.swigluQuantizePipeline);
+        pass.setBindGroup(0, this.swigluQuantizeBg);
         pass.dispatchWorkgroups(qInterGroups);
         pass.setPipeline(this.matvecPipeline);
         pass.setBindGroup(0, layer.downBg!);
@@ -3989,14 +4582,10 @@ export class WebGpuTernaryEngine {
       }
     }
 
-    // Final RMSNorm + LM Head + 2-stage GPU Top-64 reduction
-    pass.setPipeline(this.rmsNormPipeline);
-    pass.setBindGroup(0, this.finalNormBg);
+    // Fused Final RMSNorm+Quantize + LM Head + 2-stage GPU Top-64 reduction
+    pass.setPipeline(this.rmsNormQuantizePipeline);
+    pass.setBindGroup(0, this.finalNormQuantBg);
     pass.dispatchWorkgroups(1);
-
-    pass.setPipeline(this.quantizePipeline);
-    pass.setBindGroup(0, this.quantHiddenBg);
-    pass.dispatchWorkgroups(qHiddenGroups);
 
     pass.setPipeline(this.matvecPipeline);
     pass.setBindGroup(0, this.lmHeadBg);
@@ -4180,14 +4769,10 @@ export class WebGpuTernaryEngine {
       const layer = this.layers[l];
       const b = layer.batch!;
 
-      // 1. Pre-attention RMSNorm + Quantize all B tokens
-      pass.setPipeline(this.rmsNormBatchPipeline);
-      pass.setBindGroup(0, b.inNormBg);
+      // 1. Fused Pre-attention RMSNorm + Quantize all B tokens
+      pass.setPipeline(this.rmsNormQuantizeBatchPipeline ?? this.rmsNormBatchPipeline);
+      pass.setBindGroup(0, b.inNormQuantBg);
       pass.dispatchWorkgroups(1, B);
-
-      pass.setPipeline(this.quantizeBatchPipeline);
-      pass.setBindGroup(0, this.quantHiddenBatchBg);
-      pass.dispatchWorkgroups(qHiddenGroups, B);
 
       // 2. Single-weight-load Q, (K, V) across all B tokens!
       pass.setPipeline(this.matvecBatchPipeline);
@@ -4244,14 +4829,10 @@ export class WebGpuTernaryEngine {
         pass.dispatchWorkgroups(1, B);
       }
 
-      // 6. Pre-FFN RMSNorm + Quantize + single-weight-load Gate/Up -> SwiGLU/GeGLU -> Down
-      pass.setPipeline(this.rmsNormBatchPipeline);
-      pass.setBindGroup(0, b.postNormBg);
+      // 6. Fused Pre-FFN RMSNorm+Quantize + single-weight-load Gate/Up -> Fused SwiGLU/GeGLU+Quantize -> Down
+      pass.setPipeline(this.rmsNormQuantizeBatchPipeline ?? this.rmsNormBatchPipeline);
+      pass.setBindGroup(0, b.postNormQuantBg);
       pass.dispatchWorkgroups(1, B);
-
-      pass.setPipeline(this.quantizeBatchPipeline);
-      pass.setBindGroup(0, this.quantHiddenBatchBg);
-      pass.dispatchWorkgroups(qHiddenGroups, B);
 
       pass.setPipeline(this.matvecBatchPipeline);
       pass.setBindGroup(0, b.gateBg);
@@ -4260,12 +4841,8 @@ export class WebGpuTernaryEngine {
       pass.setBindGroup(0, b.upBg);
       pass.dispatchWorkgroups(Math.ceil(layer.upRows / MATVEC_ROWS_PER_WG), matvecBatchY);
 
-      pass.setPipeline(this.swigluBatchPipeline);
-      pass.setBindGroup(0, this.swigluBatchBg);
-      pass.dispatchWorkgroups(this.swigluDispatchGroups, B);
-
-      pass.setPipeline(this.quantizeBatchPipeline);
-      pass.setBindGroup(0, this.quantInterBatchBg);
+      pass.setPipeline(this.swigluQuantizeBatchPipeline ?? this.swigluBatchPipeline);
+      pass.setBindGroup(0, this.swigluQuantizeBatchBg);
       pass.dispatchWorkgroups(qInterGroups, B);
 
       pass.setPipeline(this.matvecBatchPipeline);
@@ -4316,14 +4893,10 @@ export class WebGpuTernaryEngine {
     }
 
     if (wantTopK && outTopKRows && this.topKBatchStage1Bg && this.topKBatchStage2Bg) {
-      // Single-weight-load Batched LM Head + 2-Stage GPU Top-64 Reduction (only B * 512 bytes readback!)
-      pass.setPipeline(this.rmsNormBatchPipeline);
-      pass.setBindGroup(0, this.finalNormBatchBg);
+      // Fused Final RMSNorm+Quantize + Single-weight-load Batched LM Head + 2-Stage GPU Top-64 Reduction (only B * 512 bytes readback!)
+      pass.setPipeline(this.rmsNormQuantizeBatchPipeline ?? this.rmsNormBatchPipeline);
+      pass.setBindGroup(0, this.finalNormQuantBatchBg);
       pass.dispatchWorkgroups(1, B);
-
-      pass.setPipeline(this.quantizeBatchPipeline);
-      pass.setBindGroup(0, this.quantHiddenBatchBg);
-      pass.dispatchWorkgroups(qHiddenGroups, B);
 
       pass.setPipeline(this.matvecBatchPipeline);
       pass.setBindGroup(0, this.lmHeadBatchBg);
@@ -4363,14 +4936,10 @@ export class WebGpuTernaryEngine {
     }
 
     if (wantLogits && outLogitsBatch) {
-      // Final RMSNorm + Quantize + Single-Weight-Load Batched LM Head across all B tokens!
-      pass.setPipeline(this.rmsNormBatchPipeline);
-      pass.setBindGroup(0, this.finalNormBatchBg);
+      // Fused Final RMSNorm+Quantize + Single-Weight-Load Batched LM Head across all B tokens!
+      pass.setPipeline(this.rmsNormQuantizeBatchPipeline ?? this.rmsNormBatchPipeline);
+      pass.setBindGroup(0, this.finalNormQuantBatchBg);
       pass.dispatchWorkgroups(1, B);
-
-      pass.setPipeline(this.quantizeBatchPipeline);
-      pass.setBindGroup(0, this.quantHiddenBatchBg);
-      pass.dispatchWorkgroups(qHiddenGroups, B);
 
       pass.setPipeline(this.matvecBatchPipeline);
       pass.setBindGroup(0, this.lmHeadBatchBg);
