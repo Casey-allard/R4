@@ -1615,6 +1615,7 @@ export type SlashCommandName =
   | 'snippet'
   | 'learn'
   | 'focus'
+  | 'schedule'
   | 'compact'
   | 'clear'
   | 'export';
@@ -1764,9 +1765,16 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
   {
     command: '/compact',
     name: 'compact',
-    description: 'Compact older conversation turns to save context window & KV cache',
+    description: 'Compact older conversation turns into a structured Context Summary card',
     usage: '/compact',
     takesArg: false,
+  },
+  {
+    command: '/schedule',
+    name: 'schedule',
+    description: 'Run a prompt on a timer or recurring interval (/schedule in 5m ... | every 10m ...)',
+    usage: '/schedule <in 5m|every 10m|list|clear> [prompt]',
+    takesArg: true,
   },
   {
     command: '/export',

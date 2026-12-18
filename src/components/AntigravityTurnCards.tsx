@@ -19,6 +19,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AgentTaskStep } from '../engine/agentToolHarness';
+import {
+  deriveLiveFocusLabel,
+  summarizeToolActivityPhases,
+} from '../engine/antigravityStudioUpgrades';
 import { StudioToolCallLog } from '../engine/d11Runtime';
 import { TurnCheckpoint } from '../engine/diffAndCheckpoints';
 
@@ -165,7 +169,13 @@ function getToolActionMeta(tc: StudioToolCallLog): { title: string; preview: str
                                     ? String(tc.args.dir ?? 'active repo')
                                     : tc.name === 'spawn_subagent'
                                       ? `${String(tc.args.role ?? 'Worker')}: ${String(tc.args.prompt ?? '').slice(0, 42)}`
-                                      : JSON.stringify(tc.args).slice(0, 60);
+                                      : tc.name === 'update_focus'
+                                        ? String(tc.args.focus ?? '')
+                                        : tc.name === 'ask_question'
+                                          ? `${Array.isArray(tc.args.questions) ? tc.args.questions.length : 1} decision prompt(s)`
+                                          : tc.name === 'schedule_task'
+                                            ? String(tc.args.schedule ?? '')
+                                            : JSON.stringify(tc.args).slice(0, 60);
 
   const title =
     tc.name === 'python_exec'
@@ -210,9 +220,15 @@ function getToolActionMeta(tc: StudioToolCallLog): { title: string; preview: str
                                             ? 'Merged PR'
                                             : tc.name === 'spawn_subagent'
                                               ? 'Spawned subagent'
-                                              : tc.name === 'studio_view'
-                                              ? 'Switched view'
-                                              : tc.name;
+                                              : tc.name === 'update_focus'
+                                                ? 'Updated focus'
+                                                : tc.name === 'ask_question'
+                                                  ? 'Asked question'
+                                                  : tc.name === 'schedule_task'
+                                                    ? 'Scheduled task'
+                                                    : tc.name === 'studio_view'
+                                                      ? 'Switched view'
+                                                      : tc.name;
 
   return { title, preview };
 }
@@ -221,6 +237,7 @@ interface AntigravityTaskBoundaryCardProps {
   messageId: string;
   taskSteps?: readonly AgentTaskStep[];
   toolCalls?: readonly StudioToolCallLog[];
+  focusLabel?: string | null;
   isStreaming?: boolean;
   activeToolName?: string;
   onOpenFile: (path: string) => void;
@@ -236,6 +253,7 @@ export function AntigravityTaskBoundaryCard({
   messageId,
   taskSteps = [],
   toolCalls = [],
+  focusLabel,
   isStreaming = false,
   activeToolName,
   onOpenFile,
@@ -251,30 +269,37 @@ export function AntigravityTaskBoundaryCard({
   const [expanded, setExpanded] = useState<boolean>(isStreaming || hasSteps);
   const [expandedToolIdx, setExpandedToolIdx] = useState<number | null>(null);
 
-  const visibleTools = useMemo(
-    () => toolCalls.filter((tc) => tc.name !== 'task_plan' || !hasSteps),
-    [toolCalls, hasSteps]
+  const visibleTools = useMemo(() => {
+    const filtered = toolCalls.filter((tc) => {
+      if (tc.name === 'task_plan' && hasSteps) return false;
+      if (tc.name === 'update_focus' && toolCalls.length > 1) return false;
+      return true;
+    });
+    return filtered;
+  }, [toolCalls, hasSteps]);
+
+  const phaseSummaries = useMemo(() => summarizeToolActivityPhases(toolCalls), [toolCalls]);
+  const liveFocus = useMemo(
+    () => deriveLiveFocusLabel(focusLabel, toolCalls, activeToolName),
+    [focusLabel, toolCalls, activeToolName]
   );
 
-  if (!hasSteps && !hasTools) return null;
+  if (!hasSteps && !hasTools && !liveFocus) return null;
 
   const doneCount = taskSteps.filter((s) => s.status === 'done').length;
   const activeStep = taskSteps.find((s) => s.status === 'in_progress');
   const totalDurationMs = toolCalls.reduce((acc, tc) => acc + (tc.durationMs || 0), 0);
   const errorCount = visibleTools.filter((tc) => !tc.ok).length;
-  const progressPct = hasSteps
-    ? Math.round((doneCount / Math.max(1, taskSteps.length)) * 100)
-    : isStreaming
-      ? 62
-      : 100;
 
   const headerTitle = isStreaming
-    ? activeStep?.title ?? (activeToolName ? `Running ${activeToolName}…` : 'Executing task…')
+    ? liveFocus ?? activeStep?.title ?? (activeToolName ? `Running ${activeToolName}…` : 'Executing task…')
     : hasSteps
       ? doneCount === taskSteps.length
         ? `Completed ${doneCount}/${taskSteps.length} steps`
         : `${doneCount}/${taskSteps.length} steps complete`
-      : `Completed ${visibleTools.length} ${visibleTools.length === 1 ? 'action' : 'actions'}`;
+      : visibleTools.length >= 2 && liveFocus
+        ? liveFocus
+        : `Completed ${visibleTools.length} ${visibleTools.length === 1 ? 'action' : 'actions'}`;
 
   return (
     <div data-testid="antigravity-task-card" className="text-[11.5px]">
@@ -293,6 +318,18 @@ export function AntigravityTaskBoundaryCard({
             <ChevronRight className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
           )}
           <span className="truncate font-medium text-[var(--studio-text-primary)]">{headerTitle}</span>
+          {phaseSummaries.length > 0 && !expanded && (
+            <span className="hidden items-center gap-1 sm:inline-flex">
+              {phaseSummaries.map((p) => (
+                <span
+                  key={p.kind}
+                  className="rounded border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-1.5 py-0.5 text-[10px] text-[var(--studio-text-muted)]"
+                >
+                  {p.label} {p.count}
+                </span>
+              ))}
+            </span>
+          )}
           {visibleTools.length > 0 && (
             <span className="font-mono text-[10.5px] tabular-nums text-[var(--studio-text-muted)]">
               · {visibleTools.length} {visibleTools.length === 1 ? 'step' : 'steps'}

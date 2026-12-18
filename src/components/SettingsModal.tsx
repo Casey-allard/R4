@@ -44,6 +44,7 @@ import {
 } from '../engine/pluginMarketplace';
 import { ModelsView } from './ModelsView';
 import { NativeUorlLoadedSession } from '../engine/nativeUorlChat';
+import type { PlannerExecutorPairing } from '../engine/antigravityStudioUpgrades';
 import { ApiHarnessView } from './ApiHarnessView';
 import {
   GitHubConnectionState,
@@ -195,6 +196,8 @@ interface SettingsModalProps {
   bridgeState?: BrowserLoopbackBridgeState;
   onConnectBridge?: () => void;
   onDisconnectBridge?: () => void;
+  plannerExecutorPairing?: PlannerExecutorPairing;
+  onChangePlannerExecutorPairing?: (next: PlannerExecutorPairing) => void;
   // GitHub OAuth & Repo Sync tab
   githubConnection: GitHubConnectionState;
   onRefreshGitHubStatus: () => Promise<void>;
@@ -337,6 +340,8 @@ export function SettingsModal({
   bridgeState,
   onConnectBridge,
   onDisconnectBridge,
+  plannerExecutorPairing,
+  onChangePlannerExecutorPairing,
   githubConnection,
   onRefreshGitHubStatus,
   onPullGitHubRepo,
@@ -1710,6 +1715,8 @@ export function SettingsModal({
                     bridgeState={bridgeState}
                     onConnectBridge={onConnectBridge}
                     onDisconnectBridge={onDisconnectBridge}
+                    plannerExecutorPairing={plannerExecutorPairing}
+                    onChangePlannerExecutorPairing={onChangePlannerExecutorPairing}
                   />
                 )}
               </div>

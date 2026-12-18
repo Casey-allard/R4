@@ -184,6 +184,7 @@ export interface ChatMessage {
   readonly stepReport?: D11StepReport;
   readonly toolCalls?: readonly StudioToolCallLog[];
   readonly taskSteps?: readonly AgentTaskStep[];
+  readonly focusLabel?: string;
   readonly artifactNames?: readonly string[];
   readonly inlineVisuals?: readonly ChatInlineVisual[];
   readonly activeToolName?: string;
@@ -243,7 +244,7 @@ interface CursorChatPanelProps {
   onResolveApproval: (decision: ToolApprovalDecision) => void;
   onOpenArtifactByName: (name: string) => void;
   onOpenFile: (path: string) => void;
-  onOpenFileAtLine?: (path: string, line?: number) => void;
+  onOpenFileAtLine?: (path: string, line?: number, endLine?: number) => void;
   onUploadFilesFromChat?: () => void;
   onDropFilesToChat?: (files: FileList) => void;
   onOpenLocalFolder?: () => void;
@@ -293,6 +294,10 @@ interface CursorChatPanelProps {
   hasTerminalOutput?: boolean;
   hasLatestTrace?: boolean;
   artifactCount?: number;
+  activeBackgroundCount?: number;
+  onOpenTasksInspector?: () => void;
+  plannerExecutorEnabled?: boolean;
+  onOpenProvidersSettings?: () => void;
   artifacts?: readonly AgentArtifact[];
   onQuickLoadPresetModel?: (url: string, label: string) => void;
   onImportModelUrl?: (url: string) => void;
@@ -453,7 +458,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
   onPreviewCodeDiff?: (code: string, lang: string) => void;
   activeFileName?: string;
   workspacePaths?: readonly string[];
-  onOpenFileAtLine?: (path: string, line?: number) => void;
+  onOpenFileAtLine?: (path: string, line?: number, endLine?: number) => void;
 }) {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [appliedIdx, setAppliedIdx] = useState<number | null>(null);
@@ -843,7 +848,7 @@ function DeferredMarkdownMessage({
   onPreviewCodeDiff?: (code: string, lang: string) => void;
   activeFileName?: string;
   workspacePaths?: readonly string[];
-  onOpenFileAtLine?: (path: string, line?: number) => void;
+  onOpenFileAtLine?: (path: string, line?: number, endLine?: number) => void;
 }) {
   const deferredText = useDeferredValue(text);
   const renderedText = isStreaming ? deferredText : text;
@@ -951,6 +956,10 @@ export function CursorChatPanel({
   hasTerminalOutput = false,
   hasLatestTrace = false,
   artifactCount = 0,
+  activeBackgroundCount = 0,
+  onOpenTasksInspector,
+  plannerExecutorEnabled = false,
+  onOpenProvidersSettings,
   artifacts = [],
   onQuickLoadPresetModel,
   onImportModelUrl,
@@ -2150,6 +2159,7 @@ export function CursorChatPanel({
                       messageId={msg.id}
                       taskSteps={msg.taskSteps}
                       toolCalls={msg.toolCalls}
+                      focusLabel={msg.focusLabel}
                       isStreaming={msg.isStreaming}
                       activeToolName={msg.activeToolName}
                       onOpenFile={onOpenFile}
@@ -3806,7 +3816,30 @@ export function CursorChatPanel({
                   );
                 })()}
 
-                {/* Quiet inline safety/network badges when non-default */}
+                {/* Quiet inline safety/network/pairing/tasks badges when non-default */}
+                {plannerExecutorEnabled && (
+                  <button
+                    type="button"
+                    data-testid="composer-plan-exec-badge"
+                    onClick={() => onOpenProvidersSettings?.()}
+                    title="Two-Phase Planner → Fast Executor pairing active (click to configure)"
+                    className="hidden items-center gap-1 rounded bg-[var(--studio-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--studio-accent-text)] transition-opacity hover:opacity-85 sm:inline-flex cursor-pointer"
+                  >
+                    Plan→Exec
+                  </button>
+                )}
+                {activeBackgroundCount > 0 && onOpenTasksInspector && (
+                  <button
+                    type="button"
+                    data-testid="composer-bg-tasks-badge"
+                    onClick={onOpenTasksInspector}
+                    title="View active background subagents & scheduled tasks"
+                    className="hidden items-center gap-1 rounded border border-[var(--studio-accent-border)] bg-[var(--studio-bg-card)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--studio-accent-text)] hover:bg-[var(--studio-bg-hover)] sm:inline-flex cursor-pointer"
+                  >
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--studio-accent)]" />
+                    <span>Tasks ({activeBackgroundCount})</span>
+                  </button>
+                )}
                 {toolPolicy === 'review' && (
                   <button
                     type="button"

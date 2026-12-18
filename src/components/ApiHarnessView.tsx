@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Download, Loader2, Play, Plus, Radio, RefreshCw, Trash2 } from 'lucide-react';
 import { EndpointProfile } from '../engine/chatRuntimeLogic';
+import type { PlannerExecutorPairing } from '../engine/antigravityStudioUpgrades';
 import { isStaticDeployment, probeResponseLooksStatic } from '../engine/runtimeEnv';
 import {
   DEFAULT_BRIDGE_HTTP_URL,
@@ -41,6 +42,8 @@ interface ApiHarnessViewProps {
   bridgeState?: BrowserLoopbackBridgeState;
   onConnectBridge?: () => void;
   onDisconnectBridge?: () => void;
+  plannerExecutorPairing?: PlannerExecutorPairing;
+  onChangePlannerExecutorPairing?: (next: PlannerExecutorPairing) => void;
 }
 
 const ENDPOINTS = [
@@ -89,6 +92,8 @@ export function ApiHarnessView({
   bridgeState,
   onConnectBridge,
   onDisconnectBridge,
+  plannerExecutorPairing,
+  onChangePlannerExecutorPairing,
 }: ApiHarnessViewProps) {
   const [apiTab, setApiTab] = useState<'endpoints' | 'gateway' | 'test'>('endpoints');
   const [health, setHealth] = useState<HarnessHealth | null>(null);
@@ -558,6 +563,107 @@ print(resp.choices[0].message.content)`,
                 })}
               </div>
             )}
+
+            {plannerExecutorPairing && onChangePlannerExecutorPairing && (
+              <div
+                data-testid="planner-executor-pairing-card"
+                className="space-y-3 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--studio-text-primary)]">
+                      Two-Phase Planner ↔ Fast Executor Model Pairing
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] text-[var(--studio-text-muted)]">
+                      Automatically route read-only Plan Mode to your Planner model and hand off approved plans to your Fast Executor model.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="planner-executor-toggle-btn"
+                    role="switch"
+                    aria-checked={plannerExecutorPairing.enabled}
+                    onClick={() =>
+                      onChangePlannerExecutorPairing({
+                        ...plannerExecutorPairing,
+                        enabled: !plannerExecutorPairing.enabled,
+                      })
+                    }
+                    className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                      plannerExecutorPairing.enabled
+                        ? 'border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
+                        : 'border-[var(--studio-border)] bg-[var(--studio-bg-hover)] text-[var(--studio-text-muted)]'
+                    }`}
+                  >
+                    {plannerExecutorPairing.enabled ? 'Enabled' : 'Disabled'}
+                  </button>
+                </div>
+
+                {(() => {
+                  const targetOptions: Array<{ key: string; label: string }> = [
+                    { key: 'hopf-local', label: 'Built-in 4D Hopf Local Engine' },
+                    { key: 'converted', label: 'Loaded Browser Open-Weights Model' },
+                  ];
+                  for (const prof of endpointProfiles) {
+                    const models = prof.models.length > 0 ? prof.models : ['default'];
+                    for (const modelName of models) {
+                      targetOptions.push({
+                        key: `endpoint:${prof.id}:${modelName}`,
+                        label: `${prof.name} · ${modelName}`,
+                      });
+                    }
+                  }
+                  return (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="space-y-1 text-[11px]">
+                        <span className="block font-medium text-[var(--studio-text-secondary)]">
+                          Planner Model (Plan Mode)
+                        </span>
+                        <select
+                          aria-label="Planner model"
+                          value={plannerExecutorPairing.plannerTargetKey}
+                          onChange={(e) =>
+                            onChangePlannerExecutorPairing({
+                              ...plannerExecutorPairing,
+                              plannerTargetKey: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 text-xs text-[var(--studio-text-primary)] focus:border-[var(--studio-accent-border)] focus:outline-none"
+                        >
+                          {targetOptions.map((opt) => (
+                            <option key={`plan-${opt.key}`} value={opt.key}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1 text-[11px]">
+                        <span className="block font-medium text-[var(--studio-text-secondary)]">
+                          Fast Executor Model (Approve &amp; Proceed)
+                        </span>
+                        <select
+                          aria-label="Executor model"
+                          value={plannerExecutorPairing.executorTargetKey}
+                          onChange={(e) =>
+                            onChangePlannerExecutorPairing({
+                              ...plannerExecutorPairing,
+                              executorTargetKey: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 text-xs text-[var(--studio-text-primary)] focus:border-[var(--studio-accent-border)] focus:outline-none"
+                        >
+                          {targetOptions.map((opt) => (
+                            <option key={`exec-${opt.key}`} value={opt.key}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
           </section>
         )}
 
@@ -829,6 +935,107 @@ print(resp.choices[0].message.content)`,
                 <pre className="max-h-72 overflow-auto bg-[var(--studio-bg-input)] p-3.5 font-mono text-[11.5px] leading-relaxed text-[var(--studio-text-primary)]">
                   <code>{testResponse.body}</code>
                 </pre>
+              </div>
+            )}
+
+            {plannerExecutorPairing && onChangePlannerExecutorPairing && (
+              <div
+                data-testid="planner-executor-pairing-card"
+                className="space-y-3 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--studio-text-primary)]">
+                      Two-Phase Planner ↔ Fast Executor Model Pairing
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] text-[var(--studio-text-muted)]">
+                      Automatically route read-only Plan Mode to your Planner model and hand off approved plans to your Fast Executor model.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="planner-executor-toggle-btn"
+                    role="switch"
+                    aria-checked={plannerExecutorPairing.enabled}
+                    onClick={() =>
+                      onChangePlannerExecutorPairing({
+                        ...plannerExecutorPairing,
+                        enabled: !plannerExecutorPairing.enabled,
+                      })
+                    }
+                    className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                      plannerExecutorPairing.enabled
+                        ? 'border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
+                        : 'border-[var(--studio-border)] bg-[var(--studio-bg-hover)] text-[var(--studio-text-muted)]'
+                    }`}
+                  >
+                    {plannerExecutorPairing.enabled ? 'Enabled' : 'Disabled'}
+                  </button>
+                </div>
+
+                {(() => {
+                  const targetOptions: Array<{ key: string; label: string }> = [
+                    { key: 'hopf-local', label: 'Built-in 4D Hopf Local Engine' },
+                    { key: 'converted', label: 'Loaded Browser Open-Weights Model' },
+                  ];
+                  for (const prof of endpointProfiles) {
+                    const models = prof.models.length > 0 ? prof.models : ['default'];
+                    for (const modelName of models) {
+                      targetOptions.push({
+                        key: `endpoint:${prof.id}:${modelName}`,
+                        label: `${prof.name} · ${modelName}`,
+                      });
+                    }
+                  }
+                  return (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="space-y-1 text-[11px]">
+                        <span className="block font-medium text-[var(--studio-text-secondary)]">
+                          Planner Model (Plan Mode)
+                        </span>
+                        <select
+                          aria-label="Planner model"
+                          value={plannerExecutorPairing.plannerTargetKey}
+                          onChange={(e) =>
+                            onChangePlannerExecutorPairing({
+                              ...plannerExecutorPairing,
+                              plannerTargetKey: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 text-xs text-[var(--studio-text-primary)] focus:border-[var(--studio-accent-border)] focus:outline-none"
+                        >
+                          {targetOptions.map((opt) => (
+                            <option key={`plan-${opt.key}`} value={opt.key}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1 text-[11px]">
+                        <span className="block font-medium text-[var(--studio-text-secondary)]">
+                          Fast Executor Model (Approve &amp; Proceed)
+                        </span>
+                        <select
+                          aria-label="Executor model"
+                          value={plannerExecutorPairing.executorTargetKey}
+                          onChange={(e) =>
+                            onChangePlannerExecutorPairing({
+                              ...plannerExecutorPairing,
+                              executorTargetKey: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 text-xs text-[var(--studio-text-primary)] focus:border-[var(--studio-accent-border)] focus:outline-none"
+                        >
+                          {targetOptions.map((opt) => (
+                            <option key={`exec-${opt.key}`} value={opt.key}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </section>

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Check, CheckCircle2, MessageSquare, SendHorizontal, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Check, CheckCircle2, ChevronLeft, ChevronRight, MessageSquare, SendHorizontal, Sparkles } from 'lucide-react';
 import {
   formatInteractiveAnswersPrompt,
   InteractiveQuestionBlock,
@@ -19,9 +19,13 @@ export function InteractiveDecisionCard({
   const [selections, setSelections] = useState<Record<number, string[]>>({});
   const [customInputs, setCustomInputs] = useState<Record<number, string>>({});
   const [otherActive, setOtherActive] = useState<Record<number, boolean>>({});
+  const [activeTab, setActiveTab] = useState(0);
   const [submittedSummary, setSubmittedSummary] = useState<string | null>(null);
 
-  const toggleOption = (qIdx: number, option: string, isMulti: boolean) => {
+  const totalQuestions = block.questions.length;
+  const clampedTab = Math.min(activeTab, Math.max(0, totalQuestions - 1));
+
+  const toggleOption = useCallback((qIdx: number, option: string, isMulti: boolean) => {
     if (disabled || submittedSummary) return;
     if (!isMulti) {
       setOtherActive((o) => ({ ...o, [qIdx]: false }));
@@ -43,7 +47,7 @@ export function InteractiveDecisionCard({
       }
       return { ...prev, [qIdx]: [option] };
     });
-  };
+  }, [disabled, submittedSummary]);
 
   const hasAnyAnswer = block.questions.some((_, idx) => {
     const picked = selections[idx]?.length ?? 0;
@@ -51,13 +55,36 @@ export function InteractiveDecisionCard({
     return picked > 0 || custom;
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitCurrent = useCallback(() => {
     if (disabled || submittedSummary) return;
     const prompt = formatInteractiveAnswersPrompt(block.questions, selections, customInputs);
     if (!prompt) return;
     setSubmittedSummary(prompt);
     onSubmitAnswer(prompt);
+  }, [block.questions, customInputs, disabled, onSubmitAnswer, selections, submittedSummary]);
+
+  useEffect(() => {
+    if (disabled || submittedSummary) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const activeTag = (document.activeElement?.tagName || '').toLowerCase();
+      if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return;
+      const num = Number(e.key);
+      const curQ = block.questions[clampedTab];
+      if (curQ && Number.isInteger(num) && num >= 1 && num <= curQ.options.length) {
+        e.preventDefault();
+        toggleOption(clampedTab, curQ.options[num - 1], Boolean(curQ.isMultiSelect));
+      } else if (e.key === 'Enter' && !e.shiftKey && hasAnyAnswer && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        submitCurrent();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [block.questions, clampedTab, disabled, hasAnyAnswer, submitCurrent, submittedSummary, toggleOption]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitCurrent();
   };
 
   if (submittedSummary) {
@@ -85,12 +112,40 @@ export function InteractiveDecisionCard({
           <Sparkles className="h-3.5 w-3.5" />
           <span>Choose an option to continue</span>
         </span>
-        <span className="font-mono text-[10px] text-[var(--studio-text-muted)]">
-          {block.questions.length} {block.questions.length === 1 ? 'decision' : 'decisions'}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="hidden font-mono text-[10px] text-[var(--studio-text-muted)] sm:inline">
+            Keys 1–{block.questions[clampedTab]?.options.length ?? 4} · Enter
+          </span>
+          {totalQuestions > 1 && (
+            <div className="flex items-center gap-1 rounded-lg border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-1 py-0.5 text-[10px] font-mono">
+              <button
+                type="button"
+                onClick={() => setActiveTab((t) => Math.max(0, t - 1))}
+                disabled={clampedTab === 0}
+                aria-label="Previous question"
+                className="p-0.5 text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)] disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronLeft className="h-3 w-3" />
+              </button>
+              <span className="px-1 text-[var(--studio-text-secondary)]">
+                {clampedTab + 1}/{totalQuestions}
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab((t) => Math.min(totalQuestions - 1, t + 1))}
+                disabled={clampedTab >= totalQuestions - 1}
+                aria-label="Next question"
+                className="p-0.5 text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)] disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronRight className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {block.questions.map((q, qIdx) => {
+        if (totalQuestions > 1 && qIdx !== clampedTab) return null;
         const picked = selections[qIdx] ?? [];
         const isMulti = Boolean(q.isMultiSelect);
         return (

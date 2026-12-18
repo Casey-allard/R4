@@ -64,7 +64,7 @@ interface CursorEditorProps {
   onAcceptHunk?: (path: string, hunkId: string) => void;
   onRejectHunk?: (path: string, hunkId: string) => void;
   onAcceptAllDiff?: (path: string) => void;
-  jumpToLine?: { path: string; line: number; nonce: number } | null;
+  jumpToLine?: { path: string; line: number; endLine?: number; nonce: number } | null;
   openDiffSignal?: { path: string; nonce: number } | null;
   onOpenQuickFile?: () => void;
   onRunActiveFile?: (path: string) => void;
@@ -115,6 +115,8 @@ export function CursorEditor({
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState<'code' | 'hunks' | 'split' | 'preview'>('code');
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
+  const [highlightedEndLine, setHighlightedEndLine] = useState<number | null>(null);
+  const [activeHunkIdx, setActiveHunkIdx] = useState<number>(0);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [wrapLines, setWrapLines] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
@@ -279,6 +281,8 @@ export function CursorEditor({
     setGoToLineOpen(false);
     setInlineAskOpen(false);
     setHighlightedLine(null);
+    setHighlightedEndLine(null);
+    setActiveHunkIdx(0);
     setCursorPos({ line: 1, col: 1 });
     findHasJumpedRef.current = false;
     const pendingJump = pendingCrossFileJumpRef.current;
@@ -333,6 +337,8 @@ export function CursorEditor({
           e.preventDefault();
           setFindOpen(false);
           setHighlightedLine(null);
+    setHighlightedEndLine(null);
+    setActiveHunkIdx(0);
           window.requestAnimationFrame(() => textareaRef.current?.focus());
         }
         if (tabOverflowOpen) setTabOverflowOpen(false);
@@ -407,22 +413,28 @@ export function CursorEditor({
     activeTabRef.current?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   }, [activeFile?.path, openFiles.length]);
 
-  // Jump & scroll editor to a specific line number (used by Workspace Search & Trace-to-Code jump)
+  // Jump & scroll editor to a specific line or line range (used by Workspace Search & citation pills)
   useEffect(() => {
     if (!jumpToLine || !activeFile || jumpToLine.path !== activeFile.path) return;
     setViewMode('code');
     const targetLine = Math.max(1, jumpToLine.line);
+    const targetEnd = Math.max(targetLine, jumpToLine.endLine ?? targetLine);
     setHighlightedLine(targetLine);
+    setHighlightedEndLine(targetEnd);
     requestAnimationFrame(() => {
       const ta = textareaRef.current;
       if (!ta) return;
       const lines = activeFile.content.split('\n');
-      let charOffset = 0;
+      let charStart = 0;
       for (let i = 0; i < Math.min(targetLine - 1, lines.length); i++) {
-        charOffset += lines[i].length + 1;
+        charStart += lines[i].length + 1;
+      }
+      let charEnd = charStart;
+      for (let i = Math.max(0, targetLine - 1); i < Math.min(targetEnd, lines.length); i++) {
+        charEnd += lines[i].length + (i < Math.min(targetEnd, lines.length) - 1 ? 1 : 0);
       }
       ta.focus();
-      ta.setSelectionRange(charOffset, charOffset + (lines[targetLine - 1]?.length ?? 0));
+      ta.setSelectionRange(charStart, charEnd);
       const approxScrollTop = Math.max(0, (targetLine - 5) * 24);
       ta.scrollTop = approxScrollTop;
       if (gutterRef.current) gutterRef.current.scrollTop = approxScrollTop;
@@ -431,7 +443,10 @@ export function CursorEditor({
         highlightRef.current.scrollLeft = ta.scrollLeft;
       }
     });
-    const timer = window.setTimeout(() => setHighlightedLine(null), 3500);
+    const timer = window.setTimeout(() => {
+      setHighlightedLine(null);
+      setHighlightedEndLine(null);
+    }, 3500);
     return () => window.clearTimeout(timer);
   }, [jumpToLine, activeFile]);
 
@@ -1285,7 +1300,50 @@ export function CursorEditor({
               <span className="shrink-0 text-[var(--studio-success-text)]">+{hunkDiff.totalAdded}</span>
               <span className="shrink-0 text-[var(--studio-danger-text)]">-{hunkDiff.totalRemoved}</span>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
+              {hunkDiff.hunks.length > 1 && (
+                <div className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-1 py-0.5 text-[10.5px]">
+                  <button
+                    type="button"
+                    data-testid="prev-hunk-btn"
+                    onClick={() => {
+                      const prev = Math.max(0, activeHunkIdx - 1);
+                      setActiveHunkIdx(prev);
+                      document.getElementById(`diff-hunk-card-${prev}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }}
+                    disabled={activeHunkIdx <= 0}
+                    className="rounded px-1.5 py-0.5 text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)] disabled:opacity-35 cursor-pointer"
+                  >
+                    Prev Hunk
+                  </button>
+                  <span className="font-mono text-[10px] text-[var(--studio-text-muted)]">
+                    {Math.min(activeHunkIdx + 1, hunkDiff.hunks.length)}/{hunkDiff.hunks.length}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="next-hunk-btn"
+                    onClick={() => {
+                      const next = Math.min(hunkDiff.hunks.length - 1, activeHunkIdx + 1);
+                      setActiveHunkIdx(next);
+                      document.getElementById(`diff-hunk-card-${next}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }}
+                    disabled={activeHunkIdx >= hunkDiff.hunks.length - 1}
+                    className="rounded px-1.5 py-0.5 text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)] disabled:opacity-35 cursor-pointer"
+                  >
+                    Next Hunk
+                  </button>
+                </div>
+              )}
+              {onAcceptAllDiff && (
+                <button
+                  type="button"
+                  data-testid="hunks-accept-all-btn"
+                  onClick={() => onAcceptAllDiff(activeFile.path)}
+                  className="rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-[#34D399] transition-colors hover:bg-emerald-500/25 cursor-pointer"
+                >
+                  Accept All
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setViewMode('split')}
@@ -1307,8 +1365,11 @@ export function CursorEditor({
             {hunkDiff.hunks.map((hunk) => (
               <div
                 key={hunk.id}
+                id={`diff-hunk-card-${hunk.index}`}
                 data-testid={`diff-hunk-${hunk.index}`}
-                className="overflow-hidden rounded-2xl border border-white/[0.09] bg-white/[0.02]"
+                className={`overflow-hidden rounded-2xl border bg-white/[0.02] transition-colors ${
+                  activeHunkIdx === hunk.index ? 'border-[var(--studio-accent-border)]' : 'border-white/[0.09]'
+                }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.03] px-3.5 py-2 font-mono text-[11px]">
                   <span className="text-[#94A3B8]">
@@ -1609,6 +1670,8 @@ export function CursorEditor({
                       e.preventDefault();
                       setFindOpen(false);
                       setHighlightedLine(null);
+    setHighlightedEndLine(null);
+    setActiveHunkIdx(0);
                       window.requestAnimationFrame(() => textareaRef.current?.focus());
                     } else if (e.key === 'Enter') {
                       e.preventDefault();
@@ -1686,6 +1749,8 @@ export function CursorEditor({
                   onClick={() => {
                     setFindOpen(false);
                     setHighlightedLine(null);
+    setHighlightedEndLine(null);
+    setActiveHunkIdx(0);
                     window.requestAnimationFrame(() => textareaRef.current?.focus());
                   }}
                   aria-label="Close find"
@@ -1926,7 +1991,10 @@ export function CursorEditor({
           >
             {Array.from({ length: Math.max(1, lineCount) }, (_, i) => {
               const ln = i + 1;
-              const isJump = highlightedLine === ln;
+              const isJump =
+                highlightedLine !== null &&
+                ln >= highlightedLine &&
+                ln <= (highlightedEndLine ?? highlightedLine);
               const lineDiags = diagnosticsByLine.get(ln);
               const hasComment = reviewComments.some(
                 (c) =>
@@ -1989,7 +2057,10 @@ export function CursorEditor({
             >
               {highlightedTokenLines.map((tokens, lineIdx) => {
                 const ln = lineIdx + 1;
-                const isJump = highlightedLine === ln;
+                const isJump =
+                  highlightedLine !== null &&
+                  ln >= highlightedLine &&
+                  ln <= (highlightedEndLine ?? highlightedLine);
                 const isCursorLine = cursorPos.line === ln;
                 return (
                   <div

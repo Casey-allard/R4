@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  Clock,
   Compass,
   Cpu,
   FileCode2,
@@ -15,6 +16,7 @@ import {
   ListChecks,
   Loader2,
   MessageSquarePlus,
+  Pause,
   Play,
   Plus,
   RotateCcw,
@@ -30,6 +32,10 @@ import {
   StudioSubagentRecord,
 } from '../engine/agentToolHarness';
 import { StudioToolCallLog, WorkspaceFile } from '../engine/d11Runtime';
+import {
+  formatDurationCompact,
+  StudioScheduledTask,
+} from '../engine/antigravityStudioUpgrades';
 import { computeDiffHunks } from '../engine/diffAndCheckpoints';
 import { ArtifactDrawer } from './ArtifactDrawer';
 import { WorkspacePreviewPane } from './ArtifactVisualRenderer';
@@ -90,6 +96,15 @@ interface UnifiedRightInspectorProps {
   onDismissSubagent: (id: string) => void;
   onInsertSubagentResult: (subagent: StudioSubagentRecord) => void;
   onSaveSubagentArtifact: (subagent: StudioSubagentRecord) => void;
+  onFollowUpSubagent?: (subagentId: string, prompt: string) => void;
+  subagentAutoHandback?: boolean;
+  onToggleSubagentAutoHandback?: () => void;
+  // Scheduled Background Tasks (/schedule)
+  scheduledTasks?: readonly StudioScheduledTask[];
+  onCreateScheduledTask?: (spec: string) => void;
+  onToggleSchedulePause?: (id: string) => void;
+  onRunScheduleNow?: (id: string) => void;
+  onDeleteScheduledTask?: (id: string) => void;
 }
 
 const SUBAGENT_PRESET_ROLES = [
@@ -145,6 +160,14 @@ export function UnifiedRightInspector({
   onDismissSubagent,
   onInsertSubagentResult,
   onSaveSubagentArtifact,
+  onFollowUpSubagent,
+  subagentAutoHandback = false,
+  onToggleSubagentAutoHandback,
+  scheduledTasks = [],
+  onCreateScheduledTask,
+  onToggleSchedulePause,
+  onRunScheduleNow,
+  onDeleteScheduledTask,
 }: UnifiedRightInspectorProps) {
   const [expandedDiffPath, setExpandedDiffPath] = useState<string | null>(null);
   const [artifactSubTab, setArtifactSubTab] = useState<'artifacts' | 'preview'>('artifacts');
@@ -154,6 +177,9 @@ export function UnifiedRightInspector({
   const [subagentRole, setSubagentRole] = useState<string>('Researcher');
   const [subagentPrompt, setSubagentPrompt] = useState('');
   const [expandedSubagentIds, setExpandedSubagentIds] = useState<Record<string, boolean>>({});
+  const [subagentFollowUps, setSubagentFollowUps] = useState<Record<string, string>>({});
+  const [scheduleDrawerOpen, setScheduleDrawerOpen] = useState(false);
+  const [scheduleSpecInput, setScheduleSpecInput] = useState('every 10m ');
   const [pendingChangesExpanded, setPendingChangesExpanded] = useState(true);
 
   const hasPreviewableFiles = useMemo(
@@ -182,18 +208,20 @@ export function UnifiedRightInspector({
   const runningSubagentCount = subagents.filter(
     (s) => s.status === 'running' || s.status === 'queued'
   ).length;
+  const activeScheduleCount = scheduledTasks.filter((t) => !t.paused).length;
   useEffect(() => {
-    if (runningSubagentCount === 0) return;
+    if (runningSubagentCount === 0 && activeScheduleCount === 0) return;
     const id = window.setInterval(() => setTimerTick((t) => (t + 1) % 1_000_000), 1000);
     return () => window.clearInterval(id);
-  }, [runningSubagentCount]);
-  const hasLiveWork = isGenerating || isConvertingModel || runningSubagentCount > 0;
+  }, [runningSubagentCount, activeScheduleCount]);
+  const hasLiveWork = isGenerating || isConvertingModel || runningSubagentCount > 0 || activeScheduleCount > 0;
   const donePlanCount = activePlanSteps.filter((s) => s.status === 'done').length;
   const pendingPlanCount = Math.max(0, activePlanSteps.length - donePlanCount);
   const tasksBadgeCount =
     (isGenerating ? 1 : 0) +
     (isConvertingModel ? 1 : 0) +
     runningSubagentCount +
+    activeScheduleCount +
     pendingPlanCount +
     diffItems.length;
 
@@ -629,15 +657,32 @@ export function UnifiedRightInspector({
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  data-testid="spawn-subagent-toggle"
-                  onClick={() => setSpawnDrawerOpen((v) => !v)}
+                <div className="flex items-center gap-1.5">
+                  {onToggleSubagentAutoHandback && (
+                    <button
+                      type="button"
+                      onClick={onToggleSubagentAutoHandback}
+                      aria-pressed={subagentAutoHandback}
+                      title="Automatically send completed subagent results back into the active agent thread"
+                      className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                        subagentAutoHandback
+                          ? 'border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
+                          : 'border-[var(--studio-border)] text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
+                      }`}
+                    >
+                      Auto-handback
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="spawn-subagent-toggle"
+                    onClick={() => setSpawnDrawerOpen((v) => !v)}
                   className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                 >
-                  <Plus className="h-3 w-3" />
-                  <span>{spawnDrawerOpen ? 'Close' : 'Spawn'}</span>
-                </button>
+                    <Plus className="h-3 w-3" />
+                    <span>{spawnDrawerOpen ? 'Close' : 'Spawn'}</span>
+                  </button>
+                </div>
               </div>
 
               {spawnDrawerOpen && (
@@ -799,6 +844,167 @@ export function UnifiedRightInspector({
                                 Dismiss
                               </button>
                             </>
+                          )}
+                        </div>
+
+                        {!isActive && onFollowUpSubagent && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const txt = (subagentFollowUps[sub.id] ?? '').trim();
+                              if (!txt) return;
+                              onFollowUpSubagent(sub.id, txt);
+                              setSubagentFollowUps((prev) => ({ ...prev, [sub.id]: '' }));
+                            }}
+                            className="mt-2 flex items-center gap-1 border-t border-[var(--studio-border-hairline)] pt-2"
+                          >
+                            <input
+                              type="text"
+                              value={subagentFollowUps[sub.id] ?? ''}
+                              onChange={(e) =>
+                                setSubagentFollowUps((prev) => ({ ...prev, [sub.id]: e.target.value }))
+                              }
+                              placeholder="Send follow-up to this subagent…"
+                              aria-label={`Follow up subagent ${sub.role}`}
+                              className="min-w-0 flex-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2 py-1 text-[11px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={!(subagentFollowUps[sub.id] ?? '').trim()}
+                              title="Send follow-up message"
+                              className="rounded-md bg-[var(--studio-bg-hover)] p-1.5 text-[var(--studio-accent-text)] transition-colors hover:bg-[var(--studio-bg-active)] disabled:opacity-35 cursor-pointer"
+                            >
+                              <Send className="h-3 w-3" />
+                            </button>
+                          </form>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            {/* 3b. Scheduled Tasks (/schedule) */}
+            <section data-testid="inspector-schedules-section" className="px-3.5 py-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--studio-text-muted)]">
+                  <Clock strokeWidth={1.65} className="h-3 w-3" />
+                  <span>Scheduled Runs</span>
+                  {scheduledTasks.length > 0 && (
+                    <span className="tabular-nums text-[var(--studio-text-secondary)]">
+                      {activeScheduleCount}/{scheduledTasks.length}
+                    </span>
+                  )}
+                </div>
+                {onCreateScheduledTask && (
+                  <button
+                    type="button"
+                    data-testid="schedule-add-toggle"
+                    onClick={() => setScheduleDrawerOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Schedule</span>
+                  </button>
+                )}
+              </div>
+
+              {scheduleDrawerOpen && onCreateScheduledTask && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const clean = scheduleSpecInput.trim();
+                    if (!clean) return;
+                    onCreateScheduledTask(clean);
+                    setScheduleDrawerOpen(false);
+                  }}
+                  className="mt-2.5 flex items-center gap-1.5 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-2"
+                >
+                  <input
+                    type="text"
+                    data-testid="schedule-spec-input"
+                    value={scheduleSpecInput}
+                    onChange={(e) => setScheduleSpecInput(e.target.value)}
+                    placeholder="every 10m Check build status"
+                    aria-label="Schedule specification"
+                    className="min-w-0 flex-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-1 text-[11.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="shrink-0 rounded-md bg-[var(--studio-accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--studio-text-on-accent)] cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </form>
+              )}
+
+              <div className="mt-2 space-y-1.5">
+                {scheduledTasks.length === 0 ? (
+                  <p className="text-[12px] text-[var(--studio-text-muted)]">
+                    Use <code className="font-mono text-[11px]">/schedule every 10m &lt;prompt&gt;</code> or click Schedule to automate background runs.
+                  </p>
+                ) : (
+                  scheduledTasks.map((task) => {
+                    const remainingMs = Math.max(0, task.nextRunAt - Date.now());
+                    return (
+                      <div
+                        key={task.id}
+                        data-testid={`scheduled-task-${task.id}`}
+                        className="studio-glass-card rounded-xl border border-[var(--studio-border)] p-2.5 text-[12px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-[var(--studio-text-primary)]">
+                            {task.label}
+                          </span>
+                          <span className="font-mono text-[10.5px] tabular-nums text-[var(--studio-text-muted)]">
+                            {task.paused
+                              ? 'Paused'
+                              : `next ${formatDurationCompact(remainingMs)}`}
+                            {task.runCount > 0 ? ` · ${task.runCount}×` : ''}
+                          </span>
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-[11.5px] text-[var(--studio-text-secondary)]">
+                          {task.prompt}
+                        </p>
+                        <div className="mt-2 flex items-center justify-end gap-1.5">
+                          {onRunScheduleNow && (
+                            <button
+                              type="button"
+                              onClick={() => onRunScheduleNow(task.id)}
+                              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[var(--studio-accent-text)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
+                            >
+                              <Play className="h-2.5 w-2.5" />
+                              <span>Run</span>
+                            </button>
+                          )}
+                          {onToggleSchedulePause && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleSchedulePause(task.id)}
+                              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
+                            >
+                              {task.paused ? (
+                                <>
+                                  <Play className="h-2.5 w-2.5" />
+                                  <span>Resume</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Pause className="h-2.5 w-2.5" />
+                                  <span>Pause</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                          {onDeleteScheduledTask && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteScheduledTask(task.id)}
+                              className="rounded px-2 py-0.5 text-[11px] text-[var(--studio-text-muted)] hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger)] cursor-pointer"
+                            >
+                              Delete
+                            </button>
                           )}
                         </div>
                       </div>

@@ -176,6 +176,18 @@ import {
 } from './engine/localRagRetriever';
 import { extractMermaidCodeFromMarkdown } from './engine/markdownBlocks';
 import {
+  buildStructuredCompactSummary,
+  loadPlannerExecutorPairing,
+  loadScheduledTasks,
+  normalizeAskQuestionToolArgs,
+  parseScheduleCommandArgs,
+  PlannerExecutorPairing,
+  savePlannerExecutorPairing,
+  saveScheduledTasks,
+  serializeAskQuestionFence,
+  StudioScheduledTask,
+} from './engine/antigravityStudioUpgrades';
+import {
   PinnedConversationMemory,
   buildPrefixStableMessages,
   summarizeTurnToolsForMemory,
@@ -570,9 +582,12 @@ export default function App() {
       return [];
     }
   });
-  const [jumpToLine, setJumpToLine] = useState<{ path: string; line: number; nonce: number } | null>(
-    null
-  );
+  const [jumpToLine, setJumpToLine] = useState<{
+    path: string;
+    line: number;
+    endLine?: number;
+    nonce: number;
+  } | null>(null);
   const [openDiffSignal, setOpenDiffSignal] = useState<{ path: string; nonce: number } | null>(
     null
   );
@@ -714,7 +729,18 @@ export default function App() {
   const [subagents, setSubagents] = useState<StudioSubagentRecord[]>([]);
   const subagentAbortsRef = useRef<Map<string, AbortController>>(new Map());
   const launchSubagentRef = useRef<((role: string, prompt: string) => StudioSubagentRecord) | null>(null);
+  const [subagentAutoHandback, setSubagentAutoHandback] = useState(false);
+  const subagentAutoHandbackRef = useRef(false);
+  subagentAutoHandbackRef.current = subagentAutoHandback;
+  const [scheduledTasks, setScheduledTasks] = useState<StudioScheduledTask[]>(() => loadScheduledTasks());
+  const createScheduledTaskRef = useRef<((spec: string) => { ok: boolean; message: string }) | null>(null);
+  const [plannerExecutorPairing, setPlannerExecutorPairing] = useState<PlannerExecutorPairing>(() =>
+    loadPlannerExecutorPairing()
+  );
+  const plannerExecutorPairingRef = useRef(plannerExecutorPairing);
+  plannerExecutorPairingRef.current = plannerExecutorPairing;
   const sendMessageRef = useRef<((text: string, modeOverride?: ChatMode) => Promise<void> | void) | null>(null);
+  const applyPairingTargetRef = useRef<((targetKey: string) => void) | null>(null);
   const [lastLabView, setLastLabView] = useState<'traces' | 'telemetry' | 'scoreboard'>('traces');
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateDismissed, setUpdateDismissed] = useState(false);
@@ -2664,10 +2690,21 @@ export default function App() {
   );
 
   const handleSelectFileAtLine = useCallback(
-    (path: string, line?: number, openDiff?: boolean, preserveSplit = false) => {
+    (
+      path: string,
+      line?: number,
+      openDiff?: boolean,
+      preserveSplit = false,
+      endLine?: number
+    ) => {
       handleSelectFile(path, preserveSplit);
       if (line && line > 0) {
-        setJumpToLine({ path, line, nonce: Date.now() + Math.random() });
+        setJumpToLine({
+          path,
+          line,
+          endLine: endLine && endLine >= line ? endLine : undefined,
+          nonce: Date.now() + Math.random(),
+        });
       }
       if (openDiff) {
         setOpenDiffSignal({ path, nonce: Date.now() + Math.random() });
@@ -3750,6 +3787,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       log: StudioToolCallLog;
       nextFiles?: WorkspaceFile[];
       taskSteps?: AgentTaskStep[];
+      focusLabel?: string;
+      askQuestionFence?: string;
       artifact?: AgentArtifact;
       visuals?: ChatInlineVisual[];
       edit?: ProposedCodeEdit;
@@ -4486,6 +4525,67 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
             taskSteps: steps,
+          };
+        }
+
+        if (call.name === 'update_focus') {
+          const focus = String(
+            argsObj.focus ?? argsObj.title ?? argsObj.label ?? ''
+          ).trim();
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: focus ? `Focus updated: ${focus}` : 'Missing `focus` phrase.',
+              ok: Boolean(focus),
+              durationMs: 1,
+            },
+            focusLabel: focus || undefined,
+          };
+        }
+
+        if (call.name === 'ask_question') {
+          const normalized = normalizeAskQuestionToolArgs(argsObj);
+          if (!normalized) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: 'ask_question requires `questions: [{ question, options (2-6) }]`.',
+                ok: false,
+                durationMs: 1,
+              },
+            };
+          }
+          const fence = serializeAskQuestionFence(normalized);
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: `Presented ${normalized.questions.length} interactive question(s) and paused for user decision.`,
+              ok: true,
+              durationMs: 1,
+            },
+            askQuestionFence: fence,
+          };
+        }
+
+        if (call.name === 'schedule_task') {
+          const spec = String(
+            argsObj.schedule ?? argsObj.spec ?? argsObj.cron ?? argsObj.prompt ?? ''
+          ).trim();
+          const res = createScheduledTaskRef.current?.(spec) ?? {
+            ok: false,
+            message: 'Scheduler not ready.',
+          };
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: res.message,
+              ok: res.ok,
+              durationMs: 1,
+            },
           };
         }
 
@@ -5304,6 +5404,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             : promptWithContext;
           const mcpToolNames = activeMcpTools.map((t) => t.qualifiedName);
           let accumToolLogs: StudioToolCallLog[] = [];
+          let latestFocusLabel: string | undefined;
+          let pendingAskQuestionFence: string | undefined;
           let latestTaskSteps: AgentTaskStep[] | undefined = initialSeededSteps
             ? initialSeededSteps.map((s) => ({ ...s }))
             : undefined;
@@ -5415,11 +5517,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 }
               }
               if (execRes.edit) latestProposedEdit = execRes.edit;
+              if (execRes.focusLabel) latestFocusLabel = execRes.focusLabel;
+              if (execRes.askQuestionFence) pendingAskQuestionFence = execRes.askQuestionFence;
 
               updateAssistant((msg) => ({
                 ...msg,
                 toolCalls: accumToolLogs,
                 taskSteps: isExecutingPlanTurn ? undefined : latestTaskSteps,
+                focusLabel: latestFocusLabel ?? msg.focusLabel,
                 artifactNames: publishedArtifactNames,
                 inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
                 proposedEdit: latestProposedEdit,
@@ -5430,6 +5535,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               );
             }
 
+            if (pendingAskQuestionFence) {
+              finalDisplayText = [finalDisplayText.trim(), pendingAskQuestionFence]
+                .filter(Boolean)
+                .join('\n\n');
+              break;
+            }
+
             if (accumToolLogs.length > 0) {
               setActiveStreamPhase('streaming');
               roundPrompt = `${roundPrompt}${roundResult.text}\n${xmlResponses.join('\n')}\nAssistant:`;
@@ -5437,11 +5549,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           }
 
           if (finalNativeResult) {
-            const finalContent =
+            let finalContent =
               finalDisplayText.trim() ||
               (accumToolLogs.length > 0
                 ? accumToolLogs.map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``).join('\n\n')
                 : finalNativeResult.text);
+            if (pendingAskQuestionFence && !finalContent.includes('```ask_question')) {
+              finalContent = `${finalContent}\n\n${pendingAskQuestionFence}`.trim();
+            }
             updateAssistant((msg) => ({
               ...msg,
               content: finalContent,
@@ -5575,6 +5690,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               : buildOpenAiToolSchemas(enabledTools, allowOnlineTools, activeMcpTools);
 
           let accumToolLogs: StudioToolCallLog[] = [];
+          let latestFocusLabel: string | undefined;
+          let pendingAskQuestionFence: string | undefined;
           let latestTaskSteps: AgentTaskStep[] | undefined = initialSeededSteps
             ? initialSeededSteps.map((s) => ({ ...s }))
             : undefined;
@@ -5898,11 +6015,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 }
               }
               if (execRes.edit) latestProposedEdit = execRes.edit;
+              if (execRes.focusLabel) latestFocusLabel = execRes.focusLabel;
+              if (execRes.askQuestionFence) pendingAskQuestionFence = execRes.askQuestionFence;
 
               updateAssistant((msg) => ({
                 ...msg,
                 toolCalls: accumToolLogs,
                 taskSteps: isExecutingPlanTurn ? undefined : latestTaskSteps,
+                focusLabel: latestFocusLabel ?? msg.focusLabel,
                 artifactNames: publishedArtifactNames,
                 inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
                 proposedEdit: latestProposedEdit,
@@ -5951,6 +6071,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   ? `${xmlResponses.join('\n')}\nOne or more tool calls returned ok="false". Inspect the error message, fix the tool name/arguments/syntax (remember: no sudo; no npm/cargo; use workspace_read before workspace_replace; use python_exec for Python and github_* for repo actions), and retry once or explain concisely.`
                   : `${xmlResponses.join('\n')}\nUse the tool results above to continue or provide a concise final answer.`,
               });
+            }
+
+            if (pendingAskQuestionFence) {
+              if (!replyText.includes('```ask_question')) {
+                replyText = [replyText.trim(), pendingAskQuestionFence].filter(Boolean).join('\n\n');
+              }
+              break;
             }
 
             // If tools executed on the very last round, summarize results cleanly instead of dropping them
@@ -6273,6 +6400,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             streamPhase: 'thinking',
           }));
 
+          let latestFocusLabel: string | undefined;
+          let pendingAskQuestionFence: string | undefined;
           let latestTaskSteps: AgentTaskStep[] | undefined = initialSeededSteps
             ? initialSeededSteps.map((s) => ({ ...s }))
             : undefined;
@@ -6834,6 +6963,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 }
               }
               if (execRes.edit) latestProposedEdit = execRes.edit;
+              if (execRes.focusLabel) latestFocusLabel = execRes.focusLabel;
+              if (execRes.askQuestionFence) pendingAskQuestionFence = execRes.askQuestionFence;
               const compactToolOutput =
                 execRes.log.output.length > 1050
                   ? `${execRes.log.output.slice(0, 1050).trimEnd()}\n…(truncated)`
@@ -6845,11 +6976,20 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 ...msg,
                 toolCalls: accumToolLogs,
                 taskSteps: isExecutingPlanTurn ? undefined : latestTaskSteps,
+                focusLabel: latestFocusLabel ?? msg.focusLabel,
                 artifactNames: publishedArtifactNames,
                 inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
                 proposedEdit: latestProposedEdit,
                 activeToolName: undefined,
               }));
+            }
+            if (pendingAskQuestionFence) {
+              if (!finalReplyText.includes('```ask_question')) {
+                finalReplyText = [finalReplyText.trim(), pendingAskQuestionFence]
+                  .filter(Boolean)
+                  .join('\n\n');
+              }
+              break;
             }
             if (executedToolsThisRound === 0) {
               consecutiveZeroExecRounds += 1;
@@ -7904,6 +8044,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       const prompt = planTarget
         ? `Execute this planned step on ${planTarget} using workspace_read and workspace_replace: ${stepTitle}`
         : `Execute this planned step using workspace_read and workspace_replace: ${stepTitle}`;
+      if (plannerExecutorPairingRef.current.enabled) {
+        applyPairingTargetRef.current?.(plannerExecutorPairingRef.current.executorTargetKey);
+      }
       void sendMessageRef.current?.(prompt, 'agent');
     },
     [activeFilePath, activePlanInfo.targetFilePath]
@@ -7923,6 +8066,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         ...(planTarget ? [`Target file: ${planTarget}`] : []),
         'Inspect the file with workspace_read and apply concrete improvements directly with workspace_replace.',
       ].join('\n');
+      if (plannerExecutorPairingRef.current.enabled) {
+        applyPairingTargetRef.current?.(plannerExecutorPairingRef.current.executorTargetKey);
+      }
       void sendMessageRef.current?.(prompt, 'agent');
     },
     [activeFilePath, activePlanInfo.targetFilePath]
@@ -8164,6 +8310,16 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 : item
             )
           );
+          if (subagentAutoHandbackRef.current && output) {
+            const payload = `[Subagent Completed · ${role}]:\n${output}`;
+            if (isGeneratingRef.current) {
+              setQueuedMessages((q) => [...q, payload]);
+            } else {
+              void sendMessageRef.current?.(payload);
+            }
+          } else {
+            pushToast(`Subagent ${role} finished`, 'success', summary);
+          }
         } catch (err) {
           const isAbort = err instanceof DOMException && err.name === 'AbortError';
           const msg = err instanceof Error ? err.message : String(err);
@@ -8233,6 +8389,272 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     [openArtifactInInspector, pushToast, upsertArtifact]
   );
 
+  const handleFollowUpSubagent = useCallback(
+    (subagentId: string, followUpText: string) => {
+      const clean = followUpText.trim();
+      if (!clean) return;
+      const existing = subagents.find((s) => s.id === subagentId);
+      if (!existing) return;
+      const priorOut = existing.output ?? existing.summary;
+      const controller = new AbortController();
+      subagentAbortsRef.current.set(subagentId, controller);
+      setSubagents((prev) =>
+        prev.map((s) =>
+          s.id === subagentId
+            ? { ...s, status: 'running', summary: `Follow-up: ${clean.slice(0, 60)}` }
+            : s
+        )
+      );
+      void (async () => {
+        try {
+          const snapshot = filesRef.current;
+          let reply = '';
+          let toolCount = existing.toolCount;
+          if (harnessTarget.kind === 'browser-endpoint') {
+            const matchedProfile = endpointProfilesRef.current.find(
+              (p) => p.id === harnessTarget.endpointId
+            );
+            const base = (harnessTarget.baseUrl || matchedProfile?.baseUrl || '').replace(/\/+$/, '');
+            if (base) {
+              const chatUrl = normalizeBrowserEndpointUrl(base, '/chat/completions');
+              const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+              if (matchedProfile?.apiKey?.trim()) {
+                headers.Authorization = `Bearer ${matchedProfile.apiKey.trim()}`;
+              }
+              const res = await fetch(chatUrl, {
+                method: 'POST',
+                headers,
+                signal: controller.signal,
+                body: JSON.stringify({
+                  model: harnessTarget.model,
+                  messages: [
+                    {
+                      role: 'system',
+                      content: `You are ${existing.role} subagent. Continue from your prior findings.`,
+                    },
+                    { role: 'user', content: existing.prompt },
+                    { role: 'assistant', content: priorOut },
+                    { role: 'user', content: clean },
+                  ],
+                  stream: false,
+                  max_tokens: 320,
+                  temperature: 0.2,
+                }),
+              });
+              if (res.ok) {
+                const json = (await res.json()) as {
+                  choices?: Array<{ message?: { content?: string } }>;
+                };
+                reply = json.choices?.[0]?.message?.content?.trim() ?? '';
+                toolCount += 1;
+              }
+            }
+          }
+          if (!reply) {
+            const hits = grepWorkspaceFiles(snapshot, clean.split(/\s+/)[0] ?? clean, {
+              maxMatches: 6,
+            });
+            reply =
+              hits.length > 0
+                ? hits.map((h) => `- ${h.path}:${h.line} ${h.preview.trim()}`).join('\n')
+                : `Indexed ${snapshot.length} workspace files for follow-up: "${clean}"`;
+            toolCount += 1;
+          }
+          const combinedOutput = `${priorOut}\n\n---\n**Follow-up:** ${clean}\n${reply}`;
+          setSubagents((prev) =>
+            prev.map((s) =>
+              s.id === subagentId
+                ? {
+                    ...s,
+                    status: 'done',
+                    finishedAt: Date.now(),
+                    summary: `Updated (${toolCount} tool ops)`,
+                    output: combinedOutput,
+                    toolCount,
+                  }
+                : s
+            )
+          );
+          if (subagentAutoHandbackRef.current) {
+            const payload = `[Subagent Follow-up · ${existing.role}]:\n${reply}`;
+            if (isGeneratingRef.current) setQueuedMessages((q) => [...q, payload]);
+            else void sendMessageRef.current?.(payload);
+          }
+        } catch (err) {
+          const isAbort = err instanceof DOMException && err.name === 'AbortError';
+          setSubagents((prev) =>
+            prev.map((s) =>
+              s.id === subagentId
+                ? {
+                    ...s,
+                    status: isAbort ? 'cancelled' : 'failed',
+                    finishedAt: Date.now(),
+                    summary: isAbort ? 'Cancelled' : 'Follow-up failed',
+                  }
+                : s
+            )
+          );
+        } finally {
+          subagentAbortsRef.current.delete(subagentId);
+        }
+      })();
+    },
+    [harnessTarget, subagents]
+  );
+
+  // Persist Scheduled Runs & run 1-second timer tick
+  useEffect(() => {
+    saveScheduledTasks(scheduledTasks);
+  }, [scheduledTasks]);
+
+  const handleCreateScheduledTask = useCallback(
+    (spec: string): { ok: boolean; message: string } => {
+      const parsed = parseScheduleCommandArgs(spec);
+      if (parsed.action === 'clear') {
+        setScheduledTasks([]);
+        return { ok: true, message: 'Cleared all scheduled background runs.' };
+      }
+      if (parsed.action === 'list') {
+        setRightInspectorTab('tasks');
+        setShowRightPanel(true);
+        return { ok: true, message: `${scheduledTasks.length} scheduled run(s) active.` };
+      }
+      if (parsed.action === 'error') {
+        return { ok: false, message: parsed.message };
+      }
+      const now = Date.now();
+      const newTask: StudioScheduledTask = {
+        id: `sched-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        label: parsed.label,
+        prompt: parsed.prompt,
+        kind: parsed.kind,
+        intervalMs: parsed.intervalMs,
+        nextRunAt: now + parsed.intervalMs,
+        runCount: 0,
+        paused: false,
+        createdAt: now,
+      };
+      setScheduledTasks((prev) => [newTask, ...prev].slice(0, 16));
+      setRightInspectorTab('tasks');
+      setShowRightPanel(true);
+      return {
+        ok: true,
+        message: `Scheduled "${parsed.label}": ${parsed.prompt.slice(0, 80)}`,
+      };
+    },
+    [scheduledTasks.length]
+  );
+  createScheduledTaskRef.current = handleCreateScheduledTask;
+
+  const handleToggleSchedulePause = useCallback((id: string) => {
+    setScheduledTasks((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              paused: !t.paused,
+              nextRunAt: t.paused ? Date.now() + t.intervalMs : t.nextRunAt,
+            }
+          : t
+      )
+    );
+  }, []);
+
+  const handleDeleteScheduledTask = useCallback((id: string) => {
+    setScheduledTasks((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const fireScheduledTask = useCallback((task: StudioScheduledTask) => {
+    const prompt = `[Scheduled · ${task.label}] ${task.prompt}`;
+    if (isGeneratingRef.current) {
+      setQueuedMessages((q) => [...q, prompt]);
+    } else {
+      void sendMessageRef.current?.(prompt);
+    }
+    const now = Date.now();
+    setScheduledTasks((prev) =>
+      prev.map((t) =>
+        t.id === task.id
+          ? {
+              ...t,
+              runCount: t.runCount + 1,
+              lastRunAt: now,
+              nextRunAt: t.kind === 'interval' ? now + t.intervalMs : t.nextRunAt,
+              paused: t.kind === 'once' ? true : t.paused,
+            }
+          : t
+      )
+    );
+  }, []);
+
+  const handleRunScheduleNow = useCallback(
+    (id: string) => {
+      const hit = scheduledTasks.find((t) => t.id === id);
+      if (hit) fireScheduledTask(hit);
+    },
+    [fireScheduledTask, scheduledTasks]
+  );
+
+  useEffect(() => {
+    const hasActive = scheduledTasks.some((t) => !t.paused);
+    if (!hasActive) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      const due = scheduledTasks.find((t) => !t.paused && t.nextRunAt <= now);
+      if (due) fireScheduledTask(due);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [fireScheduledTask, scheduledTasks]);
+
+  const handleChangePlannerExecutorPairing = useCallback((next: PlannerExecutorPairing) => {
+    setPlannerExecutorPairing(next);
+    savePlannerExecutorPairing(next);
+  }, []);
+
+  const applyPairingTargetForMode = useCallback((targetKey: string) => {
+    if (targetKey === 'hopf-local') {
+      setHarnessTarget({ kind: 'hopf-local' });
+      return;
+    }
+    if (targetKey === 'converted') {
+      setHarnessTarget({ kind: 'converted-local' });
+      return;
+    }
+    if (targetKey.startsWith('endpoint:')) {
+      const rest = targetKey.slice('endpoint:'.length);
+      const sep = rest.indexOf(':');
+      if (sep > 0) {
+        const endpointId = rest.slice(0, sep);
+        const model = rest.slice(sep + 1);
+        const prof = endpointProfilesRef.current.find((p) => p.id === endpointId);
+        if (prof) {
+          setHarnessTarget({
+            kind: 'browser-endpoint',
+            endpointId: prof.id,
+            model,
+            baseUrl: prof.baseUrl,
+          });
+        }
+      }
+    }
+  }, []);
+  applyPairingTargetRef.current = applyPairingTargetForMode;
+
+  const handleChangeChatModeWithPairing = useCallback(
+    (nextMode: ChatMode) => {
+      setChatMode(nextMode);
+      const pairing = plannerExecutorPairingRef.current;
+      if (pairing.enabled) {
+        if (nextMode === 'plan') {
+          applyPairingTargetForMode(pairing.plannerTargetKey);
+        } else if (nextMode === 'agent') {
+          applyPairingTargetForMode(pairing.executorTargetKey);
+        }
+      }
+    },
+    [applyPairingTargetForMode]
+  );
+
   const [queuedTerminalCommand, setQueuedTerminalCommand] = useState<QueuedTerminalCommand | null>(
     null
   );
@@ -8259,26 +8681,36 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           pushToast('Conversation already compact', 'info', '2 or fewer turns in active thread');
           return;
         }
+        const artifactNames = artifacts.map((a) => a.name);
         setMessages((prev) => {
           if (prev.length <= 2) return prev;
-          const older = prev.slice(0, -2);
-          const recent = prev.slice(-2);
-          const digest = older
-            .map((m) => {
-              const snippet = m.content.replace(/\s+/g, ' ').trim().slice(0, 140);
-              return `- **${m.role === 'user' ? 'User' : 'Assistant'}**: ${snippet}${m.content.length > 140 ? '…' : ''}`;
-            })
-            .join('\n');
+          const keepTail = prev.length > 6 ? 4 : 2;
+          const older = prev.slice(0, -keepTail);
+          const recent = prev.slice(-keepTail);
+          const digest = buildStructuredCompactSummary(older, modifiedPaths, artifactNames);
           const summaryMsg: ChatMessage = {
             id: `compact-${Date.now()}`,
             role: 'assistant',
             mode: chatMode,
-            content: `### Compacted Earlier Context (${older.length} turns)\n${digest}`,
+            content: digest,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           };
           return [summaryMsg, ...recent];
         });
-        pushToast('Compacted earlier turns', 'success', 'Summarized older history into context digest');
+        pushToast(
+          'Compacted earlier turns',
+          'success',
+          'Built structured Context Summary (goals, files, verified commands)'
+        );
+        return;
+      }
+      if (name === 'schedule') {
+        const res = handleCreateScheduledTask(args);
+        pushToast(
+          res.ok ? 'Scheduled Task' : 'Schedule Syntax',
+          res.ok ? 'success' : 'info',
+          res.message
+        );
         return;
       }
       if (name === 'export') {
@@ -8570,7 +9002,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
   const handleApproveArtifact = useCallback(
     (art: AgentArtifact, comments: readonly string[]) => {
       setActiveArtifactId(null);
-      setChatMode('agent');
+      handleChangeChatModeWithPairing('agent');
       setCenterView('agent');
       setMobilePane('main');
       const noteBlock =
@@ -8582,7 +9014,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         'agent'
       );
     },
-    [handleSendMessage]
+    [handleChangeChatModeWithPairing, handleSendMessage]
   );
 
   const handleApproveArtifactByName = useCallback(
@@ -8591,14 +9023,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       if (matched) {
         handleApproveArtifact(matched, []);
       } else {
-        setChatMode('agent');
+        handleChangeChatModeWithPairing('agent');
         void handleSendMessage(
           `Approved plan (${name}). Proceed to implement the plan cleanly in the workspace.`,
           'agent'
         );
       }
     },
-    [artifacts, handleApproveArtifact, handleSendMessage]
+    [artifacts, handleApproveArtifact, handleChangeChatModeWithPairing, handleSendMessage]
   );
 
   const handlePreviewCodeBlockDiff = useCallback(
@@ -8764,12 +9196,12 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       onOpenArtifactByName={handleOpenArtifactByName}
       artifacts={artifacts}
       onOpenFile={handleSelectFile}
-      onOpenFileAtLine={(path, line) => {
+      onOpenFileAtLine={(path, line, endLine) => {
         const stayingInAgent = centerViewRef.current === 'agent';
         if (stayingInAgent && !splitWorkspace) {
           toggleSplitWorkspace(true);
         }
-        handleSelectFileAtLine(path, line, false, stayingInAgent);
+        handleSelectFileAtLine(path, line, false, stayingInAgent, endLine);
       }}
       onUploadFilesFromChat={() => handleTriggerUploadFiles(true)}
       onDropFilesToChat={(dropped) => void handleIngestUploadedFiles(dropped, true)}
@@ -8777,7 +9209,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       localImportNotice={localImportNotice}
       onClearLocalImportNotice={() => setLocalImportNotice(null)}
       chatMode={chatMode}
-      onChangeChatMode={setChatMode}
+      onChangeChatMode={handleChangeChatModeWithPairing}
       projectWorkflows={projectWorkflows}
       projectRules={projectRules}
       projectRulesEnabled={projectRulesEnabled}
@@ -8825,6 +9257,17 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       hasTerminalOutput={Boolean(agentExecMirror)}
       hasLatestTrace={traces.length > 0}
       artifactCount={artifacts.length}
+      activeBackgroundCount={
+        subagents.filter((s) => s.status === 'running' || s.status === 'queued').length +
+        scheduledTasks.filter((t) => !t.paused).length
+      }
+      onOpenTasksInspector={() => {
+        setRightInspectorTab('tasks');
+        setShowRightPanel(true);
+        setMobilePane('telemetry');
+      }}
+      plannerExecutorEnabled={plannerExecutorPairing.enabled}
+      onOpenProvidersSettings={() => openSettings('models', 'providers')}
       onQuickLoadPresetModel={(url) => void handleImportConvertedUrl(url)}
       manifold={manifold}
       activeStreamPhase={activeStreamPhase}
@@ -10158,6 +10601,17 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   onDismissSubagent={handleDismissSubagent}
                   onInsertSubagentResult={handleInsertSubagentResult}
                   onSaveSubagentArtifact={handleSaveSubagentArtifact}
+                  onFollowUpSubagent={handleFollowUpSubagent}
+                  subagentAutoHandback={subagentAutoHandback}
+                  onToggleSubagentAutoHandback={() => setSubagentAutoHandback((v) => !v)}
+                  scheduledTasks={scheduledTasks}
+                  onCreateScheduledTask={(spec) => {
+                    const res = handleCreateScheduledTask(spec);
+                    pushToast(res.ok ? 'Scheduled Run' : 'Schedule Syntax', res.ok ? 'success' : 'info', res.message);
+                  }}
+                  onToggleSchedulePause={handleToggleSchedulePause}
+                  onRunScheduleNow={handleRunScheduleNow}
+                  onDeleteScheduledTask={handleDeleteScheduledTask}
                   onClosePanel={() => {
                     if (mobilePane === 'telemetry') {
                       setMobilePane('main');
@@ -10279,6 +10733,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         bridgeState={bridgeState}
         onConnectBridge={() => GLOBAL_LOOPBACK_BRIDGE.connect()}
         onDisconnectBridge={() => GLOBAL_LOOPBACK_BRIDGE.disconnect()}
+        plannerExecutorPairing={plannerExecutorPairing}
+        onChangePlannerExecutorPairing={handleChangePlannerExecutorPairing}
         installedSkills={installedSkills}
         mcpServers={mcpServers}
         syncingMcpServerId={syncingMcpServerId}

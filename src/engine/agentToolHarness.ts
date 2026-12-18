@@ -22,6 +22,9 @@ export type AgentToolName =
   | 'linux_exec'
   | 'python_exec'
   | 'task_plan'
+  | 'update_focus'
+  | 'ask_question'
+  | 'schedule_task'
   | 'artifact_write'
   | 'web_search'
   | 'github_fetch'
@@ -293,6 +296,74 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
         prompt: { type: 'string', description: 'Focused assignment for the background subagent' },
       },
       required: ['role', 'prompt'],
+    },
+  },
+  {
+    name: 'update_focus',
+    label: 'Update Live Focus',
+    category: 'planning',
+    description:
+      'Publish a concise 3-8 word present-participle phase label shown to the user while low-level tool actions stay collapsed (e.g. "Inspecting Hopf kernel math").',
+    requiresReviewInSafeMode: false,
+    sampleArgs: { focus: 'Inspecting workspace kernel implementation' },
+    parameters: {
+      type: 'object',
+      properties: {
+        focus: { type: 'string', description: 'Concise present-participle phrase describing current phase' },
+      },
+      required: ['focus'],
+    },
+  },
+  {
+    name: 'ask_question',
+    label: 'Ask Decision Question',
+    category: 'planning',
+    description:
+      'Present structured multiple-choice clarification cards to the user and pause cleanly for selection.',
+    requiresReviewInSafeMode: false,
+    sampleArgs: {
+      questions: [
+        {
+          question: 'Which weight code should we benchmark?',
+          options: ['(Recommended) Hopf 2I (3.00 bpw)', 'E8 v10 (2.75 bpw)'],
+          is_multi_select: false,
+        },
+      ],
+    },
+    parameters: {
+      type: 'object',
+      properties: {
+        questions: {
+          type: 'array',
+          description: '1 to 4 decision questions with 2-6 options each',
+          items: {
+            type: 'object',
+            properties: {
+              question: { type: 'string' },
+              options: { type: 'array', items: { type: 'string' } },
+              is_multi_select: { type: 'boolean' },
+            },
+            required: ['question', 'options'],
+          },
+        },
+      },
+      required: ['questions'],
+    },
+  },
+  {
+    name: 'schedule_task',
+    label: 'Schedule Background Task',
+    category: 'planning',
+    description:
+      'Create a one-shot timer or recurring background prompt schedule (e.g. "in 5m Check build", "every 10m Summarize status").',
+    requiresReviewInSafeMode: false,
+    sampleArgs: { schedule: 'every 10m Summarize workspace status and pending edits' },
+    parameters: {
+      type: 'object',
+      properties: {
+        schedule: { type: 'string', description: 'Schedule spec: in <N><s|m|h> <prompt> or every <N><s|m|h> <prompt>' },
+      },
+      required: ['schedule'],
     },
   },
   {
@@ -1058,6 +1129,13 @@ const TOOL_NAME_ALIASES: Record<string, AgentToolName> = {
   subagent: 'spawn_subagent',
   delegate: 'spawn_subagent',
   invoke_subagent: 'spawn_subagent',
+  focus: 'update_focus',
+  set_focus: 'update_focus',
+  ask: 'ask_question',
+  clarify: 'ask_question',
+  schedule: 'schedule_task',
+  cron: 'schedule_task',
+  timer: 'schedule_task',
   search_web: 'web_search',
 };
 
@@ -1379,6 +1457,16 @@ function normalizeResolvedToolCall(
     if (args.steps === undefined) {
       const altSteps = args.tasks ?? args.plan ?? args.items ?? args.checklist;
       if (altSteps !== undefined) args.steps = altSteps;
+    }
+  } else if (name === 'update_focus') {
+    if (typeof args.focus !== 'string' || !args.focus.trim()) {
+      const alt = args.status ?? args.title ?? args.label ?? args.summary;
+      if (typeof alt === 'string' && alt.trim()) args.focus = alt.trim();
+    }
+  } else if (name === 'schedule_task') {
+    if (typeof args.schedule !== 'string' || !args.schedule.trim()) {
+      const alt = args.spec ?? args.cron ?? args.command ?? args.prompt;
+      if (typeof alt === 'string' && alt.trim()) args.schedule = alt.trim();
     }
   } else if (name === 'spawn_subagent') {
     if (typeof args.role !== 'string' || !args.role.trim()) {
@@ -2964,6 +3052,9 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
   if (enabled.linux_exec) toolSpecs.push('linux_exec: command');
   if (enabled.python_exec) toolSpecs.push('python_exec: code');
   if (enabled.task_plan) toolSpecs.push('task_plan: steps');
+  if (enabled.update_focus) toolSpecs.push('update_focus: focus');
+  if (enabled.ask_question) toolSpecs.push('ask_question: questions');
+  if (enabled.schedule_task) toolSpecs.push('schedule_task: schedule');
   if (enabled.spawn_subagent) toolSpecs.push('spawn_subagent: role, prompt');
   if (enabled.artifact_write) toolSpecs.push('artifact_write: name, title, content');
   if (hasGithubContext) {

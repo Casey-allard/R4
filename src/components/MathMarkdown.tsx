@@ -1,5 +1,6 @@
 import { Fragment, ReactNode } from 'react';
 import { FileCode2 } from 'lucide-react';
+import { parseFileLinkTarget } from '../engine/antigravityStudioUpgrades';
 import { parseInlineFileCitation } from '../engine/editorIdeHelpers';
 import {
   InlineMarkdownToken,
@@ -40,7 +41,7 @@ function renderTokens(
   codeClassName: string,
   keyPrefix = '',
   workspacePaths?: readonly string[],
-  onOpenFileAtLine?: (path: string, line?: number) => void
+  onOpenFileAtLine?: (path: string, line?: number, endLine?: number) => void
 ): ReactNode[] {
   return tokens.map((token, idx) => {
     const key = `${keyPrefix}${idx}`;
@@ -109,7 +110,25 @@ function renderTokens(
           />
         );
       }
-      case 'link':
+      case 'link': {
+        if (workspacePaths && onOpenFileAtLine) {
+          const hit = parseFileLinkTarget(token.href, workspacePaths);
+          if (hit) {
+            return (
+              <button
+                key={key}
+                type="button"
+                data-testid="inline-file-link-pill"
+                title={`Open ${hit.path}${hit.startLine ? `:${hit.startLine}${hit.endLine ? `-${hit.endLine}` : ''}` : ''}`}
+                onClick={() => onOpenFileAtLine(hit.path, hit.startLine, hit.endLine)}
+                className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1.5 py-0.5 align-baseline font-mono text-[11.5px] text-[var(--studio-accent-text)] transition-colors hover:brightness-110 cursor-pointer"
+              >
+                <FileCode2 className="h-3 w-3 shrink-0 text-[var(--studio-accent)]" />
+                <span>{token.label || hit.displayLabel}</span>
+              </button>
+            );
+          }
+        }
         return (
           <a
             key={key}
@@ -121,6 +140,7 @@ function renderTokens(
             {token.label}
           </a>
         );
+      }
       case 'bold':
         return (
           <strong key={key} className="font-semibold text-[var(--studio-text-primary)]">
@@ -158,7 +178,7 @@ export function InlineMarkdownWithMath({
   text: string;
   codeClassName?: string;
   workspacePaths?: readonly string[];
-  onOpenFileAtLine?: (path: string, line?: number) => void;
+  onOpenFileAtLine?: (path: string, line?: number, endLine?: number) => void;
 }) {
   const tokens = tokenizeInlineMarkdownWithMath(text);
   return <>{renderTokens(tokens, codeClassName, '', workspacePaths, onOpenFileAtLine)}</>;
