@@ -12,7 +12,11 @@
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CudaDriver, DeviceBuf};
 use std::f64::consts::LN_2;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
+
+/// The training step a --grad-compare line belongs to (printed as step=N).
+static GC_STEP: AtomicUsize = AtomicUsize::new(1);
 use uor_r4_core::model::{
     default_v5_expert_inter, default_v5_ro_dim, default_v5_shared_inter, eval_ngram_baselines,
     find_clean_prompt_start, forward_step_exact, forward_step_with_rep_penalty, quantize_gate_bias_q8,
@@ -65,6 +69,8 @@ pub struct Gate1Config {
     /// B1 check (training only): at step 1, every block also runs the old atomicAdd expert backward on a copy of its inputs
     /// and prints the relative L2 error and cosine of grad_up and grad_down, and the bit mismatches of d_carrier and d_gate_diff.
     pub grad_compare: bool,
+    /// With grad_compare: compare at steps 1..=grad_compare_steps (default 1), each against the old kernels on that step's inputs.
+    pub grad_compare_steps: usize,
     /// Rule 4 bake-off: routed-expert weight code (0 = v19 ternary, 1 = E8 2-level share-half,
     /// 2 = Hopf 2I 1-level). Codes 1 and 2 train on a dequantized f32 copy and export nothing.
     pub weight_code: i32,
@@ -420,7 +426,8 @@ unsafe fn adamw_v10_compare(
     let e_ov = bits(&drv.dtoh_copy(ov)?, &drv.dtoh_copy(&c_ov)?, |x: i32| x);
     let total = e_sh + e_m + e_v + e_dq + e_ix + e_qn + e_gg + e_ov;
     println!(
-        "[GRAD-COMPARE-B2] step=1 block={block} commit_{name} bit_mismatches={total}/{} shadow={e_sh} m={e_m} v={e_v} deq={e_dq} idx={e_ix} q={e_qn} g={e_gg} ovf={e_ov}",
+        "[GRAD-COMPARE-B2] step={} block={block} commit_{name} bit_mismatches={total}/{} shadow={e_sh} m={e_m} v={e_v} deq={e_dq} idx={e_ix} q={e_qn} g={e_gg} ovf={e_ov}",
+        GC_STEP.load(Ordering::Relaxed),
         rows * cols
     );
     Ok(())
@@ -477,7 +484,7 @@ fn b2_compare_bits_i32(drv: &CudaDriver, name: &str, block: usize, new: &DeviceB
     if mism > 0 {
         println!("[GRAD-COMPARE-B2] {name} first mismatches (index, new, old): {first:?}");
     }
-    println!("[GRAD-COMPARE-B2] step=1 block={block} {name} bit_mismatches={mism}/{}", a.len());
+    println!("[GRAD-COMPARE-B2] step={} block={block} {name} bit_mismatches={mism}/{}", GC_STEP.load(Ordering::Relaxed), a.len());
     Ok(())
 }
 
@@ -489,7 +496,7 @@ fn b2_compare_print(drv: &CudaDriver, name: &str, block: i64, new: &DeviceBuf<'_
     let (a, b) = (&a[..len], &b[..len]);
     let mism = a.iter().zip(b).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
     let (rel, cos) = rel_l2_cos(a, b);
-    println!("[GRAD-COMPARE-B2] step=1 block={block} {name} bit_mismatches={mism}/{len} rel_l2={rel:.3e} cos={cos:.9}");
+    println!("[GRAD-COMPARE-B2] step={} block={block} {name} bit_mismatches={mism}/{len} rel_l2={rel:.3e} cos={cos:.9}", GC_STEP.load(Ordering::Relaxed));
     Ok(())
 }
 
@@ -2671,6 +2678,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         log_wc_rms(&drv, &gpu_blocks, d, 0)?;
     }
     for step in 1..=gcfg.steps {
+        GC_STEP.store(step, Ordering::Relaxed);
         let diag_now = gcfg.diag_every > 0 && step % gcfg.diag_every == 0;
         if diag_now {
             for rs in d_router_stats.iter_mut() {
@@ -2932,7 +2940,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 p2.push(gb.up_deq.as_param());
                 p2.push(gb.down_deq.as_param());
                 if kernels.code == 3 {
-                    let fwd_cmp = gcfg.grad_compare && step == 1;
+                    let fwd_cmp = gcfg.grad_compare && step <= gcfg.grad_compare_steps;
                     // --grad-compare: the old kernel on copies of the three buffers it writes, compared after the new path.
                     let old = if fwd_cmp {
                         drv.synchronize()?;
@@ -3069,7 +3077,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         if gcfg.weight_code == 3 && drv.dtoh_copy(&fwd_i8.bad)?[0] != 0 {
             return Err(format!("step {step}: a v10 expert weight is not its group scale times an int8 (deq does not decode from the planes); the int8 expert forward refuses").into());
         }
-        let gc_now = gcfg.grad_compare && step == 1;
+        let gc_now = gcfg.grad_compare && step <= gcfg.grad_compare_steps;
         if gc_now {
             let mut po = gvoc_params;
             po[2] = gc2_out.as_param();
@@ -3294,7 +3302,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut inter_i32),
             ];
             if kernels.code != 0 {
-                let compare = gcfg.grad_compare && step == 1;
+                let compare = gcfg.grad_compare && step <= gcfg.grad_compare_steps;
                 let mut dc_before: Vec<f32> = Vec::new();
                 if compare {
                     // The old atomicAdd kernel on a copy of d_carrier, into zeroed scratch gradients and gate output.
@@ -3351,9 +3359,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     let starts = drv.dtoh_copy(&b1_bufs.starts)?;
                     let used = starts.windows(2).filter(|w| w[1] > w[0]).count();
                     println!(
-                        "[GRAD-COMPARE] step=1 block={bi} grad_up rel_l2={ru:.3e} cos={cu:.9} | grad_down rel_l2={rd:.3e} cos={cd:.9} | \
+                        "[GRAD-COMPARE] step={} block={bi} grad_up rel_l2={ru:.3e} cos={cu:.9} | grad_down rel_l2={rd:.3e} cos={cd:.9} | \
                          d_carrier bit mismatches={dcm}/{} | d_gate_diff bit mismatches={gtm}/{n_tok} | routes={} experts_used={used}",
-                        n_tok * d, starts[ne]
+                        GC_STEP.load(Ordering::Relaxed),                         n_tok * d, starts[ne]
                     );
                 }
             } else {
