@@ -6,6 +6,7 @@
 
 pub mod hopf2i;
 pub mod model;
+pub mod s3_harmonics;
 pub mod stage2c;
 pub mod stage3;
 pub mod tilebank;
