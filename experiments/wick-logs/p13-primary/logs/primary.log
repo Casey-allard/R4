@@ -1,0 +1,24 @@
+=== 2026-12-18T22:26:27Z P13 Primary S3 (W=64) 4-Arm Bake-Off start | head=aec74f1
+[BUILD] Rebuilding uor-r4-cuda-train at aec74f1 (bin_ts=1797632556 < commit_ts=1797632770)
+   Compiling uor-r4-cuda-train v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/crates/uor-r4-cuda-train)
+    Finished `release` profile [optimized] target(s) in 19.10s
+--- 2026-12-18T22:26:46Z Launching arm P3P-L8-W64 (--s3-primary --s3-bandlimit 8 --tc-trunk)
+  arm P3P-L8-W64 DONE: NaN=0 dhmem=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 517.9s (47454 train tok/s) | train NLL 8.4397 -> 3.0088 | val NLL 8.4395 -> 3.3057 | [VAL   step=2000/20000] NLL=3.3057 | BPT=4.769 | est_BPB=2.568 (vs Uni=-2.142, Bi=-0.549) | Serve_Top1=36.64% (n=64926)
+  arm P3P-L8-W64 S3-P13: [S3-P13 step=2000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.051e-2 grad_c=3.271e-3 grad_rotor=1.588e-1 (oh=7.222e-2 wrot=1.414e-1 om_blk0=1.675e-2) grad_gate=1.707e-2
+--- 2026-12-18T22:35:46Z Launching arm P3P-L1-W64 (--s3-primary --s3-bandlimit 1 --tc-trunk)
+  arm P3P-L1-W64 DONE: NaN=0 dhmem=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 519.3s (47323 train tok/s) | train NLL 8.4397 -> 3.0043 | val NLL 8.4395 -> 3.3029 | [VAL   step=2000/20000] NLL=3.3029 | BPT=4.765 | est_BPB=2.566 (vs Uni=-2.144, Bi=-0.552) | Serve_Top1=36.69% (n=64926)
+  arm P3P-L1-W64 S3-P13: [S3-P13 step=2000] s3_primary=true L_max=1 null=none grad_route=all | grad_g=9.697e-3 grad_c=5.323e-3 grad_rotor=4.088e-2 (oh=1.645e-2 wrot=3.742e-2 om_blk0=4.213e-3) grad_gate=1.776e-2
+--- 2026-12-18T22:44:46Z Launching arm P3P-Null-W64 (--s3-primary --s3-bandlimit 8 --s3-null permuted-class-live --tc-trunk)
+  arm P3P-Null-W64 DONE: NaN=0 dhmem=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 517.9s (47455 train tok/s) | train NLL 8.4415 -> 3.0068 | val NLL 8.4399 -> 3.3055 | [VAL   step=2000/20000] NLL=3.3055 | BPT=4.769 | est_BPB=2.568 (vs Uni=-2.142, Bi=-0.550) | Serve_Top1=36.68% (n=64926)
+  arm P3P-Null-W64 S3-P13: [S3-P13 step=2000] s3_primary=true L_max=8 null=permuted-class-live grad_route=all | grad_g=1.287e-2 grad_c=3.620e-3 grad_rotor=8.331e-2 (oh=3.408e-2 wrot=7.602e-2 om_blk0=7.652e-3) grad_gate=1.638e-2
+--- 2026-12-18T22:53:46Z Launching arm P3P-S3B8-L8-W64 (--stage3b-chunk 8 --s3-primary --s3-bandlimit 8 --tc-trunk)
+  arm P3P-S3B8-L8-W64 DONE: NaN=0 dhmem=0 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 399.4s (61535 train tok/s) | train NLL 8.4395 -> 3.0500 | val NLL 8.4386 -> 3.3507 | [VAL   step=2000/20000] NLL=3.3507 | BPT=4.834 | est_BPB=2.603 (vs Uni=-2.107, Bi=-0.514) | Serve_Top1=35.77% (n=64926)
+  arm P3P-S3B8-L8-W64 S3-P13: [S3-P13 step=2000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.039e-2 grad_c=3.403e-3 grad_rotor=8.805e-2 (oh=3.182e-2 wrot=8.210e-2 om_blk0=8.913e-3) grad_gate=8.575e-3
+=== 2026-12-18T23:00:47Z Summary Table
+| Arm | Val2000 NLL | BPB | Train tok/s | Wall s | dhmem | d_v | d_qk | NaN | S3-P13 step=2000 |
+|---|---|---|---|---|---|---|---|---|---|
+| P3P-L8-W64 | 3.3057 | 2.568 | 47454 | 517.9 | 0 | 0 | 1 | 0 | [S3-P13 step=2000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.051e-2 grad_c=3.271e-3 grad_rotor=1.588e-1 (oh=7.222e-2 wrot=1.414e-1 om_blk0=1.675e-2) grad_gate=1.707e-2 |
+| P3P-L1-W64 | 3.3029 | 2.566 | 47323 | 519.3 | 0 | 0 | 0 | 0 | [S3-P13 step=2000] s3_primary=true L_max=1 null=none grad_route=all | grad_g=9.697e-3 grad_c=5.323e-3 grad_rotor=4.088e-2 (oh=1.645e-2 wrot=3.742e-2 om_blk0=4.213e-3) grad_gate=1.776e-2 |
+| P3P-Null-W64 | 3.3055 | 2.568 | 47455 | 517.9 | 0 | 0 | 0 | 0 | [S3-P13 step=2000] s3_primary=true L_max=8 null=permuted-class-live grad_route=all | grad_g=1.287e-2 grad_c=3.620e-3 grad_rotor=8.331e-2 (oh=3.408e-2 wrot=7.602e-2 om_blk0=7.652e-3) grad_gate=1.638e-2 |
+| P3P-S3B8-L8-W64 | 3.3507 | 2.603 | 61535 | 399.4 | 0 | 0 | 0 | 0 | [S3-P13 step=2000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.039e-2 grad_c=3.403e-3 grad_rotor=8.805e-2 (oh=3.182e-2 wrot=8.210e-2 om_blk0=8.913e-3) grad_gate=8.575e-3 |
+P13_PRIMARY_DONE 2026-12-18T23:00:47Z
