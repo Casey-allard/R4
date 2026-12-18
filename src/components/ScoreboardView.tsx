@@ -17,15 +17,29 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  type WeightCodeBakeoffRow,
   matvecHopf2IAddOnly,
   quantizeMatrixHopf2I,
+  runGeometricWeightCodeBakeoff,
 } from '../engine/geometricWeightCodes';
 import {
   WasmSimd128Hopf2IEngine,
-  benchmarkHopf2IWasmVsScalar,
   computeHopf2IParityHash,
   packHopf2IMatrixForWasm,
 } from '../engine/uorHopf2IWasm';
+import {
+  type Hopf2IWebGpuVsWasmReport,
+  benchmarkHopf2IWebGpuVsWasm,
+} from '../engine/uorHopf2IWebGpu';
+import {
+  type UordPacket,
+  type UordShardManifest,
+  decodeUordPacket,
+  encodeUordPacket,
+  floatLogProbToQ88,
+  parseUordShardManifest,
+  q88ToFloatLogProb,
+} from '../engine/uorDistillSchema';
 import {
   EVAL_RECEIPT_SCHEMA_VERSION,
   UorEvalReceipt,
@@ -150,16 +164,18 @@ const V11_RESEARCH_MILESTONES: readonly V11MilestoneRow[] = [
   },
 ];
 
-interface Hopf2IWasmCardReport {
-  readonly rows: number;
-  readonly cols: number;
-  readonly wasmMs: number;
-  readonly scalarBigIntMs: number;
-  readonly speedup: number;
-  readonly bitExact: boolean;
+interface Hopf2IWasmCardReport extends Hopf2IWebGpuVsWasmReport {
   readonly cosineVsFloat64: number;
   readonly parityHashPrefix: string;
   readonly tamperCaught: boolean;
+}
+
+interface UordInspectorResult {
+  readonly sourceLabel: string;
+  readonly kind: 'packet' | 'manifest';
+  readonly packet?: UordPacket;
+  readonly manifest?: UordShardManifest;
+  readonly tamperCaught?: boolean;
 }
 
 export function ScoreboardView({
@@ -184,11 +200,19 @@ export function ScoreboardView({
   const [hopf2IRunning, setHopf2IRunning] = useState(false);
   const [hopf2IError, setHopf2IError] = useState<string | null>(null);
 
-  const handleRunHopf2IWasmBench = () => {
+  const [bakeoffRows, setBakeoffRows] = useState<WeightCodeBakeoffRow[] | null>(null);
+  const [bakeoffDist, setBakeoffDist] = useState<'heavy-tailed-t4' | 'gaussian'>('heavy-tailed-t4');
+  const [bakeoffRunning, setBakeoffRunning] = useState(false);
+
+  const [uordInspection, setUordInspection] = useState<UordInspectorResult | null>(null);
+  const [uordError, setUordError] = useState<string | null>(null);
+  const uordFileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleRunHopf2IWasmBench = async () => {
     setHopf2IRunning(true);
     setHopf2IError(null);
     try {
-      const perf = benchmarkHopf2IWasmVsScalar(256, 512, 12);
+      const perf = await benchmarkHopf2IWebGpuVsWasm(256, 512, 12);
       const rows = 32;
       const cols = 128;
       const w = new Float32Array(rows * cols);
@@ -227,12 +251,7 @@ export function ScoreboardView({
       const tamperCaught = computeHopf2IParityHash(tampered) !== baseHash;
 
       setHopf2IBench({
-        rows: perf.rows,
-        cols: perf.cols,
-        wasmMs: perf.wasmMs,
-        scalarBigIntMs: perf.scalarBigIntMs,
-        speedup: perf.speedup,
-        bitExact: perf.bitExact,
+        ...perf,
         cosineVsFloat64,
         parityHashPrefix: baseHash.slice(0, 16),
         tamperCaught,
@@ -241,6 +260,82 @@ export function ScoreboardView({
       setHopf2IError(err instanceof Error ? err.message : String(err));
     } finally {
       setHopf2IRunning(false);
+    }
+  };
+
+  const handleRunWeightCodeBakeoff = () => {
+    setBakeoffRunning(true);
+    try {
+      setBakeoffRows(runGeometricWeightCodeBakeoff(32, 128));
+    } finally {
+      setBakeoffRunning(false);
+    }
+  };
+
+  const handleVerifyCanonicalUord = () => {
+    setUordError(null);
+    try {
+      const bytes = encodeUordPacket({
+        vocabSize: 32000,
+        topK: 3,
+        flags: 0,
+        tokens: [
+          {
+            tokenId: 42,
+            candidates: [
+              { id: 100, q88LogProb: floatLogProbToQ88(-0.25) },
+              { id: 200, q88LogProb: floatLogProbToQ88(-1.5) },
+              { id: 300, q88LogProb: floatLogProbToQ88(-4.125) },
+            ],
+          },
+          {
+            tokenId: 999,
+            candidates: [
+              { id: 5, q88LogProb: floatLogProbToQ88(-0.125) },
+              { id: 77, q88LogProb: floatLogProbToQ88(-2.75) },
+              { id: 1234, q88LogProb: floatLogProbToQ88(-6.5) },
+            ],
+          },
+        ],
+      });
+      const packet = decodeUordPacket(bytes);
+      const tampered = bytes.slice();
+      tampered[26] ^= 0x01;
+      let tamperCaught = false;
+      try {
+        decodeUordPacket(tampered);
+      } catch {
+        tamperCaught = true;
+      }
+      setUordInspection({
+        sourceLabel: 'canonical-fixture-v1.uord',
+        kind: 'packet',
+        packet,
+        tamperCaught,
+      });
+    } catch (err) {
+      setUordError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleUordFileUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    setUordError(null);
+    try {
+      if (file.name.endsWith('.json')) {
+        const text = await file.text();
+        const manifest = parseUordShardManifest(text);
+        setUordInspection({ sourceLabel: file.name, kind: 'manifest', manifest });
+      } else {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const packet = decodeUordPacket(bytes);
+        setUordInspection({ sourceLabel: file.name, kind: 'packet', packet });
+      }
+    } catch (err) {
+      setUordError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (uordFileRef.current) uordFileRef.current.value = '';
     }
   };
 
@@ -789,53 +884,279 @@ export function ScoreboardView({
         )}
 
         {hopf2IBench && (
-          <div
-            data-testid="hopf2i-wasm-bench-results"
-            className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-5"
-          >
-            <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
-              <div className="text-[10px] text-[var(--studio-text-muted)]">
-                WASM SIMD128 ({hopf2IBench.rows}×{hopf2IBench.cols})
+          <div className="space-y-2">
+            <div
+              data-testid="hopf2i-wasm-bench-results"
+              className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-3 lg:grid-cols-6"
+            >
+              <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+                <div className="text-[10px] text-[var(--studio-text-muted)]">
+                  WASM SIMD128 ({hopf2IBench.rows}×{hopf2IBench.cols})
+                </div>
+                <div className="mt-0.5 font-semibold text-[var(--studio-success-text)]">
+                  {hopf2IBench.wasmMs} ms
+                </div>
               </div>
-              <div className="mt-0.5 font-semibold text-[var(--studio-success-text)]">
-                {hopf2IBench.wasmMs} ms
+              <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+                <div className="text-[10px] text-[var(--studio-text-muted)]">WebGPU WGSL I64</div>
+                <div
+                  className={`mt-0.5 font-semibold ${
+                    hopf2IBench.webgpuAvailable && hopf2IBench.webgpuBitExact
+                      ? 'text-[var(--studio-success-text)]'
+                      : 'text-[var(--studio-text-secondary)]'
+                  }`}
+                >
+                  {hopf2IBench.webgpuAvailable && hopf2IBench.webgpuMs !== null
+                    ? `${hopf2IBench.webgpuMs} ms · ${hopf2IBench.webgpuBitExact ? 'BIT-EXACT' : 'ERR'}`
+                    : 'WebGPU N/A · WASM'}
+                </div>
+              </div>
+              <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+                <div className="text-[10px] text-[var(--studio-text-muted)]">Scalar BigInt Ref</div>
+                <div className="mt-0.5 font-semibold text-[var(--studio-text-primary)]">
+                  {hopf2IBench.scalarBigIntMs} ms
+                </div>
+              </div>
+              <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+                <div className="text-[10px] text-[var(--studio-text-muted)]">WASM Speedup</div>
+                <div className="mt-0.5 font-semibold text-[var(--studio-accent-ink)]">
+                  {hopf2IBench.wasmSpeedup}× · {hopf2IBench.wasmBitExact ? 'BIT-EXACT' : 'MISMATCH'}
+                </div>
+              </div>
+              <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+                <div className="text-[10px] text-[var(--studio-text-muted)]">Cosine vs Float64</div>
+                <div className="mt-0.5 font-semibold text-[var(--studio-text-primary)]">
+                  {hopf2IBench.cosineVsFloat64.toFixed(6)}
+                </div>
+              </div>
+              <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+                <div className="text-[10px] text-[var(--studio-text-muted)]">
+                  WO-04 ({hopf2IBench.parityHashPrefix}…)
+                </div>
+                <div
+                  className={`mt-0.5 font-semibold ${
+                    hopf2IBench.tamperCaught
+                      ? 'text-[var(--studio-success-text)]'
+                      : 'text-[var(--studio-danger-text)]'
+                  }`}
+                >
+                  {hopf2IBench.tamperCaught ? 'TAMPER CAUGHT' : 'TAMPER MISSED'}
+                </div>
               </div>
             </div>
-            <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
-              <div className="text-[10px] text-[var(--studio-text-muted)]">Scalar BigInt Ref</div>
-              <div className="mt-0.5 font-semibold text-[var(--studio-text-primary)]">
-                {hopf2IBench.scalarBigIntMs} ms
+            {hopf2IBench.webgpuAdapterLabel && (
+              <div className="font-mono text-[10px] text-[var(--studio-text-muted)]">
+                WebGPU Adapter: {hopf2IBench.webgpuAdapterLabel}
+                {hopf2IBench.webgpuSpeedupVsScalar !== null
+                  ? ` · ${hopf2IBench.webgpuSpeedupVsScalar}× vs Scalar`
+                  : ''}
+                {hopf2IBench.webgpuError ? ` · Error: ${hopf2IBench.webgpuError}` : ''}
               </div>
-            </div>
-            <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
-              <div className="text-[10px] text-[var(--studio-text-muted)]">Speedup / Parity</div>
-              <div className="mt-0.5 font-semibold text-[var(--studio-accent-ink)]">
-                {hopf2IBench.speedup}× · {hopf2IBench.bitExact ? 'BIT-EXACT' : 'MISMATCH'}
-              </div>
-            </div>
-            <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
-              <div className="text-[10px] text-[var(--studio-text-muted)]">Cosine vs Float64</div>
-              <div className="mt-0.5 font-semibold text-[var(--studio-text-primary)]">
-                {hopf2IBench.cosineVsFloat64.toFixed(6)}
-              </div>
-            </div>
-            <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
-              <div className="text-[10px] text-[var(--studio-text-muted)]">
-                WO-04 ({hopf2IBench.parityHashPrefix}…)
-              </div>
-              <div
-                className={`mt-0.5 font-semibold ${
-                  hopf2IBench.tamperCaught
-                    ? 'text-[var(--studio-success-text)]'
-                    : 'text-[var(--studio-danger-text)]'
-                }`}
-              >
-                {hopf2IBench.tamperCaught ? 'TAMPER CAUGHT' : 'TAMPER MISSED'}
-              </div>
-            </div>
+            )}
           </div>
         )}
       </section>
+
+      {/* Weight-Code Bake-Off (Hopf 2I vs E8 vs 2-Bit Ternary) + .uord Teacher Shard Inspector */}
+      <div className="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section
+          data-testid="weight-code-bakeoff-card"
+          className="studio-glass-card space-y-3 rounded-2xl p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <TrendingDown className="h-4 w-4 text-[var(--studio-accent-ink)]" />
+                <span className="text-xs font-semibold text-[var(--studio-text-primary)]">
+                  Weight-Code Bake-Off (Hopf 2I vs E8 vs Ternary)
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
+                Live SQNR, bits/weight, and add-only Z[φ]/E8 parity on synthetic weights.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {bakeoffRows && (
+                <select
+                  aria-label="Weight distribution"
+                  value={bakeoffDist}
+                  onChange={(e) => setBakeoffDist(e.target.value as 'heavy-tailed-t4' | 'gaussian')}
+                  className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-2 py-1 font-mono text-[11px] text-[var(--studio-text-primary)]"
+                >
+                  <option value="heavy-tailed-t4">heavy-tailed t4</option>
+                  <option value="gaussian">gaussian</option>
+                </select>
+              )}
+              <button
+                type="button"
+                disabled={bakeoffRunning}
+                onClick={handleRunWeightCodeBakeoff}
+                data-testid="run-weight-code-bakeoff"
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--studio-accent-text)] transition-all hover:brightness-110 disabled:opacity-50"
+              >
+                <span>{bakeoffRunning ? 'Running…' : 'Run Weight-Code Bake-Off'}</span>
+              </button>
+            </div>
+          </div>
+
+          {bakeoffRows && (
+            <div
+              data-testid="weight-code-bakeoff-results"
+              className="overflow-x-auto rounded-xl border border-[var(--studio-border-hairline)]"
+            >
+              <table className="w-full border-collapse text-left font-mono text-[11px]">
+                <thead className="bg-[var(--studio-bg-hover)] text-[10px] uppercase tracking-wider text-[var(--studio-text-muted)]">
+                  <tr>
+                    <th className="px-2.5 py-1.5">Scheme</th>
+                    <th className="px-2.5 py-1.5">BPW</th>
+                    <th className="px-2.5 py-1.5">SQNR</th>
+                    <th className="px-2.5 py-1.5">Cosine</th>
+                    <th className="px-2.5 py-1.5">Add/Sub</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--studio-border-hairline)] tabular-nums">
+                  {bakeoffRows
+                    .filter((r) => r.distribution === bakeoffDist)
+                    .map((row) => (
+                      <tr key={`${row.scheme}-${row.distribution}`} className="hover:bg-[var(--studio-bg-hover)]">
+                        <td className="px-2.5 py-1.5 text-[var(--studio-text-primary)]">{row.scheme}</td>
+                        <td className="px-2.5 py-1.5 text-[var(--studio-accent-ink)]">
+                          {row.bitsPerWeight.toFixed(2)}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-[var(--studio-success-text)]">
+                          {row.sqnrDb.toFixed(1)} dB
+                        </td>
+                        <td className="px-2.5 py-1.5 text-[var(--studio-text-primary)]">
+                          {row.matvecCosine.toFixed(5)}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-[var(--studio-text-muted)]">
+                          {row.avgAddSubPerWeight.toFixed(2)}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section
+          data-testid="uord-inspector-card"
+          className="studio-glass-card space-y-3 rounded-2xl p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-[var(--studio-accent-ink)]" />
+                <span className="text-xs font-semibold text-[var(--studio-text-primary)]">
+                  Teacher Shard Inspector (.uord / manifest)
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
+                SHA-256 verification and Q8.8 top-K teacher logprobs decoder for Lane 2 shards.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                ref={uordFileRef}
+                type="file"
+                accept=".uord,.json"
+                onChange={(e) => handleUordFileUpload(e.target.files)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => uordFileRef.current?.click()}
+                className="flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-2.5 py-1.5 text-xs text-[var(--studio-text-primary)] hover:border-[var(--studio-accent-border)]"
+              >
+                <Upload className="h-3 w-3 text-[var(--studio-accent-ink)]" />
+                <span>Load .uord</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleVerifyCanonicalUord}
+                data-testid="run-uord-fixture-check"
+                className="flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--studio-accent-text)] transition-all hover:brightness-110"
+              >
+                <span>Verify Canonical .uord + Tamper</span>
+              </button>
+            </div>
+          </div>
+
+          {uordError && (
+            <div className="rounded-lg border border-[var(--studio-danger-text)]/30 bg-[var(--studio-danger-soft)] px-3 py-2 text-xs text-[var(--studio-danger-text)]">
+              {uordError}
+            </div>
+          )}
+
+          {uordInspection && (
+            <div data-testid="uord-inspector-results" className="space-y-2 font-mono text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+                <span className="truncate text-[var(--studio-text-primary)]">{uordInspection.sourceLabel}</span>
+                {uordInspection.tamperCaught !== undefined && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                      uordInspection.tamperCaught
+                        ? 'bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                        : 'bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
+                    }`}
+                  >
+                    {uordInspection.tamperCaught ? 'TAMPER CAUGHT' : 'TAMPER MISSED'}
+                  </span>
+                )}
+              </div>
+
+              {uordInspection.kind === 'packet' && uordInspection.packet && (
+                <>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10.5px] text-[var(--studio-text-secondary)]">
+                    <span>v{uordInspection.packet.version}</span>
+                    <span>tokens={uordInspection.packet.numTokens}</span>
+                    <span>topK={uordInspection.packet.topK}</span>
+                    <span>vocab={uordInspection.packet.vocabSize.toLocaleString()}</span>
+                    <span className="text-[var(--studio-success-text)]">
+                      sha256={uordInspection.packet.sha256Hex.slice(0, 16)}…
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto rounded-lg border border-[var(--studio-border-hairline)]">
+                    <table className="w-full border-collapse text-left text-[10.5px]">
+                      <thead className="bg-[var(--studio-bg-hover)] text-[10px] uppercase text-[var(--studio-text-muted)]">
+                        <tr>
+                          <th className="px-2.5 py-1">Token ID</th>
+                          <th className="px-2.5 py-1">Top-K Candidates (id : Q8.8 logProb)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--studio-border-hairline)] tabular-nums">
+                        {uordInspection.packet.tokens.slice(0, 4).map((tok, i) => (
+                          <tr key={`${tok.tokenId}-${i}`}>
+                            <td className="px-2.5 py-1 text-[var(--studio-accent-ink)]">#{tok.tokenId}</td>
+                            <td className="px-2.5 py-1 text-[var(--studio-text-primary)]">
+                              {tok.candidates
+                                .map((c) => `${c.id}: ${q88ToFloatLogProb(c.q88LogProb).toFixed(3)}`)
+                                .join(' · ')}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+              {uordInspection.kind === 'manifest' && uordInspection.manifest && (
+                <div className="flex flex-wrap gap-x-3 gap-y-1 rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2 text-[10.5px] text-[var(--studio-text-secondary)]">
+                  <span>{uordInspection.manifest.format}</span>
+                  <span>shards={uordInspection.manifest.shardCount}</span>
+                  <span>tokens={uordInspection.manifest.totalTokens}</span>
+                  <span>topK={uordInspection.manifest.topK}</span>
+                  <span className="text-[var(--studio-success-text)]">
+                    sha256={uordInspection.manifest.manifestSha256.slice(0, 16)}…
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
 
       {/* Session Loaded .uor-lut Checkpoints & Side-by-Side Compare */}
       {loadedCheckpoints.length > 0 && (

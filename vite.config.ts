@@ -61,10 +61,44 @@ export default defineConfig(() => {
               id.includes('/src/engine/uorlWasmSimd128Full') ||
               id.includes('/src/engine/uorlV10E8') ||
               id.includes('/src/engine/uorHopf2IWasm') ||
+              id.includes('/src/engine/uorHopf2IWebGpu') ||
               id.includes('/src/engine/geometricWeightCodes') ||
-              id.includes('/src/engine/uorLutLoader')
+              id.includes('/src/engine/uorLutLoader') ||
+              id.includes('/src/engine/uorLutWasmEngine') ||
+              id.includes('/src/engine/uorDistillSchema')
             ) {
               return 'engine-uor-wasm';
+            }
+            if (
+              id.includes('/src/engine/webGpuTernaryEngine') ||
+              id.includes('/src/engine/convertedUorR4Model') ||
+              id.includes('/src/engine/ternaryBitPlaneKernel') ||
+              id.includes('/src/engine/incrementalDecoder') ||
+              id.includes('/src/engine/safetensorsConverter') ||
+              id.includes('/src/engine/uorBinaryExport')
+            ) {
+              return 'engine-webgpu-ternary';
+            }
+            if (
+              id.includes('/src/engine/wasmBrowserShell') ||
+              id.includes('/src/engine/agentToolHarness') ||
+              id.includes('/src/engine/chatRuntimeLogic') ||
+              id.includes('/src/engine/browserIndexedDbFs') ||
+              id.includes('/src/engine/browserVmRouter') ||
+              id.includes('/src/engine/browserOpenAiGateway') ||
+              id.includes('/src/engine/githubBrowserClient') ||
+              id.includes('/src/engine/d11Runtime')
+            ) {
+              return 'engine-sandbox-tools';
+            }
+            if (id.includes('/src/components/CursorChatPanel')) {
+              return 'ui-chat-panel';
+            }
+            if (
+              id.includes('/src/components/GitHubPrDrawer') ||
+              id.includes('/src/components/UnifiedRightInspector')
+            ) {
+              return 'ui-inspector-pr';
             }
             return undefined;
           },
