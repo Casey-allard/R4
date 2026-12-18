@@ -12,13 +12,18 @@ import { getHopf2ICodebook } from './geometricWeightCodes.ts';
 import { float16BitsToFloat32, float32ToFloat16Bits } from './incrementalDecoder.ts';
 import { sha256HexSyncV10 } from './uorlV10E8.ts';
 import {
+  DEFAULT_HOT_CACHE_BUDGET_BYTES,
   OpfsChunkPager,
   type OpfsBackendAdapter,
+  type OpfsChunkPagerStats,
   type OpfsStoredPackage,
+  type OpfsTileBankStats,
   formatUorAddr,
   loadPackageBytesFromOpfs,
   savePackageToOpfs,
 } from './uorOpfsStore.ts';
+
+export type UorAddrTileBankCompressionStats = OpfsTileBankStats;
 
 export const UOR_TILE_DIM = 8;
 export const UOR_TILE_ELEMENTS = UOR_TILE_DIM * UOR_TILE_DIM; // 64 weights/tile
@@ -329,6 +334,24 @@ export class UorAddrTileBank {
     return m;
   }
 
+  getMatrixSummaries(): Array<{
+    name: string;
+    rows: number;
+    cols: number;
+    tilesY: number;
+    tilesX: number;
+    slotCount: number;
+  }> {
+    return this.matrices.map((m) => ({
+      name: m.name,
+      rows: m.rows,
+      cols: m.cols,
+      tilesY: m.tilesY,
+      tilesX: m.tilesX,
+      slotCount: m.tileIds.length,
+    }));
+  }
+
   private internCanonicalTile(canon: Int8Array, addr: string): number {
     const existing = this.addrToId.get(addr);
     if (existing !== undefined) return existing;
@@ -631,41 +654,124 @@ export class UorAddrTileBank {
   }
 }
 
+export function isUorAddrTileBankBuffer(rawBytes: Uint8Array): boolean {
+  if (rawBytes.byteLength < 48) return false;
+  const dv = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  return (
+    dv.getUint32(0, true) === UOR_ADDR_CONTAINER_MAGIC &&
+    dv.getUint32(4, true) === UOR_ADDR_CONTAINER_VERSION
+  );
+}
+
+/**
+ * Builds a deterministic Stage 3C `8x8` tile bank fixture across multiple expert matrices
+ * sharing canonical dihedral+sign tile orbits (~12x–16x deduplication, < 0.7 bpw).
+ */
+export function createCanonicalStage3CTileBankFixture(): UorAddrTileBank {
+  const bank = new UorAddrTileBank();
+  const baseTiles: Int8Array[] = [];
+  for (let b = 0; b < 4; b++) {
+    const tile = new Int8Array(UOR_TILE_ELEMENTS);
+    for (let r = 0; r < UOR_TILE_DIM; r++) {
+      for (let c = 0; c < UOR_TILE_DIM; c++) {
+        const val = ((r * (5 + b * 2) - c * (3 + b) + ((r + c + b) % 7)) * 3) % 120;
+        tile[r * UOR_TILE_DIM + c] = Math.max(-127, Math.min(127, val));
+      }
+    }
+    baseTiles.push(tile);
+  }
+
+  const fwd = new Int8Array(UOR_TILE_ELEMENTS);
+  const buildMatrix = (rows: number, cols: number, seed: number): Float32Array => {
+    const weights = new Float32Array(rows * cols);
+    const tilesY = Math.ceil(rows / UOR_TILE_DIM);
+    const tilesX = Math.ceil(cols / UOR_TILE_DIM);
+    for (let ty = 0; ty < tilesY; ty++) {
+      for (let tx = 0; tx < tilesX; tx++) {
+        const base = baseTiles[(ty + tx + seed) % baseTiles.length];
+        const sym = (ty * 5 + tx * 3 + seed) % 16;
+        const scale = 0.015 * (1 + ((ty + tx + seed) % 4));
+        applyTileSymmetryForward(base, sym, fwd);
+        for (let lr = 0; lr < UOR_TILE_DIM; lr++) {
+          const r = ty * UOR_TILE_DIM + lr;
+          if (r >= rows) continue;
+          for (let lc = 0; lc < UOR_TILE_DIM; lc++) {
+            const c = tx * UOR_TILE_DIM + lc;
+            if (c >= cols) continue;
+            weights[r * cols + c] = fwd[lr * UOR_TILE_DIM + lc] * scale;
+          }
+        }
+      }
+    }
+    return weights;
+  };
+
+  bank.addMatrix('expert0.up_proj', buildMatrix(64, 64, 0), 64, 64);
+  bank.addMatrix('expert0.down_proj', buildMatrix(64, 64, 1), 64, 64);
+  bank.addMatrix('expert1.shared_gate', buildMatrix(64, 64, 2), 64, 64);
+  return bank;
+}
+
 export async function saveTileBankToOpfs(
   bank: UorAddrTileBank,
   filename: string,
   opts?: { backend?: OpfsBackendAdapter; chunkSizeBytes?: number }
 ): Promise<OpfsStoredPackage> {
   const bytes = bank.serialize();
+  const tileStats = bank.getCompressionStats();
   return savePackageToOpfs(
     bytes,
     {
       filename,
       version: UOR_ADDR_CONTAINER_VERSION,
-      archSummary: `UOR-ADDR-8x8 (${bank.uniqueTileCount} unique tiles)`,
+      packageKind: 'uor-tile-bank',
+      archSummary: `UOR-ADDR-8x8 (${tileStats.uniqueTiles} unique tiles · ${tileStats.dedupRatio.toFixed(1)}× dedup)`,
       trained: true,
       chunkSizeBytes: opts?.chunkSizeBytes,
+      tileBankStats: tileStats,
     },
     { backend: opts?.backend }
   );
 }
 
+export async function loadTileBankWithStatsFromOpfs(
+  packageId: string,
+  opts?: { backend?: OpfsBackendAdapter; maxHotBytes?: number; pager?: OpfsChunkPager }
+): Promise<{
+  bank: UorAddrTileBank;
+  pkg: OpfsStoredPackage;
+  pagerStats: OpfsChunkPagerStats;
+  tileStats: UorAddrTileBankCompressionStats;
+  verifyMs: number;
+}> {
+  const t0 = performance.now();
+  const pager =
+    opts?.pager ??
+    new OpfsChunkPager({
+      backend: opts?.backend,
+      maxHotBytes: opts?.maxHotBytes ?? DEFAULT_HOT_CACHE_BUDGET_BYTES,
+      verifyHashes: true,
+    });
+  const { pkg, bytes, pagerStats } = await loadPackageBytesFromOpfs(packageId, {
+    backend: opts?.backend,
+    verifyHashes: true,
+    pager,
+  });
+  const bank = UorAddrTileBank.deserialize(bytes);
+  const verifyMs = Number(Math.max(0.01, performance.now() - t0).toFixed(2));
+  return {
+    bank,
+    pkg,
+    pagerStats: pagerStats ?? pager.getStats(),
+    tileStats: bank.getCompressionStats(),
+    verifyMs,
+  };
+}
+
 export async function loadTileBankFromOpfs(
   packageId: string,
-  opts?: { backend?: OpfsBackendAdapter; maxHotBytes?: number }
+  opts?: { backend?: OpfsBackendAdapter; maxHotBytes?: number; pager?: OpfsChunkPager }
 ): Promise<UorAddrTileBank> {
-  const { pkg, bytes } = await loadPackageBytesFromOpfs(packageId, {
-    backend: opts?.backend,
-    verifyHashes: true,
-  });
-  // Exercise OpfsChunkPager integrity check on first chunk as well
-  const pager = new OpfsChunkPager({
-    backend: opts?.backend,
-    maxHotBytes: opts?.maxHotBytes ?? Math.max(pkg.chunkSizeBytes, 65536),
-    verifyHashes: true,
-  });
-  if (pkg.chunkHashes.length > 0) {
-    await pager.getChunk(pkg.chunkHashes[0]);
-  }
-  return UorAddrTileBank.deserialize(bytes);
+  const { bank } = await loadTileBankWithStatsFromOpfs(packageId, opts);
+  return bank;
 }

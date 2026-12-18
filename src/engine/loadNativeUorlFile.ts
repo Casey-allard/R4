@@ -19,7 +19,22 @@ import {
   NativeUorlWorkerClient,
   canUseNativeUorlWorker,
 } from './nativeUorlWorkerClient.ts';
-import type { NativeUorlWorkerLoadedMetadata } from './nativeUorlWorkerProtocol.ts';
+import type {
+  NativeUorlWorkerLoadedMetadata,
+  WorkerRuntimeTelemetrySnapshot,
+  WorkerTileBankMetadata,
+} from './nativeUorlWorkerProtocol.ts';
+import {
+  createCanonicalStage3CTileBankFixture,
+  loadTileBankWithStatsFromOpfs,
+  saveTileBankToOpfs,
+  UorAddrTileBank,
+} from './uorAddrCodebook.ts';
+import {
+  createMemoryOpfsBackend,
+  OpfsChunkPager,
+  publishOpfsRuntimeTelemetry,
+} from './uorOpfsStore.ts';
 
 export interface LoadedCheckpointRecord {
   readonly id: string;
@@ -276,4 +291,131 @@ export async function loadNativeUorlFromOpfsWithWorker(
     client.dispose();
     throw err;
   }
+}
+
+let sharedOpfsUtilityWorker: NativeUorlWorkerClient | null = null;
+
+/**
+ * Returns a persistent off-thread Worker so `OpfsChunkPager` retains warm LRU cache state
+ * across repeated Stage 3C `UorAddrTileBank` and OPFS operations.
+ */
+export function getOrCreateOpfsUtilityWorker(): NativeUorlWorkerClient {
+  if (!sharedOpfsUtilityWorker || sharedOpfsUtilityWorker.isDisposed()) {
+    sharedOpfsUtilityWorker = new NativeUorlWorkerClient();
+  }
+  return sharedOpfsUtilityWorker;
+}
+
+export async function loadTileBankBytesWithWorker(
+  buf: ArrayBuffer | Uint8Array,
+  filename: string,
+  opts?: { persistToOpfs?: boolean; chunkSizeBytes?: number }
+): Promise<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }> {
+  const rawBytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (canUseNativeUorlWorker()) {
+    const client = getOrCreateOpfsUtilityWorker();
+    if (opts?.persistToOpfs) {
+      return client.saveTileBankToOpfs(filename, rawBytes, opts.chunkSizeBytes);
+    }
+    return client.loadTileBankBytes(`uort:${filename}:${Date.now().toString(36)}`, filename, rawBytes);
+  }
+  const t0 = performance.now();
+  const bank = UorAddrTileBank.deserialize(rawBytes);
+  const verifyMs = Number(Math.max(0.01, performance.now() - t0).toFixed(2));
+  const pager = new OpfsChunkPager({ verifyHashes: true });
+  const tileBank: WorkerTileBankMetadata = {
+    id: `uort:${filename}`,
+    filename,
+    fileBytes: rawBytes.byteLength,
+    verified: true,
+    verifyMs,
+    compression: bank.getCompressionStats(),
+    matrices: bank.getMatrixSummaries(),
+    pagerStats: pager.getStats(),
+  };
+  const telemetry: WorkerRuntimeTelemetrySnapshot = {
+    opfsPager: tileBank.pagerStats,
+    activeTileBank: tileBank,
+    defaultDecodeBatchSize: 6,
+    lastDecodeBatchSize: 6,
+    totalBatchedTokens: 0,
+    totalDecodeBatches: 0,
+    updatedAtIso: new Date().toISOString(),
+  };
+  publishOpfsRuntimeTelemetry({
+    pager: telemetry.opfsPager,
+    activeTileBank: {
+      filename: tileBank.filename,
+      fileBytes: tileBank.fileBytes,
+      verified: tileBank.verified,
+      verifyMs: tileBank.verifyMs,
+      matrixCount: tileBank.matrices.length,
+      compression: tileBank.compression,
+    },
+    source: 'main',
+  });
+  return { tileBank, telemetry };
+}
+
+export async function loadTileBankFromOpfsWithWorker(
+  packageId: string
+): Promise<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }> {
+  if (!canUseNativeUorlWorker()) {
+    throw new Error('Dedicated Web Worker is required for OPFS tile bank loading.');
+  }
+  const client = getOrCreateOpfsUtilityWorker();
+  return client.loadTileBankFromOpfs(packageId);
+}
+
+export async function runStage3CTileBankSelfTestInWorker(
+  chunkSizeBytes = 4096
+): Promise<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }> {
+  if (canUseNativeUorlWorker()) {
+    const client = getOrCreateOpfsUtilityWorker();
+    return client.runStage3CSelfTest(chunkSizeBytes);
+  }
+  // Node / no-Worker fallback using deterministic memory OPFS backend
+  const memBackend = createMemoryOpfsBackend();
+  const pager = new OpfsChunkPager({ backend: memBackend, verifyHashes: true });
+  const bank = createCanonicalStage3CTileBankFixture();
+  const pkg = await saveTileBankToOpfs(bank, 'stage3c-canonical-8x8.uort', {
+    backend: memBackend,
+    chunkSizeBytes,
+  });
+  await loadTileBankWithStatsFromOpfs(pkg.id, { backend: memBackend, pager });
+  const warm = await loadTileBankWithStatsFromOpfs(pkg.id, { backend: memBackend, pager });
+  const tileBank: WorkerTileBankMetadata = {
+    id: `uort-v${pkg.version}:${pkg.filename}`,
+    filename: pkg.filename,
+    fileBytes: pkg.totalBytes,
+    opfsPackageId: pkg.id,
+    verified: true,
+    verifyMs: warm.verifyMs,
+    compression: warm.tileStats,
+    matrices: warm.bank.getMatrixSummaries(),
+    pagerStats: warm.pagerStats,
+  };
+  const telemetry: WorkerRuntimeTelemetrySnapshot = {
+    opfsPager: warm.pagerStats,
+    activeTileBank: tileBank,
+    defaultDecodeBatchSize: 6,
+    lastDecodeBatchSize: 6,
+    totalBatchedTokens: 0,
+    totalDecodeBatches: 0,
+    updatedAtIso: new Date().toISOString(),
+  };
+  publishOpfsRuntimeTelemetry({
+    pager: warm.pagerStats,
+    activeTileBank: {
+      filename: tileBank.filename,
+      opfsPackageId: tileBank.opfsPackageId,
+      fileBytes: tileBank.fileBytes,
+      verified: tileBank.verified,
+      verifyMs: tileBank.verifyMs,
+      matrixCount: tileBank.matrices.length,
+      compression: tileBank.compression,
+    },
+    source: 'main',
+  });
+  return { tileBank, telemetry };
 }

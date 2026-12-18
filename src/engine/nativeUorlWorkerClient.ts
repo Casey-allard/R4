@@ -9,7 +9,10 @@ import type {
   NativeUorlWorkerRequest,
   NativeUorlWorkerResponse,
   NativeUorlWorkerTokenBatch,
+  WorkerRuntimeTelemetrySnapshot,
+  WorkerTileBankMetadata,
 } from './nativeUorlWorkerProtocol.ts';
+import { publishOpfsRuntimeTelemetry } from './uorOpfsStore.ts';
 
 export function canUseNativeUorlWorker(): boolean {
   try {
@@ -50,6 +53,28 @@ export class NativeUorlWorkerClient {
     };
   }
 
+  private publishTelemetrySnapshot(telemetry: WorkerRuntimeTelemetrySnapshot): void {
+    publishOpfsRuntimeTelemetry({
+      pager: telemetry.opfsPager,
+      activeTileBank: telemetry.activeTileBank
+        ? {
+            filename: telemetry.activeTileBank.filename,
+            opfsPackageId: telemetry.activeTileBank.opfsPackageId,
+            fileBytes: telemetry.activeTileBank.fileBytes,
+            verified: telemetry.activeTileBank.verified,
+            verifyMs: telemetry.activeTileBank.verifyMs,
+            matrixCount: telemetry.activeTileBank.matrices.length,
+            compression: telemetry.activeTileBank.compression,
+          }
+        : null,
+      decodeBatchSize: telemetry.lastDecodeBatchSize,
+      totalBatchedTokens: telemetry.totalBatchedTokens,
+      totalDecodeBatches: telemetry.totalDecodeBatches,
+      source: 'worker',
+      updatedAtIso: telemetry.updatedAtIso,
+    });
+  }
+
   private handleMessage(res: NativeUorlWorkerResponse): void {
     const entry = this.pending.get(res.reqId);
     if (!entry) return;
@@ -63,10 +88,29 @@ export class NativeUorlWorkerClient {
       return;
     }
     if (res.type === 'LOADED') {
+      if (res.meta.pagerStats) {
+        publishOpfsRuntimeTelemetry({ pager: res.meta.pagerStats, source: 'worker' });
+      }
       entry.resolve(res.meta);
       return;
     }
+    if (res.type === 'TILE_BANK_LOADED') {
+      this.publishTelemetrySnapshot(res.telemetry);
+      entry.resolve({ tileBank: res.tileBank, telemetry: res.telemetry });
+      return;
+    }
+    if (res.type === 'TELEMETRY') {
+      this.publishTelemetrySnapshot(res.telemetry);
+      entry.resolve(res.telemetry);
+      return;
+    }
     if (res.type === 'GENERATE_DONE') {
+      if (res.result.decodeBatchSize !== undefined) {
+        publishOpfsRuntimeTelemetry({
+          decodeBatchSize: res.result.decodeBatchSize,
+          source: 'worker',
+        });
+      }
       entry.resolve(res.result);
       return;
     }
@@ -169,6 +213,77 @@ export class NativeUorlWorkerClient {
     }));
   }
 
+  async loadTileBankBytes(
+    id: string,
+    filename: string,
+    bytes: ArrayBuffer | Uint8Array
+  ): Promise<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }> {
+    const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const copy = new Uint8Array(src.byteLength);
+    copy.set(src);
+    return this.call<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }>(
+      (reqId) => ({
+        type: 'LOAD_TILE_BANK_BYTES',
+        reqId,
+        id,
+        filename,
+        bytes: copy.buffer,
+      }),
+      { transfer: [copy.buffer] }
+    );
+  }
+
+  async loadTileBankFromOpfs(
+    packageId: string
+  ): Promise<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }> {
+    return this.call<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }>(
+      (reqId) => ({
+        type: 'LOAD_TILE_BANK_OPFS',
+        reqId,
+        packageId,
+      })
+    );
+  }
+
+  async saveTileBankToOpfs(
+    filename: string,
+    bytes: ArrayBuffer | Uint8Array,
+    chunkSizeBytes?: number
+  ): Promise<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }> {
+    const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const copy = new Uint8Array(src.byteLength);
+    copy.set(src);
+    return this.call<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }>(
+      (reqId) => ({
+        type: 'SAVE_TILE_BANK_OPFS',
+        reqId,
+        filename,
+        bytes: copy.buffer,
+        ...(chunkSizeBytes !== undefined ? { chunkSizeBytes } : {}),
+      }),
+      { transfer: [copy.buffer] }
+    );
+  }
+
+  async runStage3CSelfTest(
+    chunkSizeBytes?: number
+  ): Promise<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }> {
+    return this.call<{ tileBank: WorkerTileBankMetadata; telemetry: WorkerRuntimeTelemetrySnapshot }>(
+      (reqId) => ({
+        type: 'RUN_STAGE3C_SELFTEST',
+        reqId,
+        ...(chunkSizeBytes !== undefined ? { chunkSizeBytes } : {}),
+      })
+    );
+  }
+
+  async getTelemetry(): Promise<WorkerRuntimeTelemetrySnapshot> {
+    return this.call<WorkerRuntimeTelemetrySnapshot>((reqId) => ({
+      type: 'GET_TELEMETRY',
+      reqId,
+    }));
+  }
+
   async setTokenizerJson(tokenizerJson: string | null): Promise<void> {
     await this.call<void>((reqId) => ({
       type: 'SET_TOKENIZER',
@@ -186,11 +301,12 @@ export class NativeUorlWorkerClient {
       rawPrompt?: boolean;
       chatTemplate?: string;
       stopSequences?: readonly string[];
+      decodeBatchSize?: number;
       signal?: AbortSignal;
     },
     onBatch?: (batch: NativeUorlWorkerTokenBatch) => void
   ): Promise<NativeUorlWorkerGenerateResult> {
-    return this.call<NativeUorlWorkerGenerateResult>(
+    const result = await this.call<NativeUorlWorkerGenerateResult>(
       (reqId) => ({
         type: 'GENERATE',
         reqId,
@@ -201,12 +317,15 @@ export class NativeUorlWorkerClient {
         rawPrompt: opts.rawPrompt,
         chatTemplate: opts.chatTemplate,
         stopSequences: opts.stopSequences,
+        ...(opts.decodeBatchSize !== undefined ? { decodeBatchSize: opts.decodeBatchSize } : {}),
       }),
       {
         onBatch,
         signal: opts.signal,
       }
     );
+    await this.getTelemetry().catch(() => undefined);
+    return result;
   }
 
   async benchmark(numTokens = 64): Promise<NativeUorlBenchmarkReceipt> {
@@ -220,6 +339,10 @@ export class NativeUorlWorkerClient {
   async unload(): Promise<void> {
     if (this.disposed) return;
     await this.call<void>((reqId) => ({ type: 'UNLOAD', reqId }));
+  }
+
+  isDisposed(): boolean {
+    return this.disposed;
   }
 
   dispose(): void {

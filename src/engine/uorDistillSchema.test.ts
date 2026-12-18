@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {
   decodeUordPacket,
   encodeUordPacket,
   floatLogProbToQ88,
+  parseUordShardManifest,
   q88ToFloatLogProb,
 } from './uorDistillSchema.ts';
 
@@ -50,4 +54,101 @@ test('UORD v1 packet round-trips sparse top-K teacher logits and rejects 1-byte 
   ).trim();
   const tsHex = Buffer.from(encoded).toString('hex');
   assert.equal(tsHex, pyHex);
+});
+
+test('Python streaming corpus chunker exports deterministic UORD v1 shards readable byte-exact by TypeScript', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'uor_uord_shards_'));
+  try {
+    const corpusPath = path.join(tmpRoot, 'corpus.jsonl');
+    const outDir = path.join(tmpRoot, 'shards');
+    const records = [
+      {
+        tokenId: 11,
+        candidates: [
+          { id: 1, logProb: -0.25 },
+          { id: 2, logProb: -1.5 },
+        ],
+      },
+      {
+        tokenId: 22,
+        candidates: [
+          { id: 3, logProb: -0.5 },
+          { id: 4, logProb: -2.25 },
+        ],
+      },
+      {
+        tokenId: 33,
+        candidates: [
+          { id: 5, logProb: -0.125 },
+          { id: 6, logProb: -3.0 },
+        ],
+      },
+    ];
+    fs.writeFileSync(corpusPath, records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+
+    execFileSync(
+      'python3',
+      [
+        'scripts/lane2/distill_and_rlvr.py',
+        '--chunk-corpus',
+        corpusPath,
+        outDir,
+        '--vocab-size',
+        '256',
+        '--top-k',
+        '2',
+        '--tokens-per-shard',
+        '2',
+      ],
+      { encoding: 'utf8' }
+    );
+
+    const verifyJson = execFileSync(
+      'python3',
+      [
+        'scripts/lane2/distill_and_rlvr.py',
+        '--verify-manifest',
+        path.join(outDir, 'manifest.uord.json'),
+      ],
+      { encoding: 'utf8' }
+    );
+    const verified = JSON.parse(verifyJson) as { valid: boolean; shardCount: number; totalTokens: number };
+    assert.equal(verified.valid, true);
+    assert.equal(verified.shardCount, 2);
+    assert.equal(verified.totalTokens, 3);
+
+    const manifest = parseUordShardManifest(
+      fs.readFileSync(path.join(outDir, 'manifest.uord.json'), 'utf8')
+    );
+    assert.equal(manifest.shards.length, 2);
+    let totalDecoded = 0;
+    for (const shard of manifest.shards) {
+      const bytes = new Uint8Array(fs.readFileSync(path.join(outDir, shard.filename)));
+      assert.equal(bytes.byteLength, shard.byteLength);
+      const pkt = decodeUordPacket(bytes);
+      assert.equal(pkt.numTokens, shard.numTokens);
+      assert.equal(pkt.topK, 2);
+      assert.equal(pkt.vocabSize, 256);
+      totalDecoded += pkt.numTokens;
+    }
+    assert.equal(totalDecoded, 3);
+
+    const benchJson = execFileSync(
+      'python3',
+      ['scripts/lane2/distill_and_rlvr.py', '--bench-rlvr', '--tasks', '6', '--workers', '2'],
+      { encoding: 'utf8' }
+    );
+    const bench = JSON.parse(benchJson) as {
+      task_count: number;
+      passed_count: number;
+      failed_count: number;
+      tasks_per_sec: number;
+    };
+    assert.equal(bench.task_count, 6);
+    assert.equal(bench.passed_count, 5);
+    assert.equal(bench.failed_count, 1);
+    assert.ok(bench.tasks_per_sec > 0);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

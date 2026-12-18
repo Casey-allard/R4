@@ -6,12 +6,15 @@ import {
   applyTileSymmetryForward,
   applyTileSymmetryInverse,
   cayleyDistance2I,
+  createCanonicalStage3CTileBankFixture,
   getCayleyNeighbors2I,
   getHopf2ICayleyTable,
+  isUorAddrTileBankBuffer,
   loadTileBankFromOpfs,
+  loadTileBankWithStatsFromOpfs,
   saveTileBankToOpfs,
 } from './uorAddrCodebook.ts';
-import { createMemoryOpfsBackend } from './uorOpfsStore.ts';
+import { OpfsChunkPager, createMemoryOpfsBackend } from './uorOpfsStore.ts';
 
 test('2I Cayley word-distance table satisfies diameter 5, 12-regular symmetry, triangle inequality, and angle monotonicity', () => {
   const table = getHopf2ICayleyTable();
@@ -145,4 +148,34 @@ test('UorAddrTileBank OPFS persistence survives round-trip and catches planted 1
   badChunk[0] ^= 0x80;
   await opfs.writeChunk(pkg.chunkHashes[0], badChunk);
   await assert.rejects(() => loadTileBankFromOpfs(pkg.id, { backend: opfs }), /integrity mismatch|Corrupt|checksum/i);
+});
+
+test('Stage 3C tile bank fixture deduplicates cleanly, persists packageKind metadata, and warms OpfsChunkPager', async () => {
+  const bank = createCanonicalStage3CTileBankFixture();
+  const raw = bank.serialize();
+  assert.equal(isUorAddrTileBankBuffer(raw), true);
+  assert.equal(isUorAddrTileBankBuffer(new Uint8Array(64)), false);
+  assert.equal(bank.matrixCount, 3);
+  assert.equal(bank.getMatrixSummaries().length, 3);
+
+  const stats = bank.getCompressionStats();
+  assert.ok(stats.dedupRatio >= 8, `expected >= 8x dedup, got ${stats.dedupRatio}`);
+  assert.ok(stats.effectiveBitsPerWeight < 1.5, `expected < 1.5 bpw, got ${stats.effectiveBitsPerWeight}`);
+
+  const opfs = createMemoryOpfsBackend();
+  const pkg = await saveTileBankToOpfs(bank, 'stage3c-fixture.uort', {
+    backend: opfs,
+    chunkSizeBytes: 1024,
+  });
+  assert.equal(pkg.packageKind, 'uor-tile-bank');
+  assert.equal(pkg.tileBankStats?.uniqueTiles, stats.uniqueTiles);
+
+  const pager = new OpfsChunkPager({ backend: opfs, maxHotBytes: 65536 });
+  const cold = await loadTileBankWithStatsFromOpfs(pkg.id, { backend: opfs, pager });
+  assert.equal(cold.pagerStats.misses, pkg.chunkHashes.length);
+  assert.equal(cold.pagerStats.hits, 0);
+
+  const warm = await loadTileBankWithStatsFromOpfs(pkg.id, { backend: opfs, pager });
+  assert.equal(warm.pagerStats.hits, pkg.chunkHashes.length);
+  assert.equal(warm.pagerStats.bytesReadFromCache, pkg.totalBytes);
 });

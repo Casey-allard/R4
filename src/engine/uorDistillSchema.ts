@@ -35,6 +35,46 @@ export interface UordPacket {
   readonly sha256Hex: string;
 }
 
+export interface UordShardEntry {
+  readonly index: number;
+  readonly filename: string;
+  readonly numTokens: number;
+  readonly byteLength: number;
+  readonly tokenOffsetStart: number;
+  readonly tokenOffsetEnd: number;
+  readonly sha256: string;
+  readonly uorAddr: string;
+}
+
+export interface UordShardManifest {
+  readonly schemaVersion: 1;
+  readonly format: 'UORD-v1-shards';
+  readonly vocabSize: number;
+  readonly topK: number;
+  readonly flags: number;
+  readonly tokensPerShard: number;
+  readonly totalTokens: number;
+  readonly totalBytes: number;
+  readonly shardCount: number;
+  readonly shards: readonly UordShardEntry[];
+  readonly manifestSha256: string;
+  readonly manifestUorAddr: string;
+}
+
+export function parseUordShardManifest(jsonText: string): UordShardManifest {
+  const parsed = JSON.parse(jsonText) as Partial<UordShardManifest>;
+  if (
+    !parsed ||
+    parsed.schemaVersion !== 1 ||
+    parsed.format !== 'UORD-v1-shards' ||
+    !Array.isArray(parsed.shards) ||
+    typeof parsed.manifestSha256 !== 'string'
+  ) {
+    throw new Error('Invalid UORD v1 shard manifest JSON.');
+  }
+  return parsed as UordShardManifest;
+}
+
 export function floatLogProbToQ88(logProb: number): number {
   const scaled = Math.round(logProb * 256);
   return Math.max(-32768, Math.min(32767, scaled));

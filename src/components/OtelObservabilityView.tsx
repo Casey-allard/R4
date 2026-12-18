@@ -19,6 +19,16 @@ import type { NativeUorlLoadedSession } from '../engine/nativeUorlChat';
 import { isStaticDeployment, probeResponseLooksStatic } from '../engine/runtimeEnv';
 import type { OtelUorTrace } from '../engine/telemetry';
 import {
+  type OpfsRuntimeTelemetrySnapshot,
+  type OpfsStorageStats,
+  type OpfsStoredPackage,
+  getLatestOpfsRuntimeTelemetry,
+  getOpfsStorageStats,
+  isOpfsSupported,
+  listOpfsPackages,
+  subscribeOpfsRuntimeTelemetry,
+} from '../engine/uorOpfsStore';
+import {
   buildOtlpTelemetryBundleJson,
   extractLlmMetricsFromTraces,
   formatBytesShort,
@@ -383,6 +393,37 @@ export function OtelObservabilityView({
   const [copiedOtlp, setCopiedOtlp] = useState(false);
   const [chartFocus, setChartFocus] = useState<'inference' | 'system'>('inference');
   const [llmNormalized, setLlmNormalized] = useState(false);
+  const [opfsTelemetry, setOpfsTelemetry] = useState<OpfsRuntimeTelemetrySnapshot>(() =>
+    getLatestOpfsRuntimeTelemetry()
+  );
+  const [opfsStorageStats, setOpfsStorageStats] = useState<OpfsStorageStats | null>(null);
+  const [opfsPackages, setOpfsPackages] = useState<OpfsStoredPackage[]>([]);
+
+  useEffect(() => {
+    return subscribeOpfsRuntimeTelemetry((snap) => {
+      setOpfsTelemetry(snap);
+    });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        if (!isOpfsSupported()) return;
+        const [stats, pkgs] = await Promise.all([getOpfsStorageStats(), listOpfsPackages()]);
+        if (active) {
+          setOpfsStorageStats(stats);
+          setOpfsPackages(pkgs);
+        }
+      } catch {
+        // Non-fatal in restricted browser contexts
+      }
+    };
+    void refresh();
+    return () => {
+      active = false;
+    };
+  }, [opfsTelemetry.updatedAtIso]);
 
   // Real browser rAF FPS & frame-time measurement
   const frameStatsRef = useRef({ frames: 0, lastReset: performance.now(), fps: 60, frameMs: 16.7 });
@@ -1363,6 +1404,71 @@ export function OtelObservabilityView({
                   </div>
                 ))}
               </dl>
+            </div>
+
+            {/* OPFS Chunk Pager & UOR-ADDR Tile Deduplication */}
+            <div
+              data-testid="telemetry-opfs-uor-addr-card"
+              className="studio-glass-card rounded-2xl p-4"
+            >
+              <div className="flex items-center justify-between mb-2.5">
+                <div className="text-[12px] font-medium text-[var(--studio-text-primary)]">
+                  OPFS Pager &amp; UOR-ADDR Tiles
+                </div>
+                <span className="font-mono text-[10px] text-[var(--studio-accent-ink)]">
+                  {opfsTelemetry.source === 'worker' ? 'Worker LRU' : 'Standby'}
+                </span>
+              </div>
+              {(() => {
+                const storedTilePkg = opfsPackages.find((p) => p.tileBankStats);
+                const tileStats =
+                  opfsTelemetry.activeTileBank?.compression ?? storedTilePkg?.tileBankStats ?? null;
+                const pager = opfsTelemetry.pager;
+                return (
+                  <dl className="space-y-1.5 text-[11px]">
+                    {[
+                      {
+                        k: 'Pager Cache Hits',
+                        v: `${pager.hits} hit · ${pager.misses} miss (${(pager.hitRate * 100).toFixed(0)}%)`,
+                      },
+                      {
+                        k: 'Pager Hot RAM',
+                        v: `${formatBytesShort(pager.hotBytes)} / ${formatBytesShort(pager.maxHotBytes)} (${pager.cachedChunks} ch · ${pager.evictions} ev)`,
+                      },
+                      {
+                        k: 'Cache vs Disk Read',
+                        v: `${formatBytesShort(pager.bytesReadFromCache)} cache · ${formatBytesShort(pager.bytesReadFromDisk)} disk`,
+                      },
+                      {
+                        k: 'OPFS SSD Dedup',
+                        v: opfsStorageStats?.supported
+                          ? `${opfsStorageStats.packageCount} pkg · ${formatBytesShort(opfsStorageStats.storedDiskBytes)} SSD · ${formatBytesShort(opfsStorageStats.dedupSavedBytes)} saved`
+                          : 'OPFS unavailable',
+                      },
+                      {
+                        k: 'UOR-ADDR 8×8 Tiles',
+                        v: tileStats
+                          ? `${tileStats.uniqueTiles}/${tileStats.totalTileSlots} unique · ${tileStats.dedupRatio.toFixed(1)}× · ${tileStats.effectiveBitsPerWeight.toFixed(2)} bpw`
+                          : 'No tile bank loaded',
+                      },
+                      {
+                        k: 'Worker Decode Batch',
+                        v: `${opfsTelemetry.decodeBatchSize} tok/batch · ${opfsTelemetry.totalBatchedTokens} tok (${opfsTelemetry.totalDecodeBatches})`,
+                      },
+                    ].map((row) => (
+                      <div
+                        key={row.k}
+                        className="flex items-baseline justify-between gap-3 py-1 border-b border-[var(--studio-border-hairline)] last:border-b-0"
+                      >
+                        <dt className="text-[var(--studio-text-muted)] shrink-0">{row.k}</dt>
+                        <dd className="text-[var(--studio-text-primary)] font-mono tabular-nums text-right truncate">
+                          {row.v}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                );
+              })()}
             </div>
 
             {/* Live Browser Network Requests */}

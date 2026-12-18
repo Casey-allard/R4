@@ -54,15 +54,23 @@ import {
 import {
   loadNativeUorlBytesWithWorker,
   loadNativeUorlFromOpfsWithWorker,
+  loadTileBankBytesWithWorker,
+  loadTileBankFromOpfsWithWorker,
+  runStage3CTileBankSelfTestInWorker,
 } from '../engine/loadNativeUorlFile';
+import { isUorAddrTileBankBuffer } from '../engine/uorAddrCodebook';
 import {
+  type OpfsRuntimeTelemetrySnapshot,
   type OpfsStorageStats,
   type OpfsStoredPackage,
   deleteOpfsPackage,
+  getLatestOpfsRuntimeTelemetry,
   getOpfsStorageStats,
   isOpfsSupported,
   listOpfsPackages,
+  publishOpfsRuntimeTelemetry,
   savePackageToOpfs,
+  subscribeOpfsRuntimeTelemetry,
 } from '../engine/uorOpfsStore';
 
 import {
@@ -183,6 +191,21 @@ export function ModelsView({
   const [opfsStats, setOpfsStats] = useState<OpfsStorageStats | null>(null);
   const [opfsBusy, setOpfsBusy] = useState(false);
   const [opfsStatusMsg, setOpfsStatusMsg] = useState<string | null>(null);
+  const [opfsTelemetry, setOpfsTelemetry] = useState<OpfsRuntimeTelemetrySnapshot>(() =>
+    getLatestOpfsRuntimeTelemetry()
+  );
+  const [workerDecodeBatchSize, setWorkerDecodeBatchSize] = useState<4 | 6 | 8>(() => {
+    try {
+      const saved =
+        typeof localStorage !== 'undefined'
+          ? Number(localStorage.getItem('uor_r4_worker_decode_batch_size'))
+          : 6;
+      if (saved === 4 || saved === 6 || saved === 8) return saved;
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 6;
+  });
   const [uorlV9Integrity, setUorlV9Integrity] = useState<UorlPackageIntegrityReport | null>(null);
   const [webGpuInfo, setWebGpuInfo] = useState<{
     readonly status: 'checking' | 'ready' | 'unavailable';
@@ -202,7 +225,22 @@ export function ModelsView({
 
   useEffect(() => {
     void refreshOpfsCatalog();
+    return subscribeOpfsRuntimeTelemetry((snap) => {
+      setOpfsTelemetry(snap);
+    });
   }, []);
+
+  const handleChangeWorkerDecodeBatchSize = (size: 4 | 6 | 8) => {
+    setWorkerDecodeBatchSize(size);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('uor_r4_worker_decode_batch_size', String(size));
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    publishOpfsRuntimeTelemetry({ decodeBatchSize: size });
+  };
 
   useEffect(() => {
     if (activeNativeUorl && activeNativeUorl.id !== latestNativeSession?.id) {
@@ -294,6 +332,16 @@ export function ModelsView({
     setUorlLoading(true);
     try {
       const rawBytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+      if (sourceLabel.toLowerCase().endsWith('.uort') || isUorAddrTileBankBuffer(rawBytes)) {
+        const res = await loadTileBankBytesWithWorker(rawBytes, sourceLabel, {
+          persistToOpfs: isOpfsSupported(),
+        });
+        await refreshOpfsCatalog();
+        setOpfsStatusMsg(
+          `Verified ${res.tileBank.filename} · ${res.tileBank.compression.uniqueTiles} unique tiles (${res.tileBank.compression.dedupRatio.toFixed(1)}× dedup · ${res.tileBank.compression.effectiveBitsPerWeight.toFixed(2)} bpw)`
+        );
+        return;
+      }
       const detailed = await loadNativeUorlBytesWithWorker(rawBytes, sourceLabel, {
         fallbackTokenizer: uorlTokenizer,
         customTokenizerJson: customTokenizerJsonText,
@@ -398,6 +446,7 @@ export function ModelsView({
             maxNewTokens: 48,
             repPenaltyQ8: uorlRepPenalty,
             rawPrompt: true,
+            decodeBatchSize: workerDecodeBatchSize,
           }
         );
         setUorlGenResult({
@@ -488,13 +537,39 @@ export function ModelsView({
     setUorlError(null);
     setOpfsStatusMsg(`Reading ${pkg.filename} (${pkg.uniqueChunkCount} UOR-ADDR chunks) in Worker…`);
     try {
-      const detailed = await loadNativeUorlFromOpfsWithWorker(pkg.id, {
-        fallbackTokenizer: uorlTokenizer,
-        customTokenizerJson: customTokenizerJsonText,
-      });
-      applyLoadedDetailedResult(detailed, pkg.filename, null);
+      if (pkg.packageKind === 'uor-tile-bank' || pkg.filename.toLowerCase().endsWith('.uort')) {
+        const res = await loadTileBankFromOpfsWithWorker(pkg.id);
+        await refreshOpfsCatalog();
+        setOpfsStatusMsg(
+          `Loaded ${pkg.filename} via OpfsChunkPager (${res.telemetry.opfsPager.hits} cache hits · ${res.tileBank.compression.dedupRatio.toFixed(1)}× dedup)`
+        );
+      } else {
+        const detailed = await loadNativeUorlFromOpfsWithWorker(pkg.id, {
+          fallbackTokenizer: uorlTokenizer,
+          customTokenizerJson: customTokenizerJsonText,
+        });
+        applyLoadedDetailedResult(detailed, pkg.filename, null);
+        await refreshOpfsCatalog();
+        setOpfsStatusMsg(`Loaded ${pkg.filename} straight from OPFS SSD`);
+      }
+    } catch (err) {
+      setUorlError(err instanceof Error ? err.message : String(err));
+      setOpfsStatusMsg(null);
+    } finally {
+      setOpfsBusy(false);
+    }
+  };
+
+  const handleRunStage3CTileBankSelfTest = async () => {
+    setOpfsBusy(true);
+    setUorlError(null);
+    setOpfsStatusMsg('Verifying Stage 3C 8×8 UorAddrTileBank & OpfsChunkPager in Worker…');
+    try {
+      const res = await runStage3CTileBankSelfTestInWorker(4096);
       await refreshOpfsCatalog();
-      setOpfsStatusMsg(`Loaded ${pkg.filename} straight from OPFS SSD`);
+      setOpfsStatusMsg(
+        `Verified ${res.tileBank.filename}: ${res.tileBank.compression.uniqueTiles}/${res.tileBank.compression.totalTileSlots} unique tiles (${res.tileBank.compression.dedupRatio.toFixed(1)}× dedup · ${res.tileBank.compression.effectiveBitsPerWeight.toFixed(2)} bpw) · ${res.telemetry.opfsPager.hits} pager hit(s)`
+      );
     } catch (err) {
       setUorlError(err instanceof Error ? err.message : String(err));
       setOpfsStatusMsg(null);
@@ -605,7 +680,7 @@ export function ModelsView({
           ref={uorLutInputRef}
           type="file"
           data-testid="uor-lut-file-input"
-          accept=".uor-lut"
+          accept=".uor-lut,.uort"
           className="hidden"
           onChange={handleUorLutFileChange}
         />
@@ -1113,82 +1188,196 @@ export function ModelsView({
                 </div>
               )}
 
-              {/* OPFS UOR-ADDR Persistent SSD Store */}
-              {isOpfsSupported() && (
-                <div
-                  data-testid="opfs-ssd-cache-panel"
-                  className="space-y-2 rounded-xl border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-3.5 py-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-medium text-[var(--studio-text-primary)]">
-                      <HardDrive className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
-                      <span>Local SSD Cache (OPFS · UOR-ADDR)</span>
-                    </div>
-                    <span className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
-                      {opfsStats
-                        ? `${opfsStats.packageCount} model(s) · ${(opfsStats.storedDiskBytes / (1024 * 1024)).toFixed(2)} MB on SSD${
-                            opfsStats.dedupSavedBytes > 0
-                              ? ` · ${(opfsStats.dedupSavedBytes / (1024 * 1024)).toFixed(2)} MB deduped`
-                              : ''
-                          }`
-                        : 'Ready for chunked 4 MiB storage'}
-                    </span>
-                  </div>
-                  {opfsStatusMsg && (
-                    <div className="font-mono text-[11px] text-[var(--studio-accent-text)]">
-                      {opfsStatusMsg}
-                    </div>
-                  )}
-                  {opfsPackages.length > 0 ? (
-                    <div className="space-y-1.5 pt-1">
-                      {opfsPackages.map((pkg) => (
+              {/* OPFS UOR-ADDR Persistent SSD Store & Stage 3C Chunk Pager */}
+              {(() => {
+                const storedTilePackage = opfsPackages.find((p) => p.tileBankStats);
+                const effectiveTileStats =
+                  opfsTelemetry.activeTileBank?.compression ?? storedTilePackage?.tileBankStats ?? null;
+                const pager = opfsTelemetry.pager;
+                const formatCompactBytes = (bytes: number) => {
+                  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+                  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+                  return `${bytes} B`;
+                };
+                return (
+                  <div
+                    data-testid="opfs-ssd-cache-panel"
+                    className="space-y-2.5 rounded-xl border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-3.5 py-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-medium text-[var(--studio-text-primary)]">
+                        <HardDrive className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
+                        <span>Local SSD Cache &amp; Pager (OPFS · UOR-ADDR)</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
                         <div
-                          key={pkg.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1.5"
+                          className="inline-flex items-center gap-0.5 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-0.5 font-mono text-[10px]"
+                          title="Worker decode micro-batch size (4–8 tokens per round-trip)"
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-mono text-[11px] font-medium text-[var(--studio-text-primary)]">
-                              {pkg.filename}
-                            </div>
-                            <div className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
-                              v{pkg.version}
-                              {pkg.memMode !== undefined && pkg.memMode > 0
-                                ? ` · M${pkg.memMode}`
-                                : ''}{' '}
-                              · {(pkg.totalBytes / (1024 * 1024)).toFixed(2)} MB ·{' '}
-                              {pkg.uniqueChunkCount} chunk(s)
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1.5">
+                          <span className="px-1.5 text-[var(--studio-text-muted)]">Batch</span>
+                          {([4, 6, 8] as const).map((sz) => (
                             <button
+                              key={sz}
                               type="button"
-                              disabled={opfsBusy}
-                              onClick={() => handleLoadFromOpfs(pkg)}
-                              className="cursor-pointer rounded-md bg-[var(--studio-cta-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 disabled:opacity-45"
+                              onClick={() => handleChangeWorkerDecodeBatchSize(sz)}
+                              className={`cursor-pointer rounded px-1.5 py-0.5 transition-colors ${
+                                workerDecodeBatchSize === sz
+                                  ? 'bg-[var(--studio-cta-bg)] text-[var(--studio-cta-fg)]'
+                                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
+                              }`}
                             >
-                              Load
+                              {sz}
                             </button>
-                            <button
-                              type="button"
-                              disabled={opfsBusy}
-                              aria-label={`Delete ${pkg.filename} from SSD`}
-                              onClick={() => handleDeleteFromOpfs(pkg.id)}
-                              className="cursor-pointer rounded-md p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)] disabled:opacity-45"
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={opfsBusy}
+                          onClick={handleRunStage3CTileBankSelfTest}
+                          data-testid="run-stage3c-tile-selftest"
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-1 font-mono text-[10.5px] font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-45"
+                        >
+                          {opfsBusy ? (
+                            <Loader2 className="h-3 w-3 animate-spin text-[var(--studio-accent-text)]" />
+                          ) : (
+                            <Play className="h-3 w-3 text-[var(--studio-accent-text)]" />
+                          )}
+                          <span>Verify 8×8 Tile Bank</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Live OPFS Chunk Pager & UOR-ADDR Tile Deduplication Metrics */}
+                    <div
+                      data-testid="opfs-pager-stats"
+                      className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-4"
+                    >
+                      <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                        <div className="text-[10px] text-[var(--studio-text-muted)]">Pager Hits</div>
+                        <div className="font-semibold text-[var(--studio-text-primary)]">
+                          {pager.hits} / {pager.totalRequests}
+                        </div>
+                        <div className="text-[10px] text-[var(--studio-text-muted)]">
+                          {(pager.hitRate * 100).toFixed(0)}% hit · {pager.misses} miss
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                        <div className="text-[10px] text-[var(--studio-text-muted)]">Hot RAM</div>
+                        <div className="font-semibold text-[var(--studio-text-primary)]">
+                          {formatCompactBytes(pager.hotBytes)}
+                        </div>
+                        <div className="text-[10px] text-[var(--studio-text-muted)]">
+                          {pager.cachedChunks} chunk(s) · {pager.evictions} evict
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                        <div className="text-[10px] text-[var(--studio-text-muted)]">Cache vs Disk</div>
+                        <div className="font-semibold text-[var(--studio-text-primary)]">
+                          {formatCompactBytes(pager.bytesReadFromCache)}
+                        </div>
+                        <div className="text-[10px] text-[var(--studio-text-muted)]">
+                          {formatCompactBytes(pager.bytesReadFromDisk)} disk read
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                        <div className="text-[10px] text-[var(--studio-text-muted)]">UOR-ADDR 8×8</div>
+                        <div className="font-semibold text-[var(--studio-success-text)]">
+                          {effectiveTileStats
+                            ? `${effectiveTileStats.dedupRatio.toFixed(1)}× dedup`
+                            : 'Standby'}
+                        </div>
+                        <div className="text-[10px] text-[var(--studio-text-muted)]">
+                          {effectiveTileStats
+                            ? `${effectiveTileStats.uniqueTiles}/${effectiveTileStats.totalTileSlots} tiles · ${effectiveTileStats.effectiveBitsPerWeight.toFixed(2)} bpw`
+                            : 'Click Verify 8×8'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
+                      <span>
+                        {isOpfsSupported()
+                          ? opfsStats
+                            ? `${opfsStats.packageCount} package(s) · ${(opfsStats.storedDiskBytes / (1024 * 1024)).toFixed(2)} MB on SSD${
+                                opfsStats.dedupSavedBytes > 0
+                                  ? ` · ${(opfsStats.dedupSavedBytes / (1024 * 1024)).toFixed(2)} MB deduped`
+                                  : ''
+                              }`
+                            : 'OPFS ready for chunked 4 MiB storage'
+                          : 'OPFS storage unavailable in this browser context'}
+                      </span>
+                      <span>
+                        {opfsTelemetry.totalDecodeBatches > 0
+                          ? `Worker batches: ${opfsTelemetry.totalBatchedTokens} tok / ${opfsTelemetry.totalDecodeBatches} batches`
+                          : `Micro-batch: ${workerDecodeBatchSize} tok`}
+                      </span>
+                    </div>
+
+                    {opfsStatusMsg && (
+                      <div className="font-mono text-[11px] text-[var(--studio-accent-text)]">
+                        {opfsStatusMsg}
+                      </div>
+                    )}
+
+                    {isOpfsSupported() &&
+                      (opfsPackages.length > 0 ? (
+                        <div className="space-y-1.5 pt-1">
+                          {opfsPackages.map((pkg) => (
+                            <div
+                              key={pkg.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1.5"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 truncate font-mono text-[11px] font-medium text-[var(--studio-text-primary)]">
+                                  <span className="truncate">{pkg.filename}</span>
+                                  {pkg.packageKind === 'uor-tile-bank' && (
+                                    <span className="shrink-0 rounded border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1 py-0.2 text-[9px] text-[var(--studio-accent-ink)]">
+                                      UOR-ADDR 8×8
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
+                                  v{pkg.version}
+                                  {pkg.memMode !== undefined && pkg.memMode > 0
+                                    ? ` · M${pkg.memMode}`
+                                    : ''}{' '}
+                                  · {formatCompactBytes(pkg.totalBytes)} · {pkg.uniqueChunkCount} chunk(s)
+                                  {pkg.tileBankStats
+                                    ? ` · ${pkg.tileBankStats.dedupRatio.toFixed(1)}× dedup`
+                                    : ''}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={opfsBusy}
+                                  onClick={() => handleLoadFromOpfs(pkg)}
+                                  className="cursor-pointer rounded-md bg-[var(--studio-cta-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 disabled:opacity-45"
+                                >
+                                  Load
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={opfsBusy}
+                                  aria-label={`Delete ${pkg.filename} from SSD`}
+                                  onClick={() => handleDeleteFromOpfs(pkg.id)}
+                                  className="cursor-pointer rounded-md p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)] disabled:opacity-45"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-[var(--studio-text-muted)]">
+                          No checkpoints cached on SSD yet. Load a `.uor-lut`/`.uort` file or click
+                          “Verify 8×8 Tile Bank” to warm the OPFS chunk pager.
                         </div>
                       ))}
-                    </div>
-                  ) : (
-                    <div className="text-[11px] text-[var(--studio-text-muted)]">
-                      No checkpoints cached on SSD yet. Load a `.uor-lut` file above and click
-                      “Cache to SSD” for instant offline reload &amp; chunk dedup.
-                    </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                );
+              })()}
             </section>
 
             {/* Quiet Collapsible Advanced Tools */}
