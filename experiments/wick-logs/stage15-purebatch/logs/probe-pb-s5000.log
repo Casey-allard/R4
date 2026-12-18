@@ -1,0 +1,11 @@
+92986e499ae3ae798f0ad1def8be333424b1f447ccff896a3a3122aef675ae1c  /mnt/nvme2tb/claude/uor-native/runs/stage15-purebatch-runs/pb.step5000.uor-lut
+[RECALLPROBE] mem_mode=10 (0 = v10 memory, 1 = D1, 2 = D2)
+[RECALLPROBE] model=/mnt/nvme2tb/claude/uor-native/runs/stage15-purebatch-runs/pb.step5000.uor-lut vocab=4096 blocks=12 mean|w_sh_out| (Q10)=2056.4 trials=128 lengths=[16, 64, 128, 256, 512] (User phase, Clifford store OFF)
+[RECALLPROBE] mean w_attn_v row scale (Q15/512 = 1.0) = 135.2
+[RECALL L=   16] hit%: M= 55.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=248 nomem=214 | P(shown<alt)=0.98 P(shown<nomem)=0.98 | mean log2-rank gain vs alt=+5.41 vs nomem=+4.95
+[RECALL L=   64] hit%: M= 46.1 M0(no mem)=  0.8 alt(v unseen)=  1.6 | median rank of v: shown=1 alt=284 nomem=202 | P(shown<alt)=0.96 P(shown<nomem)=0.94 | mean log2-rank gain vs alt=+4.74 vs nomem=+4.40
+[RECALL L=  128] hit%: M= 32.8 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=18 alt=264 nomem=230 | P(shown<alt)=0.91 P(shown<nomem)=0.86 | mean log2-rank gain vs alt=+3.58 vs nomem=+3.45
+[RECALL L=  256] hit%: M= 21.1 M0(no mem)=  1.6 alt(v unseen)=  0.0 | median rank of v: shown=24 alt=288 nomem=262 | P(shown<alt)=0.88 P(shown<nomem)=0.79 | mean log2-rank gain vs alt=+3.30 vs nomem=+2.90
+[RECALL L=  512] hit%: M=  4.7 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=175 alt=419 nomem=346 | P(shown<alt)=0.86 P(shown<nomem)=0.70 | mean log2-rank gain vs alt=+1.58 vs nomem=+1.24
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0

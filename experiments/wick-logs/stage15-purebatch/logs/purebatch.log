@@ -1,0 +1,21 @@
+=== 2026-12-18T03:42:01Z Stage 1.5 Pure-Batch Curriculum start
+recall stream ready: -rw-rw-r-- 1 callard callard 126M Dec 17 22:41 /mnt/nvme2tb/claude/uor-native/data/recall-interleaved-16-512-66m-trainonly/train.tokens.u16
+Dataset: purebatch prose=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16 N=749085238 recall=/mnt/nvme2tb/claude/uor-native/data/recall-interleaved-16-512-66m-trainonly | train=154828800 periods=63 (prose=1425408/116steps + recall=1032192/84steps) val=2000000 total=156828800 | targets: prose=58578058 recall=1624870 (2.699%) by_L=[325286, 325365, 324576, 324665, 324978] | sim(12500 steps): pure_recall=2542 (20.3%, avg_active=307.0 [285..325]), pure_prose=4599 (avg_active=7995.9), mixed=5359 | tok_sha=0ae3bc3332907315 msk_sha=8d4e5728a24fd279 | checks: PASS (a)-(d)
+Binaries: trainer 58317b401f663970 | recallprobe 2796f78a630b6388 | kqprobe 96bbc853700d9f7f
+Train pass: parity 0x9d892ec717814bd5 | [DONE TRAIN] 12500 steps (153.60M tokens, next_cursor=153600000) in 4543.4s (33807 train tok/s) | train NLL 8.4394 -> 1.7919 | val NLL 8.4399 -> 3.0883
+  contract pb pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+=== RESULT 2026-12-18T05:03:11Z
+bar 1 prose: step-12500 val 3.0883 vs bar 2.7648 (P@10000 2.7498 + 0.015): FAIL
+val trajectory: 0:8.4399 2500:3.6982 5000:3.4824 7500:3.2493 10000:3.2320 11750:3.5413 12500:3.0883 
+| L | PB: M / M0 / alt / M-alt | P M-alt | V11-F M-alt | 2a bar | 2a | 2b (>= +30 over P) |
+| 16 | 70.3 / 1.6 / 0.0 / 70.3 | 6.2 | +95.3 | >= +85 | FAIL | +64.1 PASS |
+| 64 | 59.4 / 0.8 / 0.0 / 59.4 | 3.1 | +94.5 | >= +85 | FAIL | +56.3 PASS |
+| 128 | 50.0 / 0.0 / 0.0 / 50.0 | 1.6 | +93.0 | >= +85 | FAIL | +48.4 PASS |
+| 256 | 44.5 / 0.8 / 0.8 / 43.7 | 0.0 | +78.9 | >= +70 | FAIL | +43.7 PASS |
+| 512 | 19.5 / 0.0 / 0.0 / 19.5 | 0.0 | +44.5 | >= +35 | FAIL | +19.5 FAIL |
+step-11750 (pure-recall end) M-alt: L16:79.7 L64:78.1 L128:60.2 L256:54.7 L512:18.0 
+bar 2a: FAIL | bar 2b: FAIL
+bar 3: no NaN, parity 0x9d892ec717814bd5, probe self-checks 0, WO-04 contract pass, sha256 452bce52e0f99cb9 unchanged: PASS
+h7 BETA med gap at L=512, b0..b11: +1 +4 +5 +7 +12 +16 +14 +14 +19 +28 +16 +26 
+fuses (reported): dhmem 8 d_qk 54
+PUREBATCH_DONE 2026-12-18T05:03:11Z
