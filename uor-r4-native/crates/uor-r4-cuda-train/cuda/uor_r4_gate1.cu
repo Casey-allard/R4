@@ -4183,26 +4183,14 @@ extern "C" __global__ __launch_bounds__(256) void expert_grad_gemm_kernel(
 //   MODE 2: MODE 0 plus out_bias[p] = sum_n [A != 0] A                                                  (readout + bias)
 // 256 threads. BM = 64: 64 x 64 tile, 4 x 4 outputs per thread, 16 tokens per stage; BM = 32: 32 x 32 tile, 2 x 2 per thread,
 // 32 tokens per stage (more blocks for small outputs: the token order cannot be split). Rows p < P, columns q < Q (any sizes).
-/// TT consecutive floats from shared memory in one vector load (same values as TT scalar loads).
-template <int TT>
-__device__ __forceinline__ void ld_tt(float (&r)[TT], const float* p) {
-    if constexpr (TT == 4) {
-        const float4 v = *reinterpret_cast<const float4*>(p);
-        r[0] = v.x; r[1] = v.y; r[2] = v.z; r[3] = v.w;
-    } else {
-        const float2 v = *reinterpret_cast<const float2*>(p);
-        r[0] = v.x; r[1] = v.y;
-    }
-}
-
 template <int MODE, int BM>
 __device__ __forceinline__ void seqred_tile_body(
     const float* __restrict__ a_f32, int32_t lda, const int8_t* __restrict__ b_i8, const int32_t* __restrict__ b_i32,
     int32_t ldb, float* __restrict__ out, float* __restrict__ out_bias, int32_t N, int32_t P, int32_t Q) {
     constexpr int TT = BM / 16;    // outputs per thread per dimension
     constexpr int KS = 1024 / BM;  // tokens per shared-memory stage
-    __shared__ __align__(16) float As[KS][BM];
-    __shared__ __align__(16) float Bs[KS][BM];
+    __shared__ float As[KS][BM];
+    __shared__ float Bs[KS][BM];
     const int qt = (Q + BM - 1) / BM;
     const int p0 = (blockIdx.x / qt) * BM;
     const int q0 = (blockIdx.x % qt) * BM;
@@ -4239,8 +4227,10 @@ __device__ __forceinline__ void seqred_tile_body(
         const int kmax = min(KS, N - n0);
         for (int kk = 0; kk < kmax; ++kk) {
             float ar[TT], br[TT];
-            ld_tt<TT>(ar, &As[kk][ty * TT]);
-            ld_tt<TT>(br, &Bs[kk][tx * TT]);
+            #pragma unroll
+            for (int a = 0; a < TT; ++a) ar[a] = As[kk][ty * TT + a];
+            #pragma unroll
+            for (int b = 0; b < TT; ++b) br[b] = Bs[kk][tx * TT + b];
             #pragma unroll
             for (int a = 0; a < TT; ++a) {
                 #pragma unroll
@@ -4332,10 +4322,71 @@ extern "C" __global__ __launch_bounds__(256) void h4_router_grad_bucketed_kernel
 
 // ---- B2(c): the v10 AdamW commit split in two (bit-identical) ----
 // adamw_ste_commit_v10_kernel runs one block per row; its quantize phase then uses only cols/64 threads of 256 (8 or 3).
-// The update pass (adamw_v10_update_warp_kernel, at the end of this file) is that kernel's per-row early return and element
-// math, recording in row_touched[r] whether the row was updated. The quantize kernel then runs the same
+// The update phase below is that kernel's code unchanged (same per-row early return when every |g| is 0, same element math),
+// recording in row_touched[r] whether the row was updated. The quantize kernel then runs the same
 // e8_ste_quantize_group64_v10 on the same shadow values with one thread per 64-weight group across the whole grid,
 // skipping rows the update left untouched (row_touched == nullptr: every row, the init_only case).
+extern "C" __global__ __launch_bounds__(256, 2) void adamw_v10_update_kernel(
+    float* __restrict__ shadow,
+    float* __restrict__ m_buf,
+    float* __restrict__ v_buf,
+    const float* __restrict__ grad,
+    float* __restrict__ deq_unused,
+    int32_t rows,
+    int32_t cols,
+    float lr,
+    float inv_tokens,
+    float weight_decay,
+    float bc1_inv,
+    float bc2_inv,
+    int32_t max_row_scale,
+    int32_t code_unused,
+    int32_t init_only_unused,
+    uint8_t* __restrict__ idx_unused,
+    uint8_t* __restrict__ q_unused,
+    uint16_t* __restrict__ g_unused,
+    int* __restrict__ overflow_unused,
+    uint8_t* __restrict__ row_touched
+) {
+    int r = blockIdx.x;
+    if (r >= rows) return;
+
+    __shared__ float s_red[256];
+    float* s_row = shadow + static_cast<size_t>(r) * cols;
+    float* m_row = m_buf + static_cast<size_t>(r) * cols;
+    float* v_row = v_buf + static_cast<size_t>(r) * cols;
+    const float* g_row = grad + static_cast<size_t>(r) * cols;
+
+    float local_g = 0.0f;
+    for (int c = threadIdx.x; c < cols; c += blockDim.x) {
+        local_g += fabsf(g_row[c]);
+    }
+    s_red[threadIdx.x] = local_g;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    if (s_red[0] == 0.0f) {
+        if (threadIdx.x == 0) row_touched[r] = 0;
+        return;
+    }
+
+    float max_w = fminf(4.0f, static_cast<float>(max_row_scale) / 256.0f);
+    for (int c = threadIdx.x; c < cols; c += blockDim.x) {
+        float g = fminf(fmaxf(g_row[c] * inv_tokens, -2.0f), 2.0f);
+        float m = 0.9f * m_row[c] + 0.1f * g;
+        float v = 0.999f * v_row[c] + 0.001f * g * g;
+        m_row[c] = m;
+        v_row[c] = v;
+        float step = (m * bc1_inv) / (sqrtf(v * bc2_inv) + 1e-6f);
+        float w = s_row[c] * (1.0f - lr * weight_decay) - lr * step;
+        w = fminf(fmaxf(w, -max_w), max_w);
+        s_row[c] = w;
+    }
+    if (threadIdx.x == 0) row_touched[r] = 1;
+}
+
 /// One thread per 64-weight group (grid ceil(rows * cols/64 / 256), 256 threads): adamw_ste_commit_v10_kernel's quantize phase.
 extern "C" __global__ __launch_bounds__(256) void e8v10_quantize_rows_kernel(
     const float* __restrict__ shadow,
@@ -4765,6 +4816,12 @@ extern "C" __global__ __launch_bounds__(256) void qk_proj_bwd_add_dcarrier_tok_k
     }
 }
 
+/// Four consecutive floats from shared memory in one vector load (the same values as four scalar loads).
+__device__ __forceinline__ void ld_f4(float (&r)[4], const float* p) {
+    const float4 v = *reinterpret_cast<const float4*>(p);
+    r[0] = v.x; r[1] = v.y; r[2] = v.z; r[3] = v.w;
+}
+
 // ---- B2(e): h4_routed_experts_bwd_deq_prep_kernel's expert products over the expert buckets (bit-identical) ----
 // The prep kernel reads each route's decoded expert matrices once per token. Its two expert-dependent sums are per-output
 // sequential chains, so they run here per expert over 64-route x 64-output tiles in the same order and expressions:
@@ -4818,8 +4875,8 @@ __device__ __forceinline__ void exbwd_tile_body(
             const int kmax = min(16, K - k0);
             for (int kk = 0; kk < kmax; ++kk) {
                 float ar[4], br[4];
-                ld_tt<4>(ar, &As[kk][ty * 4]);
-                ld_tt<4>(br, &Bs[kk][tx * 4]);
+                ld_f4(ar, &As[kk][ty * 4]);
+                ld_f4(br, &Bs[kk][tx * 4]);
                 #pragma unroll
                 for (int a = 0; a < 4; ++a) {
                     if (MODE == 1 && ar[a] == 0.0f) continue;
@@ -5035,63 +5092,4 @@ extern "C" __global__ __launch_bounds__(128) void shared_expert_bwd_dcarrier_t16
             if (t < nt) d_shared_din[static_cast<size_t>(n0 + t) * d_model + j] = acc[t] * inv_sqrt_s;
         }
     }
-}
-
-/// B2(c): the v10 AdamW update with one warp per row (8 rows per 256-thread block): adamw_ste_commit_v10_kernel's update phase. Its per-row test is "the sum of
-/// |g| over the row is 0"; a sum of non-negative terms is 0 exactly when every term adds as 0 (flushed or not), whatever
-/// the order, and NaN or inf propagate in any order, so the warp-order sum decides the same rows. The element update is the
-/// old code. Parameters: the commit kernel's 19, then row_touched; grid ceil(rows / 8).
-extern "C" __global__ __launch_bounds__(256) void adamw_v10_update_warp_kernel(
-    float* __restrict__ shadow,
-    float* __restrict__ m_buf,
-    float* __restrict__ v_buf,
-    const float* __restrict__ grad,
-    float* __restrict__ deq_unused,
-    int32_t rows,
-    int32_t cols,
-    float lr,
-    float inv_tokens,
-    float weight_decay,
-    float bc1_inv,
-    float bc2_inv,
-    int32_t max_row_scale,
-    int32_t code_unused,
-    int32_t init_only_unused,
-    uint8_t* __restrict__ idx_unused,
-    uint8_t* __restrict__ q_unused,
-    uint16_t* __restrict__ g_unused,
-    int* __restrict__ overflow_unused,
-    uint8_t* __restrict__ row_touched
-) {
-    const int lane = threadIdx.x & 31;
-    const int r = blockIdx.x * 8 + (threadIdx.x >> 5);
-    if (r >= rows) return;
-    float* s_row = shadow + static_cast<size_t>(r) * cols;
-    float* m_row = m_buf + static_cast<size_t>(r) * cols;
-    float* v_row = v_buf + static_cast<size_t>(r) * cols;
-    const float* g_row = grad + static_cast<size_t>(r) * cols;
-
-    float local_g = 0.0f;
-    for (int c = lane; c < cols; c += 32) {
-        local_g += fabsf(g_row[c]);
-    }
-    for (int o = 16; o > 0; o >>= 1) local_g += __shfl_xor_sync(0xffffffffu, local_g, o);
-    if (local_g == 0.0f) {
-        if (lane == 0) row_touched[r] = 0;
-        return;
-    }
-
-    float max_w = fminf(4.0f, static_cast<float>(max_row_scale) / 256.0f);
-    for (int c = lane; c < cols; c += 32) {
-        float g = fminf(fmaxf(g_row[c] * inv_tokens, -2.0f), 2.0f);
-        float m = 0.9f * m_row[c] + 0.1f * g;
-        float v = 0.999f * v_row[c] + 0.001f * g * g;
-        m_row[c] = m;
-        v_row[c] = v;
-        float step = (m * bc1_inv) / (sqrtf(v * bc2_inv) + 1e-6f);
-        float w = s_row[c] * (1.0f - lr * weight_decay) - lr * step;
-        w = fminf(fmaxf(w, -max_w), max_w);
-        s_row[c] = w;
-    }
-    if (lane == 0) row_touched[r] = 1;
 }

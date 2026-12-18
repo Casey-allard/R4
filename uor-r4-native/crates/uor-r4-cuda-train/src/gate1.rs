@@ -362,7 +362,7 @@ unsafe fn launch_adamw_v10_split(
     if !init_only {
         let mut pu = p.to_vec();
         pu.push(tp);
-        drv.launch(k.adamw_v10_update_warp, (rows.div_ceil(8) as u32, 1, 1), (256, 1, 1), 0, &mut pu)?;
+        drv.launch(k.adamw_v10_update, (rows as u32, 1, 1), (256, 1, 1), 0, &mut pu)?;
     }
     let groups = rows * (cols / 64);
     let mut pq = [p[0], p[4], p[15], p[16], p[17], p[18], p[5], p[6], tp];
@@ -712,7 +712,7 @@ struct Gate1Kernels {
     experts_fwd_e8v10: CUfunction,
     adamw_v10: CUfunction,
     // B2(c): the v10 commit as an update pass and a quantize pass with one thread per group (bit-identical).
-    adamw_v10_update_warp: CUfunction,
+    adamw_v10_update: CUfunction,
     // B2(b): the v10 routed-expert forward as int8 tensor-core GEMMs over the expert buckets (bit-identical).
     e8v10_pack_i8: CUfunction,
     expert_fwd_up_i8: CUfunction,
@@ -1994,7 +1994,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         adamw_code: drv.get_function(module, "adamw_ste_commit_code_kernel")?,
         experts_fwd_e8v10: drv.get_function(module, "h4_routed_experts_fwd_e8v10_kernel")?,
         adamw_v10: drv.get_function(module, "adamw_ste_commit_v10_kernel")?,
-        adamw_v10_update_warp: drv.get_function(module, "adamw_v10_update_warp_kernel")?,
+        adamw_v10_update: drv.get_function(module, "adamw_v10_update_kernel")?,
         e8v10_pack_i8: drv.get_function(module, "e8v10_pack_i8_kernel")?,
         expert_fwd_up_i8: drv.get_function(module, "expert_fwd_up_i8_kernel")?,
         expert_fwd_down_i8: drv.get_function(module, "expert_fwd_down_i8_kernel")?,
