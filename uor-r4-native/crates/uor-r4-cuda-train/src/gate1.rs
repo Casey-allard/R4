@@ -877,7 +877,6 @@ struct Stage3State<'a> {
     s3b_active: bool,
     s3b_n_low: usize,
     s3b_n_up: usize,
-    s3b_n_post: usize,
     s3b_stride: usize,
     t_up: usize,
     w_up_inj: DeviceBuf<'a, i16>,
@@ -2904,7 +2903,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         16
     };
-    let (s3b_n_low, s3b_n_up, s3b_n_post) = gcfg.stage3b_layout.unwrap_or((0, 0, 0));
+    let (s3b_n_low, s3b_n_up, _s3b_n_post) = gcfg.stage3b_layout.unwrap_or((0, 0, 0));
     let s3b_stride = gcfg.stage3b_stride.max(1);
     let s3b_t_up = if s3b_active { gcfg.seq_len / s3b_stride } else { 1 };
     let s3b_n_up_tok = if s3b_active { gcfg.batch * s3b_t_up } else { 1 };
@@ -2945,7 +2944,6 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         s3b_active,
         s3b_n_low,
         s3b_n_up,
-        s3b_n_post,
         s3b_stride,
         t_up: s3b_t_up,
         w_up_inj: drv.htod_copy(&w_up_inj_init)?,
