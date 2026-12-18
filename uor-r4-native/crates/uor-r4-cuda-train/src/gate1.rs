@@ -1558,9 +1558,9 @@ fn run_eval_pass(
     cl06_holonomy: u8,
     cl06_heads: usize,
     d_cl06_frames: &mut DeviceBuf<'_, u8>,
-    d_cl06_perm: &DeviceBuf<'_, u8>,
-    d_cl06_sign: &DeviceBuf<'_, i8>,
-    d_cl06_inv: &DeviceBuf<'_, u8>,
+    d_cl06_perm: &mut DeviceBuf<'_, u8>,
+    d_cl06_sign: &mut DeviceBuf<'_, i8>,
+    d_cl06_inv: &mut DeviceBuf<'_, u8>,
 ) -> Result<EvalMetrics, String> {
     let n_tok = b_size * seq_len;
     let mut h_in = vec![0u16; n_tok];
@@ -2939,7 +2939,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     if (!gcfg.harmonic_growth_steps.is_empty() || gcfg.cl06_holonomy != 0) && !b3_m10 {
         return Err("Stage 2C harmonic growth and Cl+(0,6) holonomy require B3 mode-10 (d_head 32 or 64)".into());
     }
-    let (mut d_cl06_frames, d_cl06_perm, d_cl06_sign, d_cl06_inv) = if gcfg.cl06_holonomy != 0 {
+    let (mut d_cl06_frames, mut d_cl06_perm, mut d_cl06_sign, mut d_cl06_inv) = if gcfg.cl06_holonomy != 0 {
         let cl06 = Cl06Group::get();
         let perm_flat: Vec<u8> = cl06.perm.iter().flat_map(|r| r.iter().copied()).collect();
         let sign_flat: Vec<i8> = cl06.sign.iter().flat_map(|r| r.iter().copied()).collect();
@@ -3088,7 +3088,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
         &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
         &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-        None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+        None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &mut d_cl06_perm, &mut d_cl06_sign, &mut d_cl06_inv,
     )?;
     // P0: held-out turn-aligned val set (same filter as training rows); None when turn_aligned is off.
     let val_turn_starts: Option<Vec<u32>> = if gcfg.turn_aligned {
@@ -3113,7 +3113,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
             &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
             &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-            Some(vs), active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+            Some(vs), active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &mut d_cl06_perm, &mut d_cl06_sign, &mut d_cl06_inv,
         )?;
         println!(
             "[VALT step=   0] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={})",
@@ -5444,7 +5444,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
                 &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+                None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &mut d_cl06_perm, &mut d_cl06_sign, &mut d_cl06_inv,
             )?;
             let val_bpb = last_val.bpt / avg_bytes_per_tok;
             println!(
@@ -5471,7 +5471,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
                     &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                    Some(vs), active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+                    Some(vs), active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &mut d_cl06_perm, &mut d_cl06_sign, &mut d_cl06_inv,
                 )?;
                 println!(
                     "[VALT  step={:4}/{}] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={:.0})",
@@ -5610,21 +5610,21 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
                     &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                    None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+                    None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &mut d_cl06_perm, &mut d_cl06_sign, &mut d_cl06_inv,
                 )?.nll
             };
             split_2t_to_2i_on_gpu(&drv, &mut gpu_blocks, &mut load_ema, &mut bias_f, d, inter, ne, gcfg.lie_split_mode)?;
             active_ne = ne;
             active_ne_i32 = ne as i32;
-            active_up_rows = (ne * inter) as i32;
-            active_down_rows = (ne * d) as i32;
+            up_total_rows = (ne * inter) as i32;
+            down_total_rows = (ne * d) as i32;
             let post_val = run_eval_pass(
                 &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
                 &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
                 &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
                 &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+                None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &mut d_cl06_perm, &mut d_cl06_sign, &mut d_cl06_inv,
             )?;
             last_val = post_val;
             println!(
@@ -5660,7 +5660,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
                         &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
                         &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                        None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+                        None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &mut d_cl06_perm, &mut d_cl06_sign, &mut d_cl06_inv,
                     )?.nll
                 };
                 let prev_modes = active_modes;
@@ -5671,7 +5671,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
                     &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                    None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &d_cl06_perm, &d_cl06_sign, &d_cl06_inv,
+                    None, active_ne, active_modes, gcfg.cl06_holonomy, gcfg.cl06_heads, &mut d_cl06_frames, &mut d_cl06_perm, &mut d_cl06_sign, &mut d_cl06_inv,
                 )?;
                 last_val = post_val;
                 println!(
