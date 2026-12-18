@@ -1,0 +1,41 @@
+=== 2026-12-18T13:32:20Z Stage 2C Structured Lie Growth + Cl+(0,6) Holonomy start
+Binary: trainer a801415ff00c785f | commit 949e3dc
+--- Launching arm A0 (--v10-run s2c-A0 --v10-data clean_direct --out /mnt/nvme2tb/claude/uor-native/runs/stage2c-runs/A0.uor-lut) at 2026-12-18T13:32:20Z
+  contract s2c-A0 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+  export A0 PASS: parity=0x18545d0003472cf6, WO-04 12/12
+--- Launching arm A1 (--lie-growth-step 1000 --lie-split-mode coset --v10-run s2c-A1 --v10-data clean_direct --out /mnt/nvme2tb/claude/uor-native/runs/stage2c-runs/A1.uor-lut) at 2026-12-18T13:41:23Z
+  contract s2c-A1 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+  export A1 PASS: parity=0x721771e52bd97c00, WO-04 12/12
+--- Launching arm A2 (--harmonic-growth-steps 500,1000 --v10-run s2c-A2 --v10-data clean_direct --out /mnt/nvme2tb/claude/uor-native/runs/stage2c-runs/A2.uor-lut) at 2026-12-18T13:50:25Z
+  contract s2c-A2 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+  export A2 PASS: parity=0x7cc2d69d44c55fe3, WO-04 12/12
+--- Launching arm A3 (--lie-growth-step 1000 --lie-split-mode coset --harmonic-growth-steps 500,1000 --v10-run s2c-A3 --v10-data clean_direct --out /mnt/nvme2tb/claude/uor-native/runs/stage2c-runs/A3.uor-lut) at 2026-12-18T13:58:57Z
+  contract s2c-A3 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+  export A3 PASS: parity=0x5e52d8284e25f940, WO-04 12/12
+--- Launching arm A4 (--active-experts 24 --v10-run s2c-A4 --v10-data clean_direct --out /mnt/nvme2tb/claude/uor-native/runs/stage2c-runs/A4.uor-lut) at 2026-12-18T14:06:59Z
+--- Launching arm B1 (--cl06-holonomy exact --cl06-heads 4 --v10-run s2c-B1 --v10-data clean_direct --out /mnt/nvme2tb/claude/uor-native/runs/stage2c-runs/B1.uor-lut) at 2026-12-18T14:15:59Z
+--- Launching arm B2 (--cl06-holonomy shuffled --cl06-heads 4 --v10-run s2c-B2 --v10-data clean_direct --out /mnt/nvme2tb/claude/uor-native/runs/stage2c-runs/B2.uor-lut) at 2026-12-18T14:24:59Z
+=== RESULT 2026-12-18T14:34:00Z
+| Arm | Step-2000 Val NLL | est_BPB | Serve_Top1 | Speed | Time | dhmem / d_qk |
+| A0 | 3.3006 | 2.564 | 36.89% | 47839 train tok/s | in 513.7s | 0 / 1 |
+| A1 | 3.3407 | 2.595 | 36.37% | 47340 train tok/s | in 519.1s | 0 / 0 |
+| A2 | 3.3093 | 2.571 | 36.69% | 51539 train tok/s | in 476.8s | 0 / 2 |
+| A3 | 3.3529 | 2.605 | 36.17% | 52206 train tok/s | in 470.8s | 0 / 8 |
+| A4 | 3.3540 | 2.606 | 36.14% | 48101 train tok/s | in 510.9s | 0 / 1 |
+| B1 | 3.3168 | 2.577 | 36.77% | 47770 train tok/s | in 514.5s | 0 / 2 |
+| B2 | 3.3184 | 2.578 | 36.62% | 47807 train tok/s | in 514.1s | 0 / 1 |
+=== VAL CURVE (step -> NLL @ elapsed) ===
+A0: 250=5.0162(64.25s) 500=4.2546(128.81s) 750=3.9096(192.77s) 1000=3.7007(256.83s) 1250=3.5494(320.95s) 1500=3.4575(385.17s) 1750=3.3756(449.42s) 2000=3.3006(513.67s)
+A1: 250=5.1535(65.12s) 500=4.3405(129.47s) 750=3.9721(193.84s) 1000=3.7537(257.55s) 1250=3.5998(325.55s) 1500=3.5023(390.18s) 1750=3.4206(454.60s) 2000=3.3407(519.10s)
+A2: 250=5.0572(52.62s) 500=4.3313(105.37s) 750=3.9621(162.53s) 1000=3.7495(219.01s) 1250=3.5724(284.01s) 1500=3.4698(348.26s) 1750=3.3837(412.54s) 2000=3.3093(476.79s)
+A3: 250=5.1897(50.12s) 500=4.4174(100.08s) 750=4.0290(155.15s) 1000=3.8034(209.07s) 1250=3.6220(277.67s) 1500=3.5161(342.15s) 1750=3.4296(406.48s) 2000=3.3529(470.71s)
+A4: 250=5.1539(65.11s) 500=4.3392(129.43s) 750=3.9748(193.68s) 1000=3.7539(257.43s) 1250=3.6016(321.26s) 1500=3.5053(384.80s) 1750=3.4279(447.90s) 2000=3.3540(510.87s)
+B1: 250=5.0242(64.49s) 500=4.2736(129.14s) 750=3.9404(193.26s) 1000=3.7341(257.48s) 1250=3.5800(321.70s) 1500=3.4840(385.99s) 1750=3.3948(450.20s) 2000=3.3168(514.42s)
+B2: 250=5.0286(64.37s) 500=4.2736(128.95s) 750=3.9378(193.21s) 1000=3.7329(257.45s) 1250=3.5813(321.54s) 1500=3.4828(385.69s) 1750=3.3957(449.79s) 2000=3.3184(514.01s)
+=== STAGE2C TRANSITIONS & HOLONOMY ===
+[STAGE2C-SUMMARY] active_ne=24/120 active_modes=16/16 cl06_holonomy=off | val NLL 8.4398 -> 3.3540 | est_BPB=2.606 | elapsed=510.9s (48101 train tok/s) | training-only arm (no .uor-lut export)
+[STAGE2C-SUMMARY] active_ne=120/120 active_modes=16/16 cl06_holonomy=exact | val NLL 8.4371 -> 3.3168 | est_BPB=2.577 | elapsed=514.5s (47770 train tok/s) | training-only arm (no .uor-lut export)
+[STAGE2C-SUMMARY] active_ne=120/120 active_modes=16/16 cl06_holonomy=shuffled | val NLL 8.4372 -> 3.3184 | est_BPB=2.578 | elapsed=514.1s (47807 train tok/s) | training-only arm (no .uor-lut export)
+Diffs vs A0 (3.3006): A1=+0.0401 | A2=+0.0087 | A3=+0.0523 | A4=+0.0534 | B1=+0.0162 | B2=+0.0178
+Cl06 B1 (3.3168) minus Shuffled B2 (3.3184): -0.0016
+STAGE2C_DONE 2026-12-18T14:34:00Z
