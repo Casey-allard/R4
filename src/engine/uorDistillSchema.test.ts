@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 import {
   decodeUordPacket,
   encodeUordPacket,
@@ -56,7 +60,7 @@ test('UORD v1 packet round-trips sparse top-K teacher logits and rejects 1-byte 
   assert.equal(tsHex, pyHex);
 });
 
-test('Python streaming corpus chunker exports deterministic UORD v1 shards readable byte-exact by TypeScript', () => {
+test('Python streaming corpus chunker exports deterministic UORD v1 shards readable byte-exact by TypeScript', async () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'uor_uord_shards_'));
   try {
     const corpusPath = path.join(tmpRoot, 'corpus.jsonl');
@@ -189,6 +193,84 @@ test('Python streaming corpus chunker exports deterministic UORD v1 shards reada
     assert.equal(packedManifest.deduplicatedFiles, 1);
     assert.equal(packedManifest.totalChunks, 2);
     assert.equal(packedManifest.corpusSha256.length, 64);
+
+    // Cross-runtime verification of Python --export-teacher-uord -> TypeScript decodeUordPacket
+    const teacherIn = path.join(corpusPacked, 'corpus.jsonl');
+    const teacherOut = path.join(tmpRoot, 'teacher_uord');
+    const srv = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                logprobs: {
+                  content: [
+                    {
+                      token: 'export',
+                      logprob: -0.125,
+                      top_logprobs: [
+                        { token: 'export', logprob: -0.125 },
+                        { token: 'const', logprob: -1.5 },
+                        { token: 'let', logprob: -3.25 },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          })
+        );
+      });
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = srv.address();
+      if (!addr || typeof addr === 'string') throw new Error('Expected TCP port');
+      const { stdout: expJson } = await execFileAsync(
+        'python3',
+        [
+          'scripts/lane2/distill_and_rlvr.py',
+          '--export-teacher-uord',
+          teacherIn,
+          teacherOut,
+          '--endpoint',
+          `http://127.0.0.1:${addr.port}/v1/chat/completions`,
+          '--model',
+          'mock-qwen-coder',
+          '--top-k',
+          '3',
+          '--vocab-size',
+          '1024',
+          '--tokens-per-shard',
+          '1',
+        ],
+        { encoding: 'utf8' }
+      );
+      const exp = JSON.parse(expJson) as {
+        exportedRecords: number;
+        totalTokens: number;
+        shardCount: number;
+      };
+      assert.equal(exp.exportedRecords, 2);
+      assert.equal(exp.totalTokens, 2);
+      assert.equal(exp.shardCount, 2);
+
+      const tManifest = parseUordShardManifest(
+        fs.readFileSync(path.join(teacherOut, 'manifest.uord.json'), 'utf8')
+      );
+      assert.equal(tManifest.shards.length, 2);
+      const s0 = decodeUordPacket(
+        new Uint8Array(fs.readFileSync(path.join(teacherOut, tManifest.shards[0].filename)))
+      );
+      assert.equal(s0.topK, 3);
+      assert.equal(s0.vocabSize, 1024);
+      assert.equal(s0.tokens[0].candidates[0].q88LogProb, floatLogProbToQ88(-0.125));
+    } finally {
+      srv.close();
+    }
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

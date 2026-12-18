@@ -38,9 +38,34 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            if (
+              id.includes('/node_modules/react/') ||
+              id.includes('/node_modules/react-dom/') ||
+              id.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            if (
+              id.includes('/node_modules/motion/') ||
+              id.includes('/node_modules/framer-motion/')
+            ) {
+              return 'vendor-motion';
+            }
+            if (id.includes('/node_modules/@bjorn3/browser_wasi_shim/')) {
+              return 'vendor-wasi';
+            }
             if (id.includes('/node_modules/katex/')) return 'vendor-katex';
             if (id.includes('/node_modules/lucide-react/')) return 'vendor-icons';
             if (id.includes('/node_modules/@xterm/')) return 'vendor-xterm';
+            if (
+              id.includes('/src/engine/uorlWasmSimd128Full') ||
+              id.includes('/src/engine/uorlV10E8') ||
+              id.includes('/src/engine/uorHopf2IWasm') ||
+              id.includes('/src/engine/geometricWeightCodes') ||
+              id.includes('/src/engine/uorLutLoader')
+            ) {
+              return 'engine-uor-wasm';
+            }
             return undefined;
           },
         },

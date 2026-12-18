@@ -7,6 +7,7 @@ import {
 import {
   generateNativeUorlReply,
   runNativeUorlBenchmark,
+  runStage15VerificationSuite,
   type NativeUorlLoadedSession,
 } from './nativeUorlChat.ts';
 import { parseNativeUorlBinaryToSession } from './loadNativeUorlFile.ts';
@@ -207,4 +208,16 @@ test('parseNativeUorlBinaryToSession + benchmark supports UORL v10 mode 10 (V11-
   assert.equal(bench.decodeTokens, 32);
   assert.ok(bench.decodeTokPerSec > 0);
   assert.ok(bench.prefillTokPerSec > 0);
+
+  const stage15 = await runStage15VerificationSuite(session);
+  assert.equal(stage15.benchmark.parityValid, true);
+  assert.equal(stage15.memMode, 10);
+  assert.ok(stage15.benchmark.decodeTokPerSec > 0);
+  assert.ok(stage15.proseReply.length > 0);
+  assert.ok(stage15.recallReply.length > 0);
+  assert.equal(stage15.headBetaQ8.length, numHeads);
+  assert.equal(
+    stage15.head7BetaQ8,
+    numHeads >= 8 ? stage15.headBetaQ8[7] : null
+  );
 });

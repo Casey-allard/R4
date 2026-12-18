@@ -17,6 +17,16 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  matvecHopf2IAddOnly,
+  quantizeMatrixHopf2I,
+} from '../engine/geometricWeightCodes';
+import {
+  WasmSimd128Hopf2IEngine,
+  benchmarkHopf2IWasmVsScalar,
+  computeHopf2IParityHash,
+  packHopf2IMatrixForWasm,
+} from '../engine/uorHopf2IWasm';
+import {
   EVAL_RECEIPT_SCHEMA_VERSION,
   UorEvalReceipt,
   buildEvalReceiptSchemaExample,
@@ -118,9 +128,39 @@ const V11_RESEARCH_MILESTONES: readonly V11MilestoneRow[] = [
     recallSummary: 'int 4k: L16 +80.5 · L64 +76.6 · L128 +68.0 · L256 +44.5 · L512 +13.3 (10k active)',
     gateSummary: 'h7 27 / 8 (L=512)',
     fuses: '0 / 0',
+  },
+  {
+    id: 'v11f',
+    label: 'V11-F (M10)',
+    mechanism: 'Learned Q8 gate bias (PR #22; 2048-ctx prose P=2.7498)',
+    proseNll: 2.7498,
+    recallSummary: 'L16 +95.3 · L64 +94.5 · L128 +93.0 · L256 +78.9 · L512 +44.5',
+    gateSummary: 'h7 +5..+37 (L=512)',
+    fuses: '0 / 0',
+  },
+  {
+    id: 'b2',
+    label: 'B2 Speedup',
+    mechanism: 'Tiled grads + INT8 TC expert fwd (PR #29, 32,854 tok/s, 2.94x)',
+    proseNll: 2.7498,
+    recallSummary: 'Zero math change · 20-step exact parity vs main',
+    gateSummary: '1.55x over B1',
+    fuses: '0 / 0',
     highlight: true,
   },
 ];
+
+interface Hopf2IWasmCardReport {
+  readonly rows: number;
+  readonly cols: number;
+  readonly wasmMs: number;
+  readonly scalarBigIntMs: number;
+  readonly speedup: number;
+  readonly bitExact: boolean;
+  readonly cosineVsFloat64: number;
+  readonly parityHashPrefix: string;
+  readonly tamperCaught: boolean;
+}
 
 export function ScoreboardView({
   loadedCheckpoints = [],
@@ -140,6 +180,69 @@ export function ScoreboardView({
   const pasteInputRef = useRef<HTMLTextAreaElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [hopf2IBench, setHopf2IBench] = useState<Hopf2IWasmCardReport | null>(null);
+  const [hopf2IRunning, setHopf2IRunning] = useState(false);
+  const [hopf2IError, setHopf2IError] = useState<string | null>(null);
+
+  const handleRunHopf2IWasmBench = () => {
+    setHopf2IRunning(true);
+    setHopf2IError(null);
+    try {
+      const perf = benchmarkHopf2IWasmVsScalar(256, 512, 12);
+      const rows = 32;
+      const cols = 128;
+      const w = new Float32Array(rows * cols);
+      const xI32 = new Int32Array(cols);
+      const xI16 = new Int16Array(cols);
+      let s = 0x51a72e1 >>> 0;
+      const nextRand = () => {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+      for (let i = 0; i < w.length; i++) w[i] = (nextRand() * 2 - 1) * 0.5;
+      for (let i = 0; i < cols; i++) {
+        const v = ((nextRand() * 1024) | 0) - 512;
+        xI32[i] = v;
+        xI16[i] = v;
+      }
+      const q = quantizeMatrixHopf2I(w, rows, cols, 2, { shareLevel2HalfScale: true });
+      const refF64 = matvecHopf2IAddOnly(q, xI32, true).out;
+      const packed = packHopf2IMatrixForWasm(q, true);
+      const engine = WasmSimd128Hopf2IEngine.fromMatrix(packed);
+      const wasmF64 = engine.matvecFloat64(0, xI16);
+
+      let dot = 0;
+      let na = 0;
+      let nb = 0;
+      for (let r = 0; r < rows; r++) {
+        dot += refF64[r] * wasmF64[r];
+        na += refF64[r] * refF64[r];
+        nb += wasmF64[r] * wasmF64[r];
+      }
+      const cosineVsFloat64 = dot / (Math.sqrt(na) * Math.sqrt(nb));
+
+      const baseHash = computeHopf2IParityHash(packed);
+      const tampered = { ...packed, idx1: packed.idx1.slice() };
+      tampered.idx1[0] ^= 0x01;
+      const tamperCaught = computeHopf2IParityHash(tampered) !== baseHash;
+
+      setHopf2IBench({
+        rows: perf.rows,
+        cols: perf.cols,
+        wasmMs: perf.wasmMs,
+        scalarBigIntMs: perf.scalarBigIntMs,
+        speedup: perf.speedup,
+        bitExact: perf.bitExact,
+        cosineVsFloat64,
+        parityHashPrefix: baseHash.slice(0, 16),
+        tamperCaught,
+      });
+    } catch (err) {
+      setHopf2IError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHopf2IRunning(false);
+    }
+  };
 
   const toggleCompareCheckpoint = (id: string) => {
     setCompareIds((prev) => {
@@ -513,7 +616,7 @@ export function ScoreboardView({
                 const padB = 26;
                 const gridLeft = 48;
                 const gridRight = w - 16;
-                const minY = 2.78;
+                const minY = 2.73;
                 const maxY = 2.91;
                 const pts = V11_RESEARCH_MILESTONES.map((row, idx) => {
                   const x =
@@ -529,9 +632,9 @@ export function ScoreboardView({
                     viewBox={`0 0 ${w} ${h}`}
                     className="h-28 w-full overflow-visible"
                     role="img"
-                    aria-label="Prose 2k Val NLL progression from 2.8967 down to 2.7931"
+                    aria-label="Prose Val NLL progression from 2.8967 down to 2.7498"
                   >
-                    {[2.9, 2.85, 2.8].map((tick) => {
+                    {[2.9, 2.85, 2.8, 2.75].map((tick) => {
                       const ty = padT + ((maxY - tick) / (maxY - minY)) * (h - padT - padB);
                       return (
                         <g key={tick}>
@@ -643,6 +746,92 @@ export function ScoreboardView({
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Stage 2B Hopf 2I (Z[phi]) WASM SIMD128 Kernel & WO-04 Parity */}
+      <section
+        data-testid="hopf2i-wasm-benchmark-card"
+        className="studio-glass-card mb-5 space-y-3 rounded-2xl p-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <Cpu className="h-4 w-4 text-[var(--studio-accent-ink)]" />
+              <span className="text-xs font-semibold text-[var(--studio-text-primary)]">
+                Hopf 2I (Z[φ]) WASM SIMD128 Kernel &amp; WO-04 Parity
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
+              Add-only binary icosahedral (2I) golden-ratio weights evaluated via{' '}
+              <code className="font-mono text-[var(--studio-accent-ink)]">i32x4.dot_i16x8_s</code>{' '}
+              with single-per-group <code className="font-mono">i64</code> recombination.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={hopf2IRunning}
+            onClick={handleRunHopf2IWasmBench}
+            data-testid="run-hopf2i-wasm-bench"
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--studio-accent-text)] transition-all hover:brightness-110 disabled:opacity-50"
+          >
+            <Cpu className="h-3.5 w-3.5" />
+            <span>{hopf2IRunning ? 'Running…' : 'Run Hopf 2I SIMD128 Bench'}</span>
+          </button>
+        </div>
+
+        {hopf2IError && (
+          <div className="rounded-lg border border-[var(--studio-danger-text)]/30 bg-[var(--studio-danger-soft)] px-3 py-2 text-xs text-[var(--studio-danger-text)]">
+            {hopf2IError}
+          </div>
+        )}
+
+        {hopf2IBench && (
+          <div
+            data-testid="hopf2i-wasm-bench-results"
+            className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-5"
+          >
+            <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+              <div className="text-[10px] text-[var(--studio-text-muted)]">
+                WASM SIMD128 ({hopf2IBench.rows}×{hopf2IBench.cols})
+              </div>
+              <div className="mt-0.5 font-semibold text-[var(--studio-success-text)]">
+                {hopf2IBench.wasmMs} ms
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+              <div className="text-[10px] text-[var(--studio-text-muted)]">Scalar BigInt Ref</div>
+              <div className="mt-0.5 font-semibold text-[var(--studio-text-primary)]">
+                {hopf2IBench.scalarBigIntMs} ms
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+              <div className="text-[10px] text-[var(--studio-text-muted)]">Speedup / Parity</div>
+              <div className="mt-0.5 font-semibold text-[var(--studio-accent-ink)]">
+                {hopf2IBench.speedup}× · {hopf2IBench.bitExact ? 'BIT-EXACT' : 'MISMATCH'}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+              <div className="text-[10px] text-[var(--studio-text-muted)]">Cosine vs Float64</div>
+              <div className="mt-0.5 font-semibold text-[var(--studio-text-primary)]">
+                {hopf2IBench.cosineVsFloat64.toFixed(6)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--studio-bg-hover)] px-3 py-2">
+              <div className="text-[10px] text-[var(--studio-text-muted)]">
+                WO-04 ({hopf2IBench.parityHashPrefix}…)
+              </div>
+              <div
+                className={`mt-0.5 font-semibold ${
+                  hopf2IBench.tamperCaught
+                    ? 'text-[var(--studio-success-text)]'
+                    : 'text-[var(--studio-danger-text)]'
+                }`}
+              >
+                {hopf2IBench.tamperCaught ? 'TAMPER CAUGHT' : 'TAMPER MISSED'}
+              </div>
             </div>
           </div>
         )}

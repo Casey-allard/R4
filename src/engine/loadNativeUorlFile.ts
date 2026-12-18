@@ -14,7 +14,12 @@ import {
   UorlV9WasmRunner,
   verifyUorlPackageManifest,
 } from './uorLutWasmEngine.ts';
-import type { NativeUorlLoadedSession } from './nativeUorlChat.ts';
+import {
+  type NativeUorlLoadedSession,
+  type Stage15VerificationReport,
+  runStage15VerificationSuite,
+} from './nativeUorlChat.ts';
+export { runStage15VerificationSuite, type Stage15VerificationReport };
 import {
   NativeUorlWorkerClient,
   canUseNativeUorlWorker,

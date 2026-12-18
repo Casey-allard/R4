@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import hashlib
+import http.server
 import json
 import os
 import pathlib
@@ -18,7 +19,10 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.error
+import urllib.request
 from typing import Any, Iterable, Iterator
 
 UORD_MAGIC = 0x554F5244  # 'UORD'
@@ -274,6 +278,190 @@ def verify_uord_shard_manifest(manifest_path: pathlib.Path) -> dict[str, Any]:
         "totalTokens": verified_tokens,
         "totalBytes": verified_bytes,
         "manifestSha256": computed_manifest_sha,
+    }
+
+
+def load_token_to_id_map(tokenizer_path: pathlib.Path | None) -> dict[str, int]:
+    if not tokenizer_path:
+        return {}
+    raw = json.loads(tokenizer_path.read_text(encoding="utf-8"))
+    mapping: dict[str, int] = {}
+    vocab = raw.get("model", {}).get("vocab")
+    if isinstance(vocab, dict):
+        for tok, tid in vocab.items():
+            mapping[str(tok)] = int(tid)
+    added = raw.get("added_tokens")
+    if isinstance(added, list):
+        for entry in added:
+            if isinstance(entry, dict) and "content" in entry and "id" in entry:
+                mapping[str(entry["content"])] = int(entry["id"])
+    return mapping
+
+
+def token_str_to_id(
+    token: str,
+    vocab_size: int,
+    token_to_id: dict[str, int] | None = None,
+) -> int:
+    if token_to_id and token in token_to_id:
+        tid = token_to_id[token]
+        if 0 <= tid < vocab_size:
+            return tid
+    digest = hashlib.sha256(token.encode("utf-8")).digest()
+    return int.from_bytes(digest[:4], "little") % vocab_size
+
+
+def parse_openai_logprobs_response(
+    payload: dict[str, Any],
+    top_k: int,
+    vocab_size: int,
+    token_to_id: dict[str, int] | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Normalizes OpenAI `/v1/chat/completions` (`logprobs.content`) or `/v1/completions`
+    (`logprobs.tokens` + `logprobs.top_logprobs`) into canonical `UORD` v1 records.
+    """
+    choices = payload.get("choices") or []
+    if not choices:
+        return []
+    lp = choices[0].get("logprobs") or {}
+    out: list[dict[str, Any]] = []
+
+    def finalize_candidates(chosen_tok: str, chosen_lp: float, raw_map: dict[str, float]) -> list[dict[str, int]]:
+        merged = dict(raw_map)
+        merged.setdefault(chosen_tok, chosen_lp)
+        sorted_items = sorted(merged.items(), key=lambda kv: (-float(kv[1]), kv[0]))[:top_k]
+        cands = [
+            {
+                "id": token_str_to_id(tok, vocab_size, token_to_id),
+                "q88LogProb": float_logprob_to_q88(float(val)),
+            }
+            for tok, val in sorted_items
+        ]
+        while len(cands) < top_k:
+            cands.append({"id": 0, "q88LogProb": float_logprob_to_q88(-24.0)})
+        return cands
+
+    if isinstance(lp.get("content"), list):
+        for item in lp["content"]:
+            tok = str(item.get("token", ""))
+            chosen_lp = float(item.get("logprob", -24.0))
+            top_map: dict[str, float] = {}
+            for cand in item.get("top_logprobs") or []:
+                top_map[str(cand.get("token", ""))] = float(cand.get("logprob", -24.0))
+            out.append(
+                {
+                    "tokenId": token_str_to_id(tok, vocab_size, token_to_id),
+                    "candidates": finalize_candidates(tok, chosen_lp, top_map),
+                }
+            )
+        return out
+
+    tokens = lp.get("tokens")
+    if isinstance(tokens, list):
+        token_lps = lp.get("token_logprobs") or []
+        top_lps_list = lp.get("top_logprobs") or []
+        for idx, tok_raw in enumerate(tokens):
+            tok = str(tok_raw)
+            chosen_lp = float(token_lps[idx]) if idx < len(token_lps) and token_lps[idx] is not None else -24.0
+            raw_top = top_lps_list[idx] if idx < len(top_lps_list) and isinstance(top_lps_list[idx], dict) else {}
+            top_map = {str(k): float(v) for k, v in raw_top.items() if v is not None}
+            out.append(
+                {
+                    "tokenId": token_str_to_id(tok, vocab_size, token_to_id),
+                    "candidates": finalize_candidates(tok, chosen_lp, top_map),
+                }
+            )
+        return out
+
+    raise ValueError("OpenAI response missing choices[0].logprobs.content or logprobs.tokens")
+
+
+def export_teacher_logprobs_uord(
+    corpus_path: pathlib.Path,
+    out_dir: pathlib.Path,
+    endpoint: str,
+    model: str,
+    top_k: int = 5,
+    vocab_size: int = 32000,
+    tokens_per_shard: int = 4096,
+    flags: int = 0,
+    api_key: str | None = None,
+    tokenizer_path: pathlib.Path | None = None,
+    max_records: int = 0,
+    timeout_sec: float = 30.0,
+) -> dict[str, Any]:
+    token_to_id = load_token_to_id_map(tokenizer_path)
+    is_chat = endpoint.rstrip("/").endswith("/chat/completions")
+    exported_records = 0
+
+    def iter_teacher_records() -> Iterator[dict[str, Any]]:
+        nonlocal exported_records
+        with corpus_path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                s = line.strip()
+                if not s:
+                    continue
+                if max_records > 0 and exported_records >= max_records:
+                    break
+                obj = json.loads(s)
+                prompt_text = str(obj.get("prompt") or obj.get("text") or "").strip()
+                if not prompt_text:
+                    continue
+
+                if is_chat:
+                    req_body: dict[str, Any] = {
+                        "model": model,
+                        "messages": [{"role": "user", "content": prompt_text}],
+                        "logprobs": True,
+                        "top_logprobs": min(20, top_k),
+                        "temperature": 0,
+                        "max_tokens": 128,
+                    }
+                else:
+                    req_body = {
+                        "model": model,
+                        "prompt": prompt_text,
+                        "echo": True,
+                        "logprobs": min(20, top_k),
+                        "temperature": 0,
+                        "max_tokens": 1,
+                    }
+
+                headers = {"Content-Type": "application/json"}
+                if api_key:
+                    headers["Authorization"] = f"Bearer {api_key}"
+                req = urllib.request.Request(
+                    endpoint,
+                    data=json.dumps(req_body).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                parsed = parse_openai_logprobs_response(
+                    payload,
+                    top_k=top_k,
+                    vocab_size=vocab_size,
+                    token_to_id=token_to_id,
+                )
+                exported_records += 1
+                for rec in parsed:
+                    yield rec
+
+    manifest = export_uord_shards(
+        iter_teacher_records(),
+        out_dir,
+        vocab_size=vocab_size,
+        top_k=top_k,
+        tokens_per_shard=tokens_per_shard,
+        flags=flags,
+    )
+    return {
+        **manifest,
+        "exportedRecords": exported_records,
+        "endpoint": endpoint,
+        "model": model,
     }
 
 
@@ -934,6 +1122,99 @@ def run_self_test() -> None:
         assert cm1["deduplicatedFiles"] == 1
         assert cm1["corpusSha256"] == cm2["corpusSha256"]
 
+    # End-to-end teacher logprobs -> UORD shard exporter against localhost mock OpenAI API
+    comp_records = parse_openai_logprobs_response(
+        {
+            "choices": [
+                {
+                    "logprobs": {
+                        "tokens": ["def", " add"],
+                        "token_logprobs": [-0.125, -0.25],
+                        "top_logprobs": [
+                            {"def": -0.125, "class": -2.5},
+                            {" add": -0.25, " sub": -1.75},
+                        ],
+                    }
+                }
+            ]
+        },
+        top_k=3,
+        vocab_size=32000,
+    )
+    assert len(comp_records) == 2 and len(comp_records[0]["candidates"]) == 3
+
+    class _MockOpenAiHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            n = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(n)
+            body = {
+                "choices": [
+                    {
+                        "logprobs": {
+                            "content": [
+                                {
+                                    "token": "return",
+                                    "logprob": -0.125,
+                                    "top_logprobs": [
+                                        {"token": "return", "logprob": -0.125},
+                                        {"token": "yield", "logprob": -2.25},
+                                        {"token": "pass", "logprob": -4.0},
+                                    ],
+                                },
+                                {
+                                    "token": " x",
+                                    "logprob": -0.5,
+                                    "top_logprobs": [
+                                        {"token": " x", "logprob": -0.5},
+                                        {"token": " 0", "logprob": -1.5},
+                                    ],
+                                },
+                            ]
+                        }
+                    }
+                ]
+            }
+            raw = json.dumps(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockOpenAiHandler)
+    port = server.server_address[1]
+    thr = threading.Thread(target=server.serve_forever, daemon=True)
+    thr.start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="uor_teacher_uord_") as tdir:
+            tp = pathlib.Path(tdir)
+            in_jsonl = tp / "prompts.jsonl"
+            in_jsonl.write_text(
+                json.dumps({"text": "def add(a, b):"}) + "\n" + json.dumps({"prompt": "return a + b"}) + "\n",
+                encoding="utf-8",
+            )
+            shard_out = tp / "teacher_shards"
+            res = export_teacher_logprobs_uord(
+                in_jsonl,
+                shard_out,
+                endpoint=f"http://127.0.0.1:{port}/v1/chat/completions",
+                model="mock-teacher",
+                top_k=3,
+                vocab_size=32000,
+                tokens_per_shard=3,
+            )
+            assert res["exportedRecords"] == 2
+            assert res["totalTokens"] == 4
+            assert res["shardCount"] == 2
+            verified_t = verify_uord_shard_manifest(shard_out / "manifest.uord.json")
+            assert verified_t["valid"] is True and verified_t["totalTokens"] == 4
+    finally:
+        server.shutdown()
+        server.server_close()
+
     print(
         f"LANE2_PYTHON_SELFTEST_OK sha256={dec['sha256Hex'][:16]} "
         f"shards=3 rlvr_tps={bench32['tasks_per_sec']} domains={len(bench32['domains'])}"
@@ -947,6 +1228,12 @@ def main() -> None:
     ap.add_argument("--verify-uord", type=str)
     ap.add_argument("--chunk-corpus", nargs=2, metavar=("CORPUS_JSONL", "OUT_DIR"))
     ap.add_argument("--pack-coding-corpus", nargs=2, metavar=("ROOT_DIR", "OUT_DIR"))
+    ap.add_argument("--export-teacher-uord", nargs=2, metavar=("CORPUS_JSONL", "OUT_DIR"))
+    ap.add_argument("--endpoint", type=str, default="http://127.0.0.1:8080/v1/chat/completions")
+    ap.add_argument("--model", type=str, default="qwen2.5-coder-32b")
+    ap.add_argument("--api-key-env", type=str, default="OPENAI_API_KEY")
+    ap.add_argument("--tokenizer", type=str)
+    ap.add_argument("--max-records", type=int, default=0)
     ap.add_argument("--max-chars", type=int, default=2048)
     ap.add_argument("--vocab-size", type=int, default=32000)
     ap.add_argument("--top-k", type=int, default=3)
@@ -971,6 +1258,25 @@ def main() -> None:
     elif args.pack_coding_corpus:
         root_dir, out_dir = pathlib.Path(args.pack_coding_corpus[0]), pathlib.Path(args.pack_coding_corpus[1])
         manifest = pack_coding_corpus(root_dir, out_dir, max_chars=args.max_chars)
+        print(json.dumps(manifest))
+    elif args.export_teacher_uord:
+        in_path, out_dir = (
+            pathlib.Path(args.export_teacher_uord[0]),
+            pathlib.Path(args.export_teacher_uord[1]),
+        )
+        manifest = export_teacher_logprobs_uord(
+            in_path,
+            out_dir,
+            endpoint=args.endpoint,
+            model=args.model,
+            top_k=args.top_k,
+            vocab_size=args.vocab_size,
+            tokens_per_shard=args.tokens_per_shard,
+            flags=args.flags,
+            api_key=os.environ.get(args.api_key_env) or None,
+            tokenizer_path=pathlib.Path(args.tokenizer) if args.tokenizer else None,
+            max_records=args.max_records,
+        )
         print(json.dumps(manifest))
     elif args.chunk_corpus:
         in_path, out_dir = pathlib.Path(args.chunk_corpus[0]), pathlib.Path(args.chunk_corpus[1])
