@@ -193,7 +193,11 @@ The browser's `2–4 GB` WASM/WebGPU limit is a **RAM/buffer cap**, not a storag
   - **`P2B-H2-Grow1248` (`3.2916`):** **new all-time 2,000-step record**, beating `L=8` from step 0 (`3.2977`, **`-0.0061`**) and `H2-S3P L=1` (`3.2921`, `-0.0005`) with **`2.53×` smoother `grad_rotor`** (`4.853e-2` vs `1.226e-1`).
   - **`P2B-S3C-Full-Grow` (`3.3240` in `686.7s`, `35,786 tok/s`):** beats `S3C-Full-v2` (`3.3506` in `799.2s`) by **`-0.0266` NLL** and **`-112.5s` (`1.16×`)**.
   - **`P2B-S3C-Full-Grow-P2A` (`3.2621` in `627.4s`, `68,549 tok/s`, `2.23×`):** ALL 5 Pillars (`11.32B` addr, `0.0188` eff bpw) beat `S3C-Full-v2` by **`-0.0885`**, `E8 v10` by **`-0.0388`**, and `H2-S3P` by **`-0.0300`**, `37.18%` Top1, `0/0/0/0` fuses!
-- **P2-C:** Chunkwise-parallel + discrete Cayley-hop / low-state optimizer replaces FP32 AdamW shadows within target BPB parity and cuts optimizer VRAM by **≥ 4×**.
+- **P2-C [`VERIFIED & PASSED` (`a264ad0`, [REPORT.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/experiments/wick-logs/p2c-opt-scan/REPORT.md))]:**
+  - 2-pass exact chunkwise-parallel `V11-F` backward scan (`81.6 → 20.74 ms/step` **`3.93×`** on `H2-S3P`; `75.6 → 18.04 ms/step` **`4.19×`** on `S3C-Full-Grow`; `max_rel=8.136e-7` vs seq BPTT, `100%` tokens) + `Q15 + Packed INT4 Momentum + Row-RMS` low-state optimizer (**`4.77×` VRAM cut**: `1,620 → 339.4 MiB` on `H2-S3P` `9.55×` vs `E8`; `2,160 → 452.8 MiB` on `S3C-Full` `7.16×` vs `E8`; `0` `i16`/`u8` bit mismatches, `--verify-p2c` `PASS`, `0` P13 spills, `0` FP ops in PTX across 17 serving kernels).
+  - **`P2C-H2-Chunk-LowOpt`:** **`68,347 tok/s`** (`359.6s`, **`1.37×`** full-coverage speedup / **`6.12×`** vs pre-B1), `Val2000=3.3025` (`+0.0109` vs FP32), `0` NaN, `0/0/0/0` fuses, bit-exact `.uor-lut` export (`0x24442ac4e482d409`).
+  - **`P2C-S3C-Full-Chunk-LowOpt`:** **`43,337 tok/s`** (`567.1s`, **`1.41×`** vs `S3C-Full-v2`), `Val2000=3.3272` (`+0.0032` vs FP32), `0` NaN, `0/0/0/0` fuses.
+  - **`P2C-S3C-Full-Stack-P2ABC` (`3,500` steps):** **`69,364 tok/s`** (`620.0s`, **`2.26×`** vs `S3C-Full-v2`), `452.8 MiB` opt VRAM, **`Val3500=3.2627`** (`+0.0006` vs FP32, **`37.24%` Top1**), `0` NaN, `0/0/6/0` fuses!
 - **P2-D:** One-pass `UOR-ADDR` NVMe manifold population + core reasoning fine-tuning reaches multi-billion / 1T-addressable domain coverage inside **≤ 24 hours on a single RTX 4090**, verified bit-exact in Studio's OPFS streaming runtime.
 
 ---

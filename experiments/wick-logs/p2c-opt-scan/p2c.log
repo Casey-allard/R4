@@ -1,0 +1,28 @@
+=== 2026-12-19T08:34:42Z P2-C 3-Arm Bake-Off start | head=a264ad0
+--- 2026-12-19T08:34:42Z Launching arm P2C-H2-Chunk-LowOpt (stop=2000 | --weight-code hopf2i-ham2 --s3-primary --s3-bandlimit 1 --s3-grow-steps 400,900,1400 --s3-sobolev --chunk-bwd-scan --opt-low-state --tc-trunk)
+  arm P2C-H2-Chunk-LowOpt DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 359.6s (68347 train tok/s) | train NLL 8.4408 -> 3.0047 | val NLL 8.4395 -> 3.3025
+  [VAL   step=2000/20000] NLL=3.3025 | BPT=4.765 | est_BPB=2.566 (vs Uni=-2.144, Bi=-0.552) | Serve_Top1=36.69% (n=64926)
+  [P2C-OPT] --opt-low-state ON (Ham2) | q_w15+m_i4+row_rms=339.4 MiB vs FP32 compact AdamW=1620.0 MiB (4.77x compression)
+  [P2C-SCAN] --chunk-bwd-scan ON | W=256 C=8 (2-pass exact V11-F parallel backward scan)
+  [V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p2c-opt-scan/P2C-H2-Chunk-LowOpt.uor-lut | 80367616 bytes | weight_code=ham2 | steps=2000 val_nll=3.3025 val_bpb=2.5656 | GPU==CPU parity=0x24442ac4e482d409 | disk reload parity=0x24442ac4e482d409 | overflow_groups=0 | trainer_commit=a264ad0a22fd903cfaaaeb7915fc8bfbaf95b6ba | mem_mode=10 (from the file) | s3_primary(W=64,L=8,k=1024)
+--- 2026-12-19T08:41:13Z Launching arm P2C-S3C-Full-Chunk-LowOpt (stop=2000 | --weight-code uor-addr-tile4 --moe-2i2i --s3-primary --s3-bandlimit 1 --s3-grow-steps 400,900,1400 --s3-sobolev --moe-2i2i-delta-start 400 --moe-2i2i-delta-ramp 200 --moe-2i2i-lr-mult 1.4 --chunk-bwd-scan --opt-low-state --tc-trunk)
+  arm P2C-S3C-Full-Chunk-LowOpt DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 567.1s (43337 train tok/s) | train NLL 8.4393 -> 3.0377 | val NLL 8.4392 -> 3.3272
+  [VAL   step=2000/20000] NLL=3.3272 | BPT=4.800 | est_BPB=2.585 (vs Uni=-2.125, Bi=-0.533) | Serve_Top1=36.24% (n=64926)
+  [P2C-OPT] --opt-low-state ON (uor-addr-tile4) | w_q15+m_i4+row_rms=452.8 MiB vs FP32 AdamW=2160.0 MiB (4.77x compression)
+  [P2C-SCAN] --chunk-bwd-scan ON | W=256 C=8 (2-pass exact V11-F parallel backward scan)
+  [BAKEOFF-RECON] block 0 expert up: rel_sq_err=0.3676 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 0 expert down: rel_sq_err=0.3659 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 11 expert up: rel_sq_err=0.3663 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.3690 (uor-addr-tile4 K=32)
+--- 2026-12-19T08:51:13Z Launching arm P2C-S3C-Full-Stack-P2ABC (stop=3500 | --weight-code uor-addr-tile4 --moe-2i2i --s3-primary --s3-bandlimit 1 --s3-grow-steps 400,900,1400 --s3-sobolev --moe-2i2i-delta-start 400 --moe-2i2i-delta-ramp 200 --moe-2i2i-lr-mult 1.4 --opt-low-state --surprise-bwd-keep 0.333 --surprise-bwd-win 512 --surprise-bwd-random --tc-trunk)
+  arm P2C-S3C-Full-Stack-P2ABC DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=6,d_carrier=0)
+  [DONE TRAIN] 3500 steps (43.01M tokens, next_cursor=43008000) in 620.0s (69364 train tok/s) | train NLL 8.4393 -> 2.5330 | val NLL 8.4392 -> 3.2627
+  [VAL   step=3500/20000] NLL=3.2627 | BPT=4.707 | est_BPB=2.535 (vs Uni=-2.175, Bi=-0.583) | Serve_Top1=37.24% (n=64926)
+  [P2C-OPT] --opt-low-state ON (uor-addr-tile4) | w_q15+m_i4+row_rms=452.8 MiB vs FP32 AdamW=2160.0 MiB (4.77x compression)
+  [BAKEOFF-RECON] block 0 expert up: rel_sq_err=0.3660 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 0 expert down: rel_sq_err=0.3671 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 11 expert up: rel_sq_err=0.3628 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.3693 (uor-addr-tile4 K=32)
+=== 2026-12-19T09:01:43Z P2C_BAKEOFF_DONE ===
