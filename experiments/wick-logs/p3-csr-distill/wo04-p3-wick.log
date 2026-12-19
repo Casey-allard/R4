@@ -1,0 +1,59 @@
+
+=== P2D-S3C-Full-P2ABC ===
+file_bytes=35606528
+parsed: v10 wc=4 weight_code=uor-addr-tile4-b4-g256 vocab=4096 blocks=12 d=512 inter=64 experts=240 heads=8 shModes=16 memMode=10 s3p=true moe2i2i=true tile4Cb=true csr=false fullWasm=true loadMs=220.1
+header_parity=0x64f407199d1e7482 computed_parity_wasm=0x64f407199d1e7482 match=true wasm_tok_s=279.00 probe_ms=115.18 us_per_tok=3589.2
+wo04_contract: passed=true v2ParityOk=true weightEncoding=uor-addr-tile4-b4-g256 trained=true contractMs=1848.4
+  [PASS] "The quick brown fox" tok_match=true char_match=true gen_len=32
+  [PASS] "What is the capital of France?" tok_match=true char_match=true gen_len=48
+  [PASS] "Explain the Hopf fibration." tok_match=true char_match=true gen_len=48
+  [PASS] "Write a short poem about the sea." tok_match=true char_match=true gen_len=48
+  [PASS] "2 + 2 =" tok_match=true char_match=true gen_len=16
+wasm_vs_scalar_32tok: exact_match=true wasm_ms=112.03 (285.64 tok/s) scalar_ms=4594.09 (6.97 tok/s) speedup=41.01x
+planted_defect_A (1-byte flip tile4.b4_fnv1a32 @7565144): caught=true reason=parse_error:UORL v10 tile4_codebooks b4_fnv1a32 mismatch: got 0x93c9ad24, want 0x93c9ad25
+planted_defect_B (token_id+1): caught=true failures=["Greedy token ID mismatch for prompt \"The quick brown fox\""]
+
+=== P2C-H2-Chunk-LowOpt ===
+file_bytes=80367616
+parsed: v10 wc=3 weight_code=hopf2i-ham2-l21-g256 vocab=4096 blocks=12 d=512 inter=192 experts=120 heads=8 shModes=16 memMode=10 s3p=true moe2i2i=false tile4Cb=false csr=false fullWasm=true loadMs=325.7
+header_parity=0x24442ac4e482d409 computed_parity_wasm=0x24442ac4e482d409 match=true wasm_tok_s=264.00 probe_ms=121.50 us_per_tok=3793.4
+wo04_contract: passed=true v2ParityOk=true weightEncoding=hopf2i-ham2-l21-g256 trained=true contractMs=2837.5
+  [PASS] "The quick brown fox" tok_match=true char_match=true gen_len=32
+  [PASS] "What is the capital of France?" tok_match=true char_match=true gen_len=48
+  [PASS] "Explain the Hopf fibration." tok_match=true char_match=true gen_len=48
+  [PASS] "Write a short poem about the sea." tok_match=true char_match=true gen_len=48
+  [PASS] "2 + 2 =" tok_match=true char_match=true gen_len=16
+wasm_vs_scalar_32tok: exact_match=true wasm_ms=120.84 (264.80 tok/s) scalar_ms=1128.15 (28.36 tok/s) speedup=9.34x
+planted_defect_A (1-byte flip embedQ8@33793 @33793): caught=true reason=parity_mismatch:0xe5325d8210ebe474
+planted_defect_B (token_id+1): caught=true failures=["Greedy token ID mismatch for prompt \"The quick brown fox\""]
+
+=== P3B-32K-CSR ===
+file_bytes=67067904
+parsed: v10 wc=4 weight_code=uor-addr-tile4-b4-g256 vocab=32768 blocks=12 d=512 inter=64 experts=240 heads=8 shModes=16 memMode=10 s3p=true moe2i2i=true tile4Cb=true csr=true(topk=4) fullWasm=true loadMs=243.1
+header_parity=0xfee7940f8a0bd825 computed_parity_wasm=0xfee7940f8a0bd825 match=true wasm_tok_s=286.00 probe_ms=112.12 us_per_tok=3501.1
+wo04_contract: passed=true v2ParityOk=true weightEncoding=uor-addr-tile4-b4-g256 trained=true contractMs=2399.0
+  [PASS] "The quick brown fox" tok_match=true char_match=true gen_len=32
+  [PASS] "What is the capital of France?" tok_match=true char_match=true gen_len=48
+  [PASS] "Explain the Hopf fibration." tok_match=true char_match=true gen_len=48
+  [PASS] "Write a short poem about the sea." tok_match=true char_match=true gen_len=48
+  [PASS] "2 + 2 =" tok_match=true char_match=true gen_len=16
+wasm_vs_scalar_32tok: exact_match=true wasm_ms=110.82 (288.76 tok/s) scalar_ms=3858.17 (8.29 tok/s) speedup=34.81x
+csr_vs_full_32k_wasm_32tok: csr_ms=111.40 (287.26 tok/s, 3481.2 us/tok) full_ms=133.76 (239.23 tok/s, 4180.1 us/tok) whole_model_speedup=1.20x
+planted_defect_A (1-byte flip csr.numCells @40373368): caught=true reason=parse_error:csr_readout num_cells=257 != 256
+planted_defect_B (token_id+1): caught=true failures=["Greedy token ID mismatch for prompt \"The quick brown fox\""]
+
+=== P3B-UordDistill-1k ===
+file_bytes=35643392
+parsed: v10 wc=4 weight_code=uor-addr-tile4-b4-g256 vocab=4096 blocks=12 d=512 inter=64 experts=240 heads=8 shModes=16 memMode=10 s3p=true moe2i2i=true tile4Cb=true csr=true(topk=4) fullWasm=true loadMs=159.5
+header_parity=0x1502acc546b521a1 computed_parity_wasm=0x1502acc546b521a1 match=true wasm_tok_s=291.00 probe_ms=109.98 us_per_tok=3433.6
+wo04_contract: passed=true v2ParityOk=true weightEncoding=uor-addr-tile4-b4-g256 trained=true contractMs=1413.9
+  [PASS] "The quick brown fox" tok_match=true char_match=true gen_len=32
+  [PASS] "What is the capital of France?" tok_match=true char_match=true gen_len=48
+  [PASS] "Explain the Hopf fibration." tok_match=true char_match=true gen_len=48
+  [PASS] "Write a short poem about the sea." tok_match=true char_match=true gen_len=48
+  [PASS] "2 + 2 =" tok_match=true char_match=true gen_len=16
+wasm_vs_scalar_32tok: exact_match=true wasm_ms=110.47 (289.66 tok/s) scalar_ms=4303.73 (7.44 tok/s) speedup=38.96x
+planted_defect_A (1-byte flip csr.numCells @9063544): caught=true reason=parse_error:csr_readout num_cells=257 != 256
+planted_defect_B (token_id+1): caught=true failures=["Greedy token ID mismatch for prompt \"The quick brown fox\""]
+
+WO04_P3_WICK_ALL_PASS

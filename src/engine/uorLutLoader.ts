@@ -11,6 +11,7 @@
 
 import {
   type S3PrimaryBlockState,
+  UORL_V10_FLAG_CSR_READOUT,
   UORL_V10_FLAG_MOE_2I2I,
   UORL_V10_FLAG_S3_PRIMARY,
   UORL_V10_FLAG_STAGE3B,
@@ -19,6 +20,7 @@ import {
   UORL_V10_WEIGHT_CODE_E8,
   UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
   UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4,
+  type UorlCsrReadoutConfig,
   type UorlMoE2I2IConfig,
   type UorlS3PrimaryConfig,
   type UorlStage3BConfig,
@@ -29,6 +31,8 @@ import {
   WasmSimd128E8Engine,
   assembleUorlV10Bytes,
   createS3PrimaryBlockState,
+  csrArgmaxVocabRowsInt4Ref,
+  csrTrailerBytes,
   e8MatvecDownAccumScalarI64,
   e8MatvecUpScalarI64,
   getS3PrimaryTables,
@@ -37,6 +41,7 @@ import {
   ham2MatvecUpScalarI64,
   moe2i2iStepRef,
   moe2i2iTrailerBytes,
+  parseCsrReadoutTrailer,
   parseMoE2I2ITrailer,
   parseS3PrimaryTrailer,
   parseTile4CodebooksTrailer,
@@ -48,6 +53,7 @@ import {
   tile4CodebooksTrailerBytes,
   tile4MatvecDownAccumScalarI64,
   tile4MatvecUpScalarI64,
+  writeCsrReadoutTrailer,
   validateCanonicalTile4Planes,
   writeMoE2I2ITrailer,
   writeS3PrimaryTrailer,
@@ -204,6 +210,7 @@ export interface UorlV2Model {
   s3Primary?: UorlS3PrimaryConfig;
   tile4Codebooks?: UorlTile4CodebooksConfig;
   moe2i2i?: UorlMoE2I2IConfig;
+  csrReadout?: UorlCsrReadoutConfig;
   fullWasmEngine?: WasmSimd128FullUorlEngine;
 }
 
@@ -533,9 +540,14 @@ export function parseUorlV2Model(
   const fixedTrailerBytes = s3bTrailerBytes + s3pTrailerBytes;
   const hasTile4 = Boolean(v10 && v10.ext.weightCode === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4);
   const hasMoe2i2i = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_MOE_2I2I) !== 0);
-  if (v10 && v10.ext.bodyBytes < fixedTrailerBytes) {
+  const hasCsr = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_CSR_READOUT) !== 0);
+  if (hasCsr && (roDim === 0 || roDim % 64 !== 0)) {
+    throw new Error(`csr_readout requires ro_dim % 64 == 0, got ${roDim}`);
+  }
+  const csrTrailerLen = hasCsr ? csrTrailerBytes(vocabSize, roDim) : 0;
+  if (v10 && v10.ext.bodyBytes < fixedTrailerBytes + csrTrailerLen) {
     throw new Error(
-      `UORL v10 trailer body_bytes too small: ${v10.ext.bodyBytes} < ${fixedTrailerBytes}`
+      `UORL v10 trailer body_bytes too small: ${v10.ext.bodyBytes} < ${fixedTrailerBytes + csrTrailerLen}`
     );
   }
   if (v10 && v10.ext.s3Primary) {
@@ -552,12 +564,12 @@ export function parseUorlV2Model(
   }
 
   let parsedBody: ReturnType<typeof readBodyWithQRows> | null = null;
-  let coreBodyBytes = v10 ? v10.ext.bodyBytes - fixedTrailerBytes : 0;
+  const bodyBeforeCsrEnd = v10 ? v10.ext.bodyOffset + v10.ext.bodyBytes - csrTrailerLen : 0;
+  let coreBodyBytes = v10 ? v10.ext.bodyBytes - fixedTrailerBytes - csrTrailerLen : 0;
   let tile4Codebooks: UorlTile4CodebooksConfig | undefined;
   let moe2i2i: UorlMoE2I2IConfig | undefined;
 
   if (v10 && (hasTile4 || hasMoe2i2i)) {
-    const bodyEnd = v10.ext.bodyOffset + v10.ext.bodyBytes;
     const candidates =
       header.version < UORL_V6_VERSION || shModes !== ASSOC_MODES_V11B
         ? [qkRows]
@@ -571,24 +583,24 @@ export function parseUorlV2Model(
       try {
         const attempt = readBodyWithQRows(qRows);
         let cur = v10.ext.bodyOffset + attempt.bodyReadBytes + fixedTrailerBytes;
-        if (cur > bodyEnd) {
-          throw new Error(`UORL v10 body_bytes too small: need >= ${cur - v10.ext.bodyOffset}, have ${v10.ext.bodyBytes}`);
+        if (cur > bodyBeforeCsrEnd) {
+          throw new Error(`UORL v10 body_bytes too small: need >= ${cur - v10.ext.bodyOffset + csrTrailerLen}, have ${v10.ext.bodyBytes}`);
         }
         let parsedT4: UorlTile4CodebooksConfig | undefined;
         if (hasTile4) {
-          const r = parseTile4CodebooksTrailer(bytes, dv, cur, bodyEnd, numBlocks);
+          const r = parseTile4CodebooksTrailer(bytes, dv, cur, bodyBeforeCsrEnd, numBlocks);
           parsedT4 = r.config;
           cur += r.byteLength;
         }
         let parsedM2: UorlMoE2I2IConfig | undefined;
         if (hasMoe2i2i) {
-          const r = parseMoE2I2ITrailer(dv, cur, bodyEnd, numBlocks, expertInter, numExperts);
+          const r = parseMoE2I2ITrailer(dv, cur, bodyBeforeCsrEnd, numBlocks, expertInter, numExperts);
           parsedM2 = r.config;
           cur += r.byteLength;
         }
-        if (cur !== bodyEnd) {
+        if (cur !== bodyBeforeCsrEnd) {
           throw new Error(
-            `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${cur - v10.ext.bodyOffset}`
+            `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${cur - v10.ext.bodyOffset + csrTrailerLen}`
           );
         }
         parsedBody = attempt;
@@ -673,6 +685,13 @@ export function parseUorlV2Model(
     s3Primary = parseS3PrimaryTrailer(dv, tPos, s3pTrailerBytes, numBlocks, numHeads);
   }
 
+  let csrReadout: UorlCsrReadoutConfig | undefined;
+  if (v10 && hasCsr) {
+    const bodyEnd = v10.ext.bodyOffset + v10.ext.bodyBytes;
+    const r = parseCsrReadoutTrailer(bytes, dv, bodyBeforeCsrEnd, bodyEnd, vocabSize, roDim);
+    csrReadout = r.config;
+  }
+
   const {
     embedQ8,
     blocks,
@@ -749,6 +768,7 @@ export function parseUorlV2Model(
     ...(s3Primary ? { s3Primary } : {}),
     ...(tile4Codebooks ? { tile4Codebooks } : {}),
     ...(moe2i2i ? { moe2i2i } : {}),
+    ...(csrReadout ? { csrReadout } : {}),
   };
 
   if (canFullWasm) {
@@ -923,6 +943,9 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
   if (model.moe2i2i) {
     bodyLen += moe2i2iTrailerBytes(h.numBlocks, model.moe2i2i.roDim);
   }
+  if (model.csrReadout) {
+    bodyLen += csrTrailerBytes(h.vocabSize, h.roDim);
+  }
 
   const bodyBytes = new Uint8Array(bodyLen);
   const bdv = new DataView(bodyBytes.buffer);
@@ -980,6 +1003,16 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
       h.numExperts
     );
     extFlags = (extFlags | UORL_V10_FLAG_MOE_2I2I) >>> 0;
+  }
+  if (model.csrReadout) {
+    cursor.pos += writeCsrReadoutTrailer(
+      bdv,
+      cursor.pos,
+      model.csrReadout,
+      h.vocabSize,
+      h.roDim
+    );
+    extFlags = (extFlags | UORL_V10_FLAG_CSR_READOUT) >>> 0;
   }
 
   return assembleUorlV10Bytes({
@@ -1951,6 +1984,16 @@ export function forwardStepExactUorlV2(
     }
     rmsNormQ8(state.roVec, state.roNormed, true, true);
     encodeInt4BitPlaneU32(state.roNormed, roDim, state.roPos, state.roNeg);
+
+    if (model.csrReadout) {
+      return csrArgmaxVocabRowsInt4Ref(
+        model.csrReadout,
+        model.vocabRows,
+        model.vocabBiasQ8,
+        state.roPos,
+        state.roNeg
+      ).bestTok;
+    }
 
     let bestTok = 0;
     let bestLogit = -2147483648;

@@ -35,6 +35,8 @@ export const HOPF2I_ZPHI_TABLES_FNV1A32 = 0xfb58_7cdd;
 
 export const UORL_V10_FLAG_TRAINED = 1 << 0;
 export const UORL_V10_FLAG_TOKENIZER_EMBEDDED = 1 << 1;
+/** Flags bit 3: the file appends a Phase 3 / P3-B 256-cell CSR readout trailer after moe_2i2i (if present). */
+export const UORL_V10_FLAG_CSR_READOUT = 1 << 3;
 /** Flags bit 4: the file appends a Stage 3C Product-Key `2I x 2I` router trailer (requiring `num_experts == 240`). */
 export const UORL_V10_FLAG_MOE_2I2I = 1 << 4;
 /** Flags bit 5: the file appends a Pillar 3 `--s3-primary` trailer (after Stage 3B if present) to the body. */
@@ -50,6 +52,7 @@ export const UORL_V10_MEM_MODE_MAX = 10;
 export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_TRAINED |
   UORL_V10_FLAG_TOKENIZER_EMBEDDED |
+  UORL_V10_FLAG_CSR_READOUT |
   UORL_V10_FLAG_MOE_2I2I |
   UORL_V10_FLAG_S3_PRIMARY |
   UORL_V10_FLAG_STAGE3B |
@@ -417,6 +420,7 @@ export interface UorlV10ExtHeader {
   readonly flags: number;
   readonly trained: boolean;
   readonly tokenizerEmbedded: boolean;
+  readonly csrReadout?: boolean;
   readonly moe2i2i?: boolean;
   readonly s3Primary: boolean;
   readonly stage3b: boolean;
@@ -815,6 +819,7 @@ export function parseUorlV10Sections(
     flags,
     trained,
     tokenizerEmbedded,
+    csrReadout: (flags & UORL_V10_FLAG_CSR_READOUT) !== 0,
     moe2i2i: (flags & UORL_V10_FLAG_MOE_2I2I) !== 0,
     s3Primary: (flags & UORL_V10_FLAG_S3_PRIMARY) !== 0,
     stage3b: (flags & UORL_V10_FLAG_STAGE3B) !== 0,
@@ -3715,4 +3720,389 @@ export function moe2i2iStepRef(
   for (let i = 0; i < d; i++) {
     expertOut[i] += Number((rBase[i] * cBase + rDelta[i] * cDelta) >> 15n);
   }
+}
+
+// ============================================================================
+// PHASE 3 / P3-B: TWO-STAGE 256-CELL CSR READOUT (UORL_V10_FLAG_CSR_READOUT)
+// ============================================================================
+
+export const CSR_NUM_CELLS = 256;
+export const CSR_READOUT_VERSION = 1;
+export const CSR_MIN_TOPK = 1;
+export const CSR_MAX_TOPK = 16;
+
+export interface UorlCsrBitPlaneMatrix {
+  readonly rows: number;
+  readonly cols: number;
+  readonly wordsPerRow: number;
+  posU32: Uint32Array;
+  negU32: Uint32Array;
+  rowScaleQ15: Int16Array;
+}
+
+export interface UorlCsrReadoutConfig {
+  readonly version: number;
+  readonly numCells: number;
+  readonly topKCells: number;
+  readonly roDim: number;
+  centroids: UorlCsrBitPlaneMatrix;
+  cellBiasQ8: Int16Array;
+  cellOffsets: Uint32Array;
+  cellTokens: Uint32Array;
+}
+
+/** Exact byte length of a serialized `CsrReadoutParams` trailer given `(vocabSize, roDim)`. */
+export function csrTrailerBytes(vocabSize: number, roDim: number): number {
+  const wpr = Math.ceil(roDim / 64);
+  const bitplaneBytes = 2 * CSR_NUM_CELLS * wpr * 8 + CSR_NUM_CELLS * 2;
+  return 16 + bitplaneBytes + CSR_NUM_CELLS * 2 + (CSR_NUM_CELLS + 1) * 4 + vocabSize * 4;
+}
+
+export function validateCsrReadoutConfig(
+  cfg: UorlCsrReadoutConfig,
+  vocabSize: number,
+  roDim: number
+): void {
+  if (cfg.version !== CSR_READOUT_VERSION) {
+    throw new Error(
+      `csr_readout unsupported version ${cfg.version} (expected ${CSR_READOUT_VERSION})`
+    );
+  }
+  if (cfg.numCells !== CSR_NUM_CELLS) {
+    throw new Error(`csr_readout num_cells=${cfg.numCells} != ${CSR_NUM_CELLS}`);
+  }
+  if (!Number.isInteger(cfg.topKCells) || cfg.topKCells < CSR_MIN_TOPK || cfg.topKCells > CSR_MAX_TOPK) {
+    throw new Error(
+      `csr_readout top_k_cells=${cfg.topKCells} out of [${CSR_MIN_TOPK}..=${CSR_MAX_TOPK}]`
+    );
+  }
+  if (roDim <= 0 || roDim % 64 !== 0) {
+    throw new Error(`csr_readout ro_dim=${roDim} must be a positive multiple of 64`);
+  }
+  if (cfg.roDim !== roDim) {
+    throw new Error(`csr_readout ro_dim=${cfg.roDim} != expected ${roDim}`);
+  }
+  const wpr = roDim / 64;
+  const u32PerRow = wpr * 2;
+  const expectedU32 = CSR_NUM_CELLS * u32PerRow;
+  const c = cfg.centroids;
+  if (
+    c.rows !== CSR_NUM_CELLS ||
+    c.cols !== roDim ||
+    c.wordsPerRow !== wpr ||
+    c.posU32.length !== expectedU32 ||
+    c.negU32.length !== expectedU32 ||
+    c.rowScaleQ15.length !== CSR_NUM_CELLS
+  ) {
+    throw new Error(
+      `csr_readout centroids shape mismatch: ${c.rows}x${c.cols} (wpr=${c.wordsPerRow}) vs ${CSR_NUM_CELLS}x${roDim}`
+    );
+  }
+  for (let i = 0; i < expectedU32; i++) {
+    if ((c.posU32[i] & c.negU32[i]) !== 0) {
+      throw new Error(
+        `csr_readout centroids word ${i >>> 1} has overlapping pos/neg bitplane bits`
+      );
+    }
+  }
+  if (cfg.cellBiasQ8.length !== CSR_NUM_CELLS) {
+    throw new Error(`csr_readout cell_bias_q8 len ${cfg.cellBiasQ8.length} != ${CSR_NUM_CELLS}`);
+  }
+  if (cfg.cellOffsets.length !== CSR_NUM_CELLS + 1) {
+    throw new Error(
+      `csr_readout cell_offsets len ${cfg.cellOffsets.length} != ${CSR_NUM_CELLS + 1}`
+    );
+  }
+  if (cfg.cellOffsets[0] !== 0) {
+    throw new Error(`csr_readout cell_offsets[0]=${cfg.cellOffsets[0]} != 0`);
+  }
+  for (let cell = 0; cell < CSR_NUM_CELLS; cell++) {
+    if (cfg.cellOffsets[cell] > cfg.cellOffsets[cell + 1]) {
+      throw new Error(
+        `csr_readout cell_offsets not non-decreasing at ${cell}: ${cfg.cellOffsets[cell]} > ${cfg.cellOffsets[cell + 1]}`
+      );
+    }
+  }
+  if (cfg.cellOffsets[CSR_NUM_CELLS] !== vocabSize) {
+    throw new Error(
+      `csr_readout cell_offsets[${CSR_NUM_CELLS}]=${cfg.cellOffsets[CSR_NUM_CELLS]} != vocab_size ${vocabSize}`
+    );
+  }
+  if (cfg.cellTokens.length !== vocabSize) {
+    throw new Error(`csr_readout cell_tokens len ${cfg.cellTokens.length} != vocab_size ${vocabSize}`);
+  }
+  const seen = new Uint8Array(vocabSize);
+  for (let pos = 0; pos < vocabSize; pos++) {
+    const tok = cfg.cellTokens[pos];
+    if (tok >= vocabSize) {
+      throw new Error(`csr_readout cell_tokens[${pos}]=${tok} >= vocab_size ${vocabSize}`);
+    }
+    if (seen[tok] !== 0) {
+      throw new Error(`csr_readout duplicate token ${tok} at cell_tokens[${pos}]`);
+    }
+    seen[tok] = 1;
+  }
+}
+
+export function parseCsrReadoutTrailer(
+  bytes: Uint8Array,
+  dv: DataView,
+  start: number,
+  end: number,
+  vocabSize: number,
+  roDim: number
+): { config: UorlCsrReadoutConfig; byteLength: number } {
+  if (roDim <= 0 || roDim % 64 !== 0) {
+    throw new Error(`csr_readout requires ro_dim % 64 == 0, got ${roDim}`);
+  }
+  const need = csrTrailerBytes(vocabSize, roDim);
+  const avail = end - start;
+  if (avail !== need) {
+    throw new Error(`csr_readout trailer length mismatch: got ${avail}, expected ${need}`);
+  }
+  const version = dv.getUint32(start + 0, true);
+  const numCells = dv.getUint32(start + 4, true);
+  const topKCells = dv.getUint32(start + 8, true);
+  const roDimHdr = dv.getUint32(start + 12, true);
+  if (version !== CSR_READOUT_VERSION) {
+    throw new Error(`csr_readout unsupported version ${version}`);
+  }
+  if (numCells !== CSR_NUM_CELLS) {
+    throw new Error(`csr_readout num_cells=${numCells} != ${CSR_NUM_CELLS}`);
+  }
+  if (topKCells < CSR_MIN_TOPK || topKCells > CSR_MAX_TOPK) {
+    throw new Error(
+      `csr_readout top_k_cells=${topKCells} out of [${CSR_MIN_TOPK}..=${CSR_MAX_TOPK}]`
+    );
+  }
+  if (roDimHdr !== roDim) {
+    throw new Error(
+      `csr_readout ro_dim=${roDimHdr} mismatch (expected positive multiple of 64 == ${roDim})`
+    );
+  }
+  const wpr = roDim / 64;
+  const u32PerRow = wpr * 2;
+  const totalU32 = CSR_NUM_CELLS * u32PerRow;
+  let pos = start + 16;
+
+  const posU32 = new Uint32Array(totalU32);
+  for (let i = 0; i < totalU32; i++) {
+    posU32[i] = dv.getUint32(pos, true);
+    pos += 4;
+  }
+  const negU32 = new Uint32Array(totalU32);
+  for (let i = 0; i < totalU32; i++) {
+    negU32[i] = dv.getUint32(pos, true);
+    pos += 4;
+  }
+  const rowScaleQ15 = new Int16Array(CSR_NUM_CELLS);
+  for (let i = 0; i < CSR_NUM_CELLS; i++) {
+    rowScaleQ15[i] = dv.getInt16(pos, true);
+    pos += 2;
+  }
+  const cellBiasQ8 = new Int16Array(CSR_NUM_CELLS);
+  for (let i = 0; i < CSR_NUM_CELLS; i++) {
+    cellBiasQ8[i] = dv.getInt16(pos, true);
+    pos += 2;
+  }
+  const cellOffsets = new Uint32Array(CSR_NUM_CELLS + 1);
+  for (let i = 0; i <= CSR_NUM_CELLS; i++) {
+    cellOffsets[i] = dv.getUint32(pos, true);
+    pos += 4;
+  }
+  const cellTokens = new Uint32Array(vocabSize);
+  for (let i = 0; i < vocabSize; i++) {
+    cellTokens[i] = dv.getUint32(pos, true);
+    pos += 4;
+  }
+  if (pos !== start + need || pos > bytes.byteLength) {
+    throw new Error(`csr_readout internal cursor mismatch: ${pos} != ${start + need}`);
+  }
+  const config: UorlCsrReadoutConfig = {
+    version,
+    numCells,
+    topKCells,
+    roDim: roDimHdr,
+    centroids: { rows: CSR_NUM_CELLS, cols: roDim, wordsPerRow: wpr, posU32, negU32, rowScaleQ15 },
+    cellBiasQ8,
+    cellOffsets,
+    cellTokens,
+  };
+  validateCsrReadoutConfig(config, vocabSize, roDim);
+  return { config, byteLength: need };
+}
+
+export function writeCsrReadoutTrailer(
+  dv: DataView,
+  start: number,
+  cfg: UorlCsrReadoutConfig,
+  vocabSize: number,
+  roDim: number
+): number {
+  validateCsrReadoutConfig(cfg, vocabSize, roDim);
+  const need = csrTrailerBytes(vocabSize, roDim);
+  let pos = start;
+  dv.setUint32(pos + 0, cfg.version >>> 0, true);
+  dv.setUint32(pos + 4, cfg.numCells >>> 0, true);
+  dv.setUint32(pos + 8, cfg.topKCells >>> 0, true);
+  dv.setUint32(pos + 12, cfg.roDim >>> 0, true);
+  pos += 16;
+  const c = cfg.centroids;
+  for (let i = 0; i < c.posU32.length; i++) {
+    dv.setUint32(pos, c.posU32[i] >>> 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < c.negU32.length; i++) {
+    dv.setUint32(pos, c.negU32[i] >>> 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < CSR_NUM_CELLS; i++) {
+    dv.setInt16(pos, c.rowScaleQ15[i], true);
+    pos += 2;
+  }
+  for (let i = 0; i < CSR_NUM_CELLS; i++) {
+    dv.setInt16(pos, cfg.cellBiasQ8[i], true);
+    pos += 2;
+  }
+  for (let i = 0; i <= CSR_NUM_CELLS; i++) {
+    dv.setUint32(pos, cfg.cellOffsets[i] >>> 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < vocabSize; i++) {
+    dv.setUint32(pos, cfg.cellTokens[i] >>> 0, true);
+    pos += 4;
+  }
+  if (pos !== start + need) {
+    throw new Error(`csr_readout write cursor mismatch: ${pos} != ${start + need}`);
+  }
+  return need;
+}
+
+function csrPopcnt32(x: number): number {
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+function dotCsrInt4RowU32(
+  mat: UorlCsrBitPlaneMatrix,
+  row: number,
+  actPos: Uint32Array,
+  actNeg: Uint32Array
+): number {
+  const u32PerRow = mat.wordsPerRow * 2;
+  const base = row * u32PerRow;
+  const p1Off = u32PerRow;
+  const p2Off = u32PerRow * 2;
+  let r0 = 0;
+  let r1 = 0;
+  let r2 = 0;
+  for (let w = 0; w < u32PerRow; w++) {
+    const wp = mat.posU32[base + w];
+    const wn = mat.negU32[base + w];
+
+    const ap0 = actPos[w];
+    const an0 = actNeg[w];
+    r0 += csrPopcnt32(wp & ap0) + csrPopcnt32(wn & an0) - csrPopcnt32(wp & an0) - csrPopcnt32(wn & ap0);
+
+    const ap1 = actPos[p1Off + w];
+    const an1 = actNeg[p1Off + w];
+    r1 += csrPopcnt32(wp & ap1) + csrPopcnt32(wn & an1) - csrPopcnt32(wp & an1) - csrPopcnt32(wn & ap1);
+
+    const ap2 = actPos[p2Off + w];
+    const an2 = actNeg[p2Off + w];
+    r2 += csrPopcnt32(wp & ap2) + csrPopcnt32(wn & an2) - csrPopcnt32(wp & an2) - csrPopcnt32(wn & ap2);
+  }
+  return r0 + (r1 << 1) + (r2 << 2);
+}
+
+/**
+ * Pure-integer two-stage 256-cell CSR readout argmax (zero floats, zero softmax).
+ * Bit-exact mirror of `uor_r4_core::p3_csr_distill::csr_argmax_vocab_rows_int4_with_recall`.
+ */
+export function csrArgmaxVocabRowsInt4Ref(
+  csr: UorlCsrReadoutConfig,
+  vocabRows: UorlCsrBitPlaneMatrix,
+  vocabBiasQ8: Int16Array,
+  roPos: Uint32Array,
+  roNeg: Uint32Array,
+  recalledNext: number | null = null
+): { bestTok: number; bestLogit: number } {
+  const vocab = vocabRows.rows;
+  const k = Math.max(CSR_MIN_TOPK, Math.min(CSR_NUM_CELLS, csr.topKCells));
+
+  // Maintain deterministic top-K cells: score DESC, cell index ASC.
+  const topC = new Int32Array(k);
+  const topS = new Int32Array(k);
+  topC.fill(0x7fffffff);
+  topS.fill(-2147483648);
+  for (let c = 0; c < CSR_NUM_CELLS; c++) {
+    const raw = dotCsrInt4RowU32(csr.centroids, c, roPos, roNeg);
+    const sc =
+      (Number((BigInt(raw) * BigInt(csr.centroids.rowScaleQ15[c])) >> 8n) +
+        csr.cellBiasQ8[c]) |
+      0;
+    for (let slot = 0; slot < k; slot++) {
+      if (sc > topS[slot] || (sc === topS[slot] && c < topC[slot])) {
+        for (let j = k - 1; j > slot; j--) {
+          topS[j] = topS[j - 1];
+          topC[j] = topC[j - 1];
+        }
+        topS[slot] = sc;
+        topC[slot] = c;
+        break;
+      }
+    }
+  }
+
+  let bestTok = 0;
+  let bestLogit = -2147483648;
+  let found = false;
+  for (let slot = 0; slot < k; slot++) {
+    const c = topC[slot];
+    const start = csr.cellOffsets[c];
+    const end = csr.cellOffsets[c + 1];
+    for (let pos = start; pos < end; pos++) {
+      const tok = csr.cellTokens[pos];
+      const raw = dotCsrInt4RowU32(vocabRows, tok, roPos, roNeg);
+      const logit =
+        (Number((BigInt(raw) * BigInt(vocabRows.rowScaleQ15[tok])) >> 8n) +
+          vocabBiasQ8[tok]) |
+        0;
+      if (!found || logit > bestLogit || (logit === bestLogit && tok < bestTok)) {
+        bestLogit = logit;
+        bestTok = tok;
+        found = true;
+      }
+    }
+  }
+
+  if (!found && vocab > 0) {
+    for (let row = 0; row < vocab; row++) {
+      const raw = dotCsrInt4RowU32(vocabRows, row, roPos, roNeg);
+      const logit =
+        (Number((BigInt(raw) * BigInt(vocabRows.rowScaleQ15[row])) >> 8n) +
+          vocabBiasQ8[row]) |
+        0;
+      if (!found || logit > bestLogit || (logit === bestLogit && row < bestTok)) {
+        bestLogit = logit;
+        bestTok = row;
+        found = true;
+      }
+    }
+  }
+
+  if (recalledNext !== null && recalledNext >= 0 && recalledNext < vocab) {
+    const rt = recalledNext;
+    const raw = dotCsrInt4RowU32(vocabRows, rt, roPos, roNeg);
+    const baseLogit =
+      (Number((BigInt(raw) * BigInt(vocabRows.rowScaleQ15[rt])) >> 8n) + vocabBiasQ8[rt]) | 0;
+    const boosted = baseLogit > 2147483647 - 2048 ? 2147483647 : baseLogit + 2048;
+    if (rt === bestTok || boosted > bestLogit || (boosted === bestLogit && rt < bestTok)) {
+      bestTok = rt;
+      bestLogit = boosted;
+    }
+  }
+
+  return { bestTok, bestLogit };
 }

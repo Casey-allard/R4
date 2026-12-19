@@ -1,0 +1,115 @@
+{
+  "flags": 0,
+  "format": "UORD-v1-shards",
+  "manifestSha256": "1b228c176940cc9a051867f96ec7c18e90ef588dd13cacdbf4f4529944fc1fdd",
+  "manifestUorAddr": "uor://sha256/1b228c176940cc9a051867f96ec7c18e90ef588dd13cacdbf4f4529944fc1fdd",
+  "schemaVersion": 1,
+  "shardCount": 10,
+  "shards": [
+    {
+      "byteLength": 122880056,
+      "filename": "shard-000000.uord",
+      "index": 0,
+      "numTokens": 1228800,
+      "sha256": "00dca601bd2deb0cb0e8ada90f09635eee608bb3af975db9c9eb46d210c49554",
+      "tokenOffsetEnd": 1228800,
+      "tokenOffsetStart": 0,
+      "uorAddr": "uor://sha256/00dca601bd2deb0cb0e8ada90f09635eee608bb3af975db9c9eb46d210c49554"
+    },
+    {
+      "byteLength": 122880056,
+      "filename": "shard-000001.uord",
+      "index": 1,
+      "numTokens": 1228800,
+      "sha256": "f102ba2aa8dc514b3359dc529933d3e9fbbd35617063b5d8a14963e88a18bd5a",
+      "tokenOffsetEnd": 2457600,
+      "tokenOffsetStart": 1228800,
+      "uorAddr": "uor://sha256/f102ba2aa8dc514b3359dc529933d3e9fbbd35617063b5d8a14963e88a18bd5a"
+    },
+    {
+      "byteLength": 122880056,
+      "filename": "shard-000002.uord",
+      "index": 2,
+      "numTokens": 1228800,
+      "sha256": "05ee37726ef46877a8650a42563e5884933fb819c430e02c9c68621b4313858a",
+      "tokenOffsetEnd": 3686400,
+      "tokenOffsetStart": 2457600,
+      "uorAddr": "uor://sha256/05ee37726ef46877a8650a42563e5884933fb819c430e02c9c68621b4313858a"
+    },
+    {
+      "byteLength": 122880056,
+      "filename": "shard-000003.uord",
+      "index": 3,
+      "numTokens": 1228800,
+      "sha256": "251c5c557dfad901079422e97778e1ae4f4d2b0e81dc672966da3500385b98df",
+      "tokenOffsetEnd": 4915200,
+      "tokenOffsetStart": 3686400,
+      "uorAddr": "uor://sha256/251c5c557dfad901079422e97778e1ae4f4d2b0e81dc672966da3500385b98df"
+    },
+    {
+      "byteLength": 122880056,
+      "filename": "shard-000004.uord",
+      "index": 4,
+      "numTokens": 1228800,
+      "sha256": "69d9be9f10dcc6f9c1c4b7b166331c8db864004670f6485c8fa2c7430f93782d",
+      "tokenOffsetEnd": 6144000,
+      "tokenOffsetStart": 4915200,
+      "uorAddr": "uor://sha256/69d9be9f10dcc6f9c1c4b7b166331c8db864004670f6485c8fa2c7430f93782d"
+    },
+    {
+      "byteLength": 122880056,
+      "filename": "shard-000005.uord",
+      "index": 5,
+      "numTokens": 1228800,
+      "sha256": "894670eef15dd263cf24c5d29aecc201158e6b87f8cf9ec665d9c46b2f05d9ef",
+      "tokenOffsetEnd": 7372800,
+      "tokenOffsetStart": 6144000,
+      "uorAddr": "uor://sha256/894670eef15dd263cf24c5d29aecc201158e6b87f8cf9ec665d9c46b2f05d9ef"
+    },
+    {
+      "byteLength": 122880056,
+      "filename": "shard-000006.uord",
+      "index": 6,
+      "numTokens": 1228800,
+      "sha256": "fe55a2d2988a5c4d901f6a1fd09b11ecd8fa6a0b47b0c7a8d17a4b51837ded8d",
+      "tokenOffsetEnd": 8601600,
+      "tokenOffsetStart": 7372800,
+      "uorAddr": "uor://sha256/fe55a2d2988a5c4d901f6a1fd09b11ecd8fa6a0b47b0c7a8d17a4b51837ded8d"
+    },
+    {
+      "byteLength": 122880056,
+      "filename": "shard-000007.uord",
+      "index": 7,
+      "numTokens": 1228800,
+      "sha256": "5204d62d43231a2c5c9b8443c6102296f66d04e0156037e051f684ef47544e78",
+      "tokenOffsetEnd": 9830400,
+      "tokenOffsetStart": 8601600,
+      "uorAddr": "uor://sha256/5204d62d43231a2c5c9b8443c6102296f66d04e0156037e051f684ef47544e78"
+    },
+    {
+      "byteLength": 122880056,
+      "filename": "shard-000008.uord",
+      "index": 8,
+      "numTokens": 1228800,
+      "sha256": "e63146e1ba87b48a71904cbf05dff63b7808e42f482efd317de4094c8094631d",
+      "tokenOffsetEnd": 11059200,
+      "tokenOffsetStart": 9830400,
+      "uorAddr": "uor://sha256/e63146e1ba87b48a71904cbf05dff63b7808e42f482efd317de4094c8094631d"
+    },
+    {
+      "byteLength": 122880056,
+      "filename": "shard-000009.uord",
+      "index": 9,
+      "numTokens": 1228800,
+      "sha256": "3854166e390c9234726e230a502decfa401638ce5bcefe680addd7b244901613",
+      "tokenOffsetEnd": 12288000,
+      "tokenOffsetStart": 11059200,
+      "uorAddr": "uor://sha256/3854166e390c9234726e230a502decfa401638ce5bcefe680addd7b244901613"
+    }
+  ],
+  "tokensPerShard": 1228800,
+  "topK": 16,
+  "totalBytes": 1228800560,
+  "totalTokens": 12288000,
+  "vocabSize": 4096
+}

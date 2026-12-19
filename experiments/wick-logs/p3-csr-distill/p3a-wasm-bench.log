@@ -1,0 +1,30 @@
+
+=== P2D-S3C-Full-P2ABC ===
+file_bytes=35606528
+parsed: v10 wc=4 weight_code=uor-addr-tile4-b4-g256 blocks=12 d=512 inter=64 experts=240 heads=8 shModes=16 memMode=10 fullWasm=true loadMs=142.9
+header_parity=0x64f407199d1e7482 computed_parity_wasm=0x64f407199d1e7482 match=true wasm_tok_s=440.00 probe_ms=73.09 us_per_tok=2274.7
+wo04_contract: passed=true v2ParityOk=true weightEncoding=uor-addr-tile4-b4-g256 trained=true contractMs=1221.8
+  [PASS] "The quick brown fox" tok_match=true char_match=true gen_len=32
+  [PASS] "What is the capital of France?" tok_match=true char_match=true gen_len=48
+  [PASS] "Explain the Hopf fibration." tok_match=true char_match=true gen_len=48
+  [PASS] "Write a short poem about the sea." tok_match=true char_match=true gen_len=48
+  [PASS] "2 + 2 =" tok_match=true char_match=true gen_len=16
+wasm_vs_scalar_32tok: exact_match=true wasm_ms=71.05 (450.37 tok/s) scalar_ms=3472.72 (9.21 tok/s) vs_scalar=48.88x
+wasm_warm_32tok: ms=70.51 (453.85 tok/s)
+wasm_warm_128tok: ms=309.47 (413.62 tok/s)
+
+=== P2C-H2-Chunk-LowOpt ===
+file_bytes=80367616
+parsed: v10 wc=3 weight_code=hopf2i-ham2-l21-g256 blocks=12 d=512 inter=192 experts=120 heads=8 shModes=16 memMode=10 fullWasm=true loadMs=247.3
+header_parity=0x24442ac4e482d409 computed_parity_wasm=0x24442ac4e482d409 match=true wasm_tok_s=404.00 probe_ms=79.40 us_per_tok=2476.0
+wo04_contract: passed=true v2ParityOk=true weightEncoding=hopf2i-ham2-l21-g256 trained=true contractMs=1953.7
+  [PASS] "The quick brown fox" tok_match=true char_match=true gen_len=32
+  [PASS] "What is the capital of France?" tok_match=true char_match=true gen_len=48
+  [PASS] "Explain the Hopf fibration." tok_match=true char_match=true gen_len=48
+  [PASS] "Write a short poem about the sea." tok_match=true char_match=true gen_len=48
+  [PASS] "2 + 2 =" tok_match=true char_match=true gen_len=16
+wasm_vs_scalar_32tok: exact_match=true wasm_ms=74.43 (429.94 tok/s) scalar_ms=714.63 (44.78 tok/s) vs_scalar=9.60x
+wasm_warm_32tok: ms=74.18 (431.37 tok/s)
+wasm_warm_128tok: ms=324.61 (394.32 tok/s)
+
+P3A_WASM_BENCH_ALL_PASS

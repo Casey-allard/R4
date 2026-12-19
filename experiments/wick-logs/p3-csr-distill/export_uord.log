@@ -1,0 +1,11 @@
+[EXPORT-UORD] 1228800/12288000 tokens (10.0%) | 133051 tok/s | shards=1
+[EXPORT-UORD] 2457600/12288000 tokens (20.0%) | 133054 tok/s | shards=2
+[EXPORT-UORD] 3686400/12288000 tokens (30.0%) | 133048 tok/s | shards=3
+[EXPORT-UORD] 4915200/12288000 tokens (40.0%) | 132997 tok/s | shards=4
+[EXPORT-UORD] 6144000/12288000 tokens (50.0%) | 132884 tok/s | shards=5
+[EXPORT-UORD] 7372800/12288000 tokens (60.0%) | 132926 tok/s | shards=6
+[EXPORT-UORD] 8601600/12288000 tokens (70.0%) | 132957 tok/s | shards=7
+[EXPORT-UORD] 9830400/12288000 tokens (80.0%) | 132979 tok/s | shards=8
+[EXPORT-UORD] 11059200/12288000 tokens (90.0%) | 133011 tok/s | shards=9
+[EXPORT-UORD] 12288000/12288000 tokens (100.0%) | 133029 tok/s | shards=10
+[EXPORT-UORD DONE] model=/mnt/nvme2tb/claude/uor-native/runs/p2c-opt-scan/P2C-H2-Chunk-LowOpt.uor-lut | tokens=12288000 top_k=16 shards=10 bytes=1171.88 MiB (1228800560) | 92.4s (133029 tok/s) | manifest=/mnt/nvme2tb/claude/uor-native/runs/p3-csr-distill/uord_teacher_h2/manifest.uord.json sha256=1b228c176940cc9a051867f96ec7c18e90ef588dd13cacdbf4f4529944fc1fdd

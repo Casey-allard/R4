@@ -1,0 +1,5 @@
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/P2D-S3C-Full-P2ABC.uor-lut V=4096 topk=4 cells=256 trailer=34836 B built in 0.033s
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/P2D-S3C-Full-P2ABC.uor-lut V=4096 topk=8 cells=256 trailer=34836 B built in 0.032s
+[CSR-EVAL BASE] model=/mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/P2D-S3C-Full-P2ABC.uor-lut V=4096 tokens=98304 active=64926 | full_val_NLL=3.5168 full_Top1=34.08% | full_readout_time=7.87ms (12.49M tok/s)
+[CSR-EVAL topk= 4] argmax_agree_vs_full=76.37% | csr_Top1=30.40% (vs full 34.08%) | csr_time=2.52ms (39.08M tok/s) | readout_speedup=3.13x
+[CSR-EVAL topk= 8] argmax_agree_vs_full=87.11% | csr_Top1=32.65% (vs full 34.08%) | csr_time=4.15ms (23.66M tok/s) | readout_speedup=1.89x

@@ -541,6 +541,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut batch: Option<usize> = None;
     let mut steps: Option<usize> = None;
     let mut seq_len: usize = 256;
+    let mut seq_len_explicit = false;
     let mut lr: f32 = 0.008;
     let mut eval_every: Option<usize> = None;
     let mut is_gate1 = false;
@@ -623,6 +624,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut surprise_bwd_keep: f32 = 1.0;
     let mut surprise_bwd_win: usize = 512;
     let mut surprise_bwd_random = false;
+    let mut verify_p3b = false;
+    let mut vocab_size_override: Option<usize> = None;
+    let mut build_csr_topk: Option<usize> = None;
+    let mut distill_uord: Option<String> = None;
+    let mut distill_alpha: f32 = 0.0;
+    let mut distill_temp: f32 = 1.0;
+    let mut export_uord = false;
+    let mut eval_csr_recall = false;
+    let mut uord_data_path: Option<String> = None;
+    let mut uord_total_tokens: usize = 12_288_000;
+    let mut uord_top_k: usize = 16;
+    let mut uord_tokens_per_shard: usize = 1_228_800;
+    let mut csr_topk_list: Vec<usize> = vec![4, 8];
+    let mut csr_eval_batches: usize = 8;
 
     let mut i = 1;
     while i < args.len() {
@@ -660,6 +675,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--seq-len" if i + 1 < args.len() => {
                 seq_len = args[i + 1].parse().unwrap_or(256);
+                seq_len_explicit = true;
                 i += 2;
             }
             "--lr" if i + 1 < args.len() => {
@@ -907,6 +923,65 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 verify_p2d = true;
                 i += 1;
             }
+            "--verify-p3b" => {
+                verify_p3b = true;
+                i += 1;
+            }
+            "--vocab-size" | "--smoke-vocab" if i + 1 < args.len() => {
+                vocab_size_override = Some(args[i + 1].parse().expect("--vocab-size/--smoke-vocab takes a positive integer"));
+                i += 2;
+            }
+            "--build-csr-topk" if i + 1 < args.len() => {
+                build_csr_topk = Some(args[i + 1].parse().expect("--build-csr-topk takes an integer in 1..=16"));
+                i += 2;
+            }
+            "--distill-uord" if i + 1 < args.len() => {
+                distill_uord = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--distill-alpha" if i + 1 < args.len() => {
+                distill_alpha = args[i + 1].parse().expect("--distill-alpha takes a float in [0, 1]");
+                i += 2;
+            }
+            "--distill-temp" if i + 1 < args.len() => {
+                distill_temp = args[i + 1].parse().expect("--distill-temp takes a float > 0");
+                i += 2;
+            }
+            "--export-uord" => {
+                export_uord = true;
+                i += 1;
+            }
+            "--eval-csr-recall" => {
+                eval_csr_recall = true;
+                i += 1;
+            }
+            "--data" if i + 1 < args.len() => {
+                uord_data_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--tokens" if i + 1 < args.len() => {
+                uord_total_tokens = args[i + 1].parse().expect("--tokens takes a positive integer");
+                i += 2;
+            }
+            "--top-k" if i + 1 < args.len() => {
+                uord_top_k = args[i + 1].parse().expect("--top-k takes an integer in 1..=64");
+                i += 2;
+            }
+            "--tokens-per-shard" if i + 1 < args.len() => {
+                uord_tokens_per_shard = args[i + 1].parse().expect("--tokens-per-shard takes a positive integer");
+                i += 2;
+            }
+            "--csr-topk-list" if i + 1 < args.len() => {
+                csr_topk_list = args[i + 1]
+                    .split(',')
+                    .map(|s| s.trim().parse().expect("--csr-topk-list takes comma-separated ints"))
+                    .collect();
+                i += 2;
+            }
+            "--eval-batches" if i + 1 < args.len() => {
+                csr_eval_batches = args[i + 1].parse().expect("--eval-batches takes a positive integer");
+                i += 2;
+            }
             "--populate-uort" => {
                 populate_uort = true;
                 i += 1;
@@ -1083,6 +1158,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if verify_p2d {
         return p13_native::run_verify_p2d();
     }
+    if verify_p3b {
+        return p13_native::run_verify_p3b(cfg);
+    }
+    if export_uord {
+        let mpath = pop_model_path.as_deref().ok_or("--export-uord requires --model <teacher.uor-lut>")?;
+        let dpath = uord_data_path.as_deref().or(tokens_path.as_deref()).ok_or("--export-uord requires --data <clean_direct>")?;
+        let odir = pop_out_dir.as_deref().ok_or("--export-uord requires --out-dir <dir>")?;
+        let eb = batch.unwrap_or(6);
+        let es = if seq_len_explicit { seq_len } else { 2048 };
+        return gate1::run_export_uord(
+            mpath,
+            dpath,
+            mask_path.as_deref(),
+            odir,
+            uord_total_tokens,
+            uord_top_k,
+            uord_tokens_per_shard,
+            eb,
+            es,
+        );
+    }
+    if eval_csr_recall {
+        let mpath = pop_model_path.as_deref().ok_or("--eval-csr-recall requires --model <model.uor-lut>")?;
+        let dpath = uord_data_path.as_deref().or(tokens_path.as_deref()).ok_or("--eval-csr-recall requires --data <clean_direct>")?;
+        let eb = batch.unwrap_or(6);
+        let es = seq_len;
+        return gate1::run_eval_csr_recall(mpath, dpath, mask_path.as_deref(), &csr_topk_list, csr_eval_batches, eb, es);
+    }
     if populate_uort {
         return run_populate_uort(
             pop_model_path.as_deref().ok_or("--populate-uort requires --model <path.uor-lut>")?,
@@ -1166,7 +1269,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             max_tokens,
             steps: eff_steps,
             batch: batch.unwrap_or(default_batch),
-            seq_len: if smoke_test && seq_len > 64 { 64 } else { seq_len },
+            seq_len: if smoke_test && !seq_len_explicit && seq_len > 64 { 64 } else { seq_len },
             lr,
             eval_every: eff_eval_every,
             turn_aligned,
@@ -1230,6 +1333,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             surprise_force_compact: false,
             chunk_bwd_scan,
             opt_low_state,
+            vocab_size_override,
+            build_csr_topk,
+            distill_uord,
+            distill_alpha,
+            distill_temp,
         };
         gate1::run_gate1(gcfg)
     } else {

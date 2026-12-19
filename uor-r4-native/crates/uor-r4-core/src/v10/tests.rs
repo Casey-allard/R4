@@ -140,6 +140,7 @@ fn assert_same(a: &UorlV10Model, b: &UorlV10Model) {
     assert_eq!(a.tile4_up, b.tile4_up);
     assert_eq!(a.tile4_down, b.tile4_down);
     assert_eq!(a.base.moe_2i2i, b.base.moe_2i2i);
+    assert_eq!(a.base.csr_readout, b.base.csr_readout);
     let (mut ba, mut bb) = (Vec::new(), Vec::new());
     a.base.write_body(&mut ba, false);
     b.base.write_body(&mut bb, false);
@@ -1807,5 +1808,111 @@ fn v10_tile4_and_moe_2i2i_rejects_noncanonical_and_bad_trailers() {
             field: "moe_2i2i.quats_fnv1a32",
             ..
         })
+    ));
+}
+
+#[test]
+fn v10_csr_readout_roundtrip_standalone_and_all_5_pillars_joint() {
+    use crate::p3_csr_distill::{build_csr_readout_from_vocab, csr_trailer_bytes};
+
+    // 1. Standalone E8 + V10_FLAG_CSR_READOUT (also confirms bit-3 OFF bytes stay untouched)
+    let m_off = mode_fixture(10);
+    let bytes_off = m_off.to_bytes().unwrap();
+    let mut m_csr = m_off.clone();
+    let csr = build_csr_readout_from_vocab(
+        &m_csr.base.vocab_rows,
+        &m_csr.base.vocab_bias_q8,
+        8,
+        0xC5A0_0001,
+    )
+    .unwrap();
+    let expected_csr_len = csr_trailer_bytes(
+        m_csr.base.header.vocab_size as usize,
+        m_csr.base.header.ro_dim as usize,
+    );
+    assert_eq!(csr.trailer_bytes(), expected_csr_len);
+    m_csr.base.csr_readout = Some(csr);
+
+    let bytes_on = m_csr.to_bytes().unwrap();
+    let ext_off = UorlV10Ext::from_bytes(bytes_off[64..128].try_into().unwrap());
+    let ext_on = UorlV10Ext::from_bytes(bytes_on[64..128].try_into().unwrap());
+    assert_eq!(ext_off.flags & V10_FLAG_CSR_READOUT, 0);
+    assert_ne!(ext_on.flags & V10_FLAG_CSR_READOUT, 0);
+    assert_eq!(ext_on.body_bytes, ext_off.body_bytes + expected_csr_len as u64);
+
+    let restored = UorlV10Model::from_bytes(&bytes_on).unwrap();
+    assert_same(&m_csr, &restored);
+    assert_eq!(m_csr.parity_probe(), restored.parity_probe());
+
+    // 2. Full 5-pillar joint stack: Tile4 + MoE 2I×2I + S3Primary + Stage3B + mem_mode=10 + CSR Readout
+    let base_s3p = s3_primary_fixture(2, 0x533C_3C2D, true);
+    let mut m_joint = tile4_fixture(base_s3p, 16, true, 0x533C_C5A1);
+    let csr_joint = build_csr_readout_from_vocab(
+        &m_joint.base.vocab_rows,
+        &m_joint.base.vocab_bias_q8,
+        4,
+        0xC5A0_0002,
+    )
+    .unwrap();
+    m_joint.base.csr_readout = Some(csr_joint);
+    let bytes_joint = m_joint.to_bytes().unwrap();
+    let ext_joint = UorlV10Ext::from_bytes(bytes_joint[64..128].try_into().unwrap());
+    assert_eq!(ext_joint.weight_code, V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+    assert_ne!(ext_joint.flags & V10_FLAG_CSR_READOUT, 0);
+    assert_ne!(ext_joint.flags & V10_FLAG_MOE_2I2I, 0);
+    assert_ne!(ext_joint.flags & V10_FLAG_S3_PRIMARY, 0);
+    assert_ne!(ext_joint.flags & V10_FLAG_STAGE3B, 0);
+    assert_ne!(ext_joint.flags & V10_FLAG_MEM_MODE, 0);
+
+    let restored_joint = UorlV10Model::from_bytes(&bytes_joint).unwrap();
+    assert_same(&m_joint, &restored_joint);
+    assert_eq!(m_joint.parity_probe(), restored_joint.parity_probe());
+}
+
+#[test]
+fn v10_csr_readout_rejects_non_permutation_non_monotonic_and_bad_num_cells() {
+    use crate::p3_csr_distill::build_csr_readout_from_vocab;
+
+    let mut m = mode_fixture(10);
+    let csr = build_csr_readout_from_vocab(
+        &m.base.vocab_rows,
+        &m.base.vocab_bias_q8,
+        4,
+        0xBAD0_C5A0,
+    )
+    .unwrap();
+    m.base.csr_readout = Some(csr);
+    let bytes = m.to_bytes().unwrap();
+    let (_ext, lay) = layout_of(&bytes);
+    let csr_len = m.base.csr_readout.as_ref().unwrap().trailer_bytes() as u64;
+    let csr_start = (lay.body_offset + lay.body_bytes - csr_len) as usize;
+
+    // 1. Corrupt num_cells (!= 256)
+    let mut b_cells = bytes.clone();
+    b_cells[csr_start + 4..csr_start + 8].copy_from_slice(&128u32.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_cells),
+        Err(V10Error::ShapeMismatch(_))
+    ));
+
+    // 2. Corrupt cell_offsets to be non-monotonic
+    let ro_dim = m.base.header.ro_dim as usize;
+    let wpr = ro_dim / 64;
+    let offsets_off = csr_start + 16 + (2 * 256 * wpr * 8 + 256 * 2) + 256 * 2;
+    let mut b_off = bytes.clone();
+    b_off[offsets_off + 4..offsets_off + 8].copy_from_slice(&9999u32.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_off),
+        Err(V10Error::ShapeMismatch(_))
+    ));
+
+    // 3. Corrupt cell_tokens to create duplicate (non-permutation)
+    let tokens_off = offsets_off + 257 * 4;
+    let mut b_tok = bytes;
+    let t0 = u32::from_le_bytes(b_tok[tokens_off..tokens_off + 4].try_into().unwrap());
+    b_tok[tokens_off + 4..tokens_off + 8].copy_from_slice(&t0.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_tok),
+        Err(V10Error::ShapeMismatch(_))
     ));
 }

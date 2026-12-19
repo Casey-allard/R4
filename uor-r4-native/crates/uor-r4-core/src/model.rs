@@ -625,6 +625,8 @@ pub struct UorlV2Model {
     pub s3_primary: Option<crate::s3_harmonics::S3PrimaryParams>,
     /// Optional Stage 3C Product-Key `2I × 2I` (`14,400`) pure-integer router parameters (`V10_FLAG_MOE_2I2I`).
     pub moe_2i2i: Option<crate::stage3c::MoE2I2IParams>,
+    /// Optional Phase 3 / P3-B two-stage `256`-cell `E8/2I` CSR readout (`V10_FLAG_CSR_READOUT`).
+    pub csr_readout: Option<crate::p3_csr_distill::CsrReadoutParams>,
 }
 
 fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16) -> TernaryBitPlaneMatrix {
@@ -767,6 +769,7 @@ impl UorlV2Model {
             stage3b: None,
             s3_primary: None,
             moe_2i2i: None,
+            csr_readout: None,
         }
     }
 
@@ -1001,6 +1004,7 @@ impl UorlV2Model {
             stage3b: None,
             s3_primary: None,
             moe_2i2i: None,
+            csr_readout: None,
         })
     }
 
@@ -1037,7 +1041,7 @@ fn read_i16_vec(bytes: &[u8], pos: &mut usize, len: usize) -> Result<Vec<i16>, S
     Ok(out)
 }
 
-fn write_bitplane(out: &mut Vec<u8>, m: &TernaryBitPlaneMatrix) {
+pub(crate) fn write_bitplane(out: &mut Vec<u8>, m: &TernaryBitPlaneMatrix) {
     out.reserve((m.pos_bits.len() + m.neg_bits.len()) * 8 + m.row_scale_q15.len() * 2);
     for &w in &m.pos_bits {
         out.extend_from_slice(&w.to_le_bytes());
@@ -1048,7 +1052,7 @@ fn write_bitplane(out: &mut Vec<u8>, m: &TernaryBitPlaneMatrix) {
     write_i16_slice(out, &m.row_scale_q15);
 }
 
-fn read_bitplane(
+pub(crate) fn read_bitplane(
     bytes: &[u8],
     pos: &mut usize,
     rows: usize,
@@ -2222,14 +2226,25 @@ pub fn forward_step_exact_with<E: RoutedExperts>(
     let (last_hopf, recalled_next) =
         forward_backbone_with(model, experts, state, token_id, speaker, use_clifford_store);
     let vocab = model.header.vocab_size as usize;
-    let (best_tok, best_logit) = argmax_vocab_rows_int4(
-        &model.vocab_rows,
-        &model.vocab_bias_q8,
-        &state.ro_pos,
-        &state.ro_neg,
-        vocab,
-        recalled_next,
-    );
+    let (best_tok, best_logit) = if let Some(ref csr) = model.csr_readout {
+        crate::p3_csr_distill::csr_argmax_vocab_rows_int4_with_recall(
+            csr,
+            &model.vocab_rows,
+            &model.vocab_bias_q8,
+            &state.ro_pos,
+            &state.ro_neg,
+            recalled_next,
+        )
+    } else {
+        argmax_vocab_rows_int4(
+            &model.vocab_rows,
+            &model.vocab_bias_q8,
+            &state.ro_pos,
+            &state.ro_neg,
+            vocab,
+            recalled_next,
+        )
+    };
     (best_tok, best_logit, last_hopf)
 }
 

@@ -1,0 +1,5 @@
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p3-csr-distill/P3B-32K-CSR.uor-lut V=32768 topk=4 cells=256 trailer=149524 B built in 0.224s
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p3-csr-distill/P3B-32K-CSR.uor-lut V=32768 topk=8 cells=256 trailer=149524 B built in 0.221s
+[CSR-EVAL BASE] model=/mnt/nvme2tb/claude/uor-native/runs/p3-csr-distill/P3B-32K-CSR.uor-lut V=32768 tokens=49152 active=39936 | full_val_NLL=4.1038 full_Top1=93.10% | full_readout_time=55.03ms (0.89M tok/s)
+[CSR-EVAL topk= 4] argmax_agree_vs_full=73.22% | csr_Top1=68.83% (vs full 93.10%) | csr_time=1.40ms (35.17M tok/s) | readout_speedup=39.38x
+[CSR-EVAL topk= 8] argmax_agree_vs_full=84.67% | csr_Top1=79.57% (vs full 93.10%) | csr_time=2.44ms (20.17M tok/s) | readout_speedup=22.58x

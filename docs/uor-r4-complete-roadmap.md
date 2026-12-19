@@ -203,7 +203,18 @@ The browser's `2–4 GB` WASM/WebGPU limit is a **RAM/buffer cap**, not a storag
   - **`P2D-S3C-Full-P2ABC.uor-lut` (`35,606,528 B`, `2.94×` smaller than `E8 v10`):** ALL 5 Pillars (`11.32B` addr, `0.0188` eff bpw, `S³ L=8`, `V11-F mode 10`, `452.8 MiB` opt VRAM), **`69,490 tok/s`**, `Val2000=3.5155`, `0` NaN, `0/0/0/0` fuses, bit-exact **`GPU==CPU==Disk==0-step Resume==Browser WASM SIMD128==Scalar BigInt`** parity **`0x64f407199d1e7482`** (`5/5` `WO-04` prompts exact, `53.93 tok/s` WASM `5.62×` vs scalar, `2/2` planted defects caught).
   - **`P2C-H2-Chunk-LowOpt.uor-lut` (`80,367,616 B`, `Ham2 + S³ L=8 + mode 10`):** Live `WO-04` **`0x24442ac4e482d409`** exact (`5/5` prompts exact, **`438.05 tok/s` WASM `10.36×` vs scalar**, `2/2` planted defects caught).
   - **One-pass NVMe `.uort` population (`p2d_nvme_bank.rs`, `--populate-uort`):** **`113.25B` addressable params** (`10` `UORT v2` shards = `253.24 MiB`, `0.018759` eff bpw) streamed in **`0.8716s` (`290.5 MB/s`, `72.2 MiB` peak RSS, `10/10` SHA-256 verified)**, projecting **`500B` in `1.11 GiB` (`~3.9s`)** and **`1T` in `2.20 GiB` (`~7.8s`)**; both `UORT v1` (`p2d-domain0.uort`) and `UORT v2` (`domain_000.uort`) verified via `OpfsChunkPager` with `1/1` tamper rejections.
-  - **Phase 2 (`P2-A`, `P2-B`, `P2-C`, `P2-D`) ALL VERIFIED ON `main` — Ready for Phase 3 (`32k–50k` vocab, teacher distillation, compiler-verified RLVR, `500B–1T` frontier run).**
+  - **Phase 2 (`P2-A`, `P2-B`, `P2-C`, `P2-D`) ALL VERIFIED ON `main` (`66a6f2c`).**
+
+### Phase 3 Gate Progression (Frontier Scaling & Browser Speed)
+- **P3-A [`VERIFIED & PASSED` ([REPORT.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/experiments/wick-logs/p3-csr-distill/REPORT.md))]:**
+  - Precomputed `cbScaled` + WASM SIMD128 `FN_TILE4_MATVEC_SIMD` (`i8x16.swizzle` + `i32x4.dot_i16x8_s`, zero floats, zero `i32` overflow) + vectorized `wR1`/`wR2` router dot directly on `actI16`.
+  - **`P2D-S3C-Full-P2ABC.uor-lut` (`35.61 MB`, ALL 5 Pillars, `11.32B` addr):** **`53.93 → 450.37 tok/s` (`8.35×` speedup)**, **`48.88×`** vs scalar `BigInt`, **`453.85 tok/s`** warm (now faster than `Ham2` `429.94 tok/s`), **`0x64f407199d1e7482` exact**, `5/5` `WO-04` prompts exact!
+- **P3-B [`VERIFIED & PASSED` ([REPORT.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/experiments/wick-logs/p3-csr-distill/REPORT.md))]:**
+  - Two-stage `256`-cell `E8/2I` CSR readout (`V10_FLAG_CSR_READOUT = 1<<3`, `2068 + 64 * ro_dim + 4 * vocab_size` B) across Rust (`uor-r4-core` `131/131`), CUDA (`csr_readout_fwd_kernel`, **`ALL_23_SERVING_KERNELS_ZERO_FP`**, `0` spills, `0` warnings), TS, and WASM SIMD128 (`FN_CSR_ARGMAX_VOCAB` reusing `i8x16.popcnt`).
+  - **`P3B-32K-CSR.uor-lut` (`V=32,768`, ALL 5 Pillars + CSR `topk=4`):** `67.07 MB`, **`12.69 / 24.0 GiB` peak VRAM**, **`39.38×` GPU readout speedup** (`55.03 → 1.40 ms`, `35.17M tok/s`; `73.22%` agree / `topk=8` `22.58×` `84.67%` agree), **`1.20×` whole-model WASM speedup**, **`0xfee7940f8a0bd825` exact**!
+  - **Cross-language `UORD v1` distillation (`12.29M` tokens, `10` shards exported at `133k tok/s`, Python `--verify-manifest valid: true`):** **`P3B-UordDistill-1k`** beat **`P3B-NoDistill-1k`** at every eval (**`Val1000=4.0308` vs `4.1265`, `-0.0957` NLL**, `Serve_Top1=28.65%` vs `27.18%`, **`0x1502acc546b521a1` exact**).
+  - **Live `wick` `WO-04`: `4/4` checkpoints passed** (`20/20` prompts exact, `4/4` `WASM === scalar BigInt`, `8/8` planted defects caught).
+- **P3-C / P3-D [NEXT]:** Compiler-verified RLVR coding loop on `wick` + learned CSR centroids (`97%+` recall) + Multi-Token Prediction (`γ=4`) integer drafter-verifier + multi-thread `COOP/COEP` browser serving.
 
 ---
 

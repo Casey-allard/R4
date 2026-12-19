@@ -10,6 +10,7 @@ pub mod p2a_surprise;
 pub mod p2b_growth;
 pub mod p2c_opt_scan;
 pub mod p2d_nvme_bank;
+pub mod p3_csr_distill;
 pub mod s3_harmonics;
 pub mod stage2c;
 pub mod stage3;
@@ -322,7 +323,7 @@ pub fn route_h4_icosian_top2(
 /// 2-bit Z/256Z packed ternary bit-plane matrix (row-major, 64 weights per u64 pair).
 /// Zero multiplies on the serving hot path: dot(w, x_sign) = popcnt(pos & x_pos) + popcnt(neg & x_neg)
 ///                                                         - popcnt(pos & x_neg) - popcnt(neg & x_pos).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TernaryBitPlaneMatrix {
     pub rows: usize,
     pub cols: usize,

@@ -13,6 +13,7 @@ use crate::model::{
     forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State,
     ASSOC_MODES_V11B, HEADER_BYTES_V2, UORL_V6_VERSION,
 };
+use crate::p3_csr_distill::{csr_trailer_bytes, CsrReadoutParams};
 use crate::s3_harmonics::{
     quats_q15_fnv1a32, S3PrimaryBlockParams, S3PrimaryParams, S3PrimaryTables, NUM_2I_CLASSES,
 };
@@ -44,6 +45,8 @@ pub const V10_G_MAX: u16 = 32_767;
 pub const V10_ZERO_INDEX: u8 = 240;
 pub const V10_FLAG_TRAINED: u32 = 1;
 pub const V10_FLAG_TOKENIZER_EMBEDDED: u32 = 2;
+/// The file appends the Phase 3 / P3-B two-stage `256`-cell `E8/2I` CSR readout trailer to the body.
+pub const V10_FLAG_CSR_READOUT: u32 = 1 << 3;
 /// The file appends the Stage 3C Product-Key `2I × 2I` pure-integer router trailer to the body.
 pub const V10_FLAG_MOE_2I2I: u32 = 1 << 4;
 /// The file appends the Pillar 3 `--s3-primary` trailer (after Stage 3B if present) to the body.
@@ -1528,6 +1531,11 @@ impl UorlV10Model {
                 }
             }
         }
+        if let Some(ref csr) = self.base.csr_readout {
+            csr.validate(h.vocab_size as usize, h.ro_dim as usize)
+                .map_err(V10Error::ShapeMismatch)?;
+            body.extend_from_slice(&csr.to_bytes());
+        }
         let total = v10_total_groups_for(h, wc).ok_or(V10Error::UnsupportedShape {
             what: "routed-expert group count",
             value: u64::MAX,
@@ -1549,6 +1557,7 @@ impl UorlV10Model {
         );
         let flags = (man.trained as u32) * V10_FLAG_TRAINED
             + (self.tokenizer.is_some() as u32) * V10_FLAG_TOKENIZER_EMBEDDED
+            + (self.base.csr_readout.is_some() as u32) * V10_FLAG_CSR_READOUT
             + (self.base.moe_2i2i.is_some() as u32) * V10_FLAG_MOE_2I2I
             + (self.base.s3_primary.is_some() as u32) * V10_FLAG_S3_PRIMARY
             + (self.base.stage3b.is_some() as u32) * V10_FLAG_STAGE3B
@@ -1711,6 +1720,7 @@ impl UorlV10Model {
         }
         let known = V10_FLAG_TRAINED
             | V10_FLAG_TOKENIZER_EMBEDDED
+            | V10_FLAG_CSR_READOUT
             | V10_FLAG_MOE_2I2I
             | V10_FLAG_S3_PRIMARY
             | V10_FLAG_STAGE3B
@@ -1736,6 +1746,18 @@ impl UorlV10Model {
         };
         let has_tile4 = ext.weight_code == V10_WEIGHT_CODE_UOR_ADDR_TILE4;
         let has_moe_2i2i = ext.flags & V10_FLAG_MOE_2I2I != 0;
+        let has_csr = ext.flags & V10_FLAG_CSR_READOUT != 0;
+        if has_csr && (header.ro_dim == 0 || header.ro_dim % 64 != 0) {
+            return Err(V10Error::ShapeMismatch(format!(
+                "csr_readout requires ro_dim % 64 == 0, got {}",
+                header.ro_dim
+            )));
+        }
+        let csr_trailer_bytes = if has_csr {
+            csr_trailer_bytes(header.vocab_size as usize, header.ro_dim as usize) as u64
+        } else {
+            0
+        };
         let fixed_trailer_bytes = s3b_trailer_bytes.saturating_add(s3p_trailer_bytes);
         let mem_mode_recorded = ext.flags & V10_FLAG_MEM_MODE != 0;
         let mem_mode = ((ext.flags & V10_MEM_MODE_MASK) >> V10_MEM_MODE_SHIFT) as u8;
@@ -1755,7 +1777,7 @@ impl UorlV10Model {
 
         // Every offset below is a sum of these terms; bounding each by the file length first keeps
         // the arithmetic far from u64 overflow on hostile headers.
-        if ext.body_bytes > len || ext.body_bytes < fixed_trailer_bytes {
+        if ext.body_bytes > len || ext.body_bytes < fixed_trailer_bytes.saturating_add(csr_trailer_bytes) {
             return Err(V10Error::BadExtField {
                 field: "body_bytes",
                 value: ext.body_bytes,
@@ -1813,9 +1835,10 @@ impl UorlV10Model {
         check_zero(bytes, lay.i_offset + lay.i_bytes, lay.q_offset)?;
         check_zero(bytes, lay.q_offset + lay.q_bytes, lay.g_offset)?;
 
+        let body_before_csr_end = body_end - csr_trailer_bytes;
         let (core_body_end, tile4_start, moe_start) = if !has_tile4 && !has_moe_2i2i {
-            let core_end = body_end - fixed_trailer_bytes;
-            (core_end, body_end, body_end)
+            let core_end = body_before_csr_end - fixed_trailer_bytes;
+            (core_end, body_before_csr_end, body_before_csr_end)
         } else {
             let nb = header.num_blocks as usize;
             let nh = header.num_heads as usize;
@@ -1840,7 +1863,7 @@ impl UorlV10Model {
                 let core_len = UorlV2Model::core_body_byte_len(&header, false, gate_rows) as u64;
                 let core_end = lay.body_offset + core_len;
                 let mut cur = core_end + fixed_trailer_bytes;
-                if cur > body_end {
+                if cur > body_before_csr_end {
                     last_err = Some(V10Error::BadExtField {
                         field: "body_bytes",
                         value: ext.body_bytes,
@@ -1849,10 +1872,10 @@ impl UorlV10Model {
                 }
                 let t4_off = cur;
                 if has_tile4 {
-                    if cur + 12 > body_end {
+                    if cur + 12 > body_before_csr_end {
                         last_err = Some(V10Error::Truncated {
                             need: cur + 12,
-                            have: body_end,
+                            have: body_before_csr_end,
                         });
                         continue;
                     }
@@ -1881,10 +1904,10 @@ impl UorlV10Model {
                         continue;
                     }
                     let tb = UorAddrTile4Codebooks::trailer_bytes(nb, k_tiles as usize);
-                    if cur + tb > body_end {
+                    if cur + tb > body_before_csr_end {
                         last_err = Some(V10Error::Truncated {
                             need: cur + tb,
-                            have: body_end,
+                            have: body_before_csr_end,
                         });
                         continue;
                     }
@@ -1892,10 +1915,10 @@ impl UorlV10Model {
                 }
                 let m2_off = cur;
                 if has_moe_2i2i {
-                    if cur + 24 > body_end {
+                    if cur + 24 > body_before_csr_end {
                         last_err = Some(V10Error::Truncated {
                             need: cur + 24,
-                            have: body_end,
+                            have: body_before_csr_end,
                         });
                         continue;
                     }
@@ -1948,19 +1971,19 @@ impl UorlV10Model {
                         continue;
                     }
                     let mb = MoE2I2IParams::trailer_bytes(nb, ro_dim as usize);
-                    if cur + mb > body_end {
+                    if cur + mb > body_before_csr_end {
                         last_err = Some(V10Error::Truncated {
                             need: cur + mb,
-                            have: body_end,
+                            have: body_before_csr_end,
                         });
                         continue;
                     }
                     cur += mb;
                 }
-                if cur != body_end {
+                if cur != body_before_csr_end {
                     last_err = Some(V10Error::OffsetMismatch {
                         what: "body_bytes",
-                        expected: cur - lay.body_offset,
+                        expected: (cur - lay.body_offset) + csr_trailer_bytes,
                         found: lay.body_bytes,
                     });
                     continue;
@@ -2094,7 +2117,7 @@ impl UorlV10Model {
             None
         };
         if has_moe_2i2i {
-            let t = &bytes[moe_start as usize..body_end as usize];
+            let t = &bytes[moe_start as usize..body_before_csr_end as usize];
             let r_u32 = |off: usize| u32::from_le_bytes(t[off..off + 4].try_into().unwrap());
             let version = r_u32(0);
             let ro_dim = r_u32(4);
@@ -2147,6 +2170,15 @@ impl UorlV10Model {
             m2.validate(nb, base.header.expert_inter as usize)
                 .map_err(V10Error::ShapeMismatch)?;
             base.moe_2i2i = Some(m2);
+        }
+        if has_csr {
+            let csr = CsrReadoutParams::from_bytes(
+                &bytes[body_before_csr_end as usize..body_end as usize],
+                base.header.vocab_size as usize,
+                base.header.ro_dim as usize,
+            )
+            .map_err(V10Error::ShapeMismatch)?;
+            base.csr_readout = Some(csr);
         }
         if mem_mode_recorded {
             check_mem_mode(&base, mem_mode)?;

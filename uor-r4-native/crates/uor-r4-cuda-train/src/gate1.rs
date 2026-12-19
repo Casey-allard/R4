@@ -21,10 +21,11 @@ use crate::p13_native::{
     launch_uor_addr4_commit_matrix, launch_uor_addr4_init_lowstate_matrix,
     launch_uor_addr4_init_matrix, launch_uor_addr4_resume_expand, launch_uor_addr_commit_matrix,
     launch_uor_addr_init_matrix, pack_slots_from_tile4_mats, split_tile4_planes_from_gpu,
-    tile4_cb_aux_tables, Hopf2IHamBlock, Hopf2IHamTables, MoE2I2IBlock, MoE2I2IScratch,
-    MoE2I2ITables, P13Kernels, S3GradRoute, S3NativeBlock, S3NativeScratch, S3NativeTables,
-    S3NullMode, UorAddr4Block, UorAddr4Tables, UorAddrBlock, UorAddrTables,
+    tile4_cb_aux_tables, CsrReadoutGpu, Hopf2IHamBlock, Hopf2IHamTables, MoE2I2IBlock,
+    MoE2I2IScratch, MoE2I2ITables, P13Kernels, S3GradRoute, S3NativeBlock, S3NativeScratch,
+    S3NativeTables, S3NullMode, UorAddr4Block, UorAddr4Tables, UorAddrBlock, UorAddrTables,
 };
+use std::path::Path;
 use std::f64::consts::LN_2;
 use std::ffi::c_void;
 use std::ptr::null_mut;
@@ -42,6 +43,11 @@ use uor_r4_core::model::{
 use uor_r4_core::p2a_surprise::{select_surprise_windows, SurpriseSelectMode};
 use uor_r4_core::p2b_growth::{HarmonicGrowthSchedule, MoE2I2IGrowthSchedule};
 use uor_r4_core::p2c_opt_scan::lowstate_vram_bytes;
+use uor_r4_core::p3_csr_distill::{
+    build_csr_readout_from_vocab, decode_uord_packet, encode_uord_packet, parse_uord_manifest,
+    write_uord_manifest, CsrReadoutParams, UordCandidate, UordPacket, UordShardEntry,
+    UordShardManifest, UordTokenRecord,
+};
 use uor_r4_core::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams};
 use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3BParams};
 use uor_r4_core::stage3c::{
@@ -165,6 +171,84 @@ pub struct Gate1Config {
     /// Phase 2 / P2-C: 2-pass exact chunkwise-parallel V11-F backward scan (`W=256`) + `4.77x` low-state optimizer.
     pub chunk_bwd_scan: bool,
     pub opt_low_state: bool,
+    /// Phase 3 / P3-B: Arbitrary vocab (`4096..65536`), `256`-cell CSR readout build/attach, & sparse top-K `UORD` distillation.
+    pub vocab_size_override: Option<usize>,
+    pub build_csr_topk: Option<usize>,
+    pub distill_uord: Option<String>,
+    pub distill_alpha: f32,
+    pub distill_temp: f32,
+}
+
+pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
+    Gate1Config {
+        tier,
+        smoke_test: true,
+        diag_bigram: false,
+        freeze_blocks: false,
+        tokens_path: None,
+        mask_path: None,
+        tokenizer_path: None,
+        out_path: out_path.to_string(),
+        resume_path: None,
+        start_cursor: 0,
+        max_tokens: None,
+        steps: 10,
+        batch: 2,
+        seq_len: 64,
+        lr: 0.0020,
+        eval_every: 10,
+        turn_aligned: false,
+        clip_norm: 1e30,
+        warmup_frac: 0.0,
+        router_ema: false,
+        log_every: 10,
+        diag_every: 0,
+        stop_at_step: 0,
+        save_steps: Vec::new(),
+        grad_compare: false,
+        grad_compare_steps: 1,
+        weight_code: 3,
+        carrier_exact_bwd: true,
+        norm_true_scale: true,
+        mid_norm_penalty: 4.0,
+        conv_gain_max: 1.20,
+        w_sh_out_init_q10: 2048,
+        mem_mode: 10,
+        v10_run: None,
+        v10_data: None,
+        num_blocks_override: None,
+        stage3a_split_block: 0,
+        stage3a_target_frac: 1.0,
+        stage3a_random: false,
+        stage3b_layout: None,
+        stage3b_stride: 4,
+        tc_trunk: true,
+        s3_harmonics_native: false,
+        s3_primary: false,
+        s3_bandlimit: 8,
+        s3_null: S3NullMode::None,
+        s3_grad_route: S3GradRoute::All,
+        s3_grow_sched: HarmonicGrowthSchedule::disabled(),
+        s3_sobolev: false,
+        hopf_fibre_mode: 0,
+        uor_addr_tiles: 32,
+        uor_addr4_cb_lr_mult: 24.0,
+        uor_addr4_cb_wd: 0.05,
+        moe_2i2i: false,
+        moe_2i2i_grow_sched: MoE2I2IGrowthSchedule::disabled(),
+        moe_2i2i_lr_mult: 1.0,
+        surprise_bwd_keep: 1.0,
+        surprise_bwd_win: 64,
+        surprise_bwd_random: false,
+        surprise_force_compact: false,
+        chunk_bwd_scan: false,
+        opt_low_state: false,
+        vocab_size_override: None,
+        build_csr_topk: None,
+        distill_uord: None,
+        distill_alpha: 0.0,
+        distill_temp: 1.0,
+    }
 }
 
 #[inline]
@@ -2019,6 +2103,7 @@ fn download_model_from_gpu(
         stage3b: None,
         s3_primary: None,
         moe_2i2i: None,
+        csr_readout: None,
     })
 }
 
@@ -2062,6 +2147,7 @@ fn run_eval_pass<'a>(
     mut p13_eval: Option<(&P13Kernels, &mut S3NativeTables<'a>, &mut [S3NativeBlock<'a>])>,
     mut hopf_eval: Option<(&P13Kernels, &mut [Hopf2IHamBlock<'a>], &mut B1Bufs<'a>, &mut FwdI8Bufs<'a>)>,
     mut s3c_eval: Option<Stage3CEval<'a, '_>>,
+    p13_readout: Option<&P13Kernels>,
 ) -> Result<EvalMetrics, String> {
     let n_tok = b_size * seq_len;
     let mut h_in = vec![0u16; n_tok];
@@ -2540,26 +2626,59 @@ fn run_eval_pass<'a>(
             drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
         }
 
-        let mut ro_params = [
-            d_ro_act_pos.as_param(),
-            d_ro_act_neg.as_param(),
-            d_targets.as_param(),
-            d_mask.as_param(),
-            d_voc_pos.as_param(),
-            d_voc_neg.as_param(),
-            d_voc_scale.as_param(),
-            d_voc_bias.as_param(),
-            null_param(&null_ptr),
-            null_param(&null_ptr),
-            d_pred_tok.as_param(),
-            d_accum_loss.as_param(),
-            null_param(&null_ptr),
-            arg_ptr(&mut n_i32),
-            arg_ptr(&mut ro_i32),
-            arg_ptr(&mut vocab_i32),
-        ];
-        unsafe {
-            drv.launch(k.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_params)?;
+        if cfg.vocab_size > 4096 {
+            let pk = p13_readout.ok_or("vocab > 4096 eval requires P13Kernels")?;
+            let mut k0_i32 = 0i32;
+            let mut a0_f32 = 0.0f32;
+            let mut t1_f32 = 1.0f32;
+            let mut ro_p = [
+                d_ro_act_pos.as_param(),
+                d_ro_act_neg.as_param(),
+                d_targets.as_param(),
+                d_mask.as_param(),
+                d_voc_pos.as_param(),
+                d_voc_neg.as_param(),
+                d_voc_scale.as_param(),
+                d_voc_bias.as_param(),
+                null_param(&null_ptr),
+                null_param(&null_ptr),
+                null_param(&null_ptr),
+                null_param(&null_ptr),
+                d_pred_tok.as_param(),
+                d_accum_loss.as_param(),
+                null_param(&null_ptr),
+                arg_ptr(&mut n_i32),
+                arg_ptr(&mut ro_i32),
+                arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut k0_i32),
+                arg_ptr(&mut a0_f32),
+                arg_ptr(&mut t1_f32),
+            ];
+            unsafe {
+                drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_p)?;
+            }
+        } else {
+            let mut ro_params = [
+                d_ro_act_pos.as_param(),
+                d_ro_act_neg.as_param(),
+                d_targets.as_param(),
+                d_mask.as_param(),
+                d_voc_pos.as_param(),
+                d_voc_neg.as_param(),
+                d_voc_scale.as_param(),
+                d_voc_bias.as_param(),
+                null_param(&null_ptr),
+                null_param(&null_ptr),
+                d_pred_tok.as_param(),
+                d_accum_loss.as_param(),
+                null_param(&null_ptr),
+                arg_ptr(&mut n_i32),
+                arg_ptr(&mut ro_i32),
+                arg_ptr(&mut vocab_i32),
+            ];
+            unsafe {
+                drv.launch(k.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_params)?;
+            }
         }
     }
 
@@ -2614,6 +2733,8 @@ fn verify_full_model_gpu_cpu_parity(
     mut s3p_gpu: Option<(&S3PrimaryParams, &P13Kernels, &mut S3NativeTables<'_>, &mut [S3NativeBlock<'_>])>,
     mut hopf_gpu: Option<(&P13Kernels, &mut [Hopf2IHamBlock<'_>], &mut B1Bufs<'_>, &mut FwdI8Bufs<'_>)>,
     mut s3c_gpu: Option<S3CParityGpu<'_, '_>>,
+    p13_readout: Option<&P13Kernels>,
+    csr_gpu: Option<&mut CsrReadoutGpu<'_>>,
 ) -> Result<u64, String> {
     let t_len = 32usize;
     let d = cfg.d_model;
@@ -3041,26 +3162,85 @@ fn verify_full_model_gpu_cpu_parity(
         drv.launch(k.pack_rms_int4, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
     }
 
-    let mut ro_params = [
-        d_rap.as_param(),
-        d_ran.as_param(),
-        d_tgts.as_param(),
-        d_msk.as_param(),
-        d_voc_pos.as_param(),
-        d_voc_neg.as_param(),
-        d_voc_scale.as_param(),
-        d_voc_bias.as_param(),
-        null_param(&null_ptr),
-        null_param(&null_ptr),
-        d_pred.as_param(),
-        null_param(&null_ptr),
-        null_param(&null_ptr),
-        arg_ptr(&mut n_i32),
-        arg_ptr(&mut ro_i32),
-        arg_ptr(&mut vocab_i32),
-    ];
-    unsafe {
-        drv.launch(k.full_readout_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut ro_params)?;
+    if let Some(csr) = csr_gpu {
+        let pk = p13_readout.ok_or("csr_readout parity requires P13Kernels")?;
+        let mut k_cells_i32 = csr.top_k_cells;
+        let mut csr_params = [
+            d_rap.as_param(),
+            d_ran.as_param(),
+            csr.c_pos.as_param(),
+            csr.c_neg.as_param(),
+            csr.c_scale.as_param(),
+            csr.cell_bias_q8.as_param(),
+            csr.cell_offsets.as_param(),
+            csr.cell_tokens.as_param(),
+            d_voc_pos.as_param(),
+            d_voc_neg.as_param(),
+            d_voc_scale.as_param(),
+            d_voc_bias.as_param(),
+            d_pred.as_param(),
+            null_param(&null_ptr),
+            arg_ptr(&mut n_i32),
+            arg_ptr(&mut ro_i32),
+            arg_ptr(&mut vocab_i32),
+            arg_ptr(&mut k_cells_i32),
+        ];
+        unsafe {
+            drv.launch(pk.csr_readout_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut csr_params)?;
+        }
+    } else if cfg.vocab_size > 4096 {
+        let pk = p13_readout.ok_or("vocab > 4096 parity requires P13Kernels")?;
+        let mut k0_i32 = 0i32;
+        let mut a0_f32 = 0.0f32;
+        let mut t1_f32 = 1.0f32;
+        let mut ro_p = [
+            d_rap.as_param(),
+            d_ran.as_param(),
+            d_tgts.as_param(),
+            d_msk.as_param(),
+            d_voc_pos.as_param(),
+            d_voc_neg.as_param(),
+            d_voc_scale.as_param(),
+            d_voc_bias.as_param(),
+            null_param(&null_ptr),
+            null_param(&null_ptr),
+            null_param(&null_ptr),
+            null_param(&null_ptr),
+            d_pred.as_param(),
+            null_param(&null_ptr),
+            null_param(&null_ptr),
+            arg_ptr(&mut n_i32),
+            arg_ptr(&mut ro_i32),
+            arg_ptr(&mut vocab_i32),
+            arg_ptr(&mut k0_i32),
+            arg_ptr(&mut a0_f32),
+            arg_ptr(&mut t1_f32),
+        ];
+        unsafe {
+            drv.launch(pk.readout_fwd_distill, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut ro_p)?;
+        }
+    } else {
+        let mut ro_params = [
+            d_rap.as_param(),
+            d_ran.as_param(),
+            d_tgts.as_param(),
+            d_msk.as_param(),
+            d_voc_pos.as_param(),
+            d_voc_neg.as_param(),
+            d_voc_scale.as_param(),
+            d_voc_bias.as_param(),
+            null_param(&null_ptr),
+            null_param(&null_ptr),
+            d_pred.as_param(),
+            null_param(&null_ptr),
+            null_param(&null_ptr),
+            arg_ptr(&mut n_i32),
+            arg_ptr(&mut ro_i32),
+            arg_ptr(&mut vocab_i32),
+        ];
+        unsafe {
+            drv.launch(k.full_readout_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut ro_params)?;
+        }
     }
     drv.synchronize()?;
 
@@ -3164,6 +3344,11 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         surprise_force_compact: false,
         chunk_bwd_scan: false,
         opt_low_state: false,
+        vocab_size_override: None,
+        build_csr_topk: None,
+        distill_uord: None,
+        distill_alpha: 0.0,
+        distill_temp: 1.0,
     };
     let tensor_rel_cos = |a: &[f32], b: &[f32]| -> (f64, f64, f64) {
         let mut num = 0.0f64;
@@ -3291,9 +3476,9 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     let n_tok = gcfg.batch * gcfg.seq_len;
 
     let dataset = if gcfg.smoke_test && gcfg.tokens_path.is_none() {
-        cfg.vocab_size = 4096;
-        println!("[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)");
-        build_synthetic_smoke_dataset(cfg.vocab_size, (n_tok * 4).max(32_768))
+        cfg.vocab_size = gcfg.vocab_size_override.map_or(4096, |v| v.div_ceil(E8_CELLS) * E8_CELLS);
+        println!("[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab={})", cfg.vocab_size);
+        build_synthetic_smoke_dataset(cfg.vocab_size, (n_tok * 16).max(32_768))
     } else {
         let tpath = gcfg
             .tokens_path
@@ -3302,10 +3487,13 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         let t_load = Instant::now();
         let ds = UortDataset::load(tpath, gcfg.mask_path.as_deref(), gcfg.max_tokens)?;
         let max_tok = ds.tokens.iter().copied().max().unwrap_or(0) as usize;
-        let needed_vocab = (max_tok + 1).max(ds.vocab_size as usize).max(E8_CELLS);
+        let needed_vocab = (max_tok + 1)
+            .max(ds.vocab_size as usize)
+            .max(gcfg.vocab_size_override.unwrap_or(0))
+            .max(E8_CELLS);
         cfg.vocab_size = ((needed_vocab + E8_CELLS - 1) / E8_CELLS) * E8_CELLS;
-        if cfg.vocab_size > 4096 {
-            return Err(format!("UORL v5 full-vocab shared kernel requires vocab <= 4096 (got {})", cfg.vocab_size).into());
+        if cfg.vocab_size > 65_536 {
+            return Err(format!("UORL readout supports vocab <= 65536 (got {})", cfg.vocab_size).into());
         }
         println!(
             "[DATA] Loaded UORT v1 stream: {} tokens (header_vocab={}, max_tok={}, vocab={}) in {:.2}s",
@@ -3318,6 +3506,20 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         ds
     };
     let vocab = cfg.vocab_size;
+    if !(0.0..=1.0).contains(&gcfg.distill_alpha) || !gcfg.distill_alpha.is_finite() {
+        return Err(format!("--distill-alpha must be in [0, 1] (got {})", gcfg.distill_alpha).into());
+    }
+    if !(gcfg.distill_temp > 0.0 && gcfg.distill_temp.is_finite()) {
+        return Err(format!("--distill-temp must be > 0 (got {})", gcfg.distill_temp).into());
+    }
+    if gcfg.distill_alpha > 0.0 && gcfg.distill_uord.is_none() {
+        return Err("--distill-alpha > 0 requires --distill-uord <manifest.uord.json>".into());
+    }
+    if let Some(kt) = gcfg.build_csr_topk {
+        if !(1..=16).contains(&kt) {
+            return Err(format!("--build-csr-topk must be in 1..=16 (got {kt})").into());
+        }
+    }
 
     let mode_label = if gcfg.diag_bigram {
         "BIGRAM-CONTROL (0-block)"
@@ -3576,6 +3778,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     let mut resume_moe_2i2i: Option<MoE2I2IParams> = None;
     let mut resume_w_up_inj: Option<Vec<i16>> = None;
     let mut resume_s3_primary: Option<S3PrimaryParams> = None;
+    let mut resume_csr: Option<CsrReadoutParams> = None;
     let (mut init_model, prev_steps) = if v10_resume {
         let rpath = gcfg.resume_path.as_deref().unwrap();
         let loaded = UorlV10Model::load_file(rpath)?;
@@ -3706,6 +3909,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             }
         }
         let UorlV10Model { mut base, manifest, e8_up, e8_down, ham2_up, ham2_down, tile4_codebooks, tile4_up, tile4_down, .. } = loaded;
+        resume_csr = base.csr_readout.clone();
         if let Some(diff) = v10_resume_shape_diff(
             &skeleton, &base, &e8_up, &e8_down, ham2_up.as_deref(), ham2_down.as_deref(),
             tile4_codebooks.as_ref(), tile4_up.as_deref(), tile4_down.as_deref(),
@@ -3850,7 +4054,31 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     }
     let eff_ne = if moe_2i2i { 2 * MOE_2I_SIZE } else { ne };
     let eff_inter = if moe_2i2i { MOE_2I2I_MICRO_INTER } else { inter };
-    let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native || hopf2i_ham || uor_addr || uor_addr4 || moe_2i2i || surprise_compacted {
+    let distill_active = gcfg.distill_alpha > 0.0;
+    let mut uord_reader: Option<UordShardReader> = if let Some(ref mp) = gcfg.distill_uord {
+        if distill_active {
+            if gcfg.turn_aligned {
+                return Err("--distill-uord requires sequential cursor (disable --turn-aligned)".into());
+            }
+            let rdr = UordShardReader::open(Path::new(mp), vocab)?;
+            println!(
+                "[UORD-DISTILL] Loaded manifest {} | shards={} total_tokens={} top_k={} alpha={:.3} temp={:.2}",
+                mp, rdr.manifest.shard_count, rdr.manifest.total_tokens, rdr.top_k, gcfg.distill_alpha, gcfg.distill_temp
+            );
+            Some(rdr)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let distill_top_k = uord_reader.as_ref().map_or(0usize, |r| r.top_k);
+    let mut d_cand_ids = drv.alloc_zeros::<u32>(if distill_active { n_tok * distill_top_k } else { 1 })?;
+    let mut d_cand_q88 = drv.alloc_zeros::<i16>(if distill_active { n_tok * distill_top_k } else { 1 })?;
+    let mut h_cand_ids = vec![0u32; if distill_active { n_tok * distill_top_k } else { 0 }];
+    let mut h_cand_q88 = vec![0i16; if distill_active { n_tok * distill_top_k } else { 0 }];
+
+    let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native || hopf2i_ham || uor_addr || uor_addr4 || moe_2i2i || surprise_compacted || vocab > 4096 || distill_active || gcfg.build_csr_topk.is_some() || resume_csr.is_some() {
         Some(P13Kernels::load(&drv)?)
     } else {
         None
@@ -4833,6 +5061,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         },
         hopf_ev_init,
         s3c_ev_init,
+        p13_kernels.as_ref(),
     )?;
     // P0: held-out turn-aligned val set (same filter as training rows); None when turn_aligned is off.
     let val_turn_starts: Option<Vec<u32>> = if gcfg.turn_aligned {
@@ -4886,6 +5115,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             },
             hopf_ev_vt,
             s3c_ev_vt,
+            p13_kernels.as_ref(),
         )?;
         println!(
             "[VALT step=   0] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={})",
@@ -5105,6 +5335,11 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         drv.htod_copy_into(&h_tgt, &mut d_targets)?;
         drv.htod_copy_into(&h_msk, &mut d_mask)?;
         drv.htod_copy_into(&h_spk, &mut d_spk)?;
+        if let Some(ref mut rdr) = uord_reader {
+            rdr.next_batch(&h_in, &mut h_cand_ids, &mut h_cand_q88)?;
+            drv.htod_copy_into(&h_cand_ids, &mut d_cand_ids)?;
+            drv.htod_copy_into(&h_cand_q88, &mut d_cand_q88)?;
+        }
         drv.zero_buf(&mut d_accum_loss)?;
         drv.zero_buf(&mut d_grad_embed)?;
         if s3a_active && !gcfg.stage3a_random {
@@ -5748,26 +5983,59 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             drv.launch(kernels.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
         }
 
-        let mut ro_params = [
-            d_ro_act_pos.as_param(),
-            d_ro_act_neg.as_param(),
-            d_targets.as_param(),
-            d_mask.as_param(),
-            d_voc_pos.as_param(),
-            d_voc_neg.as_param(),
-            d_voc_scale.as_param(),
-            d_voc_bias.as_param(),
-            d_logits.as_param(),
-            d_ro_dact.as_param(),
-            d_pred_tok.as_param(),
-            d_accum_loss.as_param(),
-            if let Some(ref mut sc) = surprise_sc { sc.d_tok_loss.as_param() } else { null_param(&null_ptr) },
-            arg_ptr(&mut n_i32),
-            arg_ptr(&mut ro_i32),
-            arg_ptr(&mut vocab_i32),
-        ];
-        unsafe {
-            drv.launch(kernels.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_params)?;
+        if vocab > 4096 || distill_active {
+            let pk = p13_kernels.as_ref().ok_or("readout_fwd_distill requires P13Kernels")?;
+            let mut k_dist_i32 = distill_top_k as i32;
+            let mut alpha_f32 = if distill_active { gcfg.distill_alpha } else { 0.0f32 };
+            let mut temp_f32 = gcfg.distill_temp;
+            let mut ro_p = [
+                d_ro_act_pos.as_param(),
+                d_ro_act_neg.as_param(),
+                d_targets.as_param(),
+                d_mask.as_param(),
+                d_voc_pos.as_param(),
+                d_voc_neg.as_param(),
+                d_voc_scale.as_param(),
+                d_voc_bias.as_param(),
+                if distill_active { d_cand_ids.as_param() } else { null_param(&null_ptr) },
+                if distill_active { d_cand_q88.as_param() } else { null_param(&null_ptr) },
+                d_logits.as_param(),
+                d_ro_dact.as_param(),
+                d_pred_tok.as_param(),
+                d_accum_loss.as_param(),
+                if let Some(ref mut sc) = surprise_sc { sc.d_tok_loss.as_param() } else { null_param(&null_ptr) },
+                arg_ptr(&mut n_i32),
+                arg_ptr(&mut ro_i32),
+                arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut k_dist_i32),
+                arg_ptr(&mut alpha_f32),
+                arg_ptr(&mut temp_f32),
+            ];
+            unsafe {
+                drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_p)?;
+            }
+        } else {
+            let mut ro_params = [
+                d_ro_act_pos.as_param(),
+                d_ro_act_neg.as_param(),
+                d_targets.as_param(),
+                d_mask.as_param(),
+                d_voc_pos.as_param(),
+                d_voc_neg.as_param(),
+                d_voc_scale.as_param(),
+                d_voc_bias.as_param(),
+                d_logits.as_param(),
+                d_ro_dact.as_param(),
+                d_pred_tok.as_param(),
+                d_accum_loss.as_param(),
+                if let Some(ref mut sc) = surprise_sc { sc.d_tok_loss.as_param() } else { null_param(&null_ptr) },
+                arg_ptr(&mut n_i32),
+                arg_ptr(&mut ro_i32),
+                arg_ptr(&mut vocab_i32),
+            ];
+            unsafe {
+                drv.launch(kernels.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_params)?;
+            }
         }
 
         // B2(b): refuse a step whose expert weights were not G x int8 (deq not decoded from its planes).
@@ -8356,6 +8624,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 },
                 hopf_ev_val,
                 s3c_ev_val,
+                p13_kernels.as_ref(),
             )?;
             let val_bpb = last_val.bpt / avg_bytes_per_tok;
             println!(
@@ -8410,6 +8679,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                     },
                     hopf_ev_vt2,
                     s3c_ev_vt2,
+                    p13_kernels.as_ref(),
                 )?;
                 println!(
                     "[VALT  step={:4}/{}] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={:.0})",
@@ -8521,7 +8791,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 let cand_chk = verify_full_model_gpu_cpu_parity(
                     &drv, &kernels, cfg, s_inter, ro_dim, &cand, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                    None, None, None, None, None,
+                    None, None, None, None, None, p13_kernels.as_ref(), None,
                 )?;
                 cand.header.parity_checksum = cand_chk;
                 println!(
@@ -8557,6 +8827,11 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 .as_mut()
                 .filter(|_| exportable_tile4)
                 .map(|(m_tbl, m_blks, ms)| (m_tbl, m_blks.as_mut_slice(), ms, (moe_cb_q15, moe_cd_q15)));
+            let csr_exp = if gcfg.build_csr_topk.is_some() {
+                gcfg.build_csr_topk
+            } else {
+                None
+            };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &sp, (prev_steps + step) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), resume_ham2.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
@@ -8567,6 +8842,9 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 hopf_exp,
                 uor4_exp,
                 moe_exp,
+                p13_kernels.as_ref(),
+                csr_exp,
+                resume_csr.as_ref().filter(|_| step == 0),
             )?;
         }
         if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
@@ -8631,6 +8909,9 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 hopf_exp,
                 uor4_exp,
                 moe_exp,
+                p13_kernels.as_ref(),
+                gcfg.build_csr_topk,
+                resume_csr.as_ref().filter(|_| steps_done == 0),
             )?;
         }
         return Ok(());
@@ -8902,7 +9183,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             let parity_checksum = verify_full_model_gpu_cpu_parity(
                 &drv, &kernels, cfg, s_inter, ro_dim, &reloaded, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                None, None, None, None, None,
+                None, None, None, None, None, p13_kernels.as_ref(), None,
             )?;
             exported.header.parity_checksum = parity_checksum;
             let final_bytes = exported.save_file(&gcfg.out_path)?;
@@ -9161,6 +9442,9 @@ fn export_v10<'a>(
     mut hopf_export: Option<(&P13Kernels, &mut Hopf2IHamTables<'_>, &mut [Hopf2IHamBlock<'_>])>,
     mut uor4_export: Option<(&P13Kernels, &mut [UorAddr4Block<'a>])>,
     moe_export: Option<(&mut MoE2I2ITables<'a>, &mut [MoE2I2IBlock<'_>], &mut MoE2I2IScratch<'a>, (i32, i32))>,
+    p13_readout: Option<&P13Kernels>,
+    build_csr_topk: Option<usize>,
+    preserve_csr: Option<&CsrReadoutParams>,
 ) -> Result<u64, Box<dyn std::error::Error>> {
     let (d, inter, ne, nb) = (cfg.d_model, cfg.expert_inter, cfg.num_experts, gpu_blocks.len());
     let has_moe = moe_export.is_some();
@@ -9561,6 +9845,19 @@ fn export_v10<'a>(
         blk.experts_up.clear();
         blk.experts_down.clear();
     }
+    if let Some(topk) = build_csr_topk {
+        let csr = build_csr_readout_from_vocab(
+            &base.vocab_rows,
+            &base.vocab_bias_q8,
+            topk,
+            0x503B_4352u64 ^ (train_steps as u64),
+        )?;
+        csr.validate(cfg.vocab_size, ro_dim)?;
+        base.csr_readout = Some(csr);
+    } else if let Some(prev_c) = preserve_csr {
+        prev_c.validate(cfg.vocab_size, ro_dim)?;
+        base.csr_readout = Some(prev_c.clone());
+    }
 
     let nb_last = nb - 1;
     let (mut v2_mismatch, mut v2_noncanon) = (0usize, 0usize);
@@ -9634,6 +9931,10 @@ fn export_v10<'a>(
     } else {
         (None, None)
     };
+    let mut csr_gpu_opt = match &model.base.csr_readout {
+        Some(csr) => Some(CsrReadoutGpu::upload(drv, csr)?),
+        None => None,
+    };
     let chk = verify_full_model_gpu_cpu_parity(
         drv, kernels, cfg, s_inter, ro_dim, &model.base, d_embed_q8, gpu_blocks,
         d_ro_pos, d_ro_neg, d_ro_scale, d_voc_pos, d_voc_neg, d_voc_scale, d_voc_bias,
@@ -9642,6 +9943,8 @@ fn export_v10<'a>(
         s3p_parity_ref,
         hopf_parity_ref,
         s3c_parity_ref,
+        p13_readout,
+        csr_gpu_opt.as_mut(),
     )?;
     model.base.header.parity_checksum = chk;
     let bytes = model.save_file(out_path)?;
@@ -9659,6 +9962,9 @@ fn export_v10<'a>(
     if reloaded.base.moe_2i2i != model.base.moe_2i2i {
         return Err("V10 EXPORT: reloaded MoE2I2I config does not match exported model".into());
     }
+    if reloaded.base.csr_readout != model.base.csr_readout {
+        return Err("V10 EXPORT: reloaded CsrReadout config does not match exported model".into());
+    }
     let disk_chk = reloaded.parity_probe();
     if disk_chk != chk {
         return Err(format!("V10 DISK RELOAD PARITY MISMATCH: disk=0x{disk_chk:016x} vs gpu=0x{chk:016x}").into());
@@ -9675,10 +9981,14 @@ fn export_v10<'a>(
         Some(m) => format!(" | moe_2i2i(cb={},cd={})", m.c_base_q15, m.c_delta_q15),
         None => String::new(),
     };
+    let csr_tag = match &reloaded.base.csr_readout {
+        Some(c) => format!(" | csr_readout(cells={},topk={})", c.num_cells, c.top_k_cells),
+        None => String::new(),
+    };
     println!(
-        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}",
+        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}{}",
         out_path, bytes, wc_tag, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
-        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag, moe_tag
+        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag, moe_tag, csr_tag
     );
     Ok(chk)
 }
@@ -10313,6 +10623,11 @@ pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         surprise_force_compact: false,
         chunk_bwd_scan: false,
         opt_low_state: true,
+        vocab_size_override: None,
+        build_csr_topk: None,
+        distill_uord: None,
+        distill_alpha: 0.0,
+        distill_temp: 1.0,
     };
     run_gate1(train_cfg.clone())?;
 
@@ -10343,5 +10658,1284 @@ pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "  [G-P2D-ROUNDTRIP-ALL5] weight_code=4 (tile4+moe_2i2i+s3_primary+mem_mode=10) export -> disk reload -> 0-step resume parity=0x{p_orig:016x} (0 mismatches) | PASS"
     );
+    Ok(())
+}
+
+// ============================================================================================
+// Phase 3 / P3-B: UORD v1 Streaming Reader, GPU Teacher Top-K Exporter, & CSR Recall Probe
+// ============================================================================================
+
+struct UordShardReader {
+    dir: std::path::PathBuf,
+    pub manifest: UordShardManifest,
+    pub top_k: usize,
+    cur_shard: usize,
+    pkt: Option<UordPacket>,
+    pos_in_shard: usize,
+}
+
+impl UordShardReader {
+    pub fn open(manifest_path: &Path, expected_vocab: usize) -> Result<Self, String> {
+        let manifest = parse_uord_manifest(manifest_path)?;
+        if manifest.vocab_size as usize != expected_vocab {
+            return Err(format!(
+                "UORD manifest vocab_size {} != training vocab {}",
+                manifest.vocab_size, expected_vocab
+            ));
+        }
+        if manifest.shards.is_empty() {
+            return Err("UORD manifest has 0 shards".to_string());
+        }
+        let dir = manifest_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let top_k = manifest.top_k as usize;
+        Ok(Self {
+            dir,
+            manifest,
+            top_k,
+            cur_shard: 0,
+            pkt: None,
+            pos_in_shard: 0,
+        })
+    }
+
+    fn ensure_loaded(&mut self) -> Result<(), String> {
+        loop {
+            let need_load = match &self.pkt {
+                None => true,
+                Some(p) => self.pos_in_shard >= p.tokens.len(),
+            };
+            if !need_load {
+                return Ok(());
+            }
+            if self.pkt.is_some() {
+                self.cur_shard = (self.cur_shard + 1) % self.manifest.shards.len();
+                self.pos_in_shard = 0;
+            }
+            let entry = &self.manifest.shards[self.cur_shard];
+            let sh_path = self.dir.join(&entry.filename);
+            let bytes = std::fs::read(&sh_path)
+                .map_err(|e| format!("failed to read UORD shard {}: {e}", sh_path.display()))?;
+            let got_sha = sha256_hex(&bytes);
+            if got_sha != entry.sha256 {
+                return Err(format!(
+                    "UORD shard {} SHA-256 mismatch: expected {}, got {}",
+                    entry.filename, entry.sha256, got_sha
+                ));
+            }
+            let pkt = decode_uord_packet(&bytes)?;
+            if pkt.tokens.len() as u64 != entry.num_tokens || pkt.top_k as usize != self.top_k {
+                return Err(format!(
+                    "UORD shard {} metadata mismatch vs manifest",
+                    entry.filename
+                ));
+            }
+            self.pkt = Some(pkt);
+        }
+    }
+
+    pub fn next_batch(
+        &mut self,
+        expected_tokens: &[u16],
+        out_ids: &mut [u32],
+        out_q88: &mut [i16],
+    ) -> Result<(), String> {
+        let k = self.top_k;
+        assert_eq!(out_ids.len(), expected_tokens.len() * k);
+        assert_eq!(out_q88.len(), expected_tokens.len() * k);
+        for (i, &tok) in expected_tokens.iter().enumerate() {
+            self.ensure_loaded()?;
+            let pkt = self.pkt.as_ref().unwrap();
+            let rec = &pkt.tokens[self.pos_in_shard];
+            if rec.token_id != tok as u32 {
+                return Err(format!(
+                    "UORD shard alignment mismatch at shard {} pos {}: expected input token {}, shard has {}",
+                    self.cur_shard, self.pos_in_shard, tok, rec.token_id
+                ));
+            }
+            for (j, cand) in rec.candidates.iter().enumerate() {
+                out_ids[i * k + j] = cand.id;
+                out_q88[i * k + j] = cand.q88_logprob;
+            }
+            self.pos_in_shard += 1;
+        }
+        Ok(())
+    }
+}
+
+/// Runs pure-integer GPU forward pass of a reloaded `UorlV10Model` up to `(d_ro_act_pos, d_ro_act_neg)`
+/// for `--export-uord` and `--eval-csr-recall`.
+#[allow(clippy::too_many_arguments)]
+fn build_v10_forward_kernels<'a>(
+    drv: &'a CudaDriver,
+    loaded: &UorlV10Model,
+    n_tok: usize,
+) -> Result<(
+    Gate1Kernels,
+    TierConfig,
+    usize,
+    usize,
+    usize,
+    P13Kernels,
+    DeviceBuf<'a, i16>,
+    Vec<GpuBlock<'a>>,
+    DeviceBuf<'a, u64>,
+    DeviceBuf<'a, u64>,
+    DeviceBuf<'a, i16>,
+    DeviceBuf<'a, u64>,
+    DeviceBuf<'a, u64>,
+    DeviceBuf<'a, i16>,
+    DeviceBuf<'a, i16>,
+    Option<(S3NativeTables<'a>, Vec<S3NativeBlock<'a>>)>,
+    Option<(Hopf2IHamTables<'a>, Vec<Hopf2IHamBlock<'a>>, B1Bufs<'a>, FwdI8Bufs<'a>)>,
+    Option<(UorAddr4Tables<'a>, Vec<UorAddr4Block<'a>>, Option<(MoE2I2ITables<'a>, Vec<MoE2I2IBlockQ12Gpu<'a>>, MoE2I2IScratch<'a>, (i32, i32))>, B1Bufs<'a>, FwdI8Bufs<'a>)>,
+    Option<(Stage3BParams, DeviceBuf<'a, i16>)>,
+), Box<dyn std::error::Error>> {
+    let h = &loaded.base.header;
+    let d = h.d_model as usize;
+    let nb = h.num_blocks as usize;
+    let ne = h.num_experts as usize;
+    let inter = h.expert_inter as usize;
+    let s_inter = h.shared_inter as usize;
+    let ro_dim = h.ro_dim as usize;
+    let nh = h.num_heads as usize;
+    let vocab = h.vocab_size as usize;
+    let shm = h.sh_modes as usize;
+    let cfg = TierConfig {
+        name: "v10-serve",
+        num_blocks: nb,
+        d_model: d,
+        expert_inter: inter,
+        num_experts: ne,
+        top_k: h.top_k as usize,
+        num_heads: nh,
+        radial_shells: 4,
+        vocab_size: vocab,
+        csr_top_cells: loaded.base.csr_readout.as_ref().map_or(8, |c| c.top_k_cells as usize),
+        clifford_slots: 64,
+    };
+
+    let module = drv.load_ptx(GATE1_PTX)?;
+    let weight_code: i32 = if loaded.tile4_up.is_some() {
+        7
+    } else if loaded.ham2_up.is_some() {
+        5
+    } else {
+        3
+    };
+    let mut kernels = Gate1Kernels {
+        embed_fwd: drv.get_function(module, "embed_lookup_fwd_kernel")?,
+        qk_proj_fwd: drv.get_function(module, "qk_proj_fwd_kernel")?,
+        hopf_sh_fwd: drv.get_function(module, "hopf_sh_seq_fwd_kernel")?,
+        pack_rms_int4: drv.get_function(module, "pack_rms_int4_kernel")?,
+        h4_router_fwd: drv.get_function(module, "h4_content_router_fwd_kernel")?,
+        experts_fwd: drv.get_function(module, "h4_routed_experts_fwd_kernel")?,
+        ro_proj_fwd: drv.get_function(module, "ro_proj_fwd_kernel")?,
+        full_readout_fwd: drv.get_function(module, "full_readout_fwd_kernel")?,
+        full_readout_grad_voc: drv.get_function(module, "full_readout_grad_voc_kernel")?,
+        ro_proj_bwd_dcarrier: drv.get_function(module, "ro_proj_bwd_dcarrier_kernel")?,
+        ro_proj_grad: drv.get_function(module, "ro_proj_grad_kernel")?,
+        centered_rmsnorm_bwd: drv.get_function(module, "centered_rmsnorm_bwd_kernel")?,
+        shared_bwd_dcarrier: drv.get_function(module, "shared_expert_bwd_dcarrier_kernel")?,
+        shared_bwd_dcarrier_t16: drv.get_function(module, "shared_expert_bwd_dcarrier_t16_kernel")?,
+        qk_proj_bwd_add_tok: drv.get_function(module, "qk_proj_bwd_add_dcarrier_tok_kernel")?,
+        v_proj_bwd_add_tok: drv.get_function(module, "v_proj_bwd_add_dcarrier_tok_kernel")?,
+        shared_grad_up: drv.get_function(module, "shared_expert_grad_up_kernel")?,
+        shared_grad_down: drv.get_function(module, "shared_expert_grad_down_kernel")?,
+        experts_bwd: drv.get_function(module, "h4_routed_experts_bwd_kernel")?,
+        h4_router_grad: drv.get_function(module, "h4_content_router_grad_kernel")?,
+        hopf_sh_bwd: drv.get_function(module, "hopf_sh_seq_bwd_kernel")?,
+        qk_proj_bwd_add: drv.get_function(module, "qk_proj_bwd_add_dcarrier_kernel")?,
+        v_proj_bwd_add: drv.get_function(module, "v_proj_bwd_add_dcarrier_kernel")?,
+        adamw_ste_2bit: drv.get_function(module, "adamw_ste_commit_2bit_kernel")?,
+        embed_bwd: drv.get_function(module, "embed_bwd_scatter_kernel")?,
+        adamw_i16: drv.get_function(module, "adamw_commit_i16_kernel")?,
+        grad_sumsq: drv.get_function(module, "grad_sumsq_partial_kernel")?,
+        grad_absmax: drv.get_function(module, "grad_absmax_partial_kernel")?,
+        router_stats: drv.get_function(module, "router_score_stats_kernel")?,
+        experts_fwd_deq: drv.get_function(module, "h4_routed_experts_fwd_deq_kernel")?,
+        experts_bwd_deq: drv.get_function(module, "h4_routed_experts_bwd_deq_kernel")?,
+        experts_bwd_prep: drv.get_function(module, "h4_routed_experts_bwd_deq_prep_kernel")?,
+        exbwd_p1: drv.get_function(module, "exbwd_p1_kernel")?,
+        exbwd_p2: drv.get_function(module, "exbwd_p2_kernel")?,
+        exbwd_combine: drv.get_function(module, "h4_experts_bwd_combine_kernel")?,
+        route_count: drv.get_function(module, "expert_route_count_kernel")?,
+        route_scan: drv.get_function(module, "expert_route_scan_kernel")?,
+        route_scatter: drv.get_function(module, "expert_route_scatter_kernel")?,
+        expert_gemm: drv.get_function(module, "expert_grad_gemm_kernel")?,
+        seqred_proj: drv.get_function(module, "seqred_proj_grad_kernel")?,
+        seqred_proj32: drv.get_function(module, "seqred_proj_grad32_kernel")?,
+        seqred_shared_down: drv.get_function(module, "seqred_shared_down_grad_kernel")?,
+        seqred_shared_down32: drv.get_function(module, "seqred_shared_down_grad32_kernel")?,
+        seqred_readout: drv.get_function(module, "seqred_readout_grad_kernel")?,
+        router_grad_bucketed: drv.get_function(module, "h4_router_grad_bucketed_kernel")?,
+        adamw_code: drv.get_function(module, "adamw_ste_commit_code_kernel")?,
+        experts_fwd_e8v10: drv.get_function(module, "h4_routed_experts_fwd_e8v10_kernel")?,
+        adamw_v10: drv.get_function(module, "adamw_ste_commit_v10_kernel")?,
+        adamw_v10_update: drv.get_function(module, "adamw_v10_update_kernel")?,
+        e8v10_pack_i8: drv.get_function(module, "e8v10_pack_i8_kernel")?,
+        expert_fwd_up_i8: drv.get_function(module, "expert_fwd_up_i8_kernel")?,
+        expert_fwd_down_i8: drv.get_function(module, "expert_fwd_down_i8_kernel")?,
+        experts_combine_e8v10: drv.get_function(module, "h4_experts_combine_e8v10_kernel")?,
+        e8v10_quantize_rows: drv.get_function(module, "e8v10_quantize_rows_kernel")?,
+        code: weight_code,
+        hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
+        hopf_clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
+        p2_mix_diag: drv.get_function(module, "p2_mix_diag_kernel")?,
+        hopf_qkn_fwd: drv.get_function(module, match loaded.base.mem_mode { 10 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel", 9 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_fwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_fwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_fwd_dk16_kernel", _ => "hopf_qkn_seq_fwd_kernel" })?,
+        hopf_qkn_bwd: drv.get_function(module, match loaded.base.mem_mode { 10 => "hopf_qkn_seq_bwd_dk16_gate_q10_l3_bias_kernel", 9 => "hopf_qkn_seq_bwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_bwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_bwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_bwd_dk16_kernel", _ => "hopf_qkn_seq_bwd_kernel" })?,
+        hopf_m10_prep_kq: drv.get_function(module, "hopf_qkn_m10_prep_kq_kernel")?,
+        hopf_m10_fwd_scan: drv.get_function(module, "hopf_qkn_m10_seq_fwd_scan_kernel")?,
+        hopf_m10_bwd_scan: drv.get_function(module, "hopf_qkn_m10_seq_bwd_scan_kernel")?,
+        hopf_m10_bwd_scan_win: drv.get_function(module, "hopf_qkn_m10_seq_bwd_scan_win_kernel")?,
+        hopf_m10_chunk_bwd_mat: drv.get_function(module, "hopf_qkn_m10_chunk_bwd_mat_kernel")?,
+        hopf_m10_chunk_bwd_pass1: drv.get_function(module, "hopf_qkn_m10_chunk_bwd_pass1_kernel")?,
+        hopf_m10_chunk_bwd_prefix: drv.get_function(module, "hopf_qkn_m10_chunk_bwd_prefix_kernel")?,
+        hopf_m10_chunk_bwd_pass2: drv.get_function(module, "hopf_qkn_m10_chunk_bwd_pass2_kernel")?,
+        hopf_m10_bwd_kq_post: drv.get_function(module, "hopf_qkn_m10_bwd_kq_post_kernel")?,
+        hopf_m10_bwd_bias: drv.get_function(module, "hopf_qkn_m10_bwd_bias_kernel")?,
+        b3_hmem_coalesced_to_strided: drv.get_function(module, "b3_hmem_coalesced_to_strided_kernel")?,
+        shm,
+        mem_mode: loaded.base.mem_mode as i32,
+        p2_expert_diag: drv.get_function(module, "p2_expert_diag_kernel")?,
+        row_rms: drv.get_function(module, "row_rms_q8_kernel")?,
+        rmsnorm_bwd_inscale: drv.get_function(module, "centered_rmsnorm_bwd_inscale_kernel")?,
+        d97_midnorm_bwd: drv.get_function(module, "d97_midnorm_penalty_bwd_kernel")?,
+        conv_l1_project: drv.get_function(module, "conv_l1_project_kernel")?,
+        s3a_copy_i32: drv.get_function(module, "stage3a_copy_i32_kernel")?,
+        s3a_gate_score: drv.get_function(module, "stage3a_gate_score_kernel")?,
+        s3a_compact_index: drv.get_function(module, "stage3a_compact_index_kernel")?,
+        s3a_gather: drv.get_function(module, "stage3a_gather_kernel")?,
+        s3a_scatter_blend_fwd: drv.get_function(module, "stage3a_scatter_blend_fwd_kernel")?,
+        s3a_scatter_blend_bwd: drv.get_function(module, "stage3a_scatter_blend_bwd_kernel")?,
+        s3a_gather_bwd_add: drv.get_function(module, "stage3a_gather_bwd_add_kernel")?,
+        s3b_chunk_pool_fwd: drv.get_function(module, "stage3b_chunk_pool_fwd_kernel")?,
+        s3b_chunk_inject_fwd: drv.get_function(module, "stage3b_chunk_inject_fwd_kernel")?,
+        s3b_chunk_inject_bwd: drv.get_function(module, "stage3b_chunk_inject_bwd_kernel")?,
+        s3b_chunk_pool_bwd: drv.get_function(module, "stage3b_chunk_pool_bwd_kernel")?,
+    };
+    let _ = &mut kernels;
+    let pk = P13Kernels::load(drv)?;
+
+    let d_embed_q8 = drv.htod_copy(&loaded.base.embed_q8)?;
+    let d_ro_pos = drv.htod_copy(&loaded.base.ro_proj.pos_bits)?;
+    let d_ro_neg = drv.htod_copy(&loaded.base.ro_proj.neg_bits)?;
+    let d_ro_scale = drv.htod_copy(&loaded.base.ro_proj.row_scale_q15)?;
+    let d_voc_pos = drv.htod_copy(&loaded.base.vocab_rows.pos_bits)?;
+    let d_voc_neg = drv.htod_copy(&loaded.base.vocab_rows.neg_bits)?;
+    let d_voc_scale = drv.htod_copy(&loaded.base.vocab_rows.row_scale_q15)?;
+    let d_voc_bias = drv.htod_copy(&loaded.base.vocab_bias_q8)?;
+
+    let wpr_d = d / 64;
+    let qk_dim = nh * shm;
+    let has_moe = loaded.base.moe_2i2i.is_some();
+    let mut gpu_blocks = Vec::with_capacity(nb);
+    for (bi, blk) in loaded.base.blocks.iter().enumerate() {
+        let up_deq_buf = if let Some(ref e8u) = loaded.e8_up.get(bi) {
+            let (_, _, _, deq) = flatten_e8_planes(e8u);
+            drv.htod_copy(&deq)?
+        } else {
+            drv.alloc_zeros::<f32>(ne * inter * d)?
+        };
+        let dn_deq_buf = if let Some(ref e8d) = loaded.e8_down.get(bi) {
+            let (_, _, _, deq) = flatten_e8_planes(e8d);
+            drv.htod_copy(&deq)?
+        } else {
+            drv.alloc_zeros::<f32>(ne * d * inter)?
+        };
+        let mut rbias = blk.router_bias.clone();
+        if rbias.len() != ne {
+            rbias.resize(ne, 0);
+        }
+        let mut gp_len = blk.w_gate.pos_bits.len();
+        let need_gw = ne * wpr_d;
+        let mut gp = blk.w_gate.pos_bits.clone();
+        let mut gn = blk.w_gate.neg_bits.clone();
+        let mut gs = blk.w_gate.row_scale_q15.clone();
+        if gp_len != need_gw {
+            gp.resize(need_gw, 0);
+            gn.resize(need_gw, 0);
+            gs.resize(ne, 128);
+            gp_len = need_gw;
+        }
+        let _ = gp_len;
+        gpu_blocks.push(GpuBlock {
+            w_conv: drv.htod_copy(&blk.w_conv)?,
+            w_conv_shadow: drv.alloc_zeros::<f32>(1)?,
+            w_conv_m: drv.alloc_zeros::<f32>(1)?,
+            w_conv_v: drv.alloc_zeros::<f32>(1)?,
+            w_rotor: drv.htod_copy(&blk.w_rotor)?,
+            w_sh_k: drv.htod_copy(&blk.w_sh_k)?,
+            w_sh_k_shadow: drv.alloc_zeros::<f32>(1)?,
+            w_sh_k_m: drv.alloc_zeros::<f32>(1)?,
+            w_sh_k_v: drv.alloc_zeros::<f32>(1)?,
+            w_sh_q: drv.htod_copy(&blk.w_sh_q)?,
+            w_sh_q_shadow: drv.alloc_zeros::<f32>(1)?,
+            w_sh_q_m: drv.alloc_zeros::<f32>(1)?,
+            w_sh_q_v: drv.alloc_zeros::<f32>(1)?,
+            w_sh_out: drv.htod_copy(&blk.w_sh_out)?,
+            w_sh_out_shadow: drv.alloc_zeros::<f32>(1)?,
+            w_sh_out_m: drv.alloc_zeros::<f32>(1)?,
+            w_sh_out_v: drv.alloc_zeros::<f32>(1)?,
+            router_bias: drv.htod_copy(&rbias)?,
+            router_bias_host: rbias,
+            expert_hits: drv.alloc_zeros::<u32>(1)?,
+            wq_rows: blk.w_attn_q.rows,
+            wq_pos: drv.htod_copy(&zero_padded(&blk.w_attn_q.pos_bits, qk_dim * wpr_d))?,
+            wq_neg: drv.htod_copy(&zero_padded(&blk.w_attn_q.neg_bits, qk_dim * wpr_d))?,
+            wq_scale: drv.htod_copy(&zero_padded(&blk.w_attn_q.row_scale_q15, qk_dim))?,
+            wq_shadow: drv.alloc_zeros::<f32>(1)?,
+            wq_m: drv.alloc_zeros::<f32>(1)?,
+            wq_v: drv.alloc_zeros::<f32>(1)?,
+            wk_pos: drv.htod_copy(&blk.w_attn_k.pos_bits)?,
+            wk_neg: drv.htod_copy(&blk.w_attn_k.neg_bits)?,
+            wk_scale: drv.htod_copy(&blk.w_attn_k.row_scale_q15)?,
+            wk_shadow: drv.alloc_zeros::<f32>(1)?,
+            wk_m: drv.alloc_zeros::<f32>(1)?,
+            wk_v: drv.alloc_zeros::<f32>(1)?,
+            wv_pos: drv.htod_copy(&blk.w_attn_v.pos_bits)?,
+            wv_neg: drv.htod_copy(&blk.w_attn_v.neg_bits)?,
+            wv_scale: drv.htod_copy(&blk.w_attn_v.row_scale_q15)?,
+            wv_shadow: drv.alloc_zeros::<f32>(1)?,
+            wv_m: drv.alloc_zeros::<f32>(1)?,
+            wv_v: drv.alloc_zeros::<f32>(1)?,
+            wgate_pos: drv.htod_copy(&gp)?,
+            wgate_neg: drv.htod_copy(&gn)?,
+            wgate_scale: drv.htod_copy(&gs)?,
+            wgate_shadow: drv.alloc_zeros::<f32>(1)?,
+            wgate_m: drv.alloc_zeros::<f32>(1)?,
+            wgate_v: drv.alloc_zeros::<f32>(1)?,
+            shared_up_pos: drv.htod_copy(&blk.shared_up.pos_bits)?,
+            shared_up_neg: drv.htod_copy(&blk.shared_up.neg_bits)?,
+            shared_up_scale: drv.htod_copy(&blk.shared_up.row_scale_q15)?,
+            shared_up_shadow: drv.alloc_zeros::<f32>(1)?,
+            shared_up_m: drv.alloc_zeros::<f32>(1)?,
+            shared_up_v: drv.alloc_zeros::<f32>(1)?,
+            shared_dn_pos: drv.htod_copy(&blk.shared_down.pos_bits)?,
+            shared_dn_neg: drv.htod_copy(&blk.shared_down.neg_bits)?,
+            shared_dn_scale: drv.htod_copy(&blk.shared_down.row_scale_q15)?,
+            shared_dn_shadow: drv.alloc_zeros::<f32>(1)?,
+            shared_dn_m: drv.alloc_zeros::<f32>(1)?,
+            shared_dn_v: drv.alloc_zeros::<f32>(1)?,
+            up_pos: drv.alloc_zeros::<u64>(1)?,
+            up_neg: drv.alloc_zeros::<u64>(1)?,
+            up_scale: drv.alloc_zeros::<i16>(1)?,
+            up_shadow: drv.alloc_zeros::<f32>(1)?,
+            up_m: drv.alloc_zeros::<f32>(1)?,
+            up_v: drv.alloc_zeros::<f32>(1)?,
+            down_pos: drv.alloc_zeros::<u64>(1)?,
+            down_neg: drv.alloc_zeros::<u64>(1)?,
+            down_scale: drv.alloc_zeros::<i16>(1)?,
+            down_shadow: drv.alloc_zeros::<f32>(1)?,
+            down_m: drv.alloc_zeros::<f32>(1)?,
+            down_v: drv.alloc_zeros::<f32>(1)?,
+            up_deq: up_deq_buf,
+            down_deq: dn_deq_buf,
+            up_idx: drv.alloc_zeros::<u8>(1)?,
+            up_q: drv.alloc_zeros::<u8>(1)?,
+            up_g: drv.alloc_zeros::<u16>(1)?,
+            down_idx: drv.alloc_zeros::<u8>(1)?,
+            down_q: drv.alloc_zeros::<u8>(1)?,
+            down_g: drv.alloc_zeros::<u16>(1)?,
+            saved_normed: drv.alloc_zeros::<i32>(n_tok * d)?,
+            saved_v_proj: drv.alloc_zeros::<i32>(n_tok * d)?,
+            saved_pre_act_pos: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?,
+            saved_pre_act_neg: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?,
+            saved_pre_act_i8: drv.alloc_zeros::<i8>(1)?,
+            saved_exp_normed: drv.alloc_zeros::<i32>(1)?,
+            saved_kq_sh: drv.alloc_zeros::<i16>(n_tok * nh * 2 * shm)?,
+            saved_kq_r: drv.alloc_zeros::<f32>(1)?,
+            saved_sh_basis: drv.alloc_zeros::<i16>(n_tok * SPHERICAL_HARMONICS_L4)?,
+            saved_hmem: drv.alloc_zeros::<i16>(if loaded.base.mem_mode >= 5 { 1 } else { n_tok * d * ASSOC_MODES_V6 })?,
+            saved_hmem_q18: drv.alloc_zeros::<i32>(if loaded.base.mem_mode >= 5 { n_tok * d * shm } else { 1 })?,
+            saved_beta_q8: drv.alloc_zeros::<u16>(if loaded.base.mem_mode == 10 { n_tok * nh } else { 1 })?,
+            saved_act_pos: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?,
+            saved_act_neg: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?,
+            saved_act_i8: drv.alloc_zeros::<i8>(n_tok * d)?,
+            saved_shared_hidden: drv.alloc_zeros::<i32>(1)?,
+            saved_hidden: drv.alloc_zeros::<i32>(1)?,
+            expert_ids: drv.alloc_zeros::<u32>(n_tok * 2)?,
+            expert_w_q15: drv.alloc_zeros::<i32>(n_tok * 2)?,
+        });
+    }
+
+    let s3b_gpu = match &loaded.base.stage3b {
+        Some(s) => Some((s.clone(), drv.htod_copy(&s.w_up_inj_q10)?)),
+        None => None,
+    };
+
+    let s3p_gpu = if let Some(ref s3p) = loaded.base.s3_primary {
+        let tbl = S3NativeTables::build(drv, s3p.l_max as usize, S3NullMode::None, S3GradRoute::All, true)?;
+        let mut blks = Vec::with_capacity(nb);
+        for bi in 0..nb {
+            let t_blk = if let Some((ref sb, _)) = s3b_gpu {
+                if bi >= sb.n_low && bi < sb.n_low + sb.n_up { n_tok / sb.stride } else { n_tok }
+            } else {
+                n_tok
+            };
+            blks.push(S3NativeBlock::new_with_primary(
+                drv, bi, 1, t_blk, nh, qk_dim, s3p.l_max as usize, true, Some(&tbl.harm_table), Some(&s3p.blocks[bi]),
+            )?);
+        }
+        Some((tbl, blks))
+    } else {
+        None
+    };
+
+    let r_routes = if has_moe { 2 * MOE_2I2I_ACTIVE_K * n_tok } else { 2 * n_tok };
+    let n_chunks = r_routes.div_ceil(ROUTE_CHUNK);
+    let make_b1 = || -> Result<B1Bufs<'a>, String> {
+        Ok(B1Bufs {
+            gd_rows: drv.alloc_zeros::<f32>(1)?,
+            gu_rows: drv.alloc_zeros::<f32>(1)?,
+            hq_rows: drv.alloc_zeros::<f32>(1)?,
+            counts: drv.alloc_zeros::<i32>(n_chunks * ne)?,
+            starts: drv.alloc_zeros::<i32>(ne + 1)?,
+            perm: drv.alloc_zeros::<i32>(r_routes)?,
+            dhid_rows: drv.alloc_zeros::<f32>(1)?,
+            rd_rows: drv.alloc_zeros::<f32>(1)?,
+            din_rows: drv.alloc_zeros::<f32>(1)?,
+        })
+    };
+    let make_fi8 = || -> Result<FwdI8Bufs<'a>, String> {
+        Ok(FwdI8Bufs {
+            up_w8: drv.alloc_zeros::<i8>(1)?,
+            down_w8: drv.alloc_zeros::<i8>(1)?,
+            hq8: drv.alloc_zeros::<i8>(r_routes * inter)?,
+            contrib: drv.alloc_zeros::<i32>(r_routes * d)?,
+            bad: drv.alloc_zeros::<i32>(1)?,
+        })
+    };
+
+    let hopf_gpu = if let (Some(ref h2u), Some(ref h2d)) = (&loaded.ham2_up, &loaded.ham2_down) {
+        let mut h_tbl = Hopf2IHamTables::build(drv, 2, 0)?;
+        let mut h_blks = Vec::with_capacity(nb);
+        let mut d_bad = drv.alloc_zeros::<i32>(1)?;
+        let mut d_qsh = drv.alloc_zeros::<f32>(1)?;
+        for bi in 0..nb {
+            let mut hb = Hopf2IHamBlock::alloc(drv, ne, inter, d, 2, false, true)?;
+            let (ui, uq, ug) = flatten_ham2_planes(&h2u[bi]);
+            drv.htod_copy_into(&ui, &mut hb.up_idx)?;
+            drv.htod_copy_into(&uq, &mut hb.up_q)?;
+            drv.htod_copy_into(&ug, &mut hb.up_g)?;
+            unsafe {
+                launch_hopf2i_ham_resume_expand(
+                    drv, &pk, &mut h_tbl, &mut hb.up_idx, &mut hb.up_q, &mut hb.up_g,
+                    &mut d_qsh, &mut gpu_blocks[bi].up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b,
+                    &mut d_bad, ne * inter, d,
+                )?;
+            }
+            let (di, dq, dg) = flatten_ham2_planes(&h2d[bi]);
+            drv.htod_copy_into(&di, &mut hb.down_idx)?;
+            drv.htod_copy_into(&dq, &mut hb.down_q)?;
+            drv.htod_copy_into(&dg, &mut hb.down_g)?;
+            unsafe {
+                launch_hopf2i_ham_resume_expand(
+                    drv, &pk, &mut h_tbl, &mut hb.down_idx, &mut hb.down_q, &mut hb.down_g,
+                    &mut d_qsh, &mut gpu_blocks[bi].down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b,
+                    &mut d_bad, ne * d, inter,
+                )?;
+            }
+            h_blks.push(hb);
+        }
+        drv.synchronize()?;
+        if drv.dtoh_copy(&d_bad)?[0] != 0 {
+            return Err("V10 serving load: Ham2 non-canonical plane expansion".into());
+        }
+        Some((h_tbl, h_blks, make_b1()?, make_fi8()?))
+    } else {
+        None
+    };
+
+    let s3c_gpu = if let (Some(ref cb4), Some(ref t4u), Some(ref t4d)) =
+        (&loaded.tile4_codebooks, &loaded.tile4_up, &loaded.tile4_down)
+    {
+        let mut ua4_tbl = UorAddr4Tables::build(drv, cb4.k_tiles as usize)?;
+        let mut u4_blks = Vec::with_capacity(nb);
+        let mut d_bad = drv.alloc_zeros::<i32>(1)?;
+        for bi in 0..nb {
+            let mut ub4 = UorAddr4Block::alloc(drv, ne, inter, d, ua4_tbl.k_tiles, true)?;
+            let (uf, ui8, uc, uinv) = tile4_cb_aux_tables(&cb4.up_cb_i8[bi]);
+            drv.htod_copy_into(&uf, &mut ub4.up_cb_f32)?;
+            drv.htod_copy_into(&ui8, &mut ub4.up_cb_i8)?;
+            drv.htod_copy_into(&uc, &mut ub4.up_cb_col_i32)?;
+            drv.htod_copy_into(&uinv, &mut ub4.up_cb_inv_norm)?;
+            let (df, di8, dc, dinv) = tile4_cb_aux_tables(&cb4.down_cb_i8[bi]);
+            drv.htod_copy_into(&df, &mut ub4.down_cb_f32)?;
+            drv.htod_copy_into(&di8, &mut ub4.down_cb_i8)?;
+            drv.htod_copy_into(&dc, &mut ub4.down_cb_col_i32)?;
+            drv.htod_copy_into(&dinv, &mut ub4.down_cb_inv_norm)?;
+            let (ups, ugp) = pack_slots_from_tile4_mats(&t4u[bi]);
+            drv.htod_copy_into(&ups, &mut ub4.up_packed_slots)?;
+            drv.htod_copy_into(&ugp, &mut ub4.up_g)?;
+            let (dps, dgp) = pack_slots_from_tile4_mats(&t4d[bi]);
+            drv.htod_copy_into(&dps, &mut ub4.down_packed_slots)?;
+            drv.htod_copy_into(&dgp, &mut ub4.down_g)?;
+            unsafe {
+                launch_uor_addr4_resume_expand(
+                    drv, &pk, &mut ua4_tbl, &mut ub4.up_packed_slots, &mut ub4.up_g,
+                    &mut ub4.up_cb_i8, &mut gpu_blocks[bi].up_deq, &mut ub4.up_w8,
+                    None, None, &mut d_bad, ne * inter, d,
+                )?;
+                launch_uor_addr4_resume_expand(
+                    drv, &pk, &mut ua4_tbl, &mut ub4.down_packed_slots, &mut ub4.down_g,
+                    &mut ub4.down_cb_i8, &mut gpu_blocks[bi].down_deq, &mut ub4.down_w8,
+                    None, None, &mut d_bad, ne * d, inter,
+                )?;
+            }
+            u4_blks.push(ub4);
+        }
+        drv.synchronize()?;
+        if drv.dtoh_copy(&d_bad)?[0] != 0 {
+            return Err("V10 serving load: Tile4 non-canonical plane expansion".into());
+        }
+        let moe_opt = if let Some(ref m2) = loaded.base.moe_2i2i {
+            let m_tbl = MoE2I2ITables::build(drv)?;
+            let mut q12_blks = Vec::with_capacity(nb);
+            for bp in &m2.blocks {
+                q12_blks.push(MoE2I2IBlockQ12Gpu {
+                    w_r1_q12: drv.htod_copy(&bp.w_r1_q12)?,
+                    w_r2_q12: drv.htod_copy(&bp.w_r2_q12)?,
+                    b1_q12: drv.htod_copy(&bp.b1_q12)?,
+                    b2_q12: drv.htod_copy(&bp.b2_q12)?,
+                });
+            }
+            let ms = MoE2I2IScratch::alloc(drv, n_tok)?;
+            Some((m_tbl, q12_blks, ms, (m2.c_base_q15 as i32, m2.c_delta_q15 as i32)))
+        } else {
+            None
+        };
+        Some((ua4_tbl, u4_blks, moe_opt, make_b1()?, make_fi8()?))
+    } else {
+        None
+    };
+
+    Ok((
+        kernels, cfg, s_inter, ro_dim, shm, pk, d_embed_q8, gpu_blocks,
+        d_ro_pos, d_ro_neg, d_ro_scale, d_voc_pos, d_voc_neg, d_voc_scale, d_voc_bias,
+        s3p_gpu, hopf_gpu, s3c_gpu, s3b_gpu,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_v10_backbone_forward<'a>(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    pk: &P13Kernels,
+    cfg: TierConfig,
+    s_inter: usize,
+    ro_dim: usize,
+    b_size: usize,
+    seq_len: usize,
+    d_toks: &mut DeviceBuf<'_, u16>,
+    d_carriers: &mut DeviceBuf<'a, i32>,
+    d_q_proj: &mut DeviceBuf<'_, i32>,
+    d_k_proj: &mut DeviceBuf<'_, i32>,
+    d_final_act_pos: &mut DeviceBuf<'_, u64>,
+    d_final_act_neg: &mut DeviceBuf<'_, u64>,
+    d_ro_vec: &mut DeviceBuf<'_, i32>,
+    d_ro_act_pos: &mut DeviceBuf<'_, u64>,
+    d_ro_act_neg: &mut DeviceBuf<'_, u64>,
+    d_embed_q8: &mut DeviceBuf<'_, i16>,
+    gpu_blocks: &mut [GpuBlock<'_>],
+    d_ro_pos: &mut DeviceBuf<'_, u64>,
+    d_ro_neg: &mut DeviceBuf<'_, u64>,
+    d_ro_scale: &mut DeviceBuf<'_, i16>,
+    d_s3b_lower: &mut DeviceBuf<'_, i32>,
+    d_s3b_up: &mut DeviceBuf<'a, i32>,
+    s3b_gpu: &mut Option<(Stage3BParams, DeviceBuf<'a, i16>)>,
+    s3p_gpu: &mut Option<(S3NativeTables<'a>, Vec<S3NativeBlock<'a>>)>,
+    hopf_gpu: &mut Option<(Hopf2IHamTables<'a>, Vec<Hopf2IHamBlock<'a>>, B1Bufs<'a>, FwdI8Bufs<'a>)>,
+    s3c_gpu: &mut Option<(UorAddr4Tables<'a>, Vec<UorAddr4Block<'a>>, Option<(MoE2I2ITables<'a>, Vec<MoE2I2IBlockQ12Gpu<'a>>, MoE2I2IScratch<'a>, (i32, i32))>, B1Bufs<'a>, FwdI8Bufs<'a>)>,
+    d_moe_pi1: &mut DeviceBuf<'_, u32>,
+    d_moe_pi2: &mut DeviceBuf<'_, u32>,
+    d_moe_wq: &mut DeviceBuf<'_, i32>,
+    d_moe_e240: &mut DeviceBuf<'_, u32>,
+    d_moe_wq240: &mut DeviceBuf<'_, i32>,
+    d_moe_hid: &mut DeviceBuf<'_, i32>,
+    d_moe_hq8: &mut DeviceBuf<'_, i8>,
+    d_moe_sh_hid: &mut DeviceBuf<'_, i32>,
+) -> Result<(), String> {
+    let n_tok = b_size * seq_len;
+    let d = cfg.d_model;
+    let null_ptr: CUdeviceptr = 0;
+    let mut n_i32 = n_tok as i32;
+    let mut b_i32 = b_size as i32;
+    let mut t_i32 = seq_len as i32;
+    let mut d_i32 = d as i32;
+    let mut nh_i32 = cfg.num_heads as i32;
+    let mut qk_i32 = (cfg.num_heads * k.shm) as i32;
+    let mut ne_i32 = cfg.num_experts as i32;
+    let mut sinter_i32 = s_inter as i32;
+    let mut inter_i32 = cfg.expert_inter as i32;
+    let mut ro_i32 = ro_dim as i32;
+    let mut vocab_i32 = cfg.vocab_size as i32;
+    let mut ov_yes = 1i32;
+    let mut ov_no = 0i32;
+    let need_act_i8 = hopf_gpu.is_some() || s3c_gpu.is_some();
+
+    let mut emb_params = [
+        d_toks.as_param(), d_embed_q8.as_param(), d_carriers.as_param(),
+        arg_ptr(&mut n_i32), arg_ptr(&mut d_i32), arg_ptr(&mut vocab_i32),
+    ];
+    unsafe {
+        drv.launch(k.embed_fwd, (n_tok as u32, 1, 1), (d.min(256) as u32, 1, 1), 0, &mut emb_params)?;
+    }
+
+    for (fbi, gb) in gpu_blocks.iter_mut().enumerate() {
+        let mut t_blk = seq_len;
+        let mut use_s3b_up = false;
+        if let Some((ref sb, _)) = s3b_gpu {
+            if fbi == sb.n_low {
+                let mut st_i = sb.stride as i32;
+                let mut pool_params = [
+                    d_carriers.as_param(), d_s3b_lower.as_param(), d_s3b_up.as_param(),
+                    arg_ptr(&mut b_i32), arg_ptr(&mut t_i32), arg_ptr(&mut st_i), arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(k.s3b_chunk_pool_fwd, ((b_size * (seq_len / sb.stride)) as u32, 1, 1), (256, 1, 1), 0, &mut pool_params)?;
+                }
+            }
+            if fbi >= sb.n_low && fbi < sb.n_low + sb.n_up {
+                t_blk = seq_len / sb.stride;
+                use_s3b_up = true;
+            }
+        }
+        let n_blk = b_size * t_blk;
+        let mut n_blk_i32 = n_blk as i32;
+        let mut t_blk_i32 = t_blk as i32;
+        let cur_car: &mut DeviceBuf<'a, i32> = if use_s3b_up { d_s3b_up } else { d_carriers };
+
+        let mut pre_pack = [
+            cur_car.as_param(), gb.saved_pre_act_pos.as_param(), gb.saved_pre_act_neg.as_param(),
+            null_param(&null_ptr), gb.saved_normed.as_param(), arg_ptr(&mut ov_no),
+            arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32),
+        ];
+        unsafe {
+            drv.launch(k.pack_rms_int4, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut pre_pack)?;
+        }
+
+        let mut qk_p = [
+            gb.saved_pre_act_pos.as_param(), gb.saved_pre_act_neg.as_param(),
+            gb.wq_pos.as_param(), gb.wq_neg.as_param(), gb.wq_scale.as_param(),
+            gb.wk_pos.as_param(), gb.wk_neg.as_param(), gb.wk_scale.as_param(),
+            d_q_proj.as_param(), d_k_proj.as_param(),
+            arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut qk_i32),
+        ];
+        unsafe {
+            drv.launch(k.qk_proj_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut qk_p)?;
+        }
+
+        let mut v_p = [
+            gb.saved_pre_act_pos.as_param(), gb.saved_pre_act_neg.as_param(),
+            gb.wv_pos.as_param(), gb.wv_neg.as_param(), gb.wv_scale.as_param(),
+            gb.saved_v_proj.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut d_i32),
+        ];
+        unsafe {
+            drv.launch(k.ro_proj_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut v_p)?;
+        }
+
+        let mut hopf_p = [
+            gb.saved_normed.as_param(), cur_car.as_param(), d_q_proj.as_param(), d_k_proj.as_param(),
+            gb.saved_v_proj.as_param(), gb.w_conv.as_param(), gb.w_rotor.as_param(),
+            gb.w_sh_k.as_param(), gb.w_sh_q.as_param(), gb.w_sh_out.as_param(),
+            null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+            arg_ptr(&mut b_i32), arg_ptr(&mut t_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut nh_i32),
+        ];
+        unsafe {
+            launch_mixer_fwd(drv, k, &mut hopf_p, null_param(&null_ptr), b_size, d, cfg.num_heads)?;
+        }
+
+        if let Some((ref mut tbl, ref mut s3_blks)) = s3p_gpu {
+            let blk_car_ptr = cur_car.as_param();
+            unsafe {
+                launch_s3_primary_serving_fwd(
+                    drv, pk, tbl, &mut s3_blks[fbi],
+                    gb.saved_normed.as_param(), d_q_proj.as_param(), gb.saved_v_proj.as_param(), blk_car_ptr,
+                    b_size, t_blk, d, qk_i32 as usize, cfg.num_heads, 1024,
+                )?;
+            }
+        }
+
+        let mut pack_p = [
+            cur_car.as_param(), gb.saved_act_pos.as_param(), gb.saved_act_neg.as_param(),
+            if need_act_i8 { gb.saved_act_i8.as_param() } else { null_param(&null_ptr) },
+            null_param(&null_ptr), arg_ptr(&mut ov_yes), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32),
+        ];
+        unsafe {
+            drv.launch(k.pack_rms_int4, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut pack_p)?;
+        }
+
+        let is_moe = s3c_gpu.as_ref().is_some_and(|s| s.2.is_some());
+        if !is_moe {
+            let mut r_p = [
+                gb.saved_act_pos.as_param(), gb.saved_act_neg.as_param(),
+                gb.wgate_pos.as_param(), gb.wgate_neg.as_param(), gb.wgate_scale.as_param(),
+                gb.router_bias.as_param(), gb.expert_ids.as_param(), gb.expert_w_q15.as_param(),
+                null_param(&null_ptr), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut ne_i32),
+            ];
+            unsafe {
+                drv.launch(k.h4_router_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut r_p)?;
+            }
+        }
+
+        let exp_p = [
+            gb.saved_act_pos.as_param(), gb.saved_act_neg.as_param(),
+            gb.expert_ids.as_param(), gb.expert_w_q15.as_param(),
+            gb.shared_up_pos.as_param(), gb.shared_up_neg.as_param(), gb.shared_up_scale.as_param(),
+            gb.shared_dn_pos.as_param(), gb.shared_dn_neg.as_param(), gb.shared_dn_scale.as_param(),
+            gb.up_pos.as_param(), gb.up_neg.as_param(), gb.up_scale.as_param(),
+            gb.down_pos.as_param(), gb.down_neg.as_param(), gb.down_scale.as_param(),
+            cur_car.as_param(), null_param(&null_ptr), null_param(&null_ptr),
+            arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut sinter_i32), arg_ptr(&mut inter_i32),
+        ];
+        if let Some((_, ref mut u4_blks, ref mut moe_opt, ref mut bb, ref mut fi8)) = s3c_gpu {
+            if let Some((ref mut m_tbl, ref mut q12_blks, ref mut ms, (cb_q15, cd_q15))) = moe_opt {
+                let q12_b = &mut q12_blks[fbi];
+                let mut m_ro_i = d as i32;
+                let mut rp = [
+                    gb.saved_act_i8.as_param(),
+                    q12_b.w_r1_q12.as_param(), q12_b.w_r2_q12.as_param(),
+                    q12_b.b1_q12.as_param(), q12_b.b2_q12.as_param(),
+                    d_moe_pi1.as_param(), d_moe_pi2.as_param(), d_moe_wq.as_param(),
+                    d_moe_e240.as_param(), d_moe_wq240.as_param(),
+                    arg_ptr(&mut n_blk_i32), arg_ptr(&mut m_ro_i),
+                ];
+                let grid_e: u32 = if *cd_q15 == 0 { 120 } else { 240 };
+                let u4 = &mut u4_blks[fbi];
+                let mut minter_i = MOE_2I2I_MICRO_INTER as i32;
+                let mut d_u = d as i32;
+                let n_slots = n_blk * MOE_2I2I_ACTIVE_K;
+                let mut ns_i = n_slots as i32;
+                let (mut cbq_i, mut cdq_i) = (*cb_q15, *cd_q15);
+                let cur_car_ptr = cur_car.as_param();
+                unsafe {
+                    drv.launch(pk.moe_2i2i_route_q12, (n_blk.div_ceil(8) as u32, 1, 1), (256, 1, 1), 0, &mut rp)?;
+                    launch_route_buckets_r(drv, k, d_moe_e240.as_param(), bb, 12 * n_blk, 240)?;
+                    let mut pu = [
+                        gb.saved_act_i8.as_param(), u4.up_w8.as_param(), u4.up_g.as_param(),
+                        bb.perm.as_param(), bb.starts.as_param(), ms.u_raw_i64.as_param(),
+                        arg_ptr(&mut minter_i), arg_ptr(&mut d_u),
+                    ];
+                    drv.launch(pk.moe_2i2i_uor_addr4_up_raw, (grid_e, 1, 1), (128, 1, 1), 0, &mut pu)?;
+                    let mut prot = [
+                        ms.u_raw_i64.as_param(), d_moe_pi2.as_param(), m_tbl.quats_q15.as_param(),
+                        d_moe_hid.as_param(), d_moe_hq8.as_param(),
+                        arg_ptr(&mut ns_i), arg_ptr(&mut cbq_i), arg_ptr(&mut cdq_i),
+                    ];
+                    drv.launch(pk.moe_2i2i_rot_up, (n_slots.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut prot)?;
+                    let mut pd = [
+                        d_moe_hq8.as_param(), u4.down_w8.as_param(), u4.down_g.as_param(),
+                        bb.perm.as_param(), bb.starts.as_param(), d_moe_wq240.as_param(),
+                        fi8.contrib.as_param(), arg_ptr(&mut d_u), arg_ptr(&mut minter_i),
+                    ];
+                    drv.launch(pk.uor_addr4_fwd_i8_down, (grid_e, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
+                    let mut pc = [
+                        gb.saved_act_pos.as_param(), gb.saved_act_neg.as_param(),
+                        gb.shared_up_pos.as_param(), gb.shared_up_neg.as_param(), gb.shared_up_scale.as_param(),
+                        gb.shared_dn_pos.as_param(), gb.shared_dn_neg.as_param(), gb.shared_dn_scale.as_param(),
+                        fi8.contrib.as_param(), cur_car_ptr, d_moe_sh_hid.as_param(),
+                        arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut sinter_i32),
+                        arg_ptr(&mut cbq_i), arg_ptr(&mut cdq_i),
+                    ];
+                    drv.launch(pk.moe_2i2i_combine_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut pc)?;
+                }
+            } else {
+                let mut p2 = exp_p.to_vec();
+                p2.push(gb.up_deq.as_param());
+                p2.push(gb.down_deq.as_param());
+                unsafe {
+                    launch_uor_addr4_fwd_i8(
+                        drv, k, pk, &p2, gb.saved_act_i8.as_param(), &mut u4_blks[fbi],
+                        bb, fi8, n_blk, d, cfg.expert_inter, cfg.num_experts,
+                    )?;
+                }
+            }
+        } else if let Some((_, ref mut h_blks, ref mut bb, ref mut fi8)) = hopf_gpu {
+            let mut p2 = exp_p.to_vec();
+            p2.push(gb.up_deq.as_param());
+            p2.push(gb.down_deq.as_param());
+            unsafe {
+                launch_hopf2i_ham_fwd_i8(
+                    drv, k, pk, &p2, gb.saved_act_i8.as_param(), &mut h_blks[fbi],
+                    bb, fi8, n_blk, d, cfg.expert_inter, cfg.num_experts,
+                )?;
+            }
+        } else {
+            let mut p2 = exp_p.to_vec();
+            p2.push(gb.up_deq.as_param());
+            p2.push(gb.down_deq.as_param());
+            unsafe {
+                drv.launch(k.experts_fwd_e8v10, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+            }
+        }
+
+        if let Some((ref sb, ref mut d_w_up_inj)) = s3b_gpu {
+            if fbi + 1 == sb.n_low + sb.n_up {
+                let mut st_i = sb.stride as i32;
+                let mut inj_p = [
+                    d_s3b_lower.as_param(), d_s3b_up.as_param(), d_w_up_inj.as_param(), d_carriers.as_param(),
+                    arg_ptr(&mut b_i32), arg_ptr(&mut t_i32), arg_ptr(&mut st_i), arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(k.s3b_chunk_inject_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut inj_p)?;
+                }
+            }
+        }
+    }
+
+    let mut fpack = [
+        d_carriers.as_param(), d_final_act_pos.as_param(), d_final_act_neg.as_param(),
+        null_param(&null_ptr), null_param(&null_ptr), arg_ptr(&mut ov_no),
+        arg_ptr(&mut n_i32), arg_ptr(&mut d_i32),
+    ];
+    unsafe {
+        drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut fpack)?;
+    }
+    let mut rop = [
+        d_final_act_pos.as_param(), d_final_act_neg.as_param(),
+        d_ro_pos.as_param(), d_ro_neg.as_param(), d_ro_scale.as_param(),
+        d_ro_vec.as_param(), arg_ptr(&mut n_i32), arg_ptr(&mut d_i32), arg_ptr(&mut ro_i32),
+    ];
+    unsafe {
+        drv.launch(k.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop)?;
+    }
+    let mut rpack = [
+        d_ro_vec.as_param(), d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
+        null_param(&null_ptr), null_param(&null_ptr), arg_ptr(&mut ov_no),
+        arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32),
+    ];
+    unsafe {
+        drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack)?;
+    }
+    Ok(())
+}
+
+fn resolve_uort_paths(data_path: &str, mask_path: Option<&str>) -> (String, Option<String>) {
+    let p = Path::new(data_path);
+    if p.is_dir() {
+        let tok = p.join("train.tokens.u16");
+        let msk = p.join("train.mask.u8");
+        let m_opt = mask_path.map(|s| s.to_string()).or_else(|| if msk.exists() { Some(msk.to_string_lossy().into_owned()) } else { None });
+        return (tok.to_string_lossy().into_owned(), m_opt);
+    }
+    let m_opt = mask_path.map(|s| s.to_string()).or_else(|| {
+        if let Some(parent) = p.parent() {
+            let msk = parent.join("train.mask.u8");
+            if msk.exists() && p.file_name().is_some_and(|n| n == "train.tokens.u16") {
+                return Some(msk.to_string_lossy().into_owned());
+            }
+        }
+        None
+    });
+    (data_path.to_string(), m_opt)
+}
+
+/// `--export-uord`: streams teacher forward pass over `train_tokens` (exact lockstep `fill_batch_from_slice`)
+/// and writes SHA-256 verified `UORD v1` shards + `manifest.uord.json`.
+pub fn run_export_uord(
+    model_path: &str,
+    data_path: &str,
+    mask_path: Option<&str>,
+    out_dir: &str,
+    total_tokens: usize,
+    top_k: usize,
+    tokens_per_shard: usize,
+    batch: usize,
+    seq_len: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !(1..=64).contains(&top_k) {
+        return Err(format!("--top-k for --export-uord must be in 1..=64 (got {top_k})").into());
+    }
+    let loaded = UorlV10Model::load_file(model_path)?;
+    let (tok_p, msk_p) = resolve_uort_paths(data_path, mask_path);
+    let ds = UortDataset::load(&tok_p, msk_p.as_deref(), None)?;
+    let val_len = 2_000_000usize.min(ds.tokens.len() / 10);
+    let train_len = ds.tokens.len().saturating_sub(val_len);
+    let train_tokens = &ds.tokens[..train_len];
+    let train_mask = &ds.mask[..train_len];
+    let n_tok = batch * seq_len;
+    let drv = CudaDriver::new(0)?;
+    let (
+        k, cfg, s_inter, ro_dim, shm, pk, mut d_embed_q8, mut gpu_blocks,
+        mut d_ro_pos, mut d_ro_neg, mut d_ro_scale, mut d_voc_pos, mut d_voc_neg, mut d_voc_scale, mut d_voc_bias,
+        mut s3p_gpu, mut hopf_gpu, mut s3c_gpu, mut s3b_gpu,
+    ) = build_v10_forward_kernels(&drv, &loaded, n_tok)?;
+
+    let d = cfg.d_model;
+    let wpr_d = d / 64;
+    let wpr_ro = ro_dim / 64;
+    let qk_dim = cfg.num_heads * shm;
+    let has_moe = loaded.base.moe_2i2i.is_some();
+    let moe_slots = n_tok * MOE_2I2I_ACTIVE_K;
+    let mut d_toks = drv.alloc_zeros::<u16>(n_tok)?;
+    let mut d_carriers = drv.alloc_zeros::<i32>(n_tok * d)?;
+    let mut d_q_proj = drv.alloc_zeros::<i32>(n_tok * qk_dim)?;
+    let mut d_k_proj = drv.alloc_zeros::<i32>(n_tok * qk_dim)?;
+    let mut d_final_act_pos = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?;
+    let mut d_final_act_neg = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?;
+    let mut d_ro_vec = drv.alloc_zeros::<i32>(n_tok * ro_dim)?;
+    let mut d_ro_act_pos = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
+    let mut d_ro_act_neg = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
+    let s3b_up_n = s3b_gpu.as_ref().map_or(1, |(s, _)| (n_tok / s.stride).max(1));
+    let mut d_s3b_lower = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { n_tok * d } else { 1 })?;
+    let mut d_s3b_up = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { s3b_up_n * d } else { 1 })?;
+    let mut d_moe_pi1 = drv.alloc_zeros::<u32>(if has_moe { moe_slots } else { 1 })?;
+    let mut d_moe_pi2 = drv.alloc_zeros::<u32>(if has_moe { moe_slots } else { 1 })?;
+    let mut d_moe_wq = drv.alloc_zeros::<i32>(if has_moe { moe_slots } else { 1 })?;
+    let mut d_moe_e240 = drv.alloc_zeros::<u32>(if has_moe { moe_slots * 2 } else { 1 })?;
+    let mut d_moe_wq240 = drv.alloc_zeros::<i32>(if has_moe { moe_slots * 2 } else { 1 })?;
+    let mut d_moe_hid = drv.alloc_zeros::<i32>(if has_moe { moe_slots * MOE_2I2I_MICRO_INTER } else { 1 })?;
+    let mut d_moe_hq8 = drv.alloc_zeros::<i8>(if has_moe { moe_slots * 2 * MOE_2I2I_MICRO_INTER } else { 1 })?;
+    let mut d_moe_sh_hid = drv.alloc_zeros::<i32>(if has_moe { n_tok * s_inter } else { 1 })?;
+
+    let mut d_scratch_lg = drv.alloc_zeros::<i32>(if cfg.vocab_size > 4096 { n_tok * cfg.vocab_size } else { 1 })?;
+    let mut d_cand_ids = drv.alloc_zeros::<u32>(n_tok * top_k)?;
+    let mut d_cand_q88 = drv.alloc_zeros::<i16>(n_tok * top_k)?;
+
+    let out_path = Path::new(out_dir);
+    std::fs::create_dir_all(out_path)?;
+    let mut h_in = vec![0u16; n_tok];
+    let mut h_tgt = vec![0u16; n_tok];
+    let mut h_msk = vec![0u8; n_tok];
+    let mut h_spk = vec![0u8; n_tok];
+    let cursor_mod = train_tokens.len().saturating_sub(seq_len + 2).max(1);
+    let mut cursor = 0usize;
+    let mut exported_tokens = 0usize;
+    let mut shard_recs: Vec<UordTokenRecord> = Vec::with_capacity(tokens_per_shard);
+    let mut shard_entries: Vec<UordShardEntry> = Vec::new();
+    let mut shard_start_off = 0u64;
+    let mut total_bytes = 0u64;
+    let mut n_i32 = n_tok as i32;
+    let mut ro_i32 = ro_dim as i32;
+    let mut vocab_i32 = cfg.vocab_size as i32;
+    let mut k_i32 = top_k as i32;
+    let t0 = Instant::now();
+
+    let flush_shard = |recs: &mut Vec<UordTokenRecord>,
+                       entries: &mut Vec<UordShardEntry>,
+                       start_off: &mut u64,
+                       tot_bytes: &mut u64|
+     -> Result<(), Box<dyn std::error::Error>> {
+        if recs.is_empty() {
+            return Ok(());
+        }
+        let idx = entries.len();
+        let filename = format!("shard-{idx:06}.uord");
+        let pkt = UordPacket {
+            vocab_size: cfg.vocab_size as u32,
+            top_k: top_k as u32,
+            flags: 0,
+            tokens: std::mem::take(recs),
+        };
+        let encoded = encode_uord_packet(&pkt)?;
+        let sha = sha256_hex(&encoded);
+        let sh_path = out_path.join(&filename);
+        std::fs::write(&sh_path, &encoded)?;
+        let num_tok = pkt.tokens.len() as u64;
+        let byte_len = encoded.len() as u64;
+        let end_off = *start_off + num_tok;
+        entries.push(UordShardEntry {
+            index: idx,
+            filename,
+            num_tokens: num_tok,
+            byte_length: byte_len,
+            token_offset_start: *start_off,
+            token_offset_end: end_off,
+            sha256: sha.clone(),
+            uor_addr: format!("uor://sha256/{sha}"),
+        });
+        *start_off = end_off;
+        *tot_bytes += byte_len;
+        Ok(())
+    };
+
+    while exported_tokens < total_tokens {
+        fill_batch_from_slice(train_tokens, train_mask, cursor, batch, seq_len, &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk);
+        cursor = (cursor + n_tok) % cursor_mod;
+        drv.htod_copy_into(&h_in, &mut d_toks)?;
+        run_v10_backbone_forward(
+            &drv, &k, &pk, cfg, s_inter, ro_dim, batch, seq_len,
+            &mut d_toks, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+            &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec,
+            &mut d_ro_act_pos, &mut d_ro_act_neg, &mut d_embed_q8, &mut gpu_blocks,
+            &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_s3b_lower, &mut d_s3b_up,
+            &mut s3b_gpu, &mut s3p_gpu, &mut hopf_gpu, &mut s3c_gpu,
+            &mut d_moe_pi1, &mut d_moe_pi2, &mut d_moe_wq, &mut d_moe_e240,
+            &mut d_moe_wq240, &mut d_moe_hid, &mut d_moe_hq8, &mut d_moe_sh_hid,
+        )?;
+        let mut tp = [
+            d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
+            d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+            if cfg.vocab_size > 4096 { d_scratch_lg.as_param() } else { d_scratch_lg.as_param() },
+            d_cand_ids.as_param(), d_cand_q88.as_param(),
+            arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32), arg_ptr(&mut k_i32),
+        ];
+        unsafe {
+            drv.launch(pk.teacher_logprob_topk, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut tp)?;
+        }
+        drv.synchronize()?;
+        let ids_h = drv.dtoh_copy(&d_cand_ids)?;
+        let q88_h = drv.dtoh_copy(&d_cand_q88)?;
+        let take = (total_tokens - exported_tokens).min(n_tok);
+        for i in 0..take {
+            let mut cands = Vec::with_capacity(top_k);
+            for j in 0..top_k {
+                cands.push(UordCandidate {
+                    id: ids_h[i * top_k + j],
+                    q88_logprob: q88_h[i * top_k + j],
+                });
+            }
+            shard_recs.push(UordTokenRecord {
+                token_id: h_in[i] as u32,
+                candidates: cands,
+            });
+            if shard_recs.len() >= tokens_per_shard {
+                flush_shard(&mut shard_recs, &mut shard_entries, &mut shard_start_off, &mut total_bytes)?;
+            }
+        }
+        exported_tokens += take;
+        if exported_tokens % (n_tok * 100) == 0 || exported_tokens == total_tokens {
+            let dt = t0.elapsed().as_secs_f64().max(1e-6);
+            println!(
+                "[EXPORT-UORD] {}/{} tokens ({:.1}%) | {:.0} tok/s | shards={}",
+                exported_tokens, total_tokens, 100.0 * exported_tokens as f64 / total_tokens as f64,
+                exported_tokens as f64 / dt, shard_entries.len()
+            );
+        }
+    }
+    flush_shard(&mut shard_recs, &mut shard_entries, &mut shard_start_off, &mut total_bytes)?;
+
+    let man = UordShardManifest {
+        schema_version: 1,
+        format: "UORD-v1-shards".to_string(),
+        vocab_size: cfg.vocab_size as u32,
+        top_k: top_k as u32,
+        flags: 0,
+        tokens_per_shard: tokens_per_shard as u32,
+        total_tokens: exported_tokens as u64,
+        total_bytes,
+        shard_count: shard_entries.len(),
+        shards: shard_entries,
+        manifest_sha256: String::new(),
+        manifest_uor_addr: String::new(),
+    };
+    let man_path = out_path.join("manifest.uord.json");
+    let man_sha = write_uord_manifest(&man, &man_path)?;
+    let dt = t0.elapsed().as_secs_f64().max(1e-6);
+    println!(
+        "[EXPORT-UORD DONE] model={} | tokens={} top_k={} shards={} bytes={:.2} MiB ({}) | {:.1}s ({:.0} tok/s) | manifest={} sha256={}",
+        model_path, exported_tokens, top_k, man.shard_count, (total_bytes as f64) / 1048576.0,
+        total_bytes, dt, exported_tokens as f64 / dt, man_path.display(), man_sha
+    );
+    Ok(())
+}
+
+/// Evaluates `256`-cell CSR argmax recall vs full-vocab exact readout AND measures GPU readout latency speedup
+/// on held-out `clean_direct` (or dataset) validation tokens.
+pub fn run_eval_csr_recall(
+    model_path: &str,
+    data_path: &str,
+    mask_path: Option<&str>,
+    topk_list: &[usize],
+    eval_batches: usize,
+    batch: usize,
+    seq_len: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded = UorlV10Model::load_file(model_path)?;
+    let (ds, val_len) = if let Some(v_str) = data_path.strip_prefix("synth:") {
+        let v: usize = v_str.parse().map_err(|_| format!("invalid synth vocab '{v_str}'"))?;
+        let n_tot = (batch * seq_len * 4).max(32_768);
+        let ds = build_synthetic_smoke_dataset(v, n_tot);
+        let vl = (ds.tokens.len() / 5).max(batch * seq_len + 4).min(ds.tokens.len() / 2);
+        (ds, vl)
+    } else {
+        let (tok_p, msk_p) = resolve_uort_paths(data_path, mask_path);
+        let ds = UortDataset::load(&tok_p, msk_p.as_deref(), None)?;
+        let vl = 2_000_000usize.min(ds.tokens.len() / 10);
+        (ds, vl)
+    };
+    let train_len = ds.tokens.len().saturating_sub(val_len);
+    let val_tokens = &ds.tokens[train_len..];
+    let val_mask = &ds.mask[train_len..];
+    let n_tok = batch * seq_len;
+    let drv = CudaDriver::new(0)?;
+    let (
+        k, cfg, s_inter, ro_dim, shm, pk, mut d_embed_q8, mut gpu_blocks,
+        mut d_ro_pos, mut d_ro_neg, mut d_ro_scale, mut d_voc_pos, mut d_voc_neg, mut d_voc_scale, mut d_voc_bias,
+        mut s3p_gpu, mut hopf_gpu, mut s3c_gpu, mut s3b_gpu,
+    ) = build_v10_forward_kernels(&drv, &loaded, n_tok)?;
+
+    let d = cfg.d_model;
+    let wpr_d = d / 64;
+    let wpr_ro = ro_dim / 64;
+    let qk_dim = cfg.num_heads * shm;
+    let has_moe = loaded.base.moe_2i2i.is_some();
+    let moe_slots = n_tok * MOE_2I2I_ACTIVE_K;
+    let mut d_toks = drv.alloc_zeros::<u16>(n_tok)?;
+    let mut d_tgts = drv.alloc_zeros::<u16>(n_tok)?;
+    let mut d_msk = drv.alloc_zeros::<u8>(n_tok)?;
+    let mut d_carriers = drv.alloc_zeros::<i32>(n_tok * d)?;
+    let mut d_q_proj = drv.alloc_zeros::<i32>(n_tok * qk_dim)?;
+    let mut d_k_proj = drv.alloc_zeros::<i32>(n_tok * qk_dim)?;
+    let mut d_final_act_pos = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?;
+    let mut d_final_act_neg = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?;
+    let mut d_ro_vec = drv.alloc_zeros::<i32>(n_tok * ro_dim)?;
+    let mut d_ro_act_pos = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
+    let mut d_ro_act_neg = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
+    let s3b_up_n = s3b_gpu.as_ref().map_or(1, |(s, _)| (n_tok / s.stride).max(1));
+    let mut d_s3b_lower = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { n_tok * d } else { 1 })?;
+    let mut d_s3b_up = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { s3b_up_n * d } else { 1 })?;
+    let mut d_moe_pi1 = drv.alloc_zeros::<u32>(if has_moe { moe_slots } else { 1 })?;
+    let mut d_moe_pi2 = drv.alloc_zeros::<u32>(if has_moe { moe_slots } else { 1 })?;
+    let mut d_moe_wq = drv.alloc_zeros::<i32>(if has_moe { moe_slots } else { 1 })?;
+    let mut d_moe_e240 = drv.alloc_zeros::<u32>(if has_moe { moe_slots * 2 } else { 1 })?;
+    let mut d_moe_wq240 = drv.alloc_zeros::<i32>(if has_moe { moe_slots * 2 } else { 1 })?;
+    let mut d_moe_hid = drv.alloc_zeros::<i32>(if has_moe { moe_slots * MOE_2I2I_MICRO_INTER } else { 1 })?;
+    let mut d_moe_hq8 = drv.alloc_zeros::<i8>(if has_moe { moe_slots * 2 * MOE_2I2I_MICRO_INTER } else { 1 })?;
+    let mut d_moe_sh_hid = drv.alloc_zeros::<i32>(if has_moe { n_tok * s_inter } else { 1 })?;
+
+    let mut d_pred_full = drv.alloc_zeros::<u32>(n_tok)?;
+    let mut d_pred_csr = drv.alloc_zeros::<u32>(n_tok)?;
+    let mut d_acc = drv.alloc_zeros::<f32>(3)?;
+
+    let mut csr_gpus = Vec::with_capacity(topk_list.len());
+    for &tk in topk_list {
+        let tb = Instant::now();
+        let csr = build_csr_readout_from_vocab(&loaded.base.vocab_rows, &loaded.base.vocab_bias_q8, tk, 0x503B_C552)?;
+        let dt_b = tb.elapsed().as_secs_f64();
+        println!(
+            "[CSR-BUILD] model={} V={} topk={} cells=256 trailer={} B built in {:.3}s",
+            model_path, cfg.vocab_size, tk, csr.trailer_bytes(), dt_b
+        );
+        csr_gpus.push((tk, CsrReadoutGpu::upload(&drv, &csr)?));
+    }
+
+    let mut h_in = vec![0u16; n_tok];
+    let mut h_tgt = vec![0u16; n_tok];
+    let mut h_msk = vec![0u8; n_tok];
+    let mut h_spk = vec![0u8; n_tok];
+    let mut n_i32 = n_tok as i32;
+    let mut ro_i32 = ro_dim as i32;
+    let mut vocab_i32 = cfg.vocab_size as i32;
+    let null_ptr: CUdeviceptr = 0;
+
+    let mut full_time_s = 0.0f64;
+    let mut full_agree_cnt = vec![0usize; topk_list.len()];
+    let mut csr_top1_hits = vec![0usize; topk_list.len()];
+    let mut csr_time_s = vec![0.0f64; topk_list.len()];
+    let mut active_cnt = 0usize;
+    let mut full_top1_hits = 0usize;
+    let stride = val_tokens.len().saturating_sub(seq_len + 2) / eval_batches.max(1);
+    drv.zero_buf(&mut d_acc)?;
+
+    for eb in 0..eval_batches {
+        fill_batch_from_slice(val_tokens, val_mask, eb * stride, batch, seq_len, &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk);
+        drv.htod_copy_into(&h_in, &mut d_toks)?;
+        drv.htod_copy_into(&h_tgt, &mut d_tgts)?;
+        drv.htod_copy_into(&h_msk, &mut d_msk)?;
+        run_v10_backbone_forward(
+            &drv, &k, &pk, cfg, s_inter, ro_dim, batch, seq_len,
+            &mut d_toks, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+            &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec,
+            &mut d_ro_act_pos, &mut d_ro_act_neg, &mut d_embed_q8, &mut gpu_blocks,
+            &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_s3b_lower, &mut d_s3b_up,
+            &mut s3b_gpu, &mut s3p_gpu, &mut hopf_gpu, &mut s3c_gpu,
+            &mut d_moe_pi1, &mut d_moe_pi2, &mut d_moe_wq, &mut d_moe_e240,
+            &mut d_moe_wq240, &mut d_moe_hid, &mut d_moe_hq8, &mut d_moe_sh_hid,
+        )?;
+        drv.synchronize()?;
+
+        let tf = Instant::now();
+        if cfg.vocab_size > 4096 {
+            let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
+            let mut rp = [
+                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
+                d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                d_pred_full.as_param(), d_acc.as_param(), null_param(&null_ptr),
+                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut k0), arg_ptr(&mut a0), arg_ptr(&mut t1),
+            ];
+            unsafe {
+                drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?;
+            }
+        } else {
+            let mut rp = [
+                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
+                d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                null_param(&null_ptr), null_param(&null_ptr), d_pred_full.as_param(),
+                d_acc.as_param(), null_param(&null_ptr),
+                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+            ];
+            unsafe {
+                drv.launch(k.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?;
+            }
+        }
+        drv.synchronize()?;
+        full_time_s += tf.elapsed().as_secs_f64();
+        let fp = drv.dtoh_copy(&d_pred_full)?;
+
+        for i in 0..n_tok {
+            if h_msk[i] != 0 {
+                active_cnt += 1;
+                if fp[i] == h_tgt[i] as u32 {
+                    full_top1_hits += 1;
+                }
+            }
+        }
+
+        for (ci, &mut (_tk, ref mut cg)) in csr_gpus.iter_mut().enumerate() {
+            let mut kc = cg.top_k_cells;
+            let tc = Instant::now();
+            let mut cp = [
+                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
+                cg.c_pos.as_param(), cg.c_neg.as_param(), cg.c_scale.as_param(),
+                cg.cell_bias_q8.as_param(), cg.cell_offsets.as_param(), cg.cell_tokens.as_param(),
+                d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                d_pred_csr.as_param(), null_param(&null_ptr),
+                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32), arg_ptr(&mut kc),
+            ];
+            unsafe {
+                drv.launch(pk.csr_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut cp)?;
+            }
+            drv.synchronize()?;
+            csr_time_s[ci] += tc.elapsed().as_secs_f64();
+            let cpred = drv.dtoh_copy(&d_pred_csr)?;
+            for i in 0..n_tok {
+                if h_msk[i] != 0 {
+                    if cpred[i] == fp[i] {
+                        full_agree_cnt[ci] += 1;
+                    }
+                    if cpred[i] == h_tgt[i] as u32 {
+                        csr_top1_hits[ci] += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let acc = drv.dtoh_copy(&d_acc)?;
+    let full_nll = (acc[0] as f64) / (acc[1] as f64).max(1.0);
+    let full_top1_pct = 100.0 * (full_top1_hits as f64) / (active_cnt.max(1) as f64);
+    let tot_eval_toks = (eval_batches * n_tok) as f64;
+    let full_ms = full_time_s * 1000.0;
+    println!(
+        "[CSR-EVAL BASE] model={} V={} tokens={} active={} | full_val_NLL={:.4} full_Top1={:.2}% | full_readout_time={:.2}ms ({:.2}M tok/s)",
+        model_path, cfg.vocab_size, eval_batches * n_tok, active_cnt, full_nll, full_top1_pct, full_ms,
+        tot_eval_toks / full_time_s.max(1e-9) / 1e6
+    );
+    for (ci, &(tk, _)) in csr_gpus.iter().enumerate() {
+        let agree_pct = 100.0 * (full_agree_cnt[ci] as f64) / (active_cnt.max(1) as f64);
+        let csr_top1_pct = 100.0 * (csr_top1_hits[ci] as f64) / (active_cnt.max(1) as f64);
+        let csr_ms = csr_time_s[ci] * 1000.0;
+        let speedup = full_time_s / csr_time_s[ci].max(1e-9);
+        println!(
+            "[CSR-EVAL topk={:2}] argmax_agree_vs_full={:.2}% | csr_Top1={:.2}% (vs full {:.2}%) | csr_time={:.2}ms ({:.2}M tok/s) | readout_speedup={:.2}x",
+            tk, agree_pct, csr_top1_pct, full_top1_pct, csr_ms, tot_eval_toks / csr_time_s[ci].max(1e-9) / 1e6, speedup
+        );
+    }
     Ok(())
 }

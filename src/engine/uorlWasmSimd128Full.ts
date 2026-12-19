@@ -27,6 +27,7 @@ import {
   UORL_V10_WEIGHT_CODE_E8,
   UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
   UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4,
+  type UorlCsrReadoutConfig,
   type UorlV10ExpertSection,
   B4_PERM_FLAT_U8,
   align4096,
@@ -144,6 +145,7 @@ export interface WasmFullModelLike {
   s3Primary?: WasmS3PrimaryConfigLike;
   tile4Codebooks?: WasmTile4CodebooksLike;
   moe2i2i?: WasmMoE2I2IConfigLike;
+  csrReadout?: UorlCsrReadoutConfig;
 }
 
 export interface WasmRuntimeStateLike {
@@ -220,6 +222,61 @@ function simdOp(opcode: number): number[] {
   return [0xfd, ...uleb(opcode)];
 }
 
+/** 736 B SIMD128 LUT for Tile4 B_4: [b4Perm(96 B), permMask16(384 B), signVecI16x8(256 B)]. */
+const B4_SIMD_LUT_BYTES = 96 + 24 * 16 + 16 * 16;
+
+function buildB4SimdLut(): Uint8Array {
+  const out = new Uint8Array(B4_SIMD_LUT_BYTES);
+  out.set(B4_PERM_FLAT_U8, 0);
+  // permMask16[perm_id * 16 + r*4 + c] = r*4 + B4_PERM[perm_id][c]
+  for (let p = 0; p < 24; p++) {
+    const dst = 96 + p * 16;
+    const p0 = B4_PERM_FLAT_U8[p * 4 + 0];
+    const p1 = B4_PERM_FLAT_U8[p * 4 + 1];
+    const p2 = B4_PERM_FLAT_U8[p * 4 + 2];
+    const p3 = B4_PERM_FLAT_U8[p * 4 + 3];
+    for (let r = 0; r < 4; r++) {
+      const rb = r * 4;
+      out[dst + rb + 0] = rb + p0;
+      out[dst + rb + 1] = rb + p1;
+      out[dst + rb + 2] = rb + p2;
+      out[dst + rb + 3] = rb + p3;
+    }
+  }
+  // signVecI16x8[sign_mask][0..8] = [s0,s1,s2,s3, s0,s1,s2,s3]
+  const signI16 = new Int16Array(out.buffer, 480, 16 * 8);
+  for (let sm = 0; sm < 16; sm++) {
+    const dst = sm * 8;
+    for (let c = 0; c < 4; c++) {
+      const s = (sm & (1 << c)) !== 0 ? -1 : 1;
+      signI16[dst + c] = s;
+      signI16[dst + 4 + c] = s;
+    }
+  }
+  return out;
+}
+
+const B4_SIMD_LUT = buildB4SimdLut();
+
+/**
+ * Precompute L1-resident cbScaled[q][tid][k] = trunc((q * clamp(cb[tid][k], -127, 127)) / 8).
+ * Exactness: canonical cb ∈ [-127,127], q ∈ 0..7, s ∈ {+1,-1} => trunc(q*s*cb/8) === s*trunc(q*cb/8).
+ */
+function buildTile4CbScaled(cbI8: Int8Array, kTiles: number): Int8Array {
+  const tileBytes = kTiles * 16;
+  const out = new Int8Array(8 * tileBytes);
+  for (let q = 1; q < 8; q++) {
+    const qBase = q * tileBytes;
+    for (let i = 0; i < tileBytes; i++) {
+      let v = cbI8[i];
+      if (v < -127) v = -127;
+      else if (v > 127) v = 127;
+      out[qBase + i] = Math.trunc((q * v) / 8);
+    }
+  }
+  return out;
+}
+
 // ============================================================================
 // 2. UNIFIED FULL-MODEL WASM SIMD128 MODULE BUILDER
 // ============================================================================
@@ -250,6 +307,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
 
   const v128Load = (align = 2, offset = 0) => [...simdOp(0x00), ...uleb(align), ...uleb(offset)];
   const v128Load8x8S = (align = 3, offset = 0) => [...simdOp(0x01), ...uleb(align), ...uleb(offset)];
+  const v128Load64Splat = (align = 3, offset = 0) => [...simdOp(0x0a), ...uleb(align), ...uleb(offset)];
   const v128ConstI32x4 = (a: number, b: number, c: number, d: number): number[] => {
     const buf = new ArrayBuffer(16);
     const dv = new DataView(buf);
@@ -266,6 +324,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     l2 * 4, l2 * 4 + 1, l2 * 4 + 2, l2 * 4 + 3,
     l3 * 4, l3 * 4 + 1, l3 * 4 + 2, l3 * 4 + 3,
   ];
+  const i8x16Swizzle = () => simdOp(0x0e);
   const i16x8Splat = () => simdOp(0x10);
   const i32x4Splat = () => simdOp(0x11);
   const i32x4Extract = (lane: number) => [...simdOp(0x1b), lane];
@@ -275,6 +334,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   const i16x8ExtAddS = () => simdOp(0x7c); // i16x8.extadd_pairwise_i8x16_s
   const i32x4ExtAddS = () => simdOp(0x7e); // i32x4.extadd_pairwise_i16x8_s
   const i16x8ExtendLowI8x16S = () => simdOp(0x87);
+  const i16x8ExtendHighI8x16S = () => simdOp(0x88);
   const i16x8Add = () => simdOp(0x8e);
   const i16x8Sub = () => simdOp(0x91);
   const i16x8Mul = () => simdOp(0x95);
@@ -344,6 +404,8 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   const FN_HAM2_DOWN_ACCUM = 17;    // (zaPtr, zbPtr, iPtr, qPtr, gPtr, actPtr, outPtr, rows, gCols, wQ15) -> ()
   const FN_TILE4_MATVEC_ACC = 18;   // (b4PermPtr, cbPtr, iPtr, qPtr, gPtr, actI32Ptr, outPtr, rows, gCols, mode, wQ15) -> ()
   const FN_MOE_2I2I_STEP = 19;      // (modelDescPtr, blkDescPtr, stateDescPtr, blockIdx) -> ()
+  const FN_TILE4_MATVEC_SIMD = 20;  // (b4LutPtr, cbScaledPtr, kTiles, iPtr, qPtr, gPtr, actI16Ptr, outPtr, rows, gCols, mode, wQ15) -> ()
+  const FN_CSR_ARGMAX_VOCAB = 21;   // (modelDescPtr, stateDescPtr, vPos, vNeg, vScale, vBias, roPos, roNeg, vocab, roBytes) -> i32
 
   const mkType = (params: number[], results: number[]) => [
     0x60,
@@ -374,6 +436,8 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     mkType([I32, I32, I32, I32, I32, I32, I32, I32, I32, I32], []),                  // 17: ham2_down_accum
     mkType([I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32], []),             // 18: tile4_matvec_acc
     mkType([I32, I32, I32, I32], []),                                                // 19: moe_2i2i_step
+    mkType([I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32], []),        // 20: tile4_matvec_simd
+    mkType([I32, I32, I32, I32, I32, I32, I32, I32, I32, I32], [I32]),               // 21: csr_argmax_vocab
   ];
   const typeSection = wasmSection(1, [types.length, ...types.flat()]);
 
@@ -387,11 +451,11 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   ]);
 
   const funcSection = wasmSection(3, [
-    20, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+    22, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
   ]);
 
   const exportSection = wasmSection(7, [
-    8,
+    9,
     ...encStr('forward_step_full'),
     0x00,
     FN_FORWARD_STEP,
@@ -416,6 +480,9 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ...encStr('moe_2i2i_step_wasm'),
     0x00,
     FN_MOE_2I2I_STEP,
+    ...encStr('tile4_matvec_simd_wasm'),
+    0x00,
+    FN_TILE4_MATVEC_SIMD,
   ]);
 
   const wrapBody = (code: number[]) => [...uleb(code.length), ...code];
@@ -1911,23 +1978,6 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
             ...i32Const(32768), ...localGet(L_w0), 0x6b, ...localSet(L_w1),
             0x1a,
 
-            // If v10 Tile4 standalone, widen actI16[0..d] -> moeActI32Ptr[0..d] once per block
-            ...localGet(L_isV10),
-            ...localGet(0), ...i32Load(164), ...i32Const(UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4), 0x46, 0x71,
-            0x04, 0x40,
-              ...i32Const(0), ...localSet(L_i),
-              0x02, 0x40,
-                0x03, 0x40,
-                  ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
-                  ...localGet(1), ...i32Load(168), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
-                  ...localGet(1), ...i32Load(84), ...localGet(L_i), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0),
-                  ...i32Store(0),
-                  ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
-                  0x0c, 0,
-                0x0b,
-              0x0b,
-            0x0b,
-
             // Routed Top-2 Experts (k = 0, 1)
             ...i32Const(0), ...localSet(L_k),
             0x02, 0x40,
@@ -1949,18 +1999,19 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
                   // Dispatch Tile4 (4) vs Ham2 (3) vs E8 (1)
                   ...localGet(0), ...i32Load(164), ...i32Const(UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4), 0x46,
                   0x04, 0x40,
-                    // Tile4 up (mode 1)
-                    ...localGet(0), ...i32Load(176), // b4PermPtr
-                    ...localGet(L_bDesc), ...i32Load(120), // tile4UpCbPtr
+                    // Tile4 SIMD up (mode 1) directly on actI16
+                    ...localGet(0), ...i32Load(176), // b4SimdLutPtr
+                    ...localGet(L_bDesc), ...i32Load(144), // tile4UpCbScaledPtr
+                    ...localGet(0), ...i32Load(180), // kTiles
                     ...localGet(0), ...i32Load(84), ...localGet(L_matOff), ...i32Const(32), 0x6c, 0x6a,
                     ...localGet(0), ...i32Load(88), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
                     ...localGet(0), ...i32Load(92), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
-                    ...localGet(1), ...i32Load(168), // moeActI32Ptr
+                    ...localGet(1), ...i32Load(84), // actI16Ptr
                     ...localGet(L_hidden),
                     ...localGet(L_inter),
                     ...localGet(L_d), ...i32Const(6), 0x76,
                     ...i32Const(1), ...i32Const(0),
-                    ...callFn(FN_TILE4_MATVEC_ACC),
+                    ...callFn(FN_TILE4_MATVEC_SIMD),
                   0x05,
                     ...localGet(0), ...i32Load(164), ...i32Const(UORL_V10_WEIGHT_CODE_HOPF2I_HAM2), 0x46,
                     0x04, 0x40,
@@ -2005,10 +2056,6 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
                       0x0b,
                       ...localSet(L_tmp),
                       ...localGet(L_tmp2), ...localGet(L_i), ...i32Const(1), 0x74, 0x6a, ...localGet(L_tmp), ...i32Store16(0),
-                      ...localGet(1), ...i32Load(192), ...i32Const(0), 0x47,
-                      0x04, 0x40,
-                        ...localGet(1), ...i32Load(192), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...localGet(L_tmp), ...i32Store(0),
-                      0x0b,
                       ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
                       0x0c, 0,
                     0x0b,
@@ -2016,18 +2063,19 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
                   ...localGet(L_matOff), ...localGet(0), ...i32Load(96), 0x6a, ...localSet(L_matOff),
                   ...localGet(0), ...i32Load(164), ...i32Const(UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4), 0x46,
                   0x04, 0x40,
-                    // Tile4 down accum i32 (mode 2)
-                    ...localGet(0), ...i32Load(176),
-                    ...localGet(L_bDesc), ...i32Load(124), // tile4DownCbPtr
+                    // Tile4 SIMD down accum i32 (mode 2) directly on hidI16
+                    ...localGet(0), ...i32Load(176), // b4SimdLutPtr
+                    ...localGet(L_bDesc), ...i32Load(148), // tile4DownCbScaledPtr
+                    ...localGet(0), ...i32Load(180), // kTiles
                     ...localGet(0), ...i32Load(84), ...localGet(L_matOff), ...i32Const(32), 0x6c, 0x6a,
                     ...localGet(0), ...i32Load(88), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
                     ...localGet(0), ...i32Load(92), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
-                    ...localGet(1), ...i32Load(192), // moeHqbPtr (i32)
+                    ...localGet(1), ...i32Load(88), // hidI16Ptr
                     ...localGet(L_expOut),
                     ...localGet(L_d),
                     ...localGet(L_inter), ...i32Const(6), 0x76,
                     ...i32Const(2), ...localGet(L_wQ15),
-                    ...callFn(FN_TILE4_MATVEC_ACC),
+                    ...callFn(FN_TILE4_MATVEC_SIMD),
                   0x05,
                     ...localGet(0), ...i32Load(164), ...i32Const(UORL_V10_WEIGHT_CODE_HOPF2I_HAM2), 0x46,
                     0x04, 0x40,
@@ -2278,14 +2326,26 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
       ...i32Const(0), ...localGet(0), ...i32Load(112),
       ...callFn(FN_ENCODE_INT4),
 
-      // Fused SIMD128 vocab argmax (with optional repetition penaltyPtr)
-      ...localGet(0), ...i32Load(64), ...localGet(0), ...i32Load(68),
-      ...localGet(0), ...i32Load(72), ...localGet(0), ...i32Load(76),
-      ...localGet(1), ...i32Load(60), ...localGet(1), ...i32Load(64),
-      ...localGet(3),
-      ...localGet(0), ...i32Load(28),
-      ...localGet(0), ...i32Load(112),
-      ...callFn(FN_VOCAB_ARGMAX_INT4),
+      // Fused SIMD128 two-stage 256-cell CSR readout (when csrActive==1 && penaltyPtr==0),
+      // otherwise full-vocab SIMD128 argmax (with optional repetition penaltyPtr).
+      ...localGet(0), ...i32Load(204), ...localGet(3), 0x45, 0x71,
+      0x04, I32,
+        ...localGet(0), ...localGet(1),
+        ...localGet(0), ...i32Load(64), ...localGet(0), ...i32Load(68),
+        ...localGet(0), ...i32Load(72), ...localGet(0), ...i32Load(76),
+        ...localGet(1), ...i32Load(60), ...localGet(1), ...i32Load(64),
+        ...localGet(0), ...i32Load(28),
+        ...localGet(0), ...i32Load(112),
+        ...callFn(FN_CSR_ARGMAX_VOCAB),
+      0x05,
+        ...localGet(0), ...i32Load(64), ...localGet(0), ...i32Load(68),
+        ...localGet(0), ...i32Load(72), ...localGet(0), ...i32Load(76),
+        ...localGet(1), ...i32Load(60), ...localGet(1), ...i32Load(64),
+        ...localGet(3),
+        ...localGet(0), ...i32Load(28),
+        ...localGet(0), ...i32Load(112),
+        ...callFn(FN_VOCAB_ARGMAX_INT4),
+      0x0b,
       0x0b,
     ]);
   })();
@@ -3306,36 +3366,41 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
       ...localTee(L_d1), ...i64Const(7), 0x55,
       0x04, I32, ...i32Const(7), 0x05, ...localGet(L_d1), 0xa7, 0x0b,
       ...localSet(L_tmp2),
-      ...localGet(L_hqdPtr), ...localGet(L_i), ...i32Const(laneOff), 0x6a, ...i32Const(2), 0x74, 0x6a,
+      ...localGet(L_hqdPtr), ...localGet(L_i), ...i32Const(laneOff), 0x6a, ...i32Const(1), 0x74, 0x6a,
       ...localGet(valLocal), ...i64Const(0), 0x53,
       0x04, I32, ...i32Const(0), ...localGet(L_tmp2), 0x6b, 0x05, ...localGet(L_tmp2), 0x0b,
-      ...i32Store(0),
+      ...i32Store16(0),
     ];
 
+    // Reuse L_actI32Ptr(22) as L_kTiles, L_hI8Ptr(23) as L_rowOff; add 2 v128 locals (68, 69) for router dot
+    const L_kTiles = L_actI32Ptr;
+    const L_rowOff = L_hI8Ptr;
+    const V_acc0 = 68;
+    const V_acc1 = 69;
+
     return wrapBody([
-      2, 41, I32, 23, I64,
+      3, 41, I32, 23, I64, 2, V128,
       ...localGet(0), ...i32Load(8), ...localSet(L_d),
       ...localGet(0), ...i32Load(12), ...localSet(L_inter),
       ...localGet(0), ...i32Load(188), ...localSet(L_roDim),
       ...localGet(L_roDim), ...i32Const(1), 0x76, ...localSet(L_half),
       ...localGet(0), ...i32Load(96), ...localSet(L_gpm),
       ...localGet(0), ...i32Load(176), ...localSet(L_b4PermPtr),
+      ...localGet(0), ...i32Load(180), ...localSet(L_kTiles),
       ...localGet(0), ...i32Load(200), ...localSet(L_quatsPtr),
       ...localGet(0), ...i32Load(84), ...localSet(L_iPtr),
       ...localGet(0), ...i32Load(88), ...localSet(L_qPtr),
       ...localGet(0), ...i32Load(92), ...localSet(L_gPtr),
       ...localGet(0), ...i32Load(192), 0xad, ...localSet(L_cBase),
       ...localGet(0), ...i32Load(196), 0xad, ...localSet(L_cDelta),
-      ...localGet(1), ...i32Load(120), ...localSet(L_upCbPtr),
-      ...localGet(1), ...i32Load(124), ...localSet(L_dnCbPtr),
+      ...localGet(1), ...i32Load(144), ...localSet(L_upCbPtr), // tile4UpCbScaledPtr
+      ...localGet(1), ...i32Load(148), ...localSet(L_dnCbPtr), // tile4DownCbScaledPtr
       ...localGet(1), ...i32Load(128), ...localSet(L_wR1Ptr),
       ...localGet(1), ...i32Load(132), ...localSet(L_wR2Ptr),
       ...localGet(1), ...i32Load(136), ...localSet(L_b1Ptr),
       ...localGet(1), ...i32Load(140), ...localSet(L_b2Ptr),
       ...localGet(2), ...i32Load(84), ...localSet(L_actI16Ptr),
       ...localGet(2), ...i32Load(32), ...localSet(L_expOutPtr),
-      ...localGet(2), ...i32Load(168), ...localSet(L_actI32Ptr),
-      ...localGet(2), ...i32Load(172), ...localSet(L_hI8Ptr),
       ...localGet(2), ...i32Load(176), ...localSet(L_uBasePtr),
       ...localGet(2), ...i32Load(180), ...localSet(L_uDeltaPtr),
       ...localGet(2), ...i32Load(184), ...localSet(L_rBasePtr),
@@ -3348,17 +3413,11 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
       ...localGet(2), ...i32Load(212), ...localSet(L_sel1Ptr),
       ...localGet(2), ...i32Load(216), ...localSet(L_scrPtr),
 
-      // 1. Widen actI16[0..d] -> actI32[0..d], copy hI8[0..roDim], zero rBase/rDelta[0..d]
+      // 1. Zero rBase/rDelta[0..d] (actI16 read directly by SIMD router & Tile4 SIMD!)
       ...i32Const(0), ...localSet(L_i),
       0x02, 0x40,
         0x03, 0x40,
           ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
-          ...localGet(L_actI16Ptr), ...localGet(L_i), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), ...localSet(L_tmp),
-          ...localGet(L_actI32Ptr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...localGet(L_tmp), ...i32Store(0),
-          ...localGet(L_i), ...localGet(L_roDim), 0x48,
-          0x04, 0x40,
-            ...localGet(L_hI8Ptr), ...localGet(L_i), 0x6a, ...localGet(L_tmp), ...i32Store8(0),
-          0x0b,
           ...localGet(L_rBasePtr), ...localGet(L_i), ...i32Const(3), 0x74, 0x6a, ...i64Const(0), ...i64Store(0),
           ...localGet(L_rDeltaPtr), ...localGet(L_i), ...i32Const(3), 0x74, 0x6a, ...i64Const(0), ...i64Store(0),
           ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
@@ -3366,7 +3425,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
         0x0b,
       0x0b,
 
-      // 2. Router scores: denom = 3 * max(1, isqrt64(half << 16))
+      // 2. Router scores (SIMD128 i32x4.dot_i16x8_s directly on actI16): denom = 3 * max(1, isqrt64(half << 16))
       ...localGet(L_half), 0xad, ...i64Const(16), 0x86, ...callFn(FN_ISQRT64), ...localTee(L_d0),
       ...i64Const(1), 0x55,
       0x04, I64, ...localGet(L_d0), 0x05, ...i64Const(1), 0x0b,
@@ -3375,19 +3434,41 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
       0x02, 0x40,
         0x03, 0x40,
           ...localGet(L_i), ...i32Const(120), 0x4e, 0x0d, 1,
-          ...i64Const(0), ...localTee(L_d0), ...localSet(L_d1),
-          ...localGet(L_i), ...localGet(L_half), 0x6c, ...localSet(L_tmp),
+          ...v128ConstI32x4(0, 0, 0, 0), ...localTee(V_acc0), ...localSet(V_acc1),
+          ...localGet(L_i), ...localGet(L_half), 0x6c, ...localTee(L_tmp), ...i32Const(1), 0x74, ...localSet(L_rowOff),
           ...i32Const(0), ...localSet(L_j),
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_j), ...i32Const(8), 0x6a, ...localGet(L_half), 0x4a, 0x0d, 1,
+              ...localGet(V_acc0),
+              ...localGet(L_wR1Ptr), ...localGet(L_rowOff), 0x6a, ...localGet(L_j), ...i32Const(1), 0x74, 0x6a, ...v128Load(1, 0),
+              ...localGet(L_actI16Ptr), ...localGet(L_j), ...i32Const(1), 0x74, 0x6a, ...v128Load(1, 0),
+              ...i32x4DotI16x8S(), ...i32x4Add(), ...localSet(V_acc0),
+              ...localGet(V_acc1),
+              ...localGet(L_wR2Ptr), ...localGet(L_rowOff), 0x6a, ...localGet(L_j), ...i32Const(1), 0x74, 0x6a, ...v128Load(1, 0),
+              ...localGet(L_actI16Ptr), ...localGet(L_half), ...localGet(L_j), 0x6a, ...i32Const(1), 0x74, 0x6a, ...v128Load(1, 0),
+              ...i32x4DotI16x8S(), ...i32x4Add(), ...localSet(V_acc1),
+              ...localGet(L_j), ...i32Const(8), 0x6a, ...localSet(L_j),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+          ...localGet(V_acc0), ...i32x4Extract(0), ...localGet(V_acc0), ...i32x4Extract(1), 0x6a,
+          ...localGet(V_acc0), ...i32x4Extract(2), 0x6a, ...localGet(V_acc0), ...i32x4Extract(3), 0x6a,
+          0xac, ...localSet(L_d0),
+          ...localGet(V_acc1), ...i32x4Extract(0), ...localGet(V_acc1), ...i32x4Extract(1), 0x6a,
+          ...localGet(V_acc1), ...i32x4Extract(2), 0x6a, ...localGet(V_acc1), ...i32x4Extract(3), 0x6a,
+          0xac, ...localSet(L_d1),
+          // Scalar tail for half % 8 != 0
           0x02, 0x40,
             0x03, 0x40,
               ...localGet(L_j), ...localGet(L_half), 0x4e, 0x0d, 1,
               ...localGet(L_d0),
-              ...localGet(L_wR1Ptr), ...localGet(L_tmp), ...localGet(L_j), 0x6a, ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
-              ...localGet(L_hI8Ptr), ...localGet(L_j), 0x6a, ...i32Load8S(0), 0xac,
+              ...localGet(L_wR1Ptr), ...localGet(L_rowOff), 0x6a, ...localGet(L_j), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
+              ...localGet(L_actI16Ptr), ...localGet(L_j), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
               0x7e, 0x7c, ...localSet(L_d0),
               ...localGet(L_d1),
-              ...localGet(L_wR2Ptr), ...localGet(L_tmp), ...localGet(L_j), 0x6a, ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
-              ...localGet(L_hI8Ptr), ...localGet(L_half), 0x6a, ...localGet(L_j), 0x6a, ...i32Load8S(0), 0xac,
+              ...localGet(L_wR2Ptr), ...localGet(L_rowOff), 0x6a, ...localGet(L_j), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
+              ...localGet(L_actI16Ptr), ...localGet(L_half), ...localGet(L_j), 0x6a, ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
               0x7e, 0x7c, ...localSet(L_d1),
               ...localGet(L_j), ...i32Const(1), 0x6a, ...localSet(L_j),
               0x0c, 0,
@@ -3539,23 +3620,23 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
 
           // up base: matOff = ((b * 240 + i1) * 2) * gpm
           ...localGet(3), ...i32Const(240), 0x6c, ...localGet(L_i1), 0x6a, ...i32Const(1), 0x74, ...localGet(L_gpm), 0x6c, ...localSet(L_matOff),
-          ...localGet(L_b4PermPtr), ...localGet(L_upCbPtr),
+          ...localGet(L_b4PermPtr), ...localGet(L_upCbPtr), ...localGet(L_kTiles),
           ...localGet(L_iPtr), ...localGet(L_matOff), ...i32Const(32), 0x6c, 0x6a,
           ...localGet(L_qPtr), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
           ...localGet(L_gPtr), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
-          ...localGet(L_actI32Ptr), ...localGet(L_uBasePtr), ...localGet(L_inter), ...localGet(L_d), ...i32Const(6), 0x76,
-          ...i32Const(0), ...i32Const(0), ...callFn(FN_TILE4_MATVEC_ACC),
+          ...localGet(L_actI16Ptr), ...localGet(L_uBasePtr), ...localGet(L_inter), ...localGet(L_d), ...i32Const(6), 0x76,
+          ...i32Const(0), ...i32Const(0), ...callFn(FN_TILE4_MATVEC_SIMD),
 
           // up delta (only if cDelta != 0)
           ...localGet(L_cDelta), ...i64Const(0), 0x52,
           0x04, 0x40,
             ...localGet(3), ...i32Const(240), 0x6c, ...localGet(L_i2), 0x6a, ...i32Const(120), 0x6a, ...i32Const(1), 0x74, ...localGet(L_gpm), 0x6c, ...localSet(L_matOff),
-            ...localGet(L_b4PermPtr), ...localGet(L_upCbPtr),
+            ...localGet(L_b4PermPtr), ...localGet(L_upCbPtr), ...localGet(L_kTiles),
             ...localGet(L_iPtr), ...localGet(L_matOff), ...i32Const(32), 0x6c, 0x6a,
             ...localGet(L_qPtr), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
             ...localGet(L_gPtr), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
-            ...localGet(L_actI32Ptr), ...localGet(L_uDeltaPtr), ...localGet(L_inter), ...localGet(L_d), ...i32Const(6), 0x76,
-            ...i32Const(0), ...i32Const(0), ...callFn(FN_TILE4_MATVEC_ACC),
+            ...localGet(L_actI16Ptr), ...localGet(L_uDeltaPtr), ...localGet(L_inter), ...localGet(L_d), ...i32Const(6), 0x76,
+            ...i32Const(0), ...i32Const(0), ...callFn(FN_TILE4_MATVEC_SIMD),
           0x05,
             ...i32Const(0), ...localSet(L_i),
             0x02, 0x40,
@@ -3616,7 +3697,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
                 0x0b,
                 ...localTee(L_tmp),
                 0xac, ...localSet([L_u0, L_u1, L_u2, L_u3][idx]),
-                ...localGet(L_hqbPtr), ...localGet(L_i), ...i32Const(idx), 0x6a, ...i32Const(2), 0x74, 0x6a,
+                ...localGet(L_hqbPtr), ...localGet(L_i), ...i32Const(idx), 0x6a, ...i32Const(1), 0x74, 0x6a,
                 ...localGet(L_tmp), ...i32Const(0), 0x4a,
                 0x04, I32,
                   ...localGet(L_tmp), ...i32Const(3), 0x6c, ...i32Const(128), 0x6a, ...i32Const(8), 0x75,
@@ -3625,7 +3706,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
                 0x05,
                   ...i32Const(0),
                 0x0b,
-                ...i32Store(0),
+                ...i32Store16(0),
               ]),
               ...localGet(L_q0), ...localGet(L_u0), 0x7e, ...localGet(L_q1), ...localGet(L_u1), 0x7e, 0x7c,
               ...localGet(L_q2), ...localGet(L_u2), 0x7e, 0x7c, ...localGet(L_q3), ...localGet(L_u3), 0x7e, 0x7c,
@@ -3650,23 +3731,23 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
 
           // down base accum i64 (mode 3)
           ...localGet(3), ...i32Const(240), 0x6c, ...localGet(L_i1), 0x6a, ...i32Const(1), 0x74, ...i32Const(1), 0x6a, ...localGet(L_gpm), 0x6c, ...localSet(L_matOff),
-          ...localGet(L_b4PermPtr), ...localGet(L_dnCbPtr),
+          ...localGet(L_b4PermPtr), ...localGet(L_dnCbPtr), ...localGet(L_kTiles),
           ...localGet(L_iPtr), ...localGet(L_matOff), ...i32Const(32), 0x6c, 0x6a,
           ...localGet(L_qPtr), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
           ...localGet(L_gPtr), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
           ...localGet(L_hqbPtr), ...localGet(L_rBasePtr), ...localGet(L_d), ...localGet(L_inter), ...i32Const(6), 0x76,
-          ...i32Const(3), ...localGet(L_wQ15), ...callFn(FN_TILE4_MATVEC_ACC),
+          ...i32Const(3), ...localGet(L_wQ15), ...callFn(FN_TILE4_MATVEC_SIMD),
 
           // down delta accum i64 (only if cDelta != 0)
           ...localGet(L_cDelta), ...i64Const(0), 0x52,
           0x04, 0x40,
             ...localGet(3), ...i32Const(240), 0x6c, ...localGet(L_i2), 0x6a, ...i32Const(120), 0x6a, ...i32Const(1), 0x74, ...i32Const(1), 0x6a, ...localGet(L_gpm), 0x6c, ...localSet(L_matOff),
-            ...localGet(L_b4PermPtr), ...localGet(L_dnCbPtr),
+            ...localGet(L_b4PermPtr), ...localGet(L_dnCbPtr), ...localGet(L_kTiles),
             ...localGet(L_iPtr), ...localGet(L_matOff), ...i32Const(32), 0x6c, 0x6a,
             ...localGet(L_qPtr), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
             ...localGet(L_gPtr), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
             ...localGet(L_hqdPtr), ...localGet(L_rDeltaPtr), ...localGet(L_d), ...localGet(L_inter), ...i32Const(6), 0x76,
-            ...i32Const(3), ...localGet(L_wQ15), ...callFn(FN_TILE4_MATVEC_ACC),
+            ...i32Const(3), ...localGet(L_wQ15), ...callFn(FN_TILE4_MATVEC_SIMD),
           0x0b,
 
           ...localGet(L_k), ...i32Const(1), 0x6a, ...localSet(L_k),
@@ -3692,8 +3773,346 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ]);
   })();
 
+  // --------------------------------------------------------------------------
+  // FN 20: tile4_matvec_simd(b4LutPtr, cbScaledPtr, kTiles, iPtr, qPtr, gPtr, actI16Ptr, outPtr, rows, gCols, mode, wQ15)
+  // Vectorized WASM SIMD128 `i8x16.swizzle` + `i32x4.dot_i16x8_s` mirror of `tile4_matvec_acc`.
+  // Zero floats; 100% bit-exact with `uor_r4_core::v10::tile4_rowtile_acc` and `tile4MatvecAccBigInt`.
+  // --------------------------------------------------------------------------
+  const fnTile4MatvecSimd = (() => {
+    // Params: 0=b4Lut, 1=cbScaled, 2=kTiles, 3=iPtr, 4=qPtr, 5=gPtr, 6=actI16, 7=outPtr, 8=rows, 9=gCols, 10=mode, 11=wQ15
+    // i32 locals (12..30 -> 19 locals):
+    const L_ty = 12, L_tilesY = 13, L_kc = 14, L_gi = 15, L_gVal = 16;
+    const L_qMask = 17, L_s = 18, L_lo = 19, L_tid = 20, L_permId = 21;
+    const L_sign = 22, L_qTile = 23, L_kTilesStride = 24, L_iGrpPtr = 25;
+    const L_xGrpPtr = 26, L_permBase = 27, L_signBase = 28, L_r0 = 29, L_tmp = 30;
+    // i64 locals (31..36 -> 6 locals):
+    const L_a0 = 31, L_a1 = 32, L_a2 = 33, L_a3 = 34, L_gBig = 35, L_tmp64 = 36;
+    // v128 locals (37..40 -> 4 locals):
+    const V_acc01 = 37, V_acc23 = 38, V_perm = 39, V_x = 40;
+
+    const emitOutRow = (accL: number, dr: number) => [
+      ...localGet(10), ...i32Const(0), 0x46,
+      0x04, 0x40,
+        // mode 0: outI64[r0 + dr] = acc
+        ...localGet(7), ...localGet(L_r0), ...i32Const(dr), 0x6a, ...i32Const(3), 0x74, 0x6a,
+        ...localGet(accL), ...i64Store(0),
+      0x05,
+        ...localGet(10), ...i32Const(1), 0x46,
+        0x04, 0x40,
+          // mode 1: outI32[r0 + dr] = acc > 0 ? min(acc >> 16, 4096) : 0
+          ...localGet(7), ...localGet(L_r0), ...i32Const(dr), 0x6a, ...i32Const(2), 0x74, 0x6a,
+          ...localGet(accL), ...i64Const(0), 0x55,
+          0x04, I32,
+            ...localGet(accL), ...i64Const(16), 0x87, ...localTee(L_tmp64),
+            ...i64Const(4096), 0x55,
+            0x04, I32, ...i32Const(4096), 0x05, ...localGet(L_tmp64), 0xa7, 0x0b,
+          0x05,
+            ...i32Const(0),
+          0x0b,
+          ...i32Store(0),
+        0x05,
+          ...localGet(10), ...i32Const(2), 0x46,
+          0x04, 0x40,
+            // mode 2: outI32[r0 + dr] += ((acc >> 18) * wQ15) >> 15
+            ...localGet(7), ...localGet(L_r0), ...i32Const(dr), 0x6a, ...i32Const(2), 0x74, 0x6a, ...localTee(L_tmp),
+            ...localGet(L_tmp), ...i32Load(0),
+            ...localGet(accL), ...i64Const(18), 0x87,
+            ...localGet(11), 0xac, 0x7e, ...i64Const(15), 0x87, 0xa7,
+            0x6a, ...i32Store(0),
+          0x05,
+            // mode 3: outI64[r0 + dr] += ((acc >> 18) * wQ15) >> 15
+            ...localGet(7), ...localGet(L_r0), ...i32Const(dr), 0x6a, ...i32Const(3), 0x74, 0x6a, ...localTee(L_tmp),
+            ...localGet(L_tmp), ...i64Load(0),
+            ...localGet(accL), ...i64Const(18), 0x87,
+            ...localGet(11), 0xac, 0x7e, ...i64Const(15), 0x87,
+            0x7c, ...i64Store(0),
+          0x0b,
+        0x0b,
+      0x0b,
+    ];
+
+    return wrapBody([
+      3, 19, I32, 6, I64, 4, V128,
+      ...localGet(8), ...i32Const(2), 0x76, ...localSet(L_tilesY),
+      ...localGet(2), ...i32Const(4), 0x74, ...localSet(L_kTilesStride),
+      ...localGet(0), ...i32Const(96), 0x6a, ...localSet(L_permBase),
+      ...localGet(0), ...i32Const(480), 0x6a, ...localSet(L_signBase),
+      ...i32Const(0), ...localSet(L_ty),
+      0x02, 0x40,
+        0x03, 0x40,
+          ...localGet(L_ty), ...localGet(L_tilesY), 0x4e, 0x0d, 1,
+          ...i64Const(0), ...localTee(L_a0), ...localTee(L_a1), ...localTee(L_a2), ...localSet(L_a3),
+          ...i32Const(0), ...localSet(L_kc),
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_kc), ...localGet(9), 0x4e, 0x0d, 1,
+              ...localGet(L_ty), ...localGet(9), 0x6c, ...localGet(L_kc), 0x6a, ...localSet(L_gi),
+              ...localGet(5), ...localGet(L_gi), ...i32Const(1), 0x74, 0x6a, ...i32Load16U(0), ...localTee(L_gVal),
+              ...i32Const(0), 0x47,
+              0x04, 0x40,
+                ...localGet(L_gVal), 0xad, ...localSet(L_gBig),
+                ...localGet(4), ...localGet(L_gi), ...i32Const(1), 0x74, 0x6a, ...i32Load16U(0), ...localSet(L_qMask),
+                ...localGet(3), ...localGet(L_gi), ...i32Const(5), 0x74, 0x6a, ...localSet(L_iGrpPtr),
+                ...localGet(6), ...localGet(L_kc), ...i32Const(7), 0x74, 0x6a, ...localSet(L_xGrpPtr),
+                ...v128ConstI32x4(0, 0, 0, 0), ...localTee(V_acc01), ...localSet(V_acc23),
+                ...i32Const(0), ...localSet(L_s),
+                0x02, 0x40,
+                  0x03, 0x40,
+                    ...localGet(L_s), ...i32Const(16), 0x4e, 0x0d, 1,
+                    ...localGet(L_iGrpPtr), ...localGet(L_s), ...i32Const(1), 0x74, 0x6a, ...i32Load16U(0),
+                    ...localTee(L_lo),
+                    ...i32Const(14), 0x76, ...i32Const(3), 0x71,
+                    ...localGet(L_qMask), ...localGet(L_s), 0x76, ...i32Const(1), 0x71, ...i32Const(2), 0x74,
+                    0x72, ...localTee(L_qTile),
+                    ...i32Const(0), 0x47,
+                    0x04, 0x40,
+                      ...localGet(L_lo), ...i32Const(31), 0x71, ...localSet(L_tid),
+                      ...localGet(L_lo), ...i32Const(5), 0x76, ...i32Const(31), 0x71, ...localSet(L_permId),
+                      ...localGet(L_lo), ...i32Const(10), 0x76, ...i32Const(15), 0x71, ...localSet(L_sign),
+                      // permTile = i8x16.swizzle(cbScaled[qTile][tid], permMask16[permId])
+                      ...localGet(1),
+                      ...localGet(L_qTile), ...localGet(L_kTilesStride), 0x6c,
+                      ...localGet(L_tid), ...i32Const(4), 0x74, 0x6a, 0x6a,
+                      ...v128Load(4, 0),
+                      ...localGet(L_permBase), ...localGet(L_permId), ...i32Const(4), 0x74, 0x6a,
+                      ...v128Load(4, 0),
+                      ...i8x16Swizzle(), ...localSet(V_perm),
+                      // xVec = [x0,x1,x2,x3, x0,x1,x2,x3] * signVecI16x8[sign]
+                      ...localGet(L_xGrpPtr), ...localGet(L_s), ...i32Const(3), 0x74, 0x6a,
+                      ...v128Load64Splat(3, 0),
+                      ...localGet(L_signBase), ...localGet(L_sign), ...i32Const(4), 0x74, 0x6a,
+                      ...v128Load(4, 0),
+                      ...i16x8Mul(), ...localSet(V_x),
+                      // acc01 += dot(extend_low(permTile), xVec); acc23 += dot(extend_high(permTile), xVec)
+                      ...localGet(V_acc01),
+                      ...localGet(V_perm), ...i16x8ExtendLowI8x16S(), ...localGet(V_x), ...i32x4DotI16x8S(),
+                      ...i32x4Add(), ...localSet(V_acc01),
+                      ...localGet(V_acc23),
+                      ...localGet(V_perm), ...i16x8ExtendHighI8x16S(), ...localGet(V_x), ...i32x4DotI16x8S(),
+                      ...i32x4Add(), ...localSet(V_acc23),
+                    0x0b,
+                    ...localGet(L_s), ...i32Const(1), 0x6a, ...localSet(L_s),
+                    0x0c, 0,
+                  0x0b,
+                0x0b,
+                // Horizontal pair-add once per 4x64 group, widen to i64, scale by gVal
+                ...localGet(L_a0),
+                ...localGet(V_acc01), ...i32x4Extract(0), ...localGet(V_acc01), ...i32x4Extract(1), 0x6a, 0xac,
+                ...localGet(L_gBig), 0x7e, 0x7c, ...localSet(L_a0),
+                ...localGet(L_a1),
+                ...localGet(V_acc01), ...i32x4Extract(2), ...localGet(V_acc01), ...i32x4Extract(3), 0x6a, 0xac,
+                ...localGet(L_gBig), 0x7e, 0x7c, ...localSet(L_a1),
+                ...localGet(L_a2),
+                ...localGet(V_acc23), ...i32x4Extract(0), ...localGet(V_acc23), ...i32x4Extract(1), 0x6a, 0xac,
+                ...localGet(L_gBig), 0x7e, 0x7c, ...localSet(L_a2),
+                ...localGet(L_a3),
+                ...localGet(V_acc23), ...i32x4Extract(2), ...localGet(V_acc23), ...i32x4Extract(3), 0x6a, 0xac,
+                ...localGet(L_gBig), 0x7e, 0x7c, ...localSet(L_a3),
+              0x0b,
+              ...localGet(L_kc), ...i32Const(1), 0x6a, ...localSet(L_kc),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+          ...localGet(L_ty), ...i32Const(2), 0x74, ...localSet(L_r0),
+          ...emitOutRow(L_a0, 0),
+          ...emitOutRow(L_a1, 1),
+          ...emitOutRow(L_a2, 2),
+          ...emitOutRow(L_a3, 3),
+          ...localGet(L_ty), ...i32Const(1), 0x6a, ...localSet(L_ty),
+          0x0c, 0,
+        0x0b,
+      0x0b,
+      0x0b,
+    ]);
+  })();
+
+  // --------------------------------------------------------------------------
+  // FN 21: csr_argmax_vocab(mDesc, sDesc, vPos, vNeg, vScale, vBias, roPos, roNeg, vocab, roBytes) -> i32
+  // Pure-integer SIMD128 two-stage 256-cell CSR readout argmax (zero floats, zero softmax).
+  // Bit-exact mirror of `uor_r4_core::p3_csr_distill::csr_argmax_vocab_rows_int4`.
+  // --------------------------------------------------------------------------
+  const fnCsrArgmaxVocab = (() => {
+    // Params: 0=mDesc, 1=sDesc, 2=vPos, 3=vNeg, 4=vScale, 5=vBias, 6=roPos, 7=roNeg, 8=vocab, 9=roBytes
+    const L_topK = 10, L_cPos = 11, L_cNeg = 12, L_cScale = 13, L_cBias = 14, L_offsets = 15, L_tokens = 16;
+    const L_topCPtr = 17, L_topSPtr = 18, L_simdEnd = 19, L_p1Off = 20, L_p2Off = 21;
+    const L_c = 22, L_slot = 23, L_j = 24, L_start = 25, L_end = 26, L_pos = 27, L_tok = 28;
+    const L_rowPos = 29, L_rowNeg = 30, L_dot = 31, L_logit = 32, L_bestTok = 33, L_bestLogit = 34;
+    const L_found = 35, L_tmp = 36, L_off = 37;
+    const L_wp64 = 38, L_wn64 = 39, L_ap64 = 40, L_an64 = 41;
+    const L_wpV = 42, L_wnV = 43, L_acc0V = 44, L_acc1V = 45, L_acc2V = 46, L_apV = 47, L_anV = 48;
+
+    return wrapBody([
+      3, 28, I32, 4, I64, 7, V128,
+      ...localGet(0), ...i32Load(208), ...localSet(L_topK),
+      ...localGet(0), ...i32Load(212), ...localSet(L_cPos),
+      ...localGet(0), ...i32Load(216), ...localSet(L_cNeg),
+      ...localGet(0), ...i32Load(220), ...localSet(L_cScale),
+      ...localGet(0), ...i32Load(224), ...localSet(L_cBias),
+      ...localGet(0), ...i32Load(228), ...localSet(L_offsets),
+      ...localGet(0), ...i32Load(232), ...localSet(L_tokens),
+      ...localGet(1), ...i32Load(220), ...localSet(L_topCPtr),
+      ...localGet(1), ...i32Load(224), ...localSet(L_topSPtr),
+      ...localGet(9), ...i32Const(-16), 0x71, ...localSet(L_simdEnd),
+      ...localGet(9), ...localTee(L_p1Off), ...i32Const(1), 0x74, ...localSet(L_p2Off),
+
+      // Init topC[0..topK] = 0x7fffffff, topS[0..topK] = -2147483648
+      ...i32Const(0), ...localSet(L_slot),
+      0x02, 0x40,
+        0x03, 0x40,
+          ...localGet(L_slot), ...localGet(L_topK), 0x4e, 0x0d, 1,
+          ...localGet(L_topCPtr), ...localGet(L_slot), ...i32Const(2), 0x74, 0x6a, ...i32Const(0x7fffffff), ...i32Store(0),
+          ...localGet(L_topSPtr), ...localGet(L_slot), ...i32Const(2), 0x74, 0x6a, ...i32Const(-2147483648), ...i32Store(0),
+          ...localGet(L_slot), ...i32Const(1), 0x6a, ...localSet(L_slot),
+          0x0c, 0,
+        0x0b,
+      0x0b,
+
+      // Stage 1: score all 256 centroids via SIMD128 & select top-K (score DESC, cell ASC)
+      ...i32Const(0), ...localSet(L_c),
+      0x02, 0x40,
+        0x03, 0x40,
+          ...localGet(L_c), ...i32Const(256), 0x4e, 0x0d, 1,
+          ...localGet(L_c), ...localGet(9), 0x6c, ...localTee(L_tmp),
+          ...localGet(L_cPos), 0x6a, ...localSet(L_rowPos),
+          ...localGet(L_tmp), ...localGet(L_cNeg), 0x6a, ...localSet(L_rowNeg),
+          ...emitSignedInt4RowDot({
+            rowPos: L_rowPos, rowNeg: L_rowNeg, actPosParam: 6, actNegParam: 7, bytesPerRowParam: 9,
+            L_off, L_simdEnd, L_p1Off, L_p2Off, L_dot,
+            L_wpV, L_wnV, L_acc0V, L_acc1V, L_acc2V, L_apV, L_anV,
+            L_wp64, L_wn64, L_ap64, L_an64,
+          }),
+          ...localGet(L_dot), 0xac,
+          ...localGet(L_cScale), ...localGet(L_c), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
+          0x7e, ...i64Const(8), 0x87, 0xa7,
+          ...localGet(L_cBias), ...localGet(L_c), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0),
+          0x6a, ...localSet(L_logit),
+          // Insert (c, logit) into sorted top-K
+          ...i32Const(0), ...localSet(L_slot),
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_slot), ...localGet(L_topK), 0x4e, 0x0d, 1,
+              ...localGet(L_topSPtr), ...localGet(L_slot), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...localSet(L_tmp),
+              ...localGet(L_logit), ...localGet(L_tmp), 0x4a,
+              ...localGet(L_logit), ...localGet(L_tmp), 0x46,
+              ...localGet(L_c), ...localGet(L_topCPtr), ...localGet(L_slot), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0x48,
+              0x71, 0x72,
+              0x04, 0x40,
+                ...localGet(L_topK), ...i32Const(1), 0x6b, ...localSet(L_j),
+                0x02, 0x40,
+                  0x03, 0x40,
+                    ...localGet(L_j), ...localGet(L_slot), 0x4c, 0x0d, 1,
+                    ...localGet(L_topSPtr), ...localGet(L_j), ...i32Const(2), 0x74, 0x6a,
+                    ...localGet(L_topSPtr), ...localGet(L_j), ...i32Const(1), 0x6b, ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...i32Store(0),
+                    ...localGet(L_topCPtr), ...localGet(L_j), ...i32Const(2), 0x74, 0x6a,
+                    ...localGet(L_topCPtr), ...localGet(L_j), ...i32Const(1), 0x6b, ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...i32Store(0),
+                    ...localGet(L_j), ...i32Const(1), 0x6b, ...localSet(L_j),
+                    0x0c, 0,
+                  0x0b,
+                0x0b,
+                ...localGet(L_topSPtr), ...localGet(L_slot), ...i32Const(2), 0x74, 0x6a, ...localGet(L_logit), ...i32Store(0),
+                ...localGet(L_topCPtr), ...localGet(L_slot), ...i32Const(2), 0x74, 0x6a, ...localGet(L_c), ...i32Store(0),
+                0x0c, 2,
+              0x0b,
+              ...localGet(L_slot), ...i32Const(1), 0x6a, ...localSet(L_slot),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+          ...localGet(L_c), ...i32Const(1), 0x6a, ...localSet(L_c),
+          0x0c, 0,
+        0x0b,
+      0x0b,
+
+      // Stage 2: score ONLY tokens in top-K CSR cells (logit DESC, tok ASC)
+      ...i32Const(0), ...localSet(L_bestTok),
+      ...i32Const(-2147483648), ...localSet(L_bestLogit),
+      ...i32Const(0), ...localSet(L_found),
+      ...i32Const(0), ...localSet(L_slot),
+      0x02, 0x40,
+        0x03, 0x40,
+          ...localGet(L_slot), ...localGet(L_topK), 0x4e, 0x0d, 1,
+          ...localGet(L_topCPtr), ...localGet(L_slot), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...localSet(L_c),
+          ...localGet(L_offsets), ...localGet(L_c), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...localSet(L_start),
+          ...localGet(L_offsets), ...localGet(L_c), ...i32Const(1), 0x6a, ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...localSet(L_end),
+          ...localGet(L_start), ...localSet(L_pos),
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_pos), ...localGet(L_end), 0x4f, 0x0d, 1,
+              ...localGet(L_tokens), ...localGet(L_pos), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...localSet(L_tok),
+              ...localGet(L_tok), ...localGet(9), 0x6c, ...localTee(L_tmp),
+              ...localGet(2), 0x6a, ...localSet(L_rowPos),
+              ...localGet(L_tmp), ...localGet(3), 0x6a, ...localSet(L_rowNeg),
+              ...emitSignedInt4RowDot({
+                rowPos: L_rowPos, rowNeg: L_rowNeg, actPosParam: 6, actNegParam: 7, bytesPerRowParam: 9,
+                L_off, L_simdEnd, L_p1Off, L_p2Off, L_dot,
+                L_wpV, L_wnV, L_acc0V, L_acc1V, L_acc2V, L_apV, L_anV,
+                L_wp64, L_wn64, L_ap64, L_an64,
+              }),
+              ...localGet(L_dot), 0xac,
+              ...localGet(4), ...localGet(L_tok), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
+              0x7e, ...i64Const(8), 0x87, 0xa7,
+              ...localGet(5), ...localGet(L_tok), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0),
+              0x6a, ...localSet(L_logit),
+              ...localGet(L_found), 0x45,
+              ...localGet(L_logit), ...localGet(L_bestLogit), 0x4a, 0x72,
+              ...localGet(L_logit), ...localGet(L_bestLogit), 0x46,
+              ...localGet(L_tok), ...localGet(L_bestTok), 0x49, 0x71, 0x72,
+              0x04, 0x40,
+                ...localGet(L_logit), ...localSet(L_bestLogit),
+                ...localGet(L_tok), ...localSet(L_bestTok),
+                ...i32Const(1), ...localSet(L_found),
+              0x0b,
+              ...localGet(L_pos), ...i32Const(1), 0x6a, ...localSet(L_pos),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+          ...localGet(L_slot), ...i32Const(1), 0x6a, ...localSet(L_slot),
+          0x0c, 0,
+        0x0b,
+      0x0b,
+
+      // Fallback if all selected cells were empty
+      ...localGet(L_found), 0x45, ...localGet(8), ...i32Const(0), 0x4a, 0x71,
+      0x04, 0x40,
+        ...i32Const(0), ...localSet(L_tok),
+        0x02, 0x40,
+          0x03, 0x40,
+            ...localGet(L_tok), ...localGet(8), 0x4e, 0x0d, 1,
+            ...localGet(L_tok), ...localGet(9), 0x6c, ...localTee(L_tmp),
+            ...localGet(2), 0x6a, ...localSet(L_rowPos),
+            ...localGet(L_tmp), ...localGet(3), 0x6a, ...localSet(L_rowNeg),
+            ...emitSignedInt4RowDot({
+              rowPos: L_rowPos, rowNeg: L_rowNeg, actPosParam: 6, actNegParam: 7, bytesPerRowParam: 9,
+              L_off, L_simdEnd, L_p1Off, L_p2Off, L_dot,
+              L_wpV, L_wnV, L_acc0V, L_acc1V, L_acc2V, L_apV, L_anV,
+              L_wp64, L_wn64, L_ap64, L_an64,
+            }),
+            ...localGet(L_dot), 0xac,
+            ...localGet(4), ...localGet(L_tok), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
+            0x7e, ...i64Const(8), 0x87, 0xa7,
+            ...localGet(5), ...localGet(L_tok), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0),
+            0x6a, ...localSet(L_logit),
+            ...localGet(L_found), 0x45,
+            ...localGet(L_logit), ...localGet(L_bestLogit), 0x4a, 0x72,
+            ...localGet(L_logit), ...localGet(L_bestLogit), 0x46,
+            ...localGet(L_tok), ...localGet(L_bestTok), 0x49, 0x71, 0x72,
+            0x04, 0x40,
+              ...localGet(L_logit), ...localSet(L_bestLogit),
+              ...localGet(L_tok), ...localSet(L_bestTok),
+              ...i32Const(1), ...localSet(L_found),
+            0x0b,
+            ...localGet(L_tok), ...i32Const(1), 0x6a, ...localSet(L_tok),
+            0x0c, 0,
+          0x0b,
+        0x0b,
+      0x0b,
+
+      ...localGet(L_bestTok),
+      0x0b,
+    ]);
+  })();
+
   const codeSection = wasmSection(10, [
-    20,
+    22,
     ...fnIsqrt64,
     ...fnRmsNorm,
     ...fnEncodeInt4,
@@ -3714,6 +4133,8 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ...buildHam2FuncBody(true),
     ...fnTile4MatvecAcc,
     ...fnMoE2I2IStep,
+    ...fnTile4MatvecSimd,
+    ...fnCsrArgmaxVocab,
   ]);
 
   return new Uint8Array([
@@ -3811,6 +4232,20 @@ interface FullUorlWasmExports {
     stateDescPtr: number,
     blockIdx: number
   ): void;
+  tile4_matvec_simd_wasm(
+    b4LutPtr: number,
+    cbScaledPtr: number,
+    kTiles: number,
+    iPtr: number,
+    qPtr: number,
+    gPtr: number,
+    actI16Ptr: number,
+    outPtr: number,
+    rows: number,
+    gCols: number,
+    mode: number,
+    wQ15: number
+  ): void;
 }
 
 const HEAD_DECAY_Q8_V6 = [128, 176, 208, 224, 236, 244, 250, 254];
@@ -3907,8 +4342,8 @@ export class WasmSimd128FullUorlEngine {
     };
 
     // Descriptors + constants
-    alloc(208, 16); // modelDesc (extended to 208 bytes for Stage 3B + S3Primary + Ham2 + Tile4 + MoE 2I2I)
-    alloc(224, 16); // stateDesc (extended to 224 bytes for mem_mode 6..10 + Stage 3B + S3Primary + Tile4/MoE)
+    alloc(240, 16); // modelDesc (extended to 240 bytes for Stage 3B + S3Primary + Ham2 + Tile4 + MoE 2I2I + CSR)
+    alloc(240, 16); // stateDesc (extended to 240 bytes for mem_mode 6..10 + Stage 3B + S3Primary + Tile4/MoE + CSR)
     alloc(64, 16);  // headDecays ([0..31]=Q8, [32..63]=Q10)
     alloc(h.numBlocks * 160, 16); // blockDescs (extended to 160 bytes for S3P + Tile4 CB + MoE router)
 
@@ -3933,7 +4368,7 @@ export class WasmSimd128FullUorlEngine {
     const isHam2V10 = isV10 && expertWeightCode === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
     const isTile4V10 = isV10 && expertWeightCode === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4;
     if (isTile4V10) {
-      alloc(B4_PERM_FLAT_U8.byteLength, 16); // b4Perm[24][4]
+      alloc(B4_SIMD_LUT.byteLength, 16); // b4Perm(96) + permMask16(384) + signVecI16x8(256) = 736 B
     }
     for (let b = 0; b < h.numBlocks; b++) {
       const blk = model.blocks[b];
@@ -3967,8 +4402,11 @@ export class WasmSimd128FullUorlEngine {
         alloc(s3pb.gateS3Q10.byteLength, 16);
       }
       if (isTile4V10 && model.tile4Codebooks) {
-        alloc(model.tile4Codebooks.upCbI8[b].byteLength, 16);
+        const cbBytes = model.tile4Codebooks.upCbI8[b].byteLength;
+        alloc(cbBytes, 16);
         alloc(model.tile4Codebooks.downCbI8[b].byteLength, 16);
+        alloc(8 * cbBytes, 16); // upCbScaled[8][kTiles][16]
+        alloc(8 * model.tile4Codebooks.downCbI8[b].byteLength, 16); // dnCbScaled[8][kTiles][16]
       }
       if (hasMoe2i2i) {
         const m2b = model.moe2i2i!.blocks[b];
@@ -3981,6 +4419,13 @@ export class WasmSimd128FullUorlEngine {
     measureMat(model.roProj);
     measureMat(model.vocabRows);
     alloc(model.vocabBiasQ8.byteLength, 16);
+    const hasCsr = model.csrReadout !== undefined;
+    if (hasCsr && model.csrReadout) {
+      measureMat(model.csrReadout.centroids);
+      alloc(model.csrReadout.cellBiasQ8.byteLength, 16);
+      alloc(model.csrReadout.cellOffsets.byteLength, 16);
+      alloc(model.csrReadout.cellTokens.byteLength, 16);
+    }
 
     // E8 root table or Ham2 Z[phi] tables & 4096-aligned packed planes (v10)
     if (isV10 && model.v10Experts) {
@@ -4058,6 +4503,10 @@ export class WasmSimd128FullUorlEngine {
       alloc(120 * 8, 16);                                // moeSel1
       alloc(512, 16);                                    // moeScratch
     }
+    if (hasCsr) {
+      alloc(16 * 4, 16); // csrTopC
+      alloc(16 * 4, 16); // csrTopS
+    }
 
     const totalBytes = align4096(cursor);
     const pages = Math.max(1, Math.ceil(totalBytes / 65536));
@@ -4095,8 +4544,8 @@ export class WasmSimd128FullUorlEngine {
       return [p.ptr, n.ptr, s.ptr];
     };
 
-    this.modelDescPtr = alloc(208, 16);
-    this.stateDescPtr = alloc(224, 16);
+    this.modelDescPtr = alloc(240, 16);
+    this.stateDescPtr = alloc(240, 16);
     const headDecaysPtr = alloc(64, 16);
     for (let i = 0; i < 8; i++) {
       i32[(headDecaysPtr >>> 2) + i] = HEAD_DECAY_Q8_V6[i];
@@ -4123,8 +4572,8 @@ export class WasmSimd128FullUorlEngine {
     }
     let tile4B4PermPtr = 0;
     if (isTile4V10) {
-      tile4B4PermPtr = alloc(B4_PERM_FLAT_U8.byteLength, 16);
-      u8.set(B4_PERM_FLAT_U8, tile4B4PermPtr);
+      tile4B4PermPtr = alloc(B4_SIMD_LUT.byteLength, 16);
+      u8.set(B4_SIMD_LUT, tile4B4PermPtr);
     }
 
     for (let b = 0; b < h.numBlocks; b++) {
@@ -4176,6 +4625,7 @@ export class WasmSimd128FullUorlEngine {
         const gp = placeI16(s3pb.gateS3Q10); s3pb.gateS3Q10 = gp.view; i32[bd + 29] = gp.ptr;
       }
       if (isTile4V10 && model.tile4Codebooks) {
+        const kTiles = model.tile4Codebooks.kTiles;
         const ucb = model.tile4Codebooks.upCbI8[b];
         const ucbPtr = alloc(ucb.byteLength, 16);
         u8.set(new Uint8Array(ucb.buffer, ucb.byteOffset, ucb.byteLength), ucbPtr);
@@ -4187,6 +4637,16 @@ export class WasmSimd128FullUorlEngine {
         u8.set(new Uint8Array(dcb.buffer, dcb.byteOffset, dcb.byteLength), dcbPtr);
         model.tile4Codebooks.downCbI8[b] = new Int8Array(buf, dcbPtr, dcb.length);
         i32[bd + 31] = dcbPtr;
+
+        const ucbScaled = buildTile4CbScaled(ucb, kTiles);
+        const ucbScaledPtr = alloc(ucbScaled.byteLength, 16);
+        u8.set(new Uint8Array(ucbScaled.buffer, ucbScaled.byteOffset, ucbScaled.byteLength), ucbScaledPtr);
+        i32[bd + 36] = ucbScaledPtr;
+
+        const dcbScaled = buildTile4CbScaled(dcb, kTiles);
+        const dcbScaledPtr = alloc(dcbScaled.byteLength, 16);
+        u8.set(new Uint8Array(dcbScaled.buffer, dcbScaled.byteOffset, dcbScaled.byteLength), dcbScaledPtr);
+        i32[bd + 37] = dcbScaledPtr;
       }
       if (hasMoe2i2i) {
         const m2b = model.moe2i2i!.blocks[b];
@@ -4209,6 +4669,19 @@ export class WasmSimd128FullUorlEngine {
     const [voP, voN, voS] = placeMat(model.vocabRows);
     const vbP = placeI16(model.vocabBiasQ8);
     model.vocabBiasQ8 = vbP.view;
+    let csrCP = 0, csrCN = 0, csrCS = 0, csrBiasPtr = 0, csrOffPtr = 0, csrTokPtr = 0;
+    if (hasCsr && model.csrReadout) {
+      [csrCP, csrCN, csrCS] = placeMat(model.csrReadout.centroids);
+      const cbP = placeI16(model.csrReadout.cellBiasQ8);
+      model.csrReadout.cellBiasQ8 = cbP.view;
+      csrBiasPtr = cbP.ptr;
+      const offP = placeU32(model.csrReadout.cellOffsets);
+      model.csrReadout.cellOffsets = offP.view;
+      csrOffPtr = offP.ptr;
+      const tokP = placeU32(model.csrReadout.cellTokens);
+      model.csrReadout.cellTokens = tokP.view;
+      csrTokPtr = tokP.ptr;
+    }
 
     let e8RootPtr = 0;
     let ham2ZPhiAPtr = 0;
@@ -4330,6 +4803,25 @@ export class WasmSimd128FullUorlEngine {
     i32[md + 48] = hasMoe2i2i ? model.moe2i2i!.cBaseQ15 : 0;
     i32[md + 49] = hasMoe2i2i ? model.moe2i2i!.cDeltaQ15 : 0;
     i32[md + 50] = hasMoe2i2i ? s3pQuatsPtr : 0;
+    if (hasCsr && model.csrReadout) {
+      i32[md + 51] = 1;
+      i32[md + 52] = model.csrReadout.topKCells;
+      i32[md + 53] = csrCP;
+      i32[md + 54] = csrCN;
+      i32[md + 55] = csrCS;
+      i32[md + 56] = csrBiasPtr;
+      i32[md + 57] = csrOffPtr;
+      i32[md + 58] = csrTokPtr;
+    } else {
+      i32[md + 51] = 0;
+      i32[md + 52] = 0;
+      i32[md + 53] = 0;
+      i32[md + 54] = 0;
+      i32[md + 55] = 0;
+      i32[md + 56] = 0;
+      i32[md + 57] = 0;
+      i32[md + 58] = 0;
+    }
 
     // Allocate Runtime State Arena & write State Descriptor
     const s3Ptr = alloc(h.numBlocks * 4 * 4, 16);
@@ -4445,6 +4937,10 @@ export class WasmSimd128FullUorlEngine {
       i32[sd + 52] = alloc(120 * 8, 16);               // moeSel0
       i32[sd + 53] = alloc(120 * 8, 16);               // moeSel1
       i32[sd + 54] = alloc(512, 16);                   // moeScratch
+    }
+    if (hasCsr) {
+      i32[sd + 55] = alloc(16 * 4, 16);                // csrTopC
+      i32[sd + 56] = alloc(16 * 4, 16);                // csrTopS
     }
 
     this.s3View = new Int32Array(buf, s3Ptr, h.numBlocks * 4);

@@ -15,6 +15,9 @@ import {
   S3_PRIMARY_REL_CLASS_LUT_FNV1A64,
   S3_PRIMARY_VERSION,
   S3_PRIMARY_WINDOW,
+  CSR_NUM_CELLS,
+  CSR_READOUT_VERSION,
+  UORL_V10_FLAG_CSR_READOUT,
   UORL_V10_FLAG_MEM_MODE,
   UORL_V10_FLAG_S3_PRIMARY,
   UORL_V10_FLAG_STAGE3B,
@@ -27,6 +30,7 @@ import {
   UORL_V10_WEIGHT_CODE_E8_NAME,
   UORL_V10_WEIGHT_CODE_HAM2_NAME,
   UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
+  type UorlCsrReadoutConfig,
   type UorlS3PrimaryBlockConfig,
   type UorlS3PrimaryConfig,
   type UorlStage3BConfig,
@@ -38,6 +42,8 @@ import {
   buildS3PrimaryTables,
   computeV10ExpertPlaneOffsets,
   createS3PrimaryBlockState,
+  csrArgmaxVocabRowsInt4Ref,
+  csrTrailerBytes,
   e8MatvecDownAccumScalarI64,
   e8MatvecUpScalarI64,
   formatCanonicalV10ManifestJson,
@@ -1334,10 +1340,10 @@ test('S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 
     /gate_s3_q10/
   );
   expectReject(
-    'unknown flag bit 3',
+    'unknown flag bit 2',
     (c) => {
       const dv = new DataView(c.buffer);
-      dv.setUint32(80, dv.getUint32(80, true) | (1 << 3), true);
+      dv.setUint32(80, dv.getUint32(80, true) | (1 << 2), true);
     },
     /unknown flags/
   );
@@ -1958,4 +1964,357 @@ test('P2-D Full Stack: Tile4 + MoE 2Ix2I + S3Primary + V11-F mode 10 WASM==BigIn
     dv.setUint16(expPlanes.iOffset + 4, packSlot4x4(1, 0, 0, 0) & 0xffff, true);
     dv.setUint16(expPlanes.qOffset, dv.getUint16(expPlanes.qOffset, true) & ~(1 << 2), true);
   }, /non-canonical zero slot/);
+});
+
+// ============================================================================
+// PHASE 3 / P3-B: 256-CELL CSR READOUT (UORL_V10_FLAG_CSR_READOUT)
+// ============================================================================
+
+function buildSyntheticCsrConfig(
+  vocabSize: number,
+  roDim: number,
+  topKCells: number,
+  seed: number,
+  leaveSomeEmpty = false
+): UorlCsrReadoutConfig {
+  let rng = seed >>> 0;
+  const nextU32 = () => {
+    rng ^= rng << 13;
+    rng ^= rng >>> 17;
+    rng ^= rng << 5;
+    return rng >>> 0;
+  };
+  const wpr = roDim / 64;
+  const u32PerRow = wpr * 2;
+  const posU32 = new Uint32Array(CSR_NUM_CELLS * u32PerRow);
+  const negU32 = new Uint32Array(CSR_NUM_CELLS * u32PerRow);
+  const rowScaleQ15 = new Int16Array(CSR_NUM_CELLS);
+  const cellBiasQ8 = new Int16Array(CSR_NUM_CELLS);
+  for (let c = 0; c < CSR_NUM_CELLS; c++) {
+    for (let w = 0; w < u32PerRow; w++) {
+      const p = nextU32();
+      const n = nextU32() & ~p;
+      posU32[c * u32PerRow + w] = p;
+      negU32[c * u32PerRow + w] = n;
+    }
+    rowScaleQ15[c] = (nextU32() % 512) - 128;
+    cellBiasQ8[c] = (nextU32() % 65) - 32;
+  }
+
+  // Deterministic permutation of 0..vocabSize-1 across 256 cells
+  const cellTokens = new Uint32Array(vocabSize);
+  for (let i = 0; i < vocabSize; i++) cellTokens[i] = i;
+  for (let i = vocabSize - 1; i > 0; i--) {
+    const j = nextU32() % (i + 1);
+    const tmp = cellTokens[i];
+    cellTokens[i] = cellTokens[j];
+    cellTokens[j] = tmp;
+  }
+  const cellOffsets = new Uint32Array(CSR_NUM_CELLS + 1);
+  if (leaveSomeEmpty) {
+    // Concentrate all tokens into even cells, leaving odd cells empty
+    const activeCells = CSR_NUM_CELLS / 2;
+    let cur = 0;
+    for (let c = 0; c < CSR_NUM_CELLS; c++) {
+      cellOffsets[c] = cur;
+      if ((c & 1) === 0) {
+        const idx = c >>> 1;
+        const share = Math.floor(vocabSize / activeCells) + (idx < vocabSize % activeCells ? 1 : 0);
+        cur += share;
+      }
+    }
+    cellOffsets[CSR_NUM_CELLS] = vocabSize;
+  } else {
+    let cur = 0;
+    for (let c = 0; c < CSR_NUM_CELLS; c++) {
+      cellOffsets[c] = cur;
+      cur += Math.floor(vocabSize / CSR_NUM_CELLS) + (c < vocabSize % CSR_NUM_CELLS ? 1 : 0);
+    }
+    cellOffsets[CSR_NUM_CELLS] = vocabSize;
+  }
+
+  return {
+    version: CSR_READOUT_VERSION,
+    numCells: CSR_NUM_CELLS,
+    topKCells,
+    roDim,
+    centroids: { rows: CSR_NUM_CELLS, cols: roDim, wordsPerRow: wpr, posU32, negU32, rowScaleQ15 },
+    cellBiasQ8,
+    cellOffsets,
+    cellTokens,
+  };
+}
+
+test('P3-B CSR Readout: trailer size formula, V=4096 & V=32768 tie-breaks/recalledNext, standalone + ALL 5 Pillars WASM==BigInt & tamper rejections', () => {
+  // Exact formula check: 2068 + 64 * roDim + 4 * vocabSize
+  assert.equal(csrTrailerBytes(4096, 64), 2068 + 64 * 64 + 4 * 4096);
+  assert.equal(csrTrailerBytes(32768, 512), 2068 + 64 * 512 + 4 * 32768);
+  assert.equal(csrTrailerBytes(32768, 256), 2068 + 64 * 256 + 4 * 32768);
+
+  // Direct scalar ref check at V=4096 and V=32768 (including tie-breaks & recalledNext +2048 boost)
+  for (const vocabSize of [4096, 32768]) {
+    const roDim = 128;
+    const wpr = roDim / 64;
+    const u32PerRow = wpr * 2;
+    const csr = buildSyntheticCsrConfig(vocabSize, roDim, 4, 0x1357_2468 ^ vocabSize, true);
+    const vPos = new Uint32Array(vocabSize * u32PerRow);
+    const vNeg = new Uint32Array(vocabSize * u32PerRow);
+    const vScale = new Int16Array(vocabSize);
+    const vBias = new Int16Array(vocabSize);
+    const roPos = new Uint32Array(3 * u32PerRow);
+    const roNeg = new Uint32Array(3 * u32PerRow);
+    roPos[0] = 0x55aa_1122;
+    roNeg[1] = 0x00ff_0011;
+    // Deliberately make all tokens tie at logit 0 -> must pick smallest tok inside selected cells
+    const r0 = csrArgmaxVocabRowsInt4Ref(
+      csr,
+      { rows: vocabSize, cols: roDim, wordsPerRow: wpr, posU32: vPos, negU32: vNeg, rowScaleQ15: vScale },
+      vBias,
+      roPos,
+      roNeg,
+      null
+    );
+    assert.equal(r0.bestLogit, 0);
+    // Boost a specific token outside/inside top-K by +2048
+    const targetTok = vocabSize - 3;
+    const rBoost = csrArgmaxVocabRowsInt4Ref(
+      csr,
+      { rows: vocabSize, cols: roDim, wordsPerRow: wpr, posU32: vPos, negU32: vNeg, rowScaleQ15: vScale },
+      vBias,
+      roPos,
+      roNeg,
+      targetTok
+    );
+    assert.equal(rBoost.bestTok, targetTok);
+    assert.equal(rBoost.bestLogit, 2048);
+  }
+
+  // Standalone UORL v10 E8 + V10_FLAG_CSR_READOUT round-trip & WASM==scalar parity
+  {
+    const base = buildSyntheticV10ModelBytes({ embedTokenizer: true });
+    const baseModel = parseUorlV2Model(base.bytes);
+    const vSize = baseModel.header.vocabSize;
+    const roD = baseModel.header.roDim;
+    const csrCfg = buildSyntheticCsrConfig(vSize, roD, 4, 0xaaaa_5555, true);
+    baseModel.csrReadout = csrCfg;
+    const csrBytes = serializeUorlV10Model(baseModel);
+    const mWasm = parseUorlV2Model(csrBytes);
+    const mRef = parseUorlV2Model(csrBytes);
+    mRef.fullWasmEngine = undefined;
+    assert.ok(mWasm.fullWasmEngine, 'Expected fullWasmEngine for standalone CSR model');
+    assert.ok((mWasm.v10Ext!.flags & UORL_V10_FLAG_CSR_READOUT) !== 0);
+    assert.equal(mWasm.csrReadout!.topKCells, 4);
+
+    // Round-trip re-serialization must be byte-exact
+    const rtBytes = serializeUorlV10Model(mRef);
+    assert.deepEqual(rtBytes, csrBytes);
+
+    const stW = new UorlV2RuntimeState(mWasm.header);
+    const stR = new UorlV2RuntimeState(mRef.header);
+    let tokW = 5 % vSize;
+    let tokR = 5 % vSize;
+    for (let t = 0; t < 24; t++) {
+      tokW = forwardStepExactUorlV2(mWasm, stW, tokW, (t & 1) === 1);
+      tokR = forwardStepExactUorlV2(mRef, stR, tokR, (t & 1) === 1);
+      assert.equal(tokW, tokR, `Standalone CSR mismatch at t=${t}: wasm=${tokW} ref=${tokR}`);
+    }
+
+    // Tamper rejections on CSR trailer
+    const dv0 = new DataView(csrBytes.buffer, csrBytes.byteOffset, csrBytes.byteLength);
+    const bodyEnd = dv0.getUint32(96, true) + dv0.getUint32(104, true);
+    const csrStart = bodyEnd - csrTrailerBytes(vSize, roD);
+    const wpr = roD / 64;
+    const posOff = csrStart + 16;
+    const negOff = posOff + CSR_NUM_CELLS * wpr * 8;
+    const offsetsOff = csrStart + 16 + 2 * CSR_NUM_CELLS * wpr * 8 + CSR_NUM_CELLS * 2 + CSR_NUM_CELLS * 2;
+    const tokensOff = offsetsOff + (CSR_NUM_CELLS + 1) * 4;
+
+    const expectCsrReject = (label: string, mutate: (c: Uint8Array) => void, pat: RegExp) => {
+      const copy = new Uint8Array(csrBytes);
+      mutate(copy);
+      assert.throws(() => parseUorlV2Model(copy), pat, `CSR defect "${label}" was not rejected!`);
+    };
+    expectCsrReject('bad version', (c) => new DataView(c.buffer).setUint32(csrStart, 2, true), /unsupported version/);
+    expectCsrReject('bad numCells', (c) => new DataView(c.buffer).setUint32(csrStart + 4, 128, true), /num_cells/);
+    expectCsrReject('bad topKCells', (c) => new DataView(c.buffer).setUint32(csrStart + 8, 17, true), /top_k_cells/);
+    expectCsrReject('overlapping pos/neg', (c) => {
+      const dv = new DataView(c.buffer);
+      dv.setUint32(posOff, 1, true);
+      dv.setUint32(negOff, 1, true);
+    }, /overlapping/);
+    expectCsrReject('offsets[0] != 0', (c) => new DataView(c.buffer).setUint32(offsetsOff, 1, true), /cell_offsets\[0\]/);
+    expectCsrReject('non-monotonic offsets', (c) => {
+      const dv = new DataView(c.buffer);
+      const v0 = dv.getUint32(offsetsOff + 4, true);
+      dv.setUint32(offsetsOff + 4, v0 + 10, true);
+    }, /non-decreasing/);
+    expectCsrReject('offsets[256] != vocab', (c) => new DataView(c.buffer).setUint32(offsetsOff + CSR_NUM_CELLS * 4, vSize + 1, true), /cell_offsets\[256\]/);
+    expectCsrReject('duplicate token', (c) => {
+      const dv = new DataView(c.buffer);
+      dv.setUint32(tokensOff + 4, dv.getUint32(tokensOff, true), true);
+    }, /duplicate token/);
+    expectCsrReject('out-of-range token', (c) => new DataView(c.buffer).setUint32(tokensOff, vSize, true), />= vocab_size/);
+    expectCsrReject('truncated body', (c) => new DataView(c.buffer).setUint32(104, dv0.getUint32(104, true) - 4, true), /body_bytes mismatch|too small|body-to-expert pad/);
+  }
+
+  // Direct V=32768 WASM == scalar BigInt CSR test via WasmSimd128FullUorlEngine
+  {
+    const rng = makeRng(0x3276_8001);
+    const base = buildSyntheticV10ModelBytes({ embedTokenizer: true });
+    const baseModel = parseUorlV2Model(base.bytes);
+    const vocabSize = 32768;
+    const roDim = 64;
+    baseModel.header.vocabSize = vocabSize;
+    baseModel.header.roDim = roDim;
+    baseModel.embedQ8 = makeI16(vocabSize * baseModel.header.dModel, 240, rng);
+    baseModel.roProj = makeBitPlaneMatrix(roDim, baseModel.header.dModel, rng);
+    baseModel.vocabRows = makeBitPlaneMatrix(vocabSize, roDim, rng);
+    baseModel.vocabBiasQ8 = makeI16(vocabSize, 120, rng);
+    baseModel.csrReadout = buildSyntheticCsrConfig(vocabSize, roDim, 8, 0xfeed_face, false);
+    const csrBytes = serializeUorlV10Model(baseModel);
+    const mWasm = parseUorlV2Model(csrBytes);
+    const mRef = parseUorlV2Model(csrBytes);
+    mRef.fullWasmEngine = undefined;
+    assert.ok(mWasm.fullWasmEngine);
+    const stW = new UorlV2RuntimeState(mWasm.header);
+    const stR = new UorlV2RuntimeState(mRef.header);
+    let tokW = 11;
+    let tokR = 11;
+    for (let t = 0; t < 8; t++) {
+      tokW = forwardStepExactUorlV2(mWasm, stW, tokW, false);
+      tokR = forwardStepExactUorlV2(mRef, stR, tokR, false);
+      assert.equal(tokW, tokR, `V=32768 CSR mismatch at t=${t}: wasm=${tokW} ref=${tokR}`);
+    }
+  }
+
+  // ALL 5 Pillars + CSR_READOUT (Tile4 + MoE 2Ix2I + S3Primary + V11-F mode 10 + CSR)
+  {
+    const rng = makeRng(0x5a5a_c520);
+    const dModel = 64, expertInter = 64, sharedInter = 0, numHeads = 4, numBlocks = 1;
+    const numExperts = 240, vocabSize = 4096, roDim = 64, kTiles = 4, shModes = 16;
+    const qkDim = numHeads * shModes;
+    const upCbI8 = [new Int8Array(kTiles * 16).map((_, i) => ((i * 29) % 121) - 60)];
+    const downCbI8 = [new Int8Array(kTiles * 16).map((_, i) => ((i * 19) % 121) - 60)];
+    const tile4Codebooks: UorlTile4CodebooksConfig = { version: 1, kTiles, upCbI8, downCbI8 };
+    const half = roDim / 2;
+    const moe2i2i: UorlMoE2I2IConfig = {
+      version: 1, roDim, microInter: expertInter, cBaseQ15: 32768, cDeltaQ15: 16384,
+      blocks: [{
+        roDim,
+        wR1Q12: makeI16(120 * half, 200, rng),
+        wR2Q12: makeI16(120 * half, 200, rng),
+        b1Q12: new Int32Array(120).map((_, i) => (i * 7) % 11 - 5),
+        b2Q12: new Int32Array(120).map((_, i) => (i * 5) % 11 - 5),
+      }],
+    };
+    const s3Primary: UorlS3PrimaryConfig = {
+      version: S3_PRIMARY_VERSION, window: S3_PRIMARY_WINDOW, lMax: 8, couplingKQ15: S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
+      blocks: [{
+        wRotorQ15: makeI16(numHeads * 3 * 16, 4096, rng),
+        omegaHeadQ15: makeI16(numHeads, 1024, rng),
+        classTableQ10: makeI16(numHeads * S3_PRIMARY_NUM_2I_CLASSES, 512, rng),
+        gateS3Q10: makeI16(numHeads, 512, rng),
+      }],
+    };
+    const csrCfg = buildSyntheticCsrConfig(vocabSize, roDim, 4, 0x5555_aaaa, false);
+    const gpm = (expertInter * dModel) / UORL_V10_TILE4_GROUP_SIZE;
+    const tg = numBlocks * numExperts * 2 * gpm;
+    const planes = computeV10ExpertPlaneOffsets(0, tg, UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+    const planeI = new Uint8Array(tg * 32);
+    const planeQ = new Uint8Array(tg * 2);
+    const planeG = new Uint16Array(tg);
+    const idv = new DataView(planeI.buffer);
+    const qdv = new DataView(planeQ.buffer);
+    for (let g = 0; g < tg; g++) {
+      if ((g % 3) === 0) {
+        let qm = 0;
+        for (let s = 0; s < 16; s++) {
+          const qt = 1 + ((g + s) % 7);
+          const pk = packSlot4x4((g + s) % kTiles, (g * 3 + s) % 24, (g + s * 5) & 15, qt);
+          idv.setUint16(g * 32 + s * 2, pk & 0xffff, true);
+          qm |= ((qt >> 2) & 1) << s;
+        }
+        qdv.setUint16(g * 2, qm, true);
+        planeG[g] = 100 + (g % 500);
+      }
+    }
+    const tokJson = '{}';
+    const tokSha = sha256HexSyncV10(new TextEncoder().encode(tokJson));
+    const flags =
+      UORL_V10_FLAG_TOKENIZER_EMBEDDED |
+      UORL_V10_FLAG_CSR_READOUT |
+      UORL_V10_FLAG_MOE_2I2I |
+      UORL_V10_FLAG_S3_PRIMARY |
+      UORL_V10_FLAG_MEM_MODE |
+      (10 << UORL_V10_MEM_MODE_SHIFT);
+    const manifestJson = formatCanonicalV10ManifestJson({
+      format: 'uorl', version: 10, trained: false, steps: 0, val_nll: 0, val_bpb: 0,
+      weight_code: UORL_V10_WEIGHT_CODE_TILE4_NAME, expert_bpw: 1.125, other_tensors: 'uorl-v8-hopf-lut',
+      trainer: 'test', trainer_commit: '0000000', run: 'p3b-all5', data: 'synth', tokenizer_sha256: tokSha, created_utc: '2026-12-19T00:00:00Z',
+    });
+    const all5Bytes = serializeUorlV10Model({
+      header: {
+        version: UORL_V10_VERSION, numBlocks, dModel, expertInter, sharedInter, numExperts, topK: 2, numHeads,
+        vocabSize, csrTopCells: 0, roDim, shModes, trainSteps: 0, valBpb: 0, valBpbX1000: 0,
+        parityChecksum: 0n, parityChecksumHex: '0x0000000000000000',
+      },
+      fileBytes: 0,
+      memMode: 10,
+      embedQ8: makeI16(vocabSize * dModel, 240, rng),
+      blocks: [{
+        wConv: makeI16(4 * dModel, 180, rng),
+        wRotor: makeI16(4 * dModel, 180, rng),
+        wShK: makeI16(qkDim * 25, 160, rng),
+        wShQ: makeI16(qkDim * 25, 160, rng),
+        wShOut: makeI16(dModel, 160, rng),
+        routerBias: makeI16(numExperts, 120, rng),
+        wAttnQ: makeBitPlaneMatrix(qkDim, dModel, rng),
+        wAttnK: makeBitPlaneMatrix(qkDim, dModel, rng),
+        wAttnV: makeBitPlaneMatrix(dModel, dModel, rng),
+        wGate: makeBitPlaneMatrix(numExperts, dModel, rng),
+        sharedUp: makeBitPlaneMatrix(sharedInter, dModel, rng),
+        sharedDown: makeBitPlaneMatrix(dModel, sharedInter, rng),
+        expertsUp: [],
+        expertsDown: [],
+      }],
+      cellCentroids: { rows: 0, cols: dModel, wordsPerRow: 1, posU32: new Uint32Array(0), negU32: new Uint32Array(0), rowScaleQ15: new Int16Array(0) },
+      roProj: makeBitPlaneMatrix(roDim, dModel, rng),
+      vocabRows: makeBitPlaneMatrix(vocabSize, roDim, rng),
+      cellBiasQ8: new Int16Array(0),
+      vocabBiasQ8: makeI16(vocabSize, 120, rng),
+      v10Ext: {
+        extBytes: 64, weightCode: UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4, groupSize: UORL_V10_TILE4_GROUP_SIZE,
+        gscaleShift: 17, flags, trained: false, tokenizerEmbedded: true, csrReadout: true, moe2i2i: true,
+        s3Primary: true, stage3b: false, memMode: 10, valNllX10000: 0, manifestBytes: manifestJson.length,
+        tokenizerBytes: tokJson.length, bodyOffset: 4096, bodyBytes: 0, expertOffset: 0, expertBytes: planes.expertBytes,
+      },
+      v10Manifest: JSON.parse(manifestJson) as UorlV10Manifest,
+      v10ManifestJson: manifestJson,
+      v10EmbeddedTokenizerJson: tokJson,
+      v10Experts: {
+        weightCode: UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4, numBlocks, numExperts, dModel, expertInter,
+        groupsPerMatrix: gpm, totalGroups: tg, planeI, planeQ, planeG,
+        padItoQ: planes.padItoQ, padQtoG: planes.padQtoG, expertBytes: planes.expertBytes,
+      },
+      tile4Codebooks,
+      moe2i2i,
+      s3Primary,
+      csrReadout: csrCfg,
+    });
+
+    const mWasm = parseUorlV2Model(all5Bytes);
+    const mRef = parseUorlV2Model(all5Bytes);
+    mRef.fullWasmEngine = undefined;
+    assert.ok(mWasm.fullWasmEngine);
+    assert.ok(mWasm.csrReadout && mWasm.moe2i2i && mWasm.s3Primary && mWasm.tile4Codebooks);
+    const stW = new UorlV2RuntimeState(mWasm.header);
+    const stR = new UorlV2RuntimeState(mRef.header);
+    let tokW = 3, tokR = 3;
+    for (let t = 0; t < 24; t++) {
+      tokW = forwardStepExactUorlV2(mWasm, stW, tokW, (t & 1) === 1);
+      tokR = forwardStepExactUorlV2(mRef, stR, tokR, (t & 1) === 1);
+      assert.equal(tokW, tokR, `All-5-Pillars+CSR mismatch at t=${t}: wasm=${tokW} ref=${tokR}`);
+      assert.deepEqual(stW.carrier, stR.carrier, `Carrier mismatch at t=${t}`);
+    }
+  }
 });

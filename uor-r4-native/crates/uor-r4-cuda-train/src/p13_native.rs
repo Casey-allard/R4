@@ -19,6 +19,12 @@ use uor_r4_core::p2c_opt_scan::{
 use uor_r4_core::p2d_nvme_bank::{
     populate_uort_v1_domain_shard, populate_uort_v2_nvme_bank, verify_uort_v2_shard,
 };
+use uor_r4_core::p3_csr_distill::{
+    build_csr_readout_from_vocab, csr_argmax_vocab_rows_int4, decode_uord_packet,
+    distill_sparse_topk_kl_grad_f64, encode_uord_packet, parse_uord_manifest, write_uord_manifest,
+    CsrReadoutParams, UordCandidate, UordPacket, UordShardEntry, UordShardManifest,
+    UordTokenRecord,
+};
 use uor_r4_core::s3_harmonics::{
     encode_gain_shape_int, extract_kuramoto_quadrant_2bit, kuramoto_phase_coupling_q15,
     lie_rotor_step_q30, quats_q15_fnv1a32, quats_q15_fnv1a64, rel_class_lut_fnv1a32,
@@ -39,8 +45,8 @@ use uor_r4_core::tilebank::{
     UOR_ADDR_CL06_SYMS, UOR_TILE_DIM, UOR_TILE_ELEMENTS,
 };
 use uor_r4_core::v10::{
-    Hopf2IHam2ExpertMatrix, UorAddrTile4Codebooks, UorAddrTile4ExpertMatrix, UorlV10Model,
-    V10Manifest,
+    sha256_hex, Hopf2IHam2ExpertMatrix, UorAddrTile4Codebooks, UorAddrTile4ExpertMatrix,
+    UorlV10Model, V10Manifest,
 };
 use uor_r4_core::v9::Cl06Group;
 use uor_r4_core::weight_codes::{Hopf2ICodebook, HOPF_2I_COUNT};
@@ -208,6 +214,9 @@ pub struct P13Kernels {
     pub compact_win_u16: CUfunction,
     pub compact_win_i16: CUfunction,
     pub compact_win_u32: CUfunction,
+    pub csr_readout_fwd: CUfunction,
+    pub readout_fwd_distill: CUfunction,
+    pub teacher_logprob_topk: CUfunction,
 }
 
 impl P13Kernels {
@@ -302,6 +311,9 @@ impl P13Kernels {
             compact_win_u16: drv.get_function(m, "compact_win_u16_kernel")?,
             compact_win_i16: drv.get_function(m, "compact_win_i16_kernel")?,
             compact_win_u32: drv.get_function(m, "compact_win_u32_kernel")?,
+            csr_readout_fwd: drv.get_function(m, "csr_readout_fwd_kernel")?,
+            readout_fwd_distill: drv.get_function(m, "readout_fwd_distill_kernel")?,
+            teacher_logprob_topk: drv.get_function(m, "teacher_logprob_topk_kernel")?,
         })
     }
 }
@@ -8219,6 +8231,7 @@ pub fn check_serving_kernels_ptx_zero_fp() -> Result<usize, String> {
         "moe_2i2i_rot_up_kernel",
         "moe_2i2i_combine_fwd_kernel",
         "moe_2i2i_route_q12_kernel",
+        "csr_readout_fwd_kernel",
     ];
     for &kname in SERVING_KERNELS {
         let marker = format!(".visible .entry {kname}(");
@@ -8508,5 +8521,495 @@ pub fn run_verify_p2d() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     println!("\n[VERIFY-P2D] ALL CHECKS PASSED");
+    Ok(())
+}
+
+/// GPU device buffers for `CsrReadoutParams`.
+pub struct CsrReadoutGpu<'a> {
+    pub c_pos: DeviceBuf<'a, u64>,
+    pub c_neg: DeviceBuf<'a, u64>,
+    pub c_scale: DeviceBuf<'a, i16>,
+    pub cell_bias_q8: DeviceBuf<'a, i16>,
+    pub cell_offsets: DeviceBuf<'a, u32>,
+    pub cell_tokens: DeviceBuf<'a, u32>,
+    pub top_k_cells: i32,
+}
+
+impl<'a> CsrReadoutGpu<'a> {
+    pub fn upload(drv: &'a CudaDriver, csr: &CsrReadoutParams) -> Result<Self, String> {
+        Ok(Self {
+            c_pos: drv.htod_copy(&csr.centroids.pos_bits)?,
+            c_neg: drv.htod_copy(&csr.centroids.neg_bits)?,
+            c_scale: drv.htod_copy(&csr.centroids.row_scale_q15)?,
+            cell_bias_q8: drv.htod_copy(&csr.cell_bias_q8)?,
+            cell_offsets: drv.htod_copy(&csr.cell_offsets)?,
+            cell_tokens: drv.htod_copy(&csr.cell_tokens)?,
+            top_k_cells: csr.top_k_cells as i32,
+        })
+    }
+}
+
+/// Phase 3 / P3-B verification gate (`--verify-p3b`):
+/// - `[G-P3B-CSR-EXACT]`: GPU `csr_readout_fwd_kernel` == CPU `csr_argmax_vocab_rows_int4` (`V=4096` & `V=32768`, ties & fallback, `0` mismatches)
+/// - `[G-P3B-PTX-ZERO-FP]`: `ALL_23_SERVING_KERNELS_ZERO_FP` (`0` FP ops in PTX)
+/// - `[G-P3B-DISTILL-FD]`: `readout_fwd_distill_kernel` (`V=4096` & `V=32768`) vs `distill_sparse_topk_kl_grad_f64` & FD gradcheck + 1-defect failure check
+/// - `[G-P3B-UORD-CROSS-LANG]`: Rust `UORD v1` encode/decode + tamper rejection + `scripts/lane2/distill_and_rlvr.py --verify-manifest`
+/// - `[G-P3B-32K-SMOKE]`: 10-step `V=32768` synthetic smoke + `--build-csr-topk 4` export + reload `parity_probe`
+pub fn run_verify_p3b(_cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
+    use uor_r4_core::model::encode_int4_bitplane;
+    use uor_r4_core::TernaryBitPlaneMatrix;
+
+    let drv = CudaDriver::new(0)?;
+    let pk = P13Kernels::load(&drv)?;
+    println!("================================================================================");
+    println!("P3-B VERIFICATION SUITE: 256-Cell CSR Readout, 32K Vocab, & Sparse Top-K UORD");
+    println!("================================================================================");
+
+    // 1. [G-P3B-CSR-EXACT]
+    for &(vocab, ro_dim, topk) in &[(4096usize, 128usize, 4usize), (32_768usize, 256usize, 8usize)] {
+        let n_tok = 37usize;
+        let wpr_ro = ro_dim / 64;
+        let vocab_rows = TernaryBitPlaneMatrix::new_deterministic(vocab, ro_dim, 0x503B_1001 ^ vocab as u64);
+        let mut seed = 0x503B_2002u64 ^ vocab as u64;
+        let vocab_bias_q8: Vec<i16> = (0..vocab)
+            .map(|_| {
+                seed = splitmix64(seed);
+                ((seed % 401) as i32 - 200) as i16
+            })
+            .collect();
+        let csr = build_csr_readout_from_vocab(&vocab_rows, &vocab_bias_q8, topk, 0x503B_3003)?;
+        let mut csr_gpu = CsrReadoutGpu::upload(&drv, &csr)?;
+
+        let mut ro_pos = vec![0u64; n_tok * 3 * wpr_ro];
+        let mut ro_neg = vec![0u64; n_tok * 3 * wpr_ro];
+        for n in 0..n_tok {
+            let mut act = vec![0i32; ro_dim];
+            for j in 0..ro_dim {
+                seed = splitmix64(seed);
+                act[j] = ((seed % 15) as i32) - 7;
+            }
+            encode_int4_bitplane(&act, &mut ro_pos[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro], &mut ro_neg[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro]);
+        }
+
+        let mut d_ap = drv.htod_copy(&ro_pos)?;
+        let mut d_an = drv.htod_copy(&ro_neg)?;
+        let mut d_vp = drv.htod_copy(&vocab_rows.pos_bits)?;
+        let mut d_vn = drv.htod_copy(&vocab_rows.neg_bits)?;
+        let mut d_vs = drv.htod_copy(&vocab_rows.row_scale_q15)?;
+        let mut d_vb = drv.htod_copy(&vocab_bias_q8)?;
+        let mut d_pred = drv.alloc_zeros::<u32>(n_tok)?;
+        let mut d_lg = drv.alloc_zeros::<i32>(n_tok)?;
+        let mut n_i32 = n_tok as i32;
+        let mut ro_i32 = ro_dim as i32;
+        let mut v_i32 = vocab as i32;
+        let mut k_i32 = csr_gpu.top_k_cells;
+        let mut params = [
+            d_ap.as_param(), d_an.as_param(),
+            csr_gpu.c_pos.as_param(), csr_gpu.c_neg.as_param(), csr_gpu.c_scale.as_param(),
+            csr_gpu.cell_bias_q8.as_param(), csr_gpu.cell_offsets.as_param(), csr_gpu.cell_tokens.as_param(),
+            d_vp.as_param(), d_vn.as_param(), d_vs.as_param(), d_vb.as_param(),
+            d_pred.as_param(), d_lg.as_param(),
+            arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut v_i32), arg_ptr(&mut k_i32),
+        ];
+        unsafe {
+            drv.launch(pk.csr_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut params)?;
+        }
+        drv.synchronize()?;
+        let gpu_pred = drv.dtoh_copy(&d_pred)?;
+        let gpu_lg = drv.dtoh_copy(&d_lg)?;
+
+        let mut mism = 0usize;
+        for n in 0..n_tok {
+            let (ct, cl) = csr_argmax_vocab_rows_int4(
+                &csr,
+                &vocab_rows,
+                &vocab_bias_q8,
+                &ro_pos[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro],
+                &ro_neg[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro],
+            );
+            if ct != gpu_pred[n] || cl != gpu_lg[n] {
+                mism += 1;
+            }
+        }
+        assert_eq!(mism, 0, "[G-P3B-CSR-EXACT] V={vocab} mismatches={mism}");
+        println!(
+            "  [G-P3B-CSR-EXACT] V={vocab} ro_dim={ro_dim} topk={topk} N={n_tok}: GPU csr_readout_fwd_kernel == CPU csr_argmax_vocab_rows_int4 (0 mismatches) | PASS"
+        );
+    }
+
+    // Explicit lowest-index tie-break & empty-cell fallback test on GPU
+    {
+        let ro_dim = 64usize;
+        let vocab = 16usize;
+        let mut vr = TernaryBitPlaneMatrix::new_deterministic(vocab, ro_dim, 0x1111);
+        vr.pos_bits.fill(0);
+        vr.neg_bits.fill(0);
+        vr.row_scale_q15.fill(1024);
+        let vb = vec![10i16; vocab];
+        let mut cell_offsets = vec![0u32; 257];
+        cell_offsets[1] = 2;
+        for c in 2..=256 {
+            cell_offsets[c] = vocab as u32;
+        }
+        let mut cell_tokens = vec![9u32, 4, 5, 2];
+        for t in 0u32..16 {
+            if ![9, 4, 5, 2].contains(&t) {
+                cell_tokens.push(t);
+            }
+        }
+        let csr = CsrReadoutParams {
+            version: 1,
+            num_cells: 256,
+            top_k_cells: 1,
+            ro_dim: ro_dim as u32,
+            centroids: TernaryBitPlaneMatrix {
+                rows: 256,
+                cols: ro_dim,
+                words_per_row: 1,
+                pos_bits: vec![0u64; 256],
+                neg_bits: vec![0u64; 256],
+                row_scale_q15: vec![1024i16; 256],
+            },
+            cell_bias_q8: vec![0i16; 256],
+            cell_offsets,
+            cell_tokens,
+        };
+        let mut csr_gpu = CsrReadoutGpu::upload(&drv, &csr)?;
+        let mut d_ap = drv.alloc_zeros::<u64>(3)?;
+        let mut d_an = drv.alloc_zeros::<u64>(3)?;
+        let mut d_vp = drv.htod_copy(&vr.pos_bits)?;
+        let mut d_vn = drv.htod_copy(&vr.neg_bits)?;
+        let mut d_vs = drv.htod_copy(&vr.row_scale_q15)?;
+        let mut d_vb = drv.htod_copy(&vb)?;
+        let mut d_pred = drv.alloc_zeros::<u32>(1)?;
+        let mut d_lg = drv.alloc_zeros::<i32>(1)?;
+        let (mut n_i, mut ro_i, mut v_i, mut k_i) = (1i32, 64i32, 16i32, 1i32);
+        let mut params = [
+            d_ap.as_param(), d_an.as_param(),
+            csr_gpu.c_pos.as_param(), csr_gpu.c_neg.as_param(), csr_gpu.c_scale.as_param(),
+            csr_gpu.cell_bias_q8.as_param(), csr_gpu.cell_offsets.as_param(), csr_gpu.cell_tokens.as_param(),
+            d_vp.as_param(), d_vn.as_param(), d_vs.as_param(), d_vb.as_param(),
+            d_pred.as_param(), d_lg.as_param(),
+            arg_ptr(&mut n_i), arg_ptr(&mut ro_i), arg_ptr(&mut v_i), arg_ptr(&mut k_i),
+        ];
+        unsafe {
+            drv.launch(pk.csr_readout_fwd, (1, 1, 1), (256, 1, 1), 0, &mut params)?;
+        }
+        drv.synchronize()?;
+        let p = drv.dtoh_copy(&d_pred)?[0];
+        let l = drv.dtoh_copy(&d_lg)?[0];
+        assert_eq!((p, l), (4, 10), "tie-break GPU ({p},{l}) != (4,10)");
+    }
+
+    // 2. [G-P3B-PTX-ZERO-FP]
+    {
+        let n_kernels = check_serving_kernels_ptx_zero_fp()?;
+        println!(
+            "  [G-P3B-PTX-ZERO-FP] ALL_{n_kernels}_SERVING_KERNELS_ZERO_FP (incl. csr_readout_fwd_kernel): 0 FP ops in PTX | PASS"
+        );
+    }
+
+    // 3. [G-P3B-DISTILL-FD]
+    for &(vocab, ro_dim) in &[(4096usize, 128usize), (32_768usize, 256usize)] {
+        let n_tok = 5usize;
+        let top_k = 16usize;
+        let alpha = 0.5f32;
+        let temp = 1.5f32;
+        let wpr_ro = ro_dim / 64;
+        let vocab_rows = TernaryBitPlaneMatrix::new_deterministic(vocab, ro_dim, 0x503B_4004 ^ vocab as u64);
+        let mut seed = 0x503B_5005u64 ^ vocab as u64;
+        let vocab_bias_q8: Vec<i16> = (0..vocab)
+            .map(|_| {
+                seed = splitmix64(seed);
+                ((seed % 257) as i32 - 128) as i16
+            })
+            .collect();
+        let mut ro_pos = vec![0u64; n_tok * 3 * wpr_ro];
+        let mut ro_neg = vec![0u64; n_tok * 3 * wpr_ro];
+        let mut targets = vec![0u16; n_tok];
+        let mask = vec![1u8, 1u8, 0u8, 1u8, 1u8];
+        let mut cand_ids = vec![0u32; n_tok * top_k];
+        let mut cand_q88 = vec![0i16; n_tok * top_k];
+        for n in 0..n_tok {
+            let mut act = vec![0i32; ro_dim];
+            for j in 0..ro_dim {
+                seed = splitmix64(seed);
+                act[j] = ((seed % 15) as i32) - 7;
+            }
+            encode_int4_bitplane(&act, &mut ro_pos[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro], &mut ro_neg[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro]);
+            seed = splitmix64(seed);
+            targets[n] = (seed % vocab as u64) as u16;
+            for k in 0..top_k {
+                seed = splitmix64(seed);
+                cand_ids[n * top_k + k] = (seed % vocab as u64) as u32;
+                cand_q88[n * top_k + k] = -((k as i16) * 48 + 32);
+            }
+        }
+
+        let mut d_ap = drv.htod_copy(&ro_pos)?;
+        let mut d_an = drv.htod_copy(&ro_neg)?;
+        let mut d_tgts = drv.htod_copy(&targets)?;
+        let mut d_msk = drv.htod_copy(&mask)?;
+        let mut d_vp = drv.htod_copy(&vocab_rows.pos_bits)?;
+        let mut d_vn = drv.htod_copy(&vocab_rows.neg_bits)?;
+        let mut d_vs = drv.htod_copy(&vocab_rows.row_scale_q15)?;
+        let mut d_vb = drv.htod_copy(&vocab_bias_q8)?;
+        let mut d_cids = drv.htod_copy(&cand_ids)?;
+        let mut d_cq88 = drv.htod_copy(&cand_q88)?;
+        let mut d_logits = drv.alloc_zeros::<f32>(n_tok * vocab)?;
+        let mut d_dro = drv.alloc_zeros::<f32>(n_tok * ro_dim)?;
+        let mut d_pred = drv.alloc_zeros::<u32>(n_tok)?;
+        let mut d_acc = drv.alloc_zeros::<f32>(3)?;
+        let mut d_tloss = drv.alloc_zeros::<f32>(n_tok)?;
+        let (mut n_i, mut ro_i, mut v_i, mut k_i) = (n_tok as i32, ro_dim as i32, vocab as i32, top_k as i32);
+        let (mut a_f, mut t_f) = (alpha, temp);
+        let mut params = [
+            d_ap.as_param(), d_an.as_param(), d_tgts.as_param(), d_msk.as_param(),
+            d_vp.as_param(), d_vn.as_param(), d_vs.as_param(), d_vb.as_param(),
+            d_cids.as_param(), d_cq88.as_param(),
+            d_logits.as_param(), d_dro.as_param(), d_pred.as_param(), d_acc.as_param(), d_tloss.as_param(),
+            arg_ptr(&mut n_i), arg_ptr(&mut ro_i), arg_ptr(&mut v_i), arg_ptr(&mut k_i),
+            arg_ptr(&mut a_f), arg_ptr(&mut t_f),
+        ];
+        unsafe {
+            drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut params)?;
+        }
+        drv.synchronize()?;
+        let gpu_dl = drv.dtoh_copy(&d_logits)?;
+        let gpu_dro = drv.dtoh_copy(&d_dro)?;
+        let gpu_tloss = drv.dtoh_copy(&d_tloss)?;
+        let gpu_pred = drv.dtoh_copy(&d_pred)?;
+
+        let mut cpu_dl_all = Vec::with_capacity(n_tok * vocab);
+        let mut gpu_dl_all = Vec::with_capacity(n_tok * vocab);
+        let mut fd_analytic = Vec::new();
+        let mut fd_num = Vec::new();
+        let mut ce_sum_ref = 0.0f64;
+        for n in 0..n_tok {
+            let ap = &ro_pos[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro];
+            let an = &ro_neg[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro];
+            let mut logits = vec![0.0f64; vocab];
+            let mut best_v = 0u32;
+            let mut best_i = i32::MIN;
+            for v in 0..vocab {
+                let mut r0 = 0i32;
+                let mut r1 = 0i32;
+                let mut r2 = 0i32;
+                for w in 0..wpr_ro {
+                    let wp = vocab_rows.pos_bits[v * wpr_ro + w];
+                    let wn = vocab_rows.neg_bits[v * wpr_ro + w];
+                    r0 += ((wp & ap[w]).count_ones() + (wn & an[w]).count_ones()) as i32
+                        - ((wp & an[w]).count_ones() + (wn & ap[w]).count_ones()) as i32;
+                    r1 += ((wp & ap[wpr_ro + w]).count_ones() + (wn & an[wpr_ro + w]).count_ones()) as i32
+                        - ((wp & an[wpr_ro + w]).count_ones() + (wn & ap[wpr_ro + w]).count_ones()) as i32;
+                    r2 += ((wp & ap[2 * wpr_ro + w]).count_ones() + (wn & an[2 * wpr_ro + w]).count_ones()) as i32
+                        - ((wp & an[2 * wpr_ro + w]).count_ones() + (wn & ap[2 * wpr_ro + w]).count_ones()) as i32;
+                }
+                let raw = r0 + (r1 << 1) + (r2 << 2);
+                let lg = (((raw as i64) * (vocab_rows.row_scale_q15[v] as i64)) >> 8) as i32 + (vocab_bias_q8[v] as i32);
+                if lg > best_i {
+                    best_i = lg;
+                    best_v = v as u32;
+                }
+                logits[v] = (lg as f64) / 32.0;
+            }
+            assert_eq!(gpu_pred[n], best_v, "pred_tok mismatch at n={n}");
+            if mask[n] == 0 {
+                assert_eq!(gpu_tloss[n], 0.0, "masked loss non-zero");
+                assert!(gpu_dl[n * vocab..(n + 1) * vocab].iter().all(|&x| x == 0.0), "masked d_logits non-zero");
+                assert!(gpu_dro[n * ro_dim..(n + 1) * ro_dim].iter().all(|&x| x == 0.0), "masked d_ro_act non-zero");
+                continue;
+            }
+            let cids = &cand_ids[n * top_k..(n + 1) * top_k];
+            let cq = &cand_q88[n * top_k..(n + 1) * top_k];
+            let (blended, ce, _kl, dl_ref) = distill_sparse_topk_kl_grad_f64(
+                &logits, targets[n] as usize, cids, cq, alpha as f64, temp as f64,
+            );
+            ce_sum_ref += ce;
+            let loss_err = (gpu_tloss[n] as f64 - blended).abs();
+            assert!(loss_err < 1e-4, "V={vocab} n={n} blended loss err={loss_err}");
+            for v in 0..vocab {
+                cpu_dl_all.push(dl_ref[v]);
+                gpu_dl_all.push(gpu_dl[n * vocab + v] as f64);
+            }
+            if n == 0 {
+                let eps = 1e-4f64;
+                for &probe_v in &[targets[0] as usize, cids[0] as usize, (cids[1] as usize + 7) % vocab] {
+                    let mut lp = logits.clone();
+                    let mut lm = logits.clone();
+                    lp[probe_v] += eps;
+                    lm[probe_v] -= eps;
+                    let (bp, _, _, _) = distill_sparse_topk_kl_grad_f64(&lp, targets[0] as usize, cids, cq, alpha as f64, temp as f64);
+                    let (bm, _, _, _) = distill_sparse_topk_kl_grad_f64(&lm, targets[0] as usize, cids, cq, alpha as f64, temp as f64);
+                    fd_num.push((bp - bm) / (2.0 * eps));
+                    fd_analytic.push(gpu_dl[probe_v] as f64);
+                }
+            }
+        }
+        let acc = drv.dtoh_copy(&d_acc)?;
+        assert!((acc[0] as f64 - ce_sum_ref).abs() < 1e-3, "CE sum mismatch: {} vs {}", acc[0], ce_sum_ref);
+        assert_eq!(acc[1] as usize, 4, "active count mismatch");
+        let (rel, cos) = rel_l2_and_cos_f64(&gpu_dl_all, &cpu_dl_all);
+        let (fd_rel, fd_cos) = rel_l2_and_cos_f64(&fd_analytic, &fd_num);
+        assert!(rel < 1e-4 && cos > 0.9999, "[G-P3B-DISTILL-FD] V={vocab} rel={rel:.3e} cos={cos:.6}");
+        assert!(fd_rel < 1e-4 && fd_cos > 0.9999, "[G-P3B-DISTILL-FD] V={vocab} FD rel={fd_rel:.3e} cos={fd_cos:.6}");
+
+        // Planted defect on teacher q88_logprob MUST fail comparison
+        let mut bad_cq = cand_q88.clone();
+        bad_cq[0] = bad_cq[0].wrapping_add(1024);
+        drv.htod_copy_into(&bad_cq, &mut d_cq88)?;
+        drv.zero_buf(&mut d_acc)?;
+        unsafe {
+            drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut params)?;
+        }
+        drv.synchronize()?;
+        let bad_dl: Vec<f64> = drv.dtoh_copy(&d_logits)?.iter().enumerate()
+            .filter(|&(idx, _)| mask[idx / vocab] != 0)
+            .map(|(_, &x)| x as f64)
+            .collect();
+        let (bad_rel, _) = rel_l2_and_cos_f64(&bad_dl, &cpu_dl_all);
+        assert!(bad_rel > 1e-3, "planted teacher defect did not shift d_logits: rel={bad_rel:.3e}");
+
+        println!(
+            "  [G-P3B-DISTILL-FD] V={vocab} ro_dim={ro_dim} K={top_k} alpha={alpha} T={temp}: d_logits rel_l2={rel:.3e} cos={cos:.7} | FD rel_l2={fd_rel:.3e} cos={fd_cos:.7} | planted_defect_rel={bad_rel:.3e} | PASS"
+        );
+    }
+
+    // 4. [G-P3B-UORD-CROSS-LANG]
+    {
+        let tmp_dir = std::env::temp_dir().join(format!("uor_p3b_uord_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir)?;
+        let pkt = UordPacket {
+            vocab_size: 4096,
+            top_k: 4,
+            flags: 1,
+            tokens: vec![
+                UordTokenRecord {
+                    token_id: 17,
+                    candidates: vec![
+                        UordCandidate { id: 17, q88_logprob: -32 },
+                        UordCandidate { id: 99, q88_logprob: -410 },
+                        UordCandidate { id: 512, q88_logprob: -1024 },
+                        UordCandidate { id: 2049, q88_logprob: -2500 },
+                    ],
+                },
+                UordTokenRecord {
+                    token_id: 300,
+                    candidates: vec![
+                        UordCandidate { id: 300, q88_logprob: -64 },
+                        UordCandidate { id: 1, q88_logprob: -300 },
+                        UordCandidate { id: 777, q88_logprob: -900 },
+                        UordCandidate { id: 4095, q88_logprob: -2900 },
+                    ],
+                },
+            ],
+        };
+        let encoded = encode_uord_packet(&pkt)?;
+        let dec = decode_uord_packet(&encoded)?;
+        assert_eq!(dec, pkt);
+        let mut tampered = encoded.clone();
+        tampered[28] ^= 0x01;
+        assert!(decode_uord_packet(&tampered).is_err(), "1-byte UORD tamper must fail");
+
+        let shard_path = tmp_dir.join("shard-000000.uord");
+        std::fs::write(&shard_path, &encoded)?;
+        let shard_sha = sha256_hex(&encoded);
+        let man = UordShardManifest {
+            schema_version: 1,
+            format: "UORD-v1-shards".to_string(),
+            vocab_size: 4096,
+            top_k: 4,
+            flags: 1,
+            tokens_per_shard: 4096,
+            total_tokens: 2,
+            total_bytes: encoded.len() as u64,
+            shard_count: 1,
+            shards: vec![UordShardEntry {
+                index: 0,
+                filename: "shard-000000.uord".to_string(),
+                num_tokens: 2,
+                byte_length: encoded.len() as u64,
+                token_offset_start: 0,
+                token_offset_end: 2,
+                sha256: shard_sha.clone(),
+                uor_addr: format!("uor://sha256/{shard_sha}"),
+            }],
+            manifest_sha256: String::new(),
+            manifest_uor_addr: String::new(),
+        };
+        let man_path = tmp_dir.join("manifest.uord.json");
+        let _ = write_uord_manifest(&man, &man_path)?;
+        let parsed = parse_uord_manifest(&man_path)?;
+        assert_eq!(parsed.shards.len(), 1);
+
+        // Cross-language verification via Python lane2 --verify-manifest
+        let script_cand = [
+            "scripts/lane2/distill_and_rlvr.py",
+            "../scripts/lane2/distill_and_rlvr.py",
+            "../../scripts/lane2/distill_and_rlvr.py",
+        ]
+        .iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .copied()
+        .ok_or("could not locate scripts/lane2/distill_and_rlvr.py for cross-lang verify")?;
+        let py_out = std::process::Command::new("python3")
+            .arg(script_cand)
+            .arg("--verify-manifest")
+            .arg(&man_path)
+            .output()?;
+        if !py_out.status.success() {
+            return Err(format!(
+                "Python UORD cross-lang verify failed: {}",
+                String::from_utf8_lossy(&py_out.stderr)
+            )
+            .into());
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        println!("  [G-P3B-UORD-CROSS-LANG] Rust encode/decode + 1-byte tamper rejected + Python --verify-manifest OK | PASS");
+    }
+
+    // 5. [G-P3B-32K-SMOKE]
+    {
+        let out_uor = format!("/tmp/p3b_32k_smoke_{}.uor-lut", std::process::id());
+        let mut gcfg = crate::gate1::default_smoke_config(TIER_6M, &out_uor);
+        gcfg.vocab_size_override = Some(32_768);
+        gcfg.build_csr_topk = Some(4);
+        gcfg.steps = 10;
+        gcfg.eval_every = 10;
+        gcfg.batch = 2;
+        gcfg.seq_len = 64;
+        gcfg.weight_code = 5;
+        gcfg.mem_mode = 10;
+        gcfg.carrier_exact_bwd = true;
+        gcfg.norm_true_scale = true;
+        gcfg.tc_trunk = true;
+        gcfg.v10_run = Some("p3b-32k-smoke".into());
+        gcfg.v10_data = Some("synth".into());
+        let tok_cand = [
+            "data/tokenizer.json",
+            "../data/tokenizer.json",
+            "/mnt/nvme2tb/claude/uor-native/data/tokenizer.json",
+        ]
+        .iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .copied();
+        if let Some(tp) = tok_cand {
+            gcfg.tokenizer_path = Some(tp.to_string());
+            crate::gate1::run_gate1(gcfg)?;
+            let reloaded = UorlV10Model::load_file(&out_uor)?;
+            assert_eq!(reloaded.base.header.vocab_size, 32_768);
+            assert!(reloaded.base.csr_readout.is_some());
+            let _ = std::fs::remove_file(&out_uor);
+            println!("  [G-P3B-32K-SMOKE] V=32768 10-step smoke + --build-csr-topk 4 export/reload/parity PASS");
+        } else {
+            println!("  [G-P3B-32K-SMOKE] SKIPPED export (tokenizer.json not found); running training-only 32K smoke");
+            gcfg.weight_code = 4;
+            crate::gate1::run_gate1(gcfg)?;
+            println!("  [G-P3B-32K-SMOKE] V=32768 10-step training smoke PASS");
+        }
+    }
+
+    println!("\n[VERIFY-P3B] ALL CHECKS PASSED");
     Ok(())
 }
