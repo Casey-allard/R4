@@ -1,0 +1,32 @@
+=== 2026-12-19T00:17:34Z Stage 2B Hamilton-2I 5-Arm Bake-Off start | head=4d13cdd
+--- 2026-12-19T00:17:34Z Launching arm H1-L2 (--weight-code hopf2i-ham1 --hopf-fibre-mode full --tc-trunk)
+  arm H1-L2 DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=2,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 398.3s (61698 train tok/s) | train NLL 8.4405 -> 3.0257 | val NLL 8.4400 -> 3.3323
+  [VAL   step=2000/20000] NLL=3.3323 | BPT=4.807 | est_BPB=2.589 (vs Uni=-2.121, Bi=-0.529) | Serve_Top1=36.33% (n=64926)
+  [BAKEOFF-STAGE2B] weight_code=4 (hopf2i-ham1, bpw=1.3125, fibre=full) | compact q_shadow/m/v=810.0 MiB vs dense=3240.0 MiB (-75% optimizer VRAM) | step-0 recon_rel_sq_err=0.0334
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.0401 (compact q_shadow)
+--- 2026-12-19T00:24:34Z Launching arm H2-L21 (--weight-code hopf2i-ham2 --hopf-fibre-mode full --tc-trunk)
+  arm H2-L21 DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=1,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 406.7s (60430 train tok/s) | train NLL 8.4411 -> 3.0112 | val NLL 8.4395 -> 3.2927
+  [VAL   step=2000/20000] NLL=3.2927 | BPT=4.750 | est_BPB=2.558 (vs Uni=-2.152, Bi=-0.560) | Serve_Top1=36.95% (n=64926)
+  [BAKEOFF-STAGE2B] weight_code=5 (hopf2i-ham2, bpw=2.0625, fibre=full) | compact q_shadow/m/v=1620.0 MiB vs dense=3240.0 MiB (-50% optimizer VRAM) | step-0 recon_rel_sq_err=0.0577
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.0568 (compact q_shadow)
+--- 2026-12-19T00:31:34Z Launching arm H2-BaseOnly (--weight-code hopf2i-ham2 --hopf-fibre-mode base-only --tc-trunk)
+  arm H2-BaseOnly DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=1,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 406.0s (60527 train tok/s) | train NLL 8.4406 -> 3.0117 | val NLL 8.4397 -> 3.3090
+  [VAL   step=2000/20000] NLL=3.3090 | BPT=4.774 | est_BPB=2.571 (vs Uni=-2.139, Bi=-0.547) | Serve_Top1=36.71% (n=64926)
+  [BAKEOFF-STAGE2B] weight_code=5 (hopf2i-ham2, bpw=2.0625, fibre=base-only) | compact q_shadow/m/v=1620.0 MiB vs dense=3240.0 MiB (-50% optimizer VRAM) | step-0 recon_rel_sq_err=0.1324
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.1227 (compact q_shadow)
+--- 2026-12-19T00:38:35Z Launching arm H2-PermFibre (--weight-code hopf2i-ham2 --hopf-fibre-mode permuted --tc-trunk)
+  arm H2-PermFibre DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=2,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 495.6s (49590 train tok/s) | train NLL 8.4400 -> 3.0002 | val NLL 8.4392 -> 3.2935
+  [VAL   step=2000/20000] NLL=3.2935 | BPT=4.751 | est_BPB=2.559 (vs Uni=-2.151, Bi=-0.559) | Serve_Top1=37.03% (n=64926)
+  [BAKEOFF-STAGE2B] weight_code=5 (hopf2i-ham2, bpw=2.0625, fibre=permuted) | compact q_shadow/m/v=1620.0 MiB vs dense=3240.0 MiB (-50% optimizer VRAM) | step-0 recon_rel_sq_err=0.0652
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.0635 (compact q_shadow)
+--- 2026-12-19T00:47:05Z Launching arm H2-S3P (--weight-code hopf2i-ham2 --hopf-fibre-mode full --s3-primary --s3-bandlimit 1 --tc-trunk)
+  arm H2-S3P DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=1,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 491.5s (50004 train tok/s) | train NLL 8.4419 -> 3.0016 | val NLL 8.4395 -> 3.2921
+  [VAL   step=2000/20000] NLL=3.2921 | BPT=4.749 | est_BPB=2.557 (vs Uni=-2.152, Bi=-0.560) | Serve_Top1=36.89% (n=64926)
+  [BAKEOFF-STAGE2B] weight_code=5 (hopf2i-ham2, bpw=2.0625, fibre=full) | compact q_shadow/m/v=1620.0 MiB vs dense=3240.0 MiB (-50% optimizer VRAM) | step-0 recon_rel_sq_err=0.0577
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.0568 (compact q_shadow)
+=== 2026-12-19T00:55:35Z STAGE2B_HAM_DONE ===

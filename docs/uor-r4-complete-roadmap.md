@@ -48,7 +48,7 @@ Everything built and locked on `main` today is the exact foundation required by 
 
 ---
 
-## Stage 2 — Native `S³` Spherical Harmonics, Hopf Geometry & Lie Growth [**PRIMARY `W=64` `S³` EXPORT + `WO-04 16/16` + RECALL BAKE-OFF DONE — `2I` PACKING NEXT**]
+## Stage 2 — Native `S³` Spherical Harmonics, Hopf Geometry & Lie Growth [**STAGE 2B `2I` HAMILTON (`2.0625 bpw`) BEATS `E8 v10` ON QUALITY, SIZE, SPEED & VRAM — EXPORT & STAGE 3C NEXT**]
 
 > **Proxy vs. Native Status Separation (Anti-Proxy Law):**
 > - **Archived Shortcut Branches (Did NOT Test Real Harmonics):** `stage2b-hopf2i` (`ca65fb9`) only tested unstructured 4-D nearest-2I snapping bolted onto a dense MLP (`L=1` `3.00 bpw` `+0.0046` vs `E8`; `L=2` `4.75 bpw` `-0.0189` vs `E8`). `stage2c-lie-holonomy` (`f43c66c`) only tested flat QK-channel masking (`M=4→9→16`), per-token unaligned `Cl+(0,6)` key rotation, and flat `24→120` expert splitting.
@@ -74,7 +74,13 @@ Everything built and locked on `main` today is the exact foundation required by 
     - **2-Arm 2,000-Step `recall-interleaved-16-512` Bake-Off (`R1-TC-Base` vs `R2-P3P-L1-W64`, `0` NaN, `0/0/0/0` fuses, `0` probe self-check errors, `WO-04 16/16` on both, SHA-256 unchanged):**
       - `R1-TC-Base` (`58,065 tok/s`): `Train=5.0422`, `Val=5.2201`, `L=16/64/128/256/512` hit% `64.8 / 52.3 / 38.3 / 16.4 / 3.9` (`alt=0.0` all), `b0..b11` Head-7 `beta_q8` fact-filler gap sum **`+19`**.
       - **`R2-P3P-L1-W64`** (`48,684 tok/s`): **`Train=5.0381` (`-0.0041`)**, `Val=5.2250`, `L=16/64/128/256/512` hit% `64.1 / 51.6 /` **`39.8 (+1.5) / 18.8 (+2.4) / 4.7 (+0.8)`** (`P(shown<alt)=0.75 vs 0.68` at `L=512`; `alt=2.3%` so `M-alt=+2.4` vs `+3.9`), `b0..b11` Head-7 `beta_q8` fact-filler gap sum **`+39` (`2.05×` vs `+19`, `9W/3T/0L`)**.
-    - **Next Immediate Gate (Pillar 3 `ACTIVE & REQUIRED`):** Move straight into **Stage 2B `2I` Hopf weight packing (`≤ 2.5 bpw`)** + **Stage 3C `UOR-ADDR` `8×8` tile bank** and **Phase 2 one-pass / Cayley-hop training**.
+    - **Next Immediate Gate (Pillar 3 `ACTIVE & REQUIRED`):** Wire `H2-L21` (`2.0625 bpw`) + `--s3-primary` into `UORL v10` container export & Browser WASM SIMD128 `WO-04` parity, then move into **Stage 3C `UOR-ADDR` `8×8` tile bank** and **Phase 2 one-pass / Cayley-hop training**.
+  - **Stage 2B Native Orthogonal Hamilton-Block `2I` (`ℤ[φ]`) Weight Code (`4d13cdd`, [REPORT.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/experiments/wick-logs/stage2b-ham/REPORT.md)):**
+    - Exact orthogonal `4×4` decomposition $W_{4\times 4} = \sum_{m=0}^{r-1} L(q^{(m)}) D_m$ (`Gram == 4·I_16`), `hopf2i_zphi_tables_fnv1a64 = 0x4b21d432a518a4bd`, **`0` FP lines in PTX** across all 3 `INT8 wmma` forward kernels (`0` `ptxas` spills, `0` Rust warnings), `uor-r4-core` `103/103`, `--verify-stage2b-ham` `ALL CHECKS PASSED` (`FD rel_l2 = 3.7e-8`, `0` `wmma` vs multiplier-free `ℤ[φ]` LUT-GEMV mismatches, planted defect caught), `r1-zero` unchanged (`0xbee16f5a6dd04a4d`, `val=2.3175`).
+    - **5-Arm 2,000-Step `clean_direct` Bake-Off (`0` NaN, `0` `dhmem/d_v/d_carrier`, `d_qk=1..2`):**
+      - **`H2-S3P`** (`2.0625 bpw` + `--s3-primary L_max=1`, `-50%` opt VRAM): **`3.2921` Val** (`-0.0088` vs `E8 v10`, `-0.0108` vs `P3P-L1-W64`), **`3.0016` Train**, `est_BPB=2.557`, `50,004 tok/s`.
+      - **`H2-L21`** (`2.0625 bpw`, `72.99 MB`, `-25%` size, **`-50%` opt VRAM** `1,620` vs `3,240 MiB`): **`3.2927` Val** (`-0.0082` vs `E8 v10` `3.3009`), **`60,430 tok/s`** (`5.41×` pre-B1), beats `H2-BaseOnly` (`3.3090`, **`-0.0163`**) and `H2-PermFibre` (`3.2935`, `-0.0008`, **`+21.9%` faster**).
+      - **`H1-L2`** (`1.3125 bpw`, `46.45 MB`, `2.10×` smaller, **`-75%` opt VRAM** `810 MiB`): `3.3323` Val (`+0.0314` vs `E8`), **`61,698 tok/s`** (`5.52×` pre-B1).
 - Replace dense projections and flat QK inner products with **gain–shape 4-blocks (`x_b = r_b · u_b`)** and native **`2I` orbit Hopf coding** (`30` base points on `S² × 4` fibre phases + log gain; two-level residual), trained via Hopf QAT + `ℤ[φ]` Hamilton-block lookup-GEMV.
 - **True `S³ ≅ SU(2)` 9-Class Spherical Harmonic Filter:** Compute attention/memory scores via `s(q,k) = Σ_b r_{q,b} r_{k,b} · c[class(q̂_b⁻¹ k̂_b)]`, where the learned 9-entry table `c[0..8]` IS a band-limited `S³` character filter `Σ_{ℓ=0}^{8} g_ℓ χ_ℓ` (via the McKay correspondence tying `2I`'s 9 irreps `[1,2,3,4,5,6,4,2,3]` to the affine `E8` Dynkin diagram). Scale harmonic degree dynamically up/down (`ℓ = 1` fast path vs `ℓ = 2..8` deep path) for speed.
 - **Algebraic Tower & Icosian Bridge (`E8 → R⁸ → S⁷ → S³ → S² × S¹`):**
