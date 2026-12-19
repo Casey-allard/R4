@@ -1,0 +1,9 @@
+=== 2026-12-19T02:15:39Z R3-H2-S3P Recall Validation start | head=7feed83
+  TRAIN OK: bytes=80367616 par=0x1e2dbb8696e62def sha256=eaa5ad0b034d81fa6628aeefb2f1ac5a64c47c4b8ae7f8e8e662e76ae2a3e2de NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 478.9s (51318 train tok/s) | train NLL 8.4579 -> 5.1237 | val NLL 8.4475 -> 5.2754
+  [VAL   step=2000/20000] NLL=5.2754 | BPT=7.611 | est_BPB=3.696 (vs Uni=-1.131, Bi=-1.739) | Serve_Top1=28.33% (n=2471)
+  recallprobe R3-H2-S3P pass
+  kqprobe R3-H2-S3P pass
+  contract R3-H2-S3P pass: # tests 18 # pass 18 # fail 0 # skipped 0 
+  INTEGRITY OK: sha256 unchanged (eaa5ad0b034d81fa6628aeefb2f1ac5a64c47c4b8ae7f8e8e662e76ae2a3e2de)
+=== 2026-12-19T02:54:48Z R3_H2_S3P_DONE ===

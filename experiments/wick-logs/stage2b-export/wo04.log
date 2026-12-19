@@ -1,0 +1,8 @@
+  contract h2_flat_40 pass: # tests 18 # pass 18 # fail 0 # skipped 0 
+  contract h2_flat_40-planted-parity FAIL: exit 1 # tests 18 # pass 17 # fail 1 # skipped 0 
+  contract h2_flat_40-planted-greedy FAIL: exit 1 # tests 18 # pass 17 # fail 1 # skipped 0 
+  contract h2_flat_40 planted defects: both caught (parity byte 48, greedy id +1)
+  contract h2_s3p_40 pass: # tests 18 # pass 18 # fail 0 # skipped 0 
+  contract h2_s3p_40-planted-parity FAIL: exit 1 # tests 18 # pass 17 # fail 1 # skipped 0 
+  contract h2_s3p_40-planted-greedy FAIL: exit 1 # tests 18 # pass 17 # fail 1 # skipped 0 
+  contract h2_s3p_40 planted defects: both caught (parity byte 48, greedy id +1)
