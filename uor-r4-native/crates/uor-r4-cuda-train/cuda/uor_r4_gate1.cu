@@ -756,6 +756,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void full_readout_fwd_kernel(
     float* __restrict__ d_ro_act_out,          // [N * ro_dim] (nullable in eval mode)
     uint32_t* __restrict__ out_pred_tok,       // [N]
     float* __restrict__ accum_loss,            // [3]: [0]=nll, [1]=count, [2]=top1_hits (nullable)
+    float* __restrict__ tok_loss_out,          // [N] per-token NLL (nullable; 0 when masked)
     int32_t N,
     int32_t ro_dim,
     int32_t vocab_size
@@ -822,6 +823,9 @@ extern "C" __global__ __launch_bounds__(256, 2) void full_readout_fwd_kernel(
 
     bool active = (loss_mask[n] != 0);
     if (!active) {
+        if (tok_loss_out != nullptr && tid == 0) {
+            tok_loss_out[n] = 0.0f;
+        }
         if (d_logits_out != nullptr) {
             float* dl = d_logits_out + static_cast<size_t>(n) * vocab_size;
             for (int v = tid; v < vocab_size; v += 256) dl[v] = 0.0f;
@@ -847,12 +851,18 @@ extern "C" __global__ __launch_bounds__(256, 2) void full_readout_fwd_kernel(
     }
     float inv_sum = 1.0f / fmaxf(s_sum_e[0], 1e-8f);
 
-    if (tid == 0 && accum_loss != nullptr) {
+    if (tid == 0 && (accum_loss != nullptr || tok_loss_out != nullptr)) {
         float p_tgt = expf(static_cast<float>(s_buf.i[target_tok]) * READOUT_LOGIT_SCALE - max_f) * inv_sum;
-        atomicAdd(&accum_loss[0], -logf(fmaxf(p_tgt, 1e-7f)));
-        atomicAdd(&accum_loss[1], 1.0f);
-        if (static_cast<int>(best_tok) == target_tok) {
-            atomicAdd(&accum_loss[2], 1.0f);
+        float tok_nll = -logf(fmaxf(p_tgt, 1e-7f));
+        if (tok_loss_out != nullptr) {
+            tok_loss_out[n] = tok_nll;
+        }
+        if (accum_loss != nullptr) {
+            atomicAdd(&accum_loss[0], tok_nll);
+            atomicAdd(&accum_loss[1], 1.0f);
+            if (static_cast<int>(best_tok) == target_tok) {
+                atomicAdd(&accum_loss[2], 1.0f);
+            }
         }
     }
     __syncthreads();
@@ -5431,6 +5441,230 @@ extern "C" __global__ __launch_bounds__(32, 2) void hopf_qkn_m10_seq_bwd_scan_ke
         d_carrier[tok_idx * d_model + dim] = fminf(fmaxf(dcar, -4.0f), 4.0f);
 
         if (t > 0) {
+            const int32_t x3_next = (t >= 4) ? saved_normed[(tok_idx - 4) * d_model + dim] : 0;
+            x0_i = x1_i;
+            x1_i = x2_i;
+            x2_i = x3_i;
+            x3_i = x3_next;
+            for (int m = 0; m < 16; ++m) hm_cur[m] = hm_prev[m];
+        }
+    }
+
+    atomicAdd(&grad_w_conv[dim], gw_c0);
+    atomicAdd(&grad_w_conv[d_model + dim], gw_c1);
+    atomicAdd(&grad_w_conv[2 * d_model + dim], gw_c2);
+    atomicAdd(&grad_w_conv[3 * d_model + dim], gw_c3);
+    atomicAdd(&grad_w_sh_out[dim], g_wout_acc);
+    if (dhmem_gt4 != nullptr && n_gt4) atomicAdd(&dhmem_gt4[slot], n_gt4);
+    if (fuse_counts != nullptr) {
+        uint32_t* fc = fuse_counts + slot * 4;
+        if (n_fuse_hm) atomicAdd(&fc[0], n_fuse_hm);
+        if (n_fuse_v) atomicAdd(&fc[1], n_fuse_v);
+        if (n_fuse_dc) atomicAdd(&fc[3], n_fuse_dc);
+    }
+}
+
+/// Phase 2 / P2-A: Windowed sibling of `hopf_qkn_m10_seq_bwd_scan_kernel`.
+/// Reads FULL forward state at exact sequence positions `[t_start..t_start+win_len)` (`t > 0` retains full history!),
+/// reads/writes compacted `[K_win * win_len, ...]` backward carrier/value/kq_part/db_part buffers.
+/// Grid: (K_win, num_heads, warps_per_head), Block: (32, 1, 1).
+extern "C" __global__ __launch_bounds__(32, 2) void hopf_qkn_m10_seq_bwd_scan_win_kernel(
+    const int32_t* __restrict__ saved_normed,      // [B*T, d_model] (full)
+    const int32_t* __restrict__ saved_v_proj,      // [B*T, d_model] (full)
+    const int16_t* __restrict__ saved_kq_sh,       // [B*T*H, 32] (full)
+    const uint16_t* __restrict__ saved_beta_q8,    // [B*T*H] (full)
+    const int32_t* __restrict__ saved_hmem_q18,    // [B*T*H, 16, d_head] (full)
+    const int16_t* __restrict__ w_conv,            // [4, d_model]
+    const int16_t* __restrict__ w_sh_out,          // [d_model]
+    float* __restrict__ d_carrier_act,             // [K_win*win_len, d_model] (compacted)
+    float* __restrict__ d_v_out_act,               // [K_win*win_len, d_model] (compacted)
+    float* __restrict__ bwd_kq_part_act,           // [K_win*win_len*H*wph, 32] (compacted)
+    float* __restrict__ bwd_db_part_act,           // [K_win*win_len*H*wph] (compacted)
+    float* __restrict__ grad_w_conv,               // [4, d_model]
+    float* __restrict__ grad_w_sh_out,             // [d_model]
+    uint32_t* __restrict__ fuse_counts,            // [nb, 4] (nullable)
+    uint32_t* __restrict__ dhmem_gt4,              // [nb] (nullable)
+    int32_t slot,
+    const uint32_t* __restrict__ win_ids,          // [K_win]
+    int32_t K_win,
+    int32_t win_len,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    const int w_idx = static_cast<int>(blockIdx.x);
+    const int head = static_cast<int>(blockIdx.y);
+    const int warp_id = static_cast<int>(blockIdx.z);
+    const int lane = threadIdx.x;
+    const int d_head = d_model / num_heads;
+    const int c = warp_id * 32 + lane;
+    if (w_idx >= K_win || head >= num_heads || c >= d_head || T <= 0 || win_len <= 0) return;
+
+    const int win_per_seq = T / win_len;
+    const int win_id = static_cast<int>(win_ids[w_idx]);
+    const int b = win_id / win_per_seq;
+    if (b >= B) return;
+    const int t_start = (win_id - b * win_per_seq) * win_len;
+    const int t_end = t_start + win_len;
+    const int t_last = t_end - 1;
+
+    const int dim = head * d_head + c;
+    const int warps_per_head = d_head >> 5;
+    const float hm_scale = 1.0f / 262144.0f;
+
+    __shared__ float sm_kq_out[32];
+    __shared__ int16_t sm_kq_cur[16];
+    __shared__ int16_t sm_kw[16];
+
+    const int decay_idx = (num_heads <= 4) ? ((head * 2 + 1) & 7) : (head & 7);
+    const int64_t decay_q = HEAD_DECAY_Q10_V11D[decay_idx];
+    const float decay_f = static_cast<float>(decay_q) * (1.0f / 1024.0f);
+    const int64_t wc0_i = w_conv[dim];
+    const int64_t wc1_i = w_conv[d_model + dim];
+    const int64_t wc2_i = w_conv[2 * d_model + dim];
+    const int64_t wc3_i = w_conv[3 * d_model + dim];
+    const int64_t wout_i = w_sh_out[dim];
+    const float wout_f = static_cast<float>(wout_i) * (1.0f / 1024.0f);
+    const float wc0 = static_cast<float>(wc0_i) * (1.0f / 1024.0f);
+    const float wc1 = static_cast<float>(wc1_i) * (1.0f / 1024.0f);
+    const float wc2 = static_cast<float>(wc2_i) * (1.0f / 1024.0f);
+    const float wc3 = static_cast<float>(wc3_i) * (1.0f / 1024.0f);
+
+    float dhmem[16];
+    int32_t hm_cur[16];
+    const size_t tok_last = static_cast<size_t>(b) * T + t_last;
+    const size_t hm_last_base = (tok_last * num_heads + head) * 16 * d_head + c;
+    for (int m = 0; m < 16; ++m) {
+        dhmem[m] = 0.0f;
+        hm_cur[m] = saved_hmem_q18[hm_last_base + m * d_head];
+    }
+
+    int32_t x0_i = saved_normed[tok_last * d_model + dim];
+    int32_t x1_i = (t_last >= 1) ? saved_normed[(tok_last - 1) * d_model + dim] : 0;
+    int32_t x2_i = (t_last >= 2) ? saved_normed[(tok_last - 2) * d_model + dim] : 0;
+    int32_t x3_i = (t_last >= 3) ? saved_normed[(tok_last - 3) * d_model + dim] : 0;
+
+    float gw_c0 = 0.0f, gw_c1 = 0.0f, gw_c2 = 0.0f, gw_c3 = 0.0f;
+    float d_lag1 = 0.0f, d_lag2 = 0.0f, d_lag3 = 0.0f;
+    float g_wout_acc = 0.0f;
+    uint32_t n_gt4 = 0, n_fuse_hm = 0, n_fuse_v = 0, n_fuse_dc = 0;
+
+    for (int t = t_end - 1; t >= t_start; --t) {
+        const size_t tok_idx = static_cast<size_t>(b) * T + t;
+        const size_t ht = tok_idx * num_heads + head;
+        const size_t act_idx = static_cast<size_t>(w_idx) * win_len + (t - t_start);
+        const size_t ht_act = act_idx * num_heads + head;
+
+        if (lane < 16) {
+            sm_kq_cur[lane] = saved_kq_sh[ht * 32 + lane];
+        } else {
+            const int l16 = lane - 16;
+            sm_kw[l16] = (t > 0) ? saved_kq_sh[(ht - num_heads) * 32 + l16] : 0;
+        }
+        __syncwarp();
+
+        int32_t hm_prev[16];
+        if (t > 0) {
+            const size_t hm_prev_base = ((tok_idx - 1) * num_heads + head) * 16 * d_head + c;
+            for (int m = 0; m < 16; ++m) {
+                hm_prev[m] = saved_hmem_q18[hm_prev_base + m * d_head];
+            }
+        } else {
+            #pragma unroll
+            for (int m = 0; m < 16; ++m) hm_prev[m] = 0;
+        }
+
+        const int32_t v_raw = saved_v_proj[tok_idx * d_model + dim];
+        const int64_t v0_i = clamp_i64(static_cast<int64_t>(v_raw), -2048, 2048);
+        const float dc = d_carrier_act[act_idx * d_model + dim];
+
+        const int64_t conv_raw = (static_cast<int64_t>(x0_i) * wc0_i
+                                + static_cast<int64_t>(x1_i) * wc1_i
+                                + static_cast<int64_t>(x2_i) * wc2_i
+                                + static_cast<int64_t>(x3_i) * wc3_i) >> 10;
+        const bool conv_live = (conv_raw >= -512) && (conv_raw <= 512);
+
+        int64_t acc_i = 0;
+        for (int m = 0; m < 16; ++m) {
+            acc_i += static_cast<int64_t>(sm_kq_cur[m]) * static_cast<int64_t>(hm_cur[m]);
+        }
+        const int64_t read_i = acc_i >> 18;
+        const int64_t mix_raw = (read_i * wout_i) >> 10;
+        const bool mix_live = (mix_raw >= -512) && (mix_raw <= 512);
+        const bool v_live = (v_raw >= -2048) && (v_raw <= 2048);
+        const float dcc = conv_live ? dc : 0.0f;
+        const float dcm = mix_live ? dc : 0.0f;
+
+        gw_c0 += dcc * (static_cast<float>(x0_i) * (1.0f / 256.0f));
+        gw_c1 += dcc * (static_cast<float>(x1_i) * (1.0f / 256.0f));
+        gw_c2 += dcc * (static_cast<float>(x2_i) * (1.0f / 256.0f));
+        gw_c3 += dcc * (static_cast<float>(x3_i) * (1.0f / 256.0f));
+        const float d_from_conv = dcc * wc0 + d_lag1;
+        d_lag1 = d_lag2 + dcc * wc1;
+        d_lag2 = d_lag3 + dcc * wc2;
+        d_lag3 = dcc * wc3;
+
+        int64_t vold_i = 0;
+        for (int m = 0; m < 16; ++m) {
+            const int64_t hp = static_cast<int64_t>(hm_prev[m]);
+            const int64_t dmi = decay_q18_q10_dev(hp, decay_q);
+            vold_i += static_cast<int64_t>(sm_kw[m]) * dmi;
+        }
+        const int64_t err_raw = v0_i - (vold_i >> 18);
+        const bool err_live = (err_raw >= -2048) && (err_raw <= 2048);
+        const float err_f = static_cast<float>(clamp_i64(err_raw, -2048, 2048)) * (1.0f / 256.0f);
+
+        const float d_read = dcm * wout_f;
+        float dh[16];
+        float proj = 0.0f;
+        for (int m = 0; m < 16; ++m) {
+            const float qm = static_cast<float>(sm_kq_cur[m]) * (1.0f / 256.0f);
+            const float km = static_cast<float>(sm_kw[m]) * (1.0f / 256.0f);
+            const float x = dhmem[m] + d_read * qm;
+            if (fabsf(x) > 4.0f) ++n_gt4;
+            if (fabsf(x) > QKN_DHMEM_FUSE) ++n_fuse_hm;
+            dh[m] = fminf(fmaxf(x, -QKN_DHMEM_FUSE), QKN_DHMEM_FUSE);
+            proj += km * dh[m];
+        }
+
+        const float beta_f = static_cast<float>(saved_beta_q8[ht]) * (1.0f / 256.0f);
+        const float d_err = err_live ? beta_f * proj : 0.0f;
+        const float d_val_v = d_err;
+
+        float db = err_f * proj;
+        for (int off = 16; off > 0; off >>= 1) db += __shfl_down_sync(0xFFFFFFFFU, db, off);
+        if (lane == 0) bwd_db_part_act[ht_act * warps_per_head + warp_id] = db;
+
+        #pragma unroll 1
+        for (int m = 0; m < 16; ++m) {
+            const float hm = static_cast<float>(hm_cur[m]) * hm_scale;
+            const float dfm_m = decay_f * static_cast<float>(hm_prev[m]) * hm_scale;
+            const float km = static_cast<float>(sm_kw[m]) * (1.0f / 256.0f);
+            float dq = d_read * hm;
+            float d_km = beta_f * err_f * dh[m] - d_err * dfm_m;
+            dhmem[m] = decay_f * (dh[m] - d_err * km);
+            for (int off = 16; off > 0; off >>= 1) {
+                dq += __shfl_down_sync(0xFFFFFFFFU, dq, off);
+                d_km += __shfl_down_sync(0xFFFFFFFFU, d_km, off);
+            }
+            if (lane == 0) {
+                sm_kq_out[m] = dq;
+                sm_kq_out[16 + m] = d_km;
+            }
+        }
+        __syncwarp();
+        bwd_kq_part_act[(ht_act * warps_per_head + warp_id) * 32 + lane] = sm_kq_out[lane];
+
+        g_wout_acc += dcm * (static_cast<float>(read_i) * (1.0f / 256.0f));
+        const float dv = v_live ? d_val_v : 0.0f;
+        if (fabsf(dv) > 4.0f) ++n_fuse_v;
+        d_v_out_act[act_idx * d_model + dim] = fminf(fmaxf(dv, -4.0f), 4.0f);
+        const float dcar = dc + d_from_conv;
+        if (fabsf(dcar) > 4.0f) ++n_fuse_dc;
+        d_carrier_act[act_idx * d_model + dim] = fminf(fmaxf(dcar, -4.0f), 4.0f);
+
+        if (t > t_start) {
             const int32_t x3_next = (t >= 4) ? saved_normed[(tok_idx - 4) * d_model + dim] : 0;
             x0_i = x1_i;
             x1_i = x2_i;

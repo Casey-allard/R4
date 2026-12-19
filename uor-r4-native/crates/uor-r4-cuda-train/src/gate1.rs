@@ -11,9 +11,10 @@
 
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUstream, CudaDriver, DeviceBuf};
 use crate::p13_native::{
-    commit_s3_native_adamw, launch_hopf2i_ham_commit_matrix, launch_hopf2i_ham_init_matrix,
-    launch_hopf2i_ham_quantize_scratch, launch_hopf2i_ham_resume_expand, launch_moe_2i2i_router_adamw,
-    launch_s3_native_bwd, launch_s3_native_fwd, launch_s3_primary_bwd, launch_s3_primary_fwd,
+    commit_s3_native_adamw, launch_compact_win_raw, launch_hopf2i_ham_commit_matrix,
+    launch_hopf2i_ham_init_matrix, launch_hopf2i_ham_quantize_scratch,
+    launch_hopf2i_ham_resume_expand, launch_moe_2i2i_router_adamw, launch_s3_native_bwd,
+    launch_s3_native_fwd, launch_s3_primary_bwd, launch_s3_primary_bwd_win, launch_s3_primary_fwd,
     launch_s3_primary_serving_fwd, launch_uor_addr4_commit_matrix, launch_uor_addr4_init_matrix,
     launch_uor_addr_commit_matrix, launch_uor_addr_init_matrix, Hopf2IHamBlock, Hopf2IHamTables,
     MoE2I2IBlock, MoE2I2IScratch, MoE2I2ITables, P13Kernels, S3GradRoute, S3NativeBlock,
@@ -34,6 +35,7 @@ use uor_r4_core::model::{
     run_rung1_recall_suite, LearnedBlock, SimpleVocabDecoder, UorlV2Header, UorlV2Model,
     UorlV2State, UortDataset, ACT_PLANES, ASSOC_MODES_V11B, ASSOC_MODES_V6, CONV_TAPS, UORL_V8_VERSION,
 };
+use uor_r4_core::p2a_surprise::{select_surprise_windows, SurpriseSelectMode};
 use uor_r4_core::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams};
 use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3BParams};
 use uor_r4_core::stage3c::{
@@ -142,6 +144,11 @@ pub struct Gate1Config {
     /// Stage 3C: UOR-ADDR `8x8` tile codebook size (`K in 16..=65536`, default `1024`) + `2I x 2I` ultra-sparse MoE.
     pub uor_addr_tiles: usize,
     pub moe_2i2i: bool,
+    /// Phase 2 / P2-A: Surprise-gated window-compacted backward (`1.0` = OFF).
+    pub surprise_bwd_keep: f32,
+    pub surprise_bwd_win: usize,
+    pub surprise_bwd_random: bool,
+    pub surprise_force_compact: bool,
 }
 
 #[inline]
@@ -756,7 +763,7 @@ unsafe fn launch_moe_2i2i_fwd(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn launch_moe_2i2i_bwd(
+unsafe fn launch_moe_2i2i_bwd_raw(
     drv: &CudaDriver,
     k: &Gate1Kernels,
     pk: &P13Kernels,
@@ -765,6 +772,14 @@ unsafe fn launch_moe_2i2i_bwd(
     ms: &mut MoE2I2IScratch<'_>,
     gb: &mut GpuBlock<'_>,
     bb: &mut B1Bufs<'_>,
+    saved_act_i8: *mut c_void,
+    expert_ids240: *mut c_void,
+    saved_hq8: *mut c_void,
+    w_f32: *mut c_void,
+    aff_f32: *mut c_void,
+    pair_i1: *mut c_void,
+    pair_i2: *mut c_void,
+    saved_hidden: *mut c_void,
     d_shared_din: *mut c_void,
     cur_dc: *mut c_void,
     d_grad_up: *mut c_void,
@@ -776,7 +791,7 @@ unsafe fn launch_moe_2i2i_bwd(
     let null_ptr: CUdeviceptr = 0;
     let n_slots = n_tok * MOE_2I2I_ACTIVE_K;
     let n_routes = 12 * n_tok;
-    launch_route_buckets_r(drv, k, mb.expert_ids240.as_param(), bb, n_routes, 240)?;
+    launch_route_buckets_r(drv, k, expert_ids240, bb, n_routes, 240)?;
 
     let inv_sqrt_d = 1.0f32 / (d as f32).sqrt();
     let inv_sqrt_h = 1.0f32 / (MOE_2I2I_MICRO_INTER as f32).sqrt();
@@ -789,8 +804,8 @@ unsafe fn launch_moe_2i2i_bwd(
         gb.down_deq.as_param(),
         bb.perm.as_param(),
         bb.starts.as_param(),
-        mb.saved_hq8.as_param(),
-        mb.w_f32.as_param(),
+        saved_hq8,
+        w_f32,
         bb.hq_rows.as_param(),
         bb.dhid_rows.as_param(),
         bb.rd_rows.as_param(),
@@ -809,9 +824,9 @@ unsafe fn launch_moe_2i2i_bwd(
         bb.dhid_rows.as_param(),
         bb.gu_rows.as_param(),
         bb.rd_rows.as_param(),
-        mb.pair_i2.as_param(),
+        pair_i2,
         m_tbl.quats_f32.as_param(),
-        mb.saved_hidden.as_param(),
+        saved_hidden,
         null_param(&null_ptr),
         ms.d_weights.as_param(),
         arg_ptr(&mut up_scale),
@@ -842,8 +857,8 @@ unsafe fn launch_moe_2i2i_bwd(
         d_shared_din,
         cur_dc,
         bb.din_rows.as_param(),
-        mb.aff_f32.as_param(),
-        mb.w_f32.as_param(),
+        aff_f32,
+        w_f32,
         ms.d_weights.as_param(),
         bb.gd_rows.as_param(),
         ms.dw_scores.as_param(),
@@ -861,7 +876,7 @@ unsafe fn launch_moe_2i2i_bwd(
         let mut d_gup = d as i32;
         let mut bgup = [
             bb.gu_rows.as_param(),
-            gb.saved_act_i8.as_param(),
+            saved_act_i8,
             null_param(&null_ptr),
             bb.perm.as_param(),
             bb.starts.as_param(),
@@ -886,9 +901,9 @@ unsafe fn launch_moe_2i2i_bwd(
 
         let (mut n_rg, mut ro_rg) = (n_tok as i32, d as i32);
         let mut brg = [
-            gb.saved_act_i8.as_param(),
-            mb.pair_i1.as_param(),
-            mb.pair_i2.as_param(),
+            saved_act_i8,
+            pair_i1,
+            pair_i2,
             ms.dw_scores.as_param(),
             mb.grad_r1.as_param(),
             mb.grad_r2.as_param(),
@@ -900,6 +915,41 @@ unsafe fn launch_moe_2i2i_bwd(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+unsafe fn launch_moe_2i2i_bwd(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    pk: &P13Kernels,
+    m_tbl: &mut MoE2I2ITables<'_>,
+    mb: &mut MoE2I2IBlock<'_>,
+    ms: &mut MoE2I2IScratch<'_>,
+    gb: &mut GpuBlock<'_>,
+    bb: &mut B1Bufs<'_>,
+    d_shared_din: *mut c_void,
+    cur_dc: *mut c_void,
+    d_grad_up: *mut c_void,
+    d_grad_down: *mut c_void,
+    n_tok: usize,
+    d: usize,
+    freeze_blocks: bool,
+) -> Result<(), String> {
+    let act8_p = gb.saved_act_i8.as_param();
+    let eids_p = mb.expert_ids240.as_param();
+    let hq8_p = mb.saved_hq8.as_param();
+    let w_p = mb.w_f32.as_param();
+    let aff_p = mb.aff_f32.as_param();
+    let pi1_p = mb.pair_i1.as_param();
+    let pi2_p = mb.pair_i2.as_param();
+    let hid_p = mb.saved_hidden.as_param();
+    launch_moe_2i2i_bwd_raw(
+        drv, k, pk, m_tbl, mb, ms, gb, bb,
+        act8_p, eids_p, hq8_p,
+        w_p, aff_p, pi1_p, pi2_p,
+        hid_p, d_shared_din, cur_dc, d_grad_up, d_grad_down,
+        n_tok, d, freeze_blocks,
+    )
+}
+
 struct Stage3CEval<'a, 'b> {
     pub pk: &'b P13Kernels,
     pub uor4_blks: Option<&'b mut [UorAddr4Block<'a>]>,
@@ -908,6 +958,102 @@ struct Stage3CEval<'a, 'b> {
     pub moe_state: Option<(&'b mut MoE2I2ITables<'a>, &'b mut [MoE2I2IBlock<'a>], &'b mut MoE2I2IScratch<'a>)>,
     pub b1_b: &'b mut B1Bufs<'a>,
     pub fi8_b: &'b mut FwdI8Bufs<'a>,
+}
+
+struct SurpriseCompactScratch<'a> {
+    win_len: usize,
+    n_win: usize,
+    d_tok_loss: DeviceBuf<'a, f32>,
+    d_win_ids: DeviceBuf<'a, u32>,
+    c_tokens: DeviceBuf<'a, u16>,
+    c_logits: DeviceBuf<'a, f32>,
+    c_ro_act_i8: DeviceBuf<'a, i8>,
+    c_ro_vec: DeviceBuf<'a, i32>,
+    c_ro_dact: DeviceBuf<'a, f32>,
+    c_carriers: DeviceBuf<'a, i32>,
+    c_final_act_i8: DeviceBuf<'a, i8>,
+    c_shared_hidden: DeviceBuf<'a, i32>,
+    c_act_i8: DeviceBuf<'a, i8>,
+    c_exp_normed: DeviceBuf<'a, i32>,
+    c_rms_mid: DeviceBuf<'a, f32>,
+    c_rms_pre: DeviceBuf<'a, f32>,
+    c_normed: DeviceBuf<'a, i32>,
+    c_pre_act_i8: DeviceBuf<'a, i8>,
+    c_kq_sh: DeviceBuf<'a, i16>,
+    c_kq_r: DeviceBuf<'a, f32>,
+    c_expert_ids: DeviceBuf<'a, u32>,
+    c_expert_w_q15: DeviceBuf<'a, i32>,
+    c_saved_hidden: DeviceBuf<'a, i32>,
+    c_mb_expert_ids240: DeviceBuf<'a, u32>,
+    c_mb_saved_hq8: DeviceBuf<'a, i8>,
+    c_mb_w_f32: DeviceBuf<'a, f32>,
+    c_mb_aff_f32: DeviceBuf<'a, f32>,
+    c_mb_pair_i1: DeviceBuf<'a, u32>,
+    c_mb_pair_i2: DeviceBuf<'a, u32>,
+    c_mb_saved_hidden: DeviceBuf<'a, i32>,
+}
+
+impl<'a> SurpriseCompactScratch<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn alloc(
+        drv: &'a CudaDriver,
+        n_tok: usize,
+        batch: usize,
+        seq_len: usize,
+        win_len: usize,
+        keep_frac: f32,
+        vocab: usize,
+        ro_dim: usize,
+        d: usize,
+        s_inter: usize,
+        inter: usize,
+        nh: usize,
+        shm: usize,
+        norm_true_scale: bool,
+        moe_2i2i: bool,
+    ) -> Result<Self, String> {
+        let n_win = batch * (seq_len / win_len);
+        let max_k_win = if keep_frac >= 1.0 {
+            n_win
+        } else {
+            ((n_win as f32) * keep_frac).ceil().clamp(1.0, n_win as f32) as usize
+        };
+        let max_act = max_k_win * win_len;
+        let std_sz = if !moe_2i2i { max_act } else { 1 };
+        let moe_sz = if moe_2i2i { max_act } else { 1 };
+        Ok(Self {
+            win_len,
+            n_win,
+            d_tok_loss: drv.alloc_zeros::<f32>(n_tok)?,
+            d_win_ids: drv.alloc_zeros::<u32>(n_win)?,
+            c_tokens: drv.alloc_zeros::<u16>(max_act)?,
+            c_logits: drv.alloc_zeros::<f32>(max_act * vocab)?,
+            c_ro_act_i8: drv.alloc_zeros::<i8>(max_act * ro_dim)?,
+            c_ro_vec: drv.alloc_zeros::<i32>(max_act * ro_dim)?,
+            c_ro_dact: drv.alloc_zeros::<f32>(max_act * ro_dim)?,
+            c_carriers: drv.alloc_zeros::<i32>(max_act * d)?,
+            c_final_act_i8: drv.alloc_zeros::<i8>(max_act * d)?,
+            c_shared_hidden: drv.alloc_zeros::<i32>(max_act * s_inter)?,
+            c_act_i8: drv.alloc_zeros::<i8>(max_act * d)?,
+            c_exp_normed: drv.alloc_zeros::<i32>(max_act * d)?,
+            c_rms_mid: drv.alloc_zeros::<f32>(if norm_true_scale { max_act } else { 1 })?,
+            c_rms_pre: drv.alloc_zeros::<f32>(if norm_true_scale { max_act } else { 1 })?,
+            c_normed: drv.alloc_zeros::<i32>(max_act * d)?,
+            c_pre_act_i8: drv.alloc_zeros::<i8>(max_act * d)?,
+            c_kq_sh: drv.alloc_zeros::<i16>(max_act * nh * 2 * shm)?,
+            c_kq_r: drv.alloc_zeros::<f32>(max_act * nh * 2)?,
+            c_expert_ids: drv.alloc_zeros::<u32>(std_sz * 2)?,
+            c_expert_w_q15: drv.alloc_zeros::<i32>(std_sz * 2)?,
+            c_saved_hidden: drv.alloc_zeros::<i32>(std_sz * 2 * inter)?,
+            c_mb_expert_ids240: drv.alloc_zeros::<u32>(moe_sz * 12)?,
+            c_mb_saved_hq8: drv.alloc_zeros::<i8>(moe_sz * 12 * MOE_2I2I_MICRO_INTER)?,
+            c_mb_w_f32: drv.alloc_zeros::<f32>(moe_sz * MOE_2I2I_ACTIVE_K)?,
+            c_mb_aff_f32: drv.alloc_zeros::<f32>(moe_sz * MOE_2I2I_ACTIVE_K)?,
+            c_mb_pair_i1: drv.alloc_zeros::<u32>(moe_sz * MOE_2I2I_ACTIVE_K)?,
+            c_mb_pair_i2: drv.alloc_zeros::<u32>(moe_sz * MOE_2I2I_ACTIVE_K)?,
+            c_mb_saved_hidden: drv.alloc_zeros::<i32>(moe_sz * MOE_2I2I_ACTIVE_K * MOE_2I2I_MICRO_INTER)?,
+        })
+    }
 }
 
 /// B2(c): adamw_ste_commit_v10_kernel as two launches. `p` holds that kernel's 19 parameters (shadow, m, v, grad, deq, rows,
@@ -1333,6 +1479,7 @@ struct Gate1Kernels {
     hopf_m10_prep_kq: CUfunction,
     hopf_m10_fwd_scan: CUfunction,
     hopf_m10_bwd_scan: CUfunction,
+    hopf_m10_bwd_scan_win: CUfunction,
     hopf_m10_bwd_kq_post: CUfunction,
     hopf_m10_bwd_bias: CUfunction,
     b3_hmem_coalesced_to_strided: CUfunction,
@@ -2363,6 +2510,7 @@ fn run_eval_pass<'a>(
             null_param(&null_ptr),
             d_pred_tok.as_param(),
             d_accum_loss.as_param(),
+            null_param(&null_ptr),
             arg_ptr(&mut n_i32),
             arg_ptr(&mut ro_i32),
             arg_ptr(&mut vocab_i32),
@@ -2736,6 +2884,7 @@ fn verify_full_model_gpu_cpu_parity(
         null_param(&null_ptr),
         d_pred.as_param(),
         null_param(&null_ptr),
+        null_param(&null_ptr),
         arg_ptr(&mut n_i32),
         arg_ptr(&mut ro_i32),
         arg_ptr(&mut vocab_i32),
@@ -2781,7 +2930,169 @@ fn verify_full_model_gpu_cpu_parity(
     Ok(checksum)
 }
 
+pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
+    let base = Gate1Config {
+        tier: cfg,
+        smoke_test: true,
+        diag_bigram: false,
+        freeze_blocks: false,
+        tokens_path: None,
+        mask_path: None,
+        tokenizer_path: None,
+        out_path: "/tmp/p2a_parity.uor-lut".to_string(),
+        resume_path: None,
+        start_cursor: 0,
+        max_tokens: None,
+        steps: 1,
+        batch: 2,
+        seq_len: 128,
+        lr: 0.0020,
+        eval_every: 10,
+        turn_aligned: false,
+        clip_norm: 1e30,
+        warmup_frac: 0.0,
+        router_ema: false,
+        log_every: 10,
+        diag_every: 0,
+        stop_at_step: 1,
+        save_steps: Vec::new(),
+        grad_compare: false,
+        grad_compare_steps: 1,
+        weight_code: 7,
+        v10_run: None,
+        v10_data: None,
+        carrier_exact_bwd: true,
+        norm_true_scale: true,
+        mid_norm_penalty: 4.0,
+        conv_gain_max: 1.20,
+        w_sh_out_init_q10: 2048,
+        mem_mode: 10,
+        num_blocks_override: Some(2),
+        stage3a_split_block: 0,
+        stage3a_target_frac: 1.0,
+        stage3a_random: false,
+        stage3b_layout: None,
+        stage3b_stride: 4,
+        tc_trunk: true,
+        s3_harmonics_native: true,
+        s3_primary: true,
+        s3_bandlimit: 1,
+        s3_null: S3NullMode::None,
+        s3_grad_route: S3GradRoute::All,
+        hopf_fibre_mode: 0,
+        uor_addr_tiles: 32,
+        moe_2i2i: true,
+        surprise_bwd_keep: 1.0,
+        surprise_bwd_win: 128,
+        surprise_bwd_random: false,
+        surprise_force_compact: false,
+    };
+    let tensor_rel_cos = |a: &[f32], b: &[f32]| -> (f64, f64, f64) {
+        let mut num = 0.0f64;
+        let mut da = 0.0f64;
+        let mut db = 0.0f64;
+        let mut dot = 0.0f64;
+        for (&x, &y) in a.iter().zip(b) {
+            let fx = x as f64;
+            let fy = y as f64;
+            let df = fx - fy;
+            num += df * df;
+            da += fx * fx;
+            db += fy * fy;
+            dot += fx * fy;
+        }
+        let rel = if da <= 1e-30 && db <= 1e-30 { 0.0 } else { (num / da.max(db).max(1e-30)).sqrt() };
+        let cos = if da <= 1e-30 && db <= 1e-30 { 1.0 } else { dot / (da * db).sqrt().max(1e-30) };
+        (rel, cos, da.max(db))
+    };
+    for (tag, wc, m2, s3p) in [("S3C-Full-v2", 7, true, true), ("V11F-E8", 3, false, false)] {
+        let mut cfg_off = base.clone();
+        cfg_off.weight_code = wc;
+        cfg_off.moe_2i2i = m2;
+        cfg_off.s3_primary = s3p;
+        cfg_off.s3_harmonics_native = s3p;
+        let mut cfg_on = cfg_off.clone();
+        cfg_on.surprise_force_compact = true;
+        let mut g_off0: Vec<(String, Vec<f32>)> = Vec::new();
+        let mut g_off1: Vec<(String, Vec<f32>)> = Vec::new();
+        let mut g_on: Vec<(String, Vec<f32>)> = Vec::new();
+        run_gate1_inner(cfg_off.clone(), Some(&mut g_off0))?;
+        run_gate1_inner(cfg_off, Some(&mut g_off1))?;
+        run_gate1_inner(cfg_on, Some(&mut g_on))?;
+        assert_eq!(g_off0.len(), g_off1.len(), "P2A OFF grad dump len mismatch");
+        assert_eq!(g_off0.len(), g_on.len(), "P2A ON grad dump len mismatch");
+
+        let mut tot_elems = 0usize;
+        let (mut oo_num, mut oo_den, mut oo_bit) = (0.0f64, 0.0f64, 0usize);
+        let (mut on_num, mut on_den, mut on_bit) = (0.0f64, 0.0f64, 0usize);
+        let (mut worst_rel, mut worst_cos, mut worst_name) = (0.0f64, 1.0f64, String::new());
+        let (mut worst_oo_rel, mut worst_oo_name) = (0.0f64, String::new());
+        for i in 0..g_off0.len() {
+            let (ref n0, ref a0) = g_off0[i];
+            let (ref n1, ref a1) = g_off1[i];
+            let (ref n2, ref a2) = g_on[i];
+            assert_eq!(n0, n1);
+            assert_eq!(n0, n2);
+            assert_eq!(a0.len(), a1.len());
+            assert_eq!(a0.len(), a2.len());
+            tot_elems += a0.len();
+
+            for j in 0..a0.len() {
+                let x0 = a0[j] as f64;
+                let x1 = a1[j] as f64;
+                let x2 = a2[j] as f64;
+                let d01 = x0 - x1;
+                let d02 = x0 - x2;
+                oo_num += d01 * d01;
+                oo_den += x0 * x0;
+                on_num += d02 * d02;
+                on_den += x0 * x0;
+                if a0[j].to_bits() != a1[j].to_bits() { oo_bit += 1; }
+                if a0[j].to_bits() != a2[j].to_bits() { on_bit += 1; }
+            }
+
+            let (t_oo_rel, _, _) = tensor_rel_cos(a0, a1);
+            if t_oo_rel > worst_oo_rel {
+                worst_oo_rel = t_oo_rel;
+                worst_oo_name = n0.clone();
+            }
+            let (t_rel, t_cos, t_norm2) = tensor_rel_cos(a0, a2);
+            if t_rel > worst_rel {
+                worst_rel = t_rel;
+                worst_cos = t_cos;
+                worst_name = n0.clone();
+            } else if t_cos < worst_cos {
+                worst_cos = t_cos;
+            }
+            if t_norm2 > 1e-30 {
+                assert!(
+                    t_rel < 1e-5 && t_cos > 0.999999,
+                    "[G-P2A-FULL-PARITY] {tag} tensor `{n0}` failed: on_vs_off rel_l2={t_rel:.3e} cos={t_cos:.9} (off_vs_off={t_oo_rel:.3e})"
+                );
+            } else {
+                assert_eq!(t_rel, 0.0, "[G-P2A-FULL-PARITY] {tag} zero tensor `{n0}` became non-zero under compaction");
+            }
+        }
+        let off_vs_off_rel = (oo_num / oo_den.max(1e-30)).sqrt();
+        let on_vs_off_rel = (on_num / on_den.max(1e-30)).sqrt();
+        let global_limit = (off_vs_off_rel * 3.0).max(1e-6);
+        assert!(
+            on_vs_off_rel <= global_limit,
+            "[G-P2A-FULL-PARITY] {tag} global mismatch: on_vs_off={on_vs_off_rel:.3e} > limit={global_limit:.3e} (off_vs_off={off_vs_off_rel:.3e}, worst={worst_name}:{worst_rel:.3e})"
+        );
+        println!(
+            "  [G-P2A-FULL-PARITY] {tag} ({} tensors, {tot_elems} elems): off_vs_off={off_vs_off_rel:.3e} (bit_mism={oo_bit}, worst={worst_oo_name}:{worst_oo_rel:.3e}) | on_vs_off={on_vs_off_rel:.3e} (<= {global_limit:.3e}, bit_mism={on_bit}) | worst_tensor={worst_name} rel_l2={worst_rel:.3e} (<1e-5) cos={worst_cos:.9} (>0.999999) | PASS",
+            g_off0.len()
+        );
+    }
+    Ok(())
+}
+
 pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
+    run_gate1_inner(gcfg, None)
+}
+
+fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Vec<f32>)>>) -> Result<(), Box<dyn std::error::Error>> {
     let mut cfg = gcfg.tier;
     cfg.expert_inter = default_v5_expert_inter(&cfg);
     if let Some(nb_ovr) = gcfg.num_blocks_override {
@@ -2979,6 +3290,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         hopf_m10_prep_kq: drv.get_function(module, "hopf_qkn_m10_prep_kq_kernel")?,
         hopf_m10_fwd_scan: drv.get_function(module, "hopf_qkn_m10_seq_fwd_scan_kernel")?,
         hopf_m10_bwd_scan: drv.get_function(module, "hopf_qkn_m10_seq_bwd_scan_kernel")?,
+        hopf_m10_bwd_scan_win: drv.get_function(module, "hopf_qkn_m10_seq_bwd_scan_win_kernel")?,
         hopf_m10_bwd_kq_post: drv.get_function(module, "hopf_qkn_m10_bwd_kq_post_kernel")?,
         hopf_m10_bwd_bias: drv.get_function(module, "hopf_qkn_m10_bwd_bias_kernel")?,
         b3_hmem_coalesced_to_strided: drv.get_function(module, "b3_hmem_coalesced_to_strided_kernel")?,
@@ -3276,6 +3588,24 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let uor_addr = gcfg.weight_code == 6;
     let uor_addr4 = gcfg.weight_code == 7;
     let moe_2i2i = gcfg.moe_2i2i;
+    let surprise_compacted = gcfg.surprise_bwd_keep < 1.0 || gcfg.surprise_force_compact;
+    if surprise_compacted {
+        if s3a_active || s3b_active {
+            return Err("--surprise-bwd-keep < 1.0 cannot be combined with --stage3a or --stage3b".into());
+        }
+        if gcfg.mem_mode != 10 || !gcfg.carrier_exact_bwd || gcfg.diag_bigram {
+            return Err("--surprise-bwd-keep < 1.0 requires --mem-mode v11f --carrier-exact-bwd (and not --diag-bigram)".into());
+        }
+        if gcfg.s3_harmonics_native && !gcfg.s3_primary {
+            return Err("--surprise-bwd-keep < 1.0 requires --s3-primary (or S3 off)".into());
+        }
+        if gcfg.surprise_bwd_win < 64 || gcfg.seq_len % gcfg.surprise_bwd_win != 0 {
+            return Err(format!(
+                "--surprise-bwd-win ({}) must be >= 64 and divide seq_len ({})",
+                gcfg.surprise_bwd_win, gcfg.seq_len
+            ).into());
+        }
+    }
     let hopf_r: usize = if gcfg.weight_code == 4 { 1 } else { 2 };
     let hopf_permuted = hopf2i_ham && gcfg.hopf_fibre_mode == 2;
     if moe_2i2i && (hopf_permuted || (!hopf2i_ham && !uor_addr && !uor_addr4)) {
@@ -3283,7 +3613,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     }
     let eff_ne = if moe_2i2i { 2 * MOE_2I_SIZE } else { ne };
     let eff_inter = if moe_2i2i { MOE_2I2I_MICRO_INTER } else { inter };
-    let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native || hopf2i_ham || uor_addr || uor_addr4 || moe_2i2i {
+    let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native || hopf2i_ham || uor_addr || uor_addr4 || moe_2i2i || surprise_compacted {
         Some(P13Kernels::load(&drv)?)
     } else {
         None
@@ -4238,6 +4568,29 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         log_every
     );
 
+    let mut d_c_dcarrier = drv.alloc_zeros::<f32>(if surprise_compacted { n_tok * d } else { 1 })?;
+    let mut surprise_sc = if surprise_compacted {
+        let sc = SurpriseCompactScratch::alloc(
+            &drv, n_tok, gcfg.batch, gcfg.seq_len, gcfg.surprise_bwd_win, gcfg.surprise_bwd_keep,
+            vocab, ro_dim, d, s_inter, inter, nh, kernels.shm, gcfg.norm_true_scale, moe_2i2i,
+        )?;
+        let mode_str = if gcfg.surprise_bwd_random {
+            "random-null"
+        } else if gcfg.surprise_bwd_keep >= 1.0 {
+            "off-compact"
+        } else {
+            "top-surprise"
+        };
+        println!(
+            "[P2A] Surprise-gated sparse window backward ON | mode={} | keep={:.3} | win_len={} | n_win={}",
+            mode_str, gcfg.surprise_bwd_keep, sc.win_len, sc.n_win
+        );
+        Some(sc)
+    } else {
+        None
+    };
+    let mut last_p2a_stats: Option<(usize, usize, usize, usize, f64, f64)> = None;
+
     if gcfg.mem_mode != 0 {
         log_wc_rms(&drv, &gpu_blocks, d, 0)?;
     }
@@ -4928,6 +5281,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             d_ro_dact.as_param(),
             d_pred_tok.as_param(),
             d_accum_loss.as_param(),
+            if let Some(ref mut sc) = surprise_sc { sc.d_tok_loss.as_param() } else { null_param(&null_ptr) },
             arg_ptr(&mut n_i32),
             arg_ptr(&mut ro_i32),
             arg_ptr(&mut vocab_i32),
@@ -4936,21 +5290,89 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             drv.launch(kernels.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_params)?;
         }
 
-        // ZERO-ATOMIC coalesced gradients for vocab_rows & vocab_bias_q8!
-        let mut gvoc_params = [
-            d_logits.as_param(),
-            d_ro_act_i8.as_param(),
-            d_grad_voc.as_param(),
-            d_grad_voc_bias.as_param(),
-            arg_ptr(&mut n_i32),
-            arg_ptr(&mut ro_i32),
-            arg_ptr(&mut vocab_i32),
-        ];
-        // B2(a): the same sums, tiled (seqred_readout takes full_readout_grad_voc_kernel's parameters in the same order).
         // B2(b): refuse a step whose expert weights were not G x int8 (deq not decoded from its planes).
         if (gcfg.weight_code == 3 || (hopf2i_ham && !hopf_permuted)) && drv.dtoh_copy(&fwd_i8.bad)?[0] != 0 {
             return Err(format!("step {step}: a v10/Stage2B expert weight is not its group scale times an int8 (or bound exceeded); the int8 expert forward refuses").into());
         }
+
+        let (bwd_n_tok, bwd_k_win, bwd_win_len, bwd_active_tokens) = if let (Some(pk), Some(ref mut sc)) = (&p13_kernels, &mut surprise_sc) {
+            drv.synchronize()?;
+            let tok_loss_h = drv.dtoh_copy(&sc.d_tok_loss)?;
+            let sel_mode = if gcfg.surprise_bwd_random {
+                SurpriseSelectMode::RandomNull
+            } else if gcfg.surprise_bwd_keep >= 1.0 {
+                SurpriseSelectMode::Off
+            } else {
+                SurpriseSelectMode::TopSurprise
+            };
+            let sel = select_surprise_windows(
+                &tok_loss_h,
+                &h_msk,
+                gcfg.batch,
+                gcfg.seq_len,
+                sc.win_len,
+                gcfg.surprise_bwd_keep,
+                sel_mode,
+                0x5032_4100u64 ^ (step as u64),
+            )?;
+            let kw = sel.win_ids.len();
+            drv.htod_copy_into(&sel.win_ids, &mut sc.d_win_ids)?;
+            last_p2a_stats = Some((
+                kw,
+                sc.n_win,
+                sel.active_bwd_tokens,
+                sel.total_active_tokens,
+                sel.mean_kept_loss as f64,
+                sel.mean_skipped_loss as f64,
+            ));
+            unsafe {
+                launch_compact_win_raw(&drv, pk.compact_win_f32, d_logits.as_param(), sc.c_logits.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, vocab)?;
+                launch_compact_win_raw(&drv, pk.compact_win_i8, d_ro_act_i8.as_param(), sc.c_ro_act_i8.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, ro_dim)?;
+                launch_compact_win_raw(&drv, pk.compact_win_i32, d_ro_vec.as_param(), sc.c_ro_vec.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, ro_dim)?;
+                launch_compact_win_raw(&drv, pk.compact_win_f32, d_ro_dact.as_param(), sc.c_ro_dact.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, ro_dim)?;
+                launch_compact_win_raw(&drv, pk.compact_win_i32, d_carriers.as_param(), sc.c_carriers.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, d)?;
+                launch_compact_win_raw(&drv, pk.compact_win_i8, d_final_act_i8.as_param(), sc.c_final_act_i8.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, d)?;
+                launch_compact_win_raw(&drv, pk.compact_win_u16, d_tokens.as_param(), sc.c_tokens.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, 1)?;
+            }
+            (kw * sc.win_len, kw, sc.win_len, sel.active_bwd_tokens.max(1))
+        } else {
+            (n_tok, gcfg.batch, gcfg.seq_len, active_tokens)
+        };
+        let mut bwd_n_i32 = bwd_n_tok as i32;
+        let (bwd_logits_ptr, bwd_ro_act_i8_ptr, bwd_ro_vec_ptr, bwd_ro_dact_ptr, bwd_carriers_ptr, bwd_final_act_i8_ptr, bwd_tokens_ptr) =
+            if let Some(ref mut sc) = surprise_sc {
+                (
+                    sc.c_logits.as_param(),
+                    sc.c_ro_act_i8.as_param(),
+                    sc.c_ro_vec.as_param(),
+                    sc.c_ro_dact.as_param(),
+                    sc.c_carriers.as_param(),
+                    sc.c_final_act_i8.as_param(),
+                    sc.c_tokens.as_param(),
+                )
+            } else {
+                (
+                    d_logits.as_param(),
+                    d_ro_act_i8.as_param(),
+                    d_ro_vec.as_param(),
+                    d_ro_dact.as_param(),
+                    d_carriers.as_param(),
+                    d_final_act_i8.as_param(),
+                    d_tokens.as_param(),
+                )
+            };
+        let ro_dc: &mut DeviceBuf<'_, f32> = if surprise_compacted { &mut d_c_dcarrier } else { &mut d_dcarrier };
+
+        // ZERO-ATOMIC coalesced gradients for vocab_rows & vocab_bias_q8!
+        let mut gvoc_params = [
+            bwd_logits_ptr,
+            bwd_ro_act_i8_ptr,
+            d_grad_voc.as_param(),
+            d_grad_voc_bias.as_param(),
+            arg_ptr(&mut bwd_n_i32),
+            arg_ptr(&mut ro_i32),
+            arg_ptr(&mut vocab_i32),
+        ];
         let gc_now = gcfg.grad_compare && step <= gcfg.grad_compare_steps;
         if gc_now {
             let mut po = gvoc_params;
@@ -4970,46 +5392,46 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
         // Exact Centered-RMSNorm backward through ro_vec -> d_ro_dact (removes DC & radial bloat)
         let mut ro_norm_bwd_params = [
-            d_ro_vec.as_param(),
-            d_ro_dact.as_param(),
-            arg_ptr(&mut n_i32),
+            bwd_ro_vec_ptr,
+            bwd_ro_dact_ptr,
+            arg_ptr(&mut bwd_n_i32),
             arg_ptr(&mut ro_i32),
         ];
         unsafe {
-            drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_norm_bwd_params)?;
+            drv.launch(kernels.centered_rmsnorm_bwd, (bwd_n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_norm_bwd_params)?;
         }
 
         // Backward through ro_proj -> d_dcarrier & grad_ro_proj (ZERO atomics!)
         let mut ro_dc_params = [
-            d_ro_dact.as_param(),
+            bwd_ro_dact_ptr,
             d_ro_pos.as_param(),
             d_ro_neg.as_param(),
             d_ro_scale.as_param(),
-            d_dcarrier.as_param(),
-            arg_ptr(&mut n_i32),
+            ro_dc.as_param(),
+            arg_ptr(&mut bwd_n_i32),
             arg_ptr(&mut d_i32),
             arg_ptr(&mut ro_i32),
         ];
         unsafe {
-            drv.launch(kernels.ro_proj_bwd_dcarrier, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_dc_params)?;
+            drv.launch(kernels.ro_proj_bwd_dcarrier, (bwd_n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_dc_params)?;
         }
 
         // Exact Centered-RMSNorm backward through final carrier -> d_dcarrier (0 DC, 0 radial blowup!)
         let mut car_norm_bwd_params = [
-            d_carriers.as_param(),
-            d_dcarrier.as_param(),
-            arg_ptr(&mut n_i32),
+            bwd_carriers_ptr,
+            ro_dc.as_param(),
+            arg_ptr(&mut bwd_n_i32),
             arg_ptr(&mut d_i32),
         ];
         unsafe {
-            drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut car_norm_bwd_params)?;
+            drv.launch(kernels.centered_rmsnorm_bwd, (bwd_n_tok as u32, 1, 1), (256, 1, 1), 0, &mut car_norm_bwd_params)?;
         }
 
         let ro_g_params = [
-            d_ro_dact.as_param(),
-            d_final_act_i8.as_param(),
+            bwd_ro_dact_ptr,
+            bwd_final_act_i8_ptr,
             d_grad_ro.as_param(),
-            arg_ptr(&mut n_i32),
+            arg_ptr(&mut bwd_n_i32),
             arg_ptr(&mut d_i32),
             arg_ptr(&mut ro_i32),
         ];
@@ -5021,7 +5443,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         unsafe {
-            launch_seqred_proj(&drv, &kernels, p13_tc, d_ro_dact.as_param(), d_final_act_i8.as_param(), &mut d_grad_ro, n_tok, d, ro_dim, ro_dim)?;
+            launch_seqred_proj(&drv, &kernels, p13_tc, bwd_ro_dact_ptr, bwd_final_act_i8_ptr, &mut d_grad_ro, bwd_n_tok, d, ro_dim, ro_dim)?;
         }
         if gc_now {
             b2_compare_print(&drv, "ro_proj", -1, &d_grad_ro, &gc2_out, ro_dim * d)?;
@@ -5043,7 +5465,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             ((step as f32) / 200.0f32).min(1.0f32)
         };
         let mut lr_block_arg = lr_step * 0.35 * block_ramp;
-        let mut inv_tok_arg = 1.0f32 / (active_tokens as f32);
+        let mut inv_tok_arg = 1.0f32 / (bwd_active_tokens as f32);
         let mut wd_arg = 0.05f32;
         let mut wd_zero = 0.0f32;
         let mut bc1_inv = 1.0f32 / (1.0f32 - 0.9f32.powi(step as i32)).max(1e-6);
@@ -5056,7 +5478,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
         // --- REVERSE BACKPROP THROUGH GEOMETRIC BLOCKS (gradients only; commits are deferred) ---
         let mut wg_pending = false;
-        let b3_stream_overlap = !moe_2i2i && b3_m10 && b3_allow_overlap && kernels.code != 0 && b2_buckets && !gcfg.freeze_blocks && !gc_now;
+        let b3_stream_overlap = !surprise_compacted && !moe_2i2i && b3_m10 && b3_allow_overlap && kernels.code != 0 && b2_buckets && !gcfg.freeze_blocks && !gc_now;
         for (bi, gb) in gpu_blocks.iter_mut().enumerate().rev() {
             if s3a_active && bi + 1 == nb && nb > s3_state.s3a_split && s3_state.s3a_k_max > 0 {
                 drv.zero_buf(&mut s3_state.s3a_sub_dc)?;
@@ -5128,9 +5550,91 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
             let t_blk = block_t_len[bi];
             let n_blk = block_n_tok[bi];
+            let bwd_n_blk = if surprise_compacted { bwd_n_tok } else { n_blk };
             let mut t_blk_i32 = t_blk as i32;
-            let mut n_blk_i32 = n_blk as i32;
-            let cur_dc: &mut DeviceBuf<'_, f32> = if s3a_active && bi >= s3_state.s3a_split {
+            let mut bwd_n_blk_i32 = bwd_n_blk as i32;
+            let mut bwd_b_i32 = if surprise_compacted { bwd_k_win as i32 } else { b_i32 };
+            let mut bwd_t_i32 = if surprise_compacted { bwd_win_len as i32 } else { t_blk_i32 };
+            if let (Some(pk), Some(ref mut sc)) = (&p13_kernels, &mut surprise_sc) {
+                unsafe {
+                    launch_compact_win_raw(&drv, pk.compact_win_i32, gb.saved_shared_hidden.as_param(), sc.c_shared_hidden.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, s_inter)?;
+                    launch_compact_win_raw(&drv, pk.compact_win_i8, gb.saved_act_i8.as_param(), sc.c_act_i8.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, d)?;
+                    launch_compact_win_raw(&drv, pk.compact_win_i32, gb.saved_exp_normed.as_param(), sc.c_exp_normed.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, d)?;
+                    launch_compact_win_raw(&drv, pk.compact_win_i32, gb.saved_normed.as_param(), sc.c_normed.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, d)?;
+                    launch_compact_win_raw(&drv, pk.compact_win_i8, gb.saved_pre_act_i8.as_param(), sc.c_pre_act_i8.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, d)?;
+                    launch_compact_win_raw(&drv, pk.compact_win_i16, gb.saved_kq_sh.as_param(), sc.c_kq_sh.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, nh * 2 * kernels.shm)?;
+                    if gcfg.mem_mode != 0 {
+                        launch_compact_win_raw(&drv, pk.compact_win_f32, gb.saved_kq_r.as_param(), sc.c_kq_r.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, nh * 2)?;
+                    }
+                    if gcfg.norm_true_scale {
+                        launch_compact_win_raw(&drv, pk.compact_win_f32, d_rms_mid[bi].as_param(), sc.c_rms_mid.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, 1)?;
+                        launch_compact_win_raw(&drv, pk.compact_win_f32, d_rms_pre[bi].as_param(), sc.c_rms_pre.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, 1)?;
+                    }
+                    if moe_2i2i {
+                        if let Some((_, ref mut m_blks, _)) = moe_state {
+                            let mb = &mut m_blks[bi];
+                            launch_compact_win_raw(&drv, pk.compact_win_u32, mb.expert_ids240.as_param(), sc.c_mb_expert_ids240.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, 12)?;
+                            launch_compact_win_raw(&drv, pk.compact_win_i8, mb.saved_hq8.as_param(), sc.c_mb_saved_hq8.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, 12 * MOE_2I2I_MICRO_INTER)?;
+                            launch_compact_win_raw(&drv, pk.compact_win_f32, mb.w_f32.as_param(), sc.c_mb_w_f32.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, MOE_2I2I_ACTIVE_K)?;
+                            launch_compact_win_raw(&drv, pk.compact_win_f32, mb.aff_f32.as_param(), sc.c_mb_aff_f32.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, MOE_2I2I_ACTIVE_K)?;
+                            launch_compact_win_raw(&drv, pk.compact_win_u32, mb.pair_i1.as_param(), sc.c_mb_pair_i1.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, MOE_2I2I_ACTIVE_K)?;
+                            launch_compact_win_raw(&drv, pk.compact_win_u32, mb.pair_i2.as_param(), sc.c_mb_pair_i2.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, MOE_2I2I_ACTIVE_K)?;
+                            launch_compact_win_raw(&drv, pk.compact_win_i32, mb.saved_hidden.as_param(), sc.c_mb_saved_hidden.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, MOE_2I2I_ACTIVE_K * MOE_2I2I_MICRO_INTER)?;
+                        }
+                    } else {
+                        launch_compact_win_raw(&drv, pk.compact_win_u32, gb.expert_ids.as_param(), sc.c_expert_ids.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, 2)?;
+                        launch_compact_win_raw(&drv, pk.compact_win_i32, gb.expert_w_q15.as_param(), sc.c_expert_w_q15.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, 2)?;
+                        launch_compact_win_raw(&drv, pk.compact_win_i32, gb.saved_hidden.as_param(), sc.c_saved_hidden.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, 2 * inter)?;
+                    }
+                }
+            }
+            let (
+                bwd_sh_hid_ptr,
+                bwd_act_i8_ptr,
+                bwd_exp_normed_ptr,
+                bwd_normed_ptr,
+                bwd_pre_act_i8_ptr,
+                bwd_kq_sh_ptr,
+                bwd_kq_r_ptr,
+                bwd_rms_mid_ptr,
+                bwd_rms_pre_ptr,
+                bwd_expert_ids_ptr,
+                bwd_expert_w_q15_ptr,
+                bwd_saved_hidden_ptr,
+            ) = if let Some(ref mut sc) = surprise_sc {
+                (
+                    sc.c_shared_hidden.as_param(),
+                    sc.c_act_i8.as_param(),
+                    sc.c_exp_normed.as_param(),
+                    sc.c_normed.as_param(),
+                    sc.c_pre_act_i8.as_param(),
+                    sc.c_kq_sh.as_param(),
+                    sc.c_kq_r.as_param(),
+                    sc.c_rms_mid.as_param(),
+                    sc.c_rms_pre.as_param(),
+                    sc.c_expert_ids.as_param(),
+                    sc.c_expert_w_q15.as_param(),
+                    sc.c_saved_hidden.as_param(),
+                )
+            } else {
+                (
+                    gb.saved_shared_hidden.as_param(),
+                    gb.saved_act_i8.as_param(),
+                    gb.saved_exp_normed.as_param(),
+                    gb.saved_normed.as_param(),
+                    gb.saved_pre_act_i8.as_param(),
+                    gb.saved_kq_sh.as_param(),
+                    gb.saved_kq_r.as_param(),
+                    d_rms_mid[bi].as_param(),
+                    d_rms_pre[bi].as_param(),
+                    gb.expert_ids.as_param(),
+                    gb.expert_w_q15.as_param(),
+                    gb.saved_hidden.as_param(),
+                )
+            };
+            let cur_dc: &mut DeviceBuf<'_, f32> = if surprise_compacted {
+                &mut d_c_dcarrier
+            } else if s3a_active && bi >= s3_state.s3a_split {
                 &mut s3_state.s3a_sub_dc
             } else if s3b_active && bi >= s3_state.s3b_n_low && bi < s3_state.s3b_n_low + s3_state.s3b_n_up {
                 &mut s3_state.s3b_up_dc
@@ -5145,7 +5649,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
 
             let sh_dc_params = [
-                gb.saved_shared_hidden.as_param(),
+                bwd_sh_hid_ptr,
                 gb.shared_up_pos.as_param(),
                 gb.shared_up_neg.as_param(),
                 gb.shared_up_scale.as_param(),
@@ -5155,7 +5659,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 cur_dc.as_param(),
                 d_shared_dhid.as_param(),
                 d_shared_din.as_param(),
-                arg_ptr(&mut n_blk_i32),
+                arg_ptr(&mut bwd_n_blk_i32),
                 arg_ptr(&mut d_i32),
                 arg_ptr(&mut sinter_i32),
             ];
@@ -5168,7 +5672,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         let mut po = sh_dc_params;
                         po[8] = t_dhid.as_param();
                         po[9] = t_din.as_param();
-                        drv.launch(kernels.shared_bwd_dcarrier, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                        drv.launch(kernels.shared_bwd_dcarrier, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
                         Some((t_dhid, t_din))
                     } else {
                         None
@@ -5178,9 +5682,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         gb.shared_dn_scale.as_param(),
                         gb.shared_dn_pos.as_param(),
                         gb.shared_dn_neg.as_param(),
-                        gb.saved_shared_hidden.as_param(),
+                        bwd_sh_hid_ptr,
                         d_shared_dhid.as_param(),
-                        arg_ptr(&mut n_blk_i32),
+                        arg_ptr(&mut bwd_n_blk_i32),
                         arg_ptr(&mut d_i32),
                         arg_ptr(&mut sinter_i32),
                     ];
@@ -5190,32 +5694,32 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         gb.shared_up_pos.as_param(),
                         gb.shared_up_neg.as_param(),
                         d_shared_din.as_param(),
-                        arg_ptr(&mut n_blk_i32),
+                        arg_ptr(&mut bwd_n_blk_i32),
                         arg_ptr(&mut d_i32),
                         arg_ptr(&mut sinter_i32),
                     ];
-                    drv.launch(pk.tc_shared_bwd_dhid, (n_blk.div_ceil(32) as u32, s_inter.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p1)?;
-                    drv.launch(pk.tc_shared_bwd_din, (n_blk.div_ceil(32) as u32, d.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p2)?;
+                    drv.launch(pk.tc_shared_bwd_dhid, (bwd_n_blk.div_ceil(32) as u32, s_inter.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p1)?;
+                    drv.launch(pk.tc_shared_bwd_din, (bwd_n_blk.div_ceil(32) as u32, d.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p2)?;
                     if let Some((t_dhid, t_din)) = ref_pair {
-                        b2_compare_print(&drv, "tc_shared_dhid", bi as i64, &d_shared_dhid, &t_dhid, n_blk * s_inter)?;
-                        b2_compare_print(&drv, "tc_shared_din", bi as i64, &d_shared_din, &t_din, n_blk * d)?;
+                        b2_compare_print(&drv, "tc_shared_dhid", bi as i64, &d_shared_dhid, &t_dhid, bwd_n_blk * s_inter)?;
+                        b2_compare_print(&drv, "tc_shared_din", bi as i64, &d_shared_din, &t_din, bwd_n_blk * d)?;
                     }
                 } else if b2_shared {
                     launch_b2_pair(
-                        &drv, gc_now, "shared_dcarrier", bi, kernels.shared_bwd_dcarrier, n_blk, kernels.shared_bwd_dcarrier_t16,
-                        n_blk.div_ceil(B2_TOK_SH), 128, &sh_dc_params, &[(8, &d_shared_dhid), (9, &d_shared_din)],
+                        &drv, gc_now, "shared_dcarrier", bi, kernels.shared_bwd_dcarrier, bwd_n_blk, kernels.shared_bwd_dcarrier_t16,
+                        bwd_n_blk.div_ceil(B2_TOK_SH), 128, &sh_dc_params, &[(8, &d_shared_dhid), (9, &d_shared_din)],
                     )?;
                 } else {
                     let mut p = sh_dc_params;
-                    drv.launch(kernels.shared_bwd_dcarrier, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                    drv.launch(kernels.shared_bwd_dcarrier, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
                 }
             }
 
             let sh_gu_params = [
                 d_shared_dhid.as_param(),
-                gb.saved_act_i8.as_param(),
+                bwd_act_i8_ptr,
                 d_grad_shared_up.as_param(),
-                arg_ptr(&mut n_blk_i32),
+                arg_ptr(&mut bwd_n_blk_i32),
                 arg_ptr(&mut d_i32),
                 arg_ptr(&mut sinter_i32),
             ];
@@ -5227,7 +5731,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             unsafe {
-                launch_seqred_proj(&drv, &kernels, p13_tc, d_shared_dhid.as_param(), gb.saved_act_i8.as_param(), d_grad_shared_up, n_blk, d, s_inter, s_inter)?;
+                launch_seqred_proj(&drv, &kernels, p13_tc, d_shared_dhid.as_param(), bwd_act_i8_ptr, d_grad_shared_up, bwd_n_blk, d, s_inter, s_inter)?;
             }
             if gc_now {
                 b2_compare_print(&drv, "shared_up", bi as i64, d_grad_shared_up, &gc2_out, s_inter * d)?;
@@ -5235,9 +5739,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
             let mut sh_gd_params = [
                 cur_dc.as_param(),
-                gb.saved_shared_hidden.as_param(),
+                bwd_sh_hid_ptr,
                 d_grad_shared_dn.as_param(),
-                arg_ptr(&mut n_blk_i32),
+                arg_ptr(&mut bwd_n_blk_i32),
                 arg_ptr(&mut d_i32),
                 arg_ptr(&mut sinter_i32),
             ];
@@ -5252,12 +5756,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             unsafe {
                 if let Some(pk) = p13_tc {
                     drv.zero_buf(d_grad_shared_dn)?;
-                    let split_k: usize = if n_blk >= 4096 { 8 } else { 1 };
+                    let split_k: usize = if bwd_n_blk >= 4096 { 8 } else { 1 };
                     let mut p_tc = [
                         cur_dc.as_param(),
-                        gb.saved_shared_hidden.as_param(),
+                        bwd_sh_hid_ptr,
                         d_grad_shared_dn.as_param(),
-                        arg_ptr(&mut n_blk_i32),
+                        arg_ptr(&mut bwd_n_blk_i32),
                         arg_ptr(&mut d_i32),
                         arg_ptr(&mut sinter_i32),
                     ];
@@ -5285,25 +5789,36 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             if moe_2i2i {
                 if let (Some(pk), Some((m_tbl, ref mut m_blks, ref mut ms))) = (&p13_kernels, &mut moe_state) {
                     unsafe {
-                        launch_moe_2i2i_bwd(
-                            &drv, &kernels, pk, m_tbl, &mut m_blks[bi], ms, gb, &mut b1_bufs,
-                            d_shared_din.as_param(), cur_dc.as_param(), d_grad_up.as_param(),
-                            d_grad_down.as_param(), n_blk, d, gcfg.freeze_blocks,
-                        )?;
+                        if let Some(ref mut sc) = surprise_sc {
+                            launch_moe_2i2i_bwd_raw(
+                                &drv, &kernels, pk, m_tbl, &mut m_blks[bi], ms, gb, &mut b1_bufs,
+                                sc.c_act_i8.as_param(), sc.c_mb_expert_ids240.as_param(), sc.c_mb_saved_hq8.as_param(),
+                                sc.c_mb_w_f32.as_param(), sc.c_mb_aff_f32.as_param(), sc.c_mb_pair_i1.as_param(),
+                                sc.c_mb_pair_i2.as_param(), sc.c_mb_saved_hidden.as_param(),
+                                d_shared_din.as_param(), cur_dc.as_param(), d_grad_up.as_param(),
+                                d_grad_down.as_param(), bwd_n_blk, d, gcfg.freeze_blocks,
+                            )?;
+                        } else {
+                            launch_moe_2i2i_bwd(
+                                &drv, &kernels, pk, m_tbl, &mut m_blks[bi], ms, gb, &mut b1_bufs,
+                                d_shared_din.as_param(), cur_dc.as_param(), d_grad_up.as_param(),
+                                d_grad_down.as_param(), n_blk, d, gcfg.freeze_blocks,
+                            )?;
+                        }
                     }
                 }
             } else {
             if b2_buckets {
                 unsafe {
-                    launch_route_buckets(&drv, &kernels, gb.expert_ids.as_param(), &mut b1_bufs, n_blk, ne)?;
+                    launch_route_buckets(&drv, &kernels, bwd_expert_ids_ptr, &mut b1_bufs, bwd_n_blk, ne)?;
                 }
             }
 
             let mut ebwd_params = [
-                gb.saved_act_i8.as_param(),
-                gb.saved_hidden.as_param(),
-                gb.expert_ids.as_param(),
-                gb.expert_w_q15.as_param(),
+                bwd_act_i8_ptr,
+                bwd_saved_hidden_ptr,
+                bwd_expert_ids_ptr,
+                bwd_expert_w_q15_ptr,
                 gb.up_pos.as_param(),
                 gb.up_neg.as_param(),
                 gb.up_scale.as_param(),
@@ -5315,7 +5830,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 d_grad_up.as_param(),
                 d_grad_down.as_param(),
                 d_gate_diff.as_param(),
-                arg_ptr(&mut n_blk_i32),
+                arg_ptr(&mut bwd_n_blk_i32),
                 arg_ptr(&mut d_i32),
                 arg_ptr(&mut inter_i32),
             ];
@@ -5338,24 +5853,24 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     p_old.push(gb.up_deq.as_param());
                     p_old.push(gb.down_deq.as_param());
                     unsafe {
-                        drv.launch(kernels.experts_bwd_deq, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut p_old)?;
+                        drv.launch(kernels.experts_bwd_deq, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut p_old)?;
                     }
                 }
                 if b3_stream_overlap && !compare {
                     unsafe {
                         launch_expert_bwd_b1_prep(
                             &drv, &kernels, &ebwd_params, gb.up_deq.as_param(), gb.down_deq.as_param(),
-                            &mut b1_bufs, d, inter, n_blk, ne,
+                            &mut b1_bufs, d, inter, bwd_n_blk, ne,
                         )?;
                         drv.record_event(&ev_prep_done, null_mut())?;
                         drv.stream_wait_event(stream_wg.raw, &ev_prep_done)?;
                         gemm_expert_grads_on_stream(
-                            &drv, &kernels, gb.saved_act_i8.as_param(), d_grad_up.as_param(), d_grad_down.as_param(),
+                            &drv, &kernels, bwd_act_i8_ptr, d_grad_up.as_param(), d_grad_down.as_param(),
                             &mut b1_bufs, d, inter, ne as i32, stream_wg.raw,
                         )?;
                         let mut rb_params = [
-                            gb.saved_act_i8.as_param(),
-                            gb.expert_ids.as_param(),
+                            bwd_act_i8_ptr,
+                            bwd_expert_ids_ptr,
                             d_gate_diff.as_param(),
                             b1_bufs.perm.as_param(),
                             b1_bufs.starts.as_param(),
@@ -5373,29 +5888,29 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     unsafe {
                         launch_expert_bwd_b1(
                             &drv, &kernels, &ebwd_params, gb.up_deq.as_param(), gb.down_deq.as_param(),
-                            gb.saved_act_i8.as_param(), d_grad_up.as_param(), d_grad_down.as_param(), &mut b1_bufs, n_blk, d, inter, ne,
+                            bwd_act_i8_ptr, d_grad_up.as_param(), d_grad_down.as_param(), &mut b1_bufs, bwd_n_blk, d, inter, ne,
                         )?;
                     }
                 }
                 if compare {
                     // B2(e): the B1 prep kernel on a copy of the starting d_carrier, against the bucketed prep, bit for bit.
                     let mut t_dc = drv.htod_copy(&dc_before)?;
-                    let mut t_gate = drv.alloc_zeros::<f32>(n_blk)?;
-                    let mut t_gd = drv.alloc_zeros::<f32>(2 * n_blk * d)?;
-                    let mut t_gu = drv.alloc_zeros::<f32>(2 * n_blk * inter)?;
-                    let mut t_hq = drv.alloc_zeros::<f32>(2 * n_blk * inter)?;
+                    let mut t_gate = drv.alloc_zeros::<f32>(bwd_n_blk)?;
+                    let mut t_gd = drv.alloc_zeros::<f32>(2 * bwd_n_blk * d)?;
+                    let mut t_gu = drv.alloc_zeros::<f32>(2 * bwd_n_blk * inter)?;
+                    let mut t_hq = drv.alloc_zeros::<f32>(2 * bwd_n_blk * inter)?;
                     let mut pp = ebwd_params.to_vec();
                     pp[11] = t_dc.as_param();
                     pp[14] = t_gate.as_param();
                     pp.extend([gb.up_deq.as_param(), gb.down_deq.as_param(), t_gd.as_param(), t_gu.as_param(), t_hq.as_param()]);
                     unsafe {
-                        drv.launch(kernels.experts_bwd_prep, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut pp)?;
+                        drv.launch(kernels.experts_bwd_prep, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut pp)?;
                     }
-                    b2_compare_print(&drv, "expert_bwd_dcarrier", bi as i64, cur_dc, &t_dc, n_blk * d)?;
-                    b2_compare_print(&drv, "expert_bwd_gate", bi as i64, &d_gate_diff, &t_gate, n_blk)?;
-                    b2_compare_print(&drv, "expert_bwd_gd_rows", bi as i64, &b1_bufs.gd_rows, &t_gd, 2 * n_blk * d)?;
-                    b2_compare_print(&drv, "expert_bwd_gu_rows", bi as i64, &b1_bufs.gu_rows, &t_gu, 2 * n_blk * inter)?;
-                    b2_compare_print(&drv, "expert_bwd_hq_rows", bi as i64, &b1_bufs.hq_rows, &t_hq, 2 * n_blk * inter)?;
+                    b2_compare_print(&drv, "expert_bwd_dcarrier", bi as i64, cur_dc, &t_dc, bwd_n_blk * d)?;
+                    b2_compare_print(&drv, "expert_bwd_gate", bi as i64, &d_gate_diff, &t_gate, bwd_n_blk)?;
+                    b2_compare_print(&drv, "expert_bwd_gd_rows", bi as i64, &b1_bufs.gd_rows, &t_gd, 2 * bwd_n_blk * d)?;
+                    b2_compare_print(&drv, "expert_bwd_gu_rows", bi as i64, &b1_bufs.gu_rows, &t_gu, 2 * bwd_n_blk * inter)?;
+                    b2_compare_print(&drv, "expert_bwd_hq_rows", bi as i64, &b1_bufs.hq_rows, &t_hq, 2 * bwd_n_blk * inter)?;
                 }
                 if compare {
                     drv.synchronize()?;
@@ -5408,65 +5923,65 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     let used = starts.windows(2).filter(|w| w[1] > w[0]).count();
                     println!(
                         "[GRAD-COMPARE] step={} block={bi} grad_up rel_l2={ru:.3e} cos={cu:.9} | grad_down rel_l2={rd:.3e} cos={cd:.9} | \
-                         d_carrier bit mismatches={dcm}/{} | d_gate_diff bit mismatches={gtm}/{n_blk} | routes={} experts_used={used}",
-                        GC_STEP.load(Ordering::Relaxed), n_blk * d, starts[ne]
+                         d_carrier bit mismatches={dcm}/{} | d_gate_diff bit mismatches={gtm}/{bwd_n_blk} | routes={} experts_used={used}",
+                        GC_STEP.load(Ordering::Relaxed), bwd_n_blk * d, starts[ne]
                     );
                 }
             } else {
                 unsafe {
-                    drv.launch(kernels.experts_bwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut ebwd_params)?;
+                    drv.launch(kernels.experts_bwd, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut ebwd_params)?;
                 }
             }
             }
 
             // UORL v5/v8 hypersphere-tangent backward through mid-block Centered-RMSNorm
             let mut exp_norm_bwd_params = [
-                gb.saved_exp_normed.as_param(),
+                bwd_exp_normed_ptr,
                 cur_dc.as_param(),
-                arg_ptr(&mut n_blk_i32),
+                arg_ptr(&mut bwd_n_blk_i32),
                 arg_ptr(&mut d_i32),
             ];
             if gcfg.norm_true_scale {
                 // P1: same projection, scaled by 256 / rms(x_norm + conv + mix) recorded in the forward.
                 let mut inscale_params = [
-                    gb.saved_exp_normed.as_param(),
-                    d_rms_mid[bi].as_param(),
+                    bwd_exp_normed_ptr,
+                    bwd_rms_mid_ptr,
                     cur_dc.as_param(),
-                    arg_ptr(&mut n_blk_i32),
+                    arg_ptr(&mut bwd_n_blk_i32),
                     arg_ptr(&mut d_i32),
                 ];
                 unsafe {
-                    drv.launch(kernels.rmsnorm_bwd_inscale, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut inscale_params)?;
+                    drv.launch(kernels.rmsnorm_bwd_inscale, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut inscale_params)?;
                 }
                 if gcfg.mid_norm_penalty > 0.0 {
                     // D97: d(lambda * max(0, 1 - r/256)^2)/d(v/256) = -2 lambda (1 - r/256) y / d, y = unit-RMS
                     // direction of the mid-norm input (= of its normed output), added per row.
                     let mut coef = 2.0f32 * gcfg.mid_norm_penalty / (d as f32);
                     let mut pen_params = [
-                        gb.saved_exp_normed.as_param(),
-                        d_rms_mid[bi].as_param(),
+                        bwd_exp_normed_ptr,
+                        bwd_rms_mid_ptr,
                         cur_dc.as_param(),
                         arg_ptr(&mut coef),
-                        arg_ptr(&mut n_blk_i32),
+                        arg_ptr(&mut bwd_n_blk_i32),
                         arg_ptr(&mut d_i32),
                     ];
                     unsafe {
-                        drv.launch(kernels.d97_midnorm_bwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut pen_params)?;
+                        drv.launch(kernels.d97_midnorm_bwd, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut pen_params)?;
                     }
                 }
             } else {
                 unsafe {
-                    drv.launch(kernels.centered_rmsnorm_bwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut exp_norm_bwd_params)?;
+                    drv.launch(kernels.centered_rmsnorm_bwd, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut exp_norm_bwd_params)?;
                 }
             }
 
             if !gcfg.freeze_blocks && !wg_pending && !moe_2i2i {
                 let rgrad_params = [
-                    gb.saved_act_i8.as_param(),
-                    gb.expert_ids.as_param(),
+                    bwd_act_i8_ptr,
+                    bwd_expert_ids_ptr,
                     d_gate_diff.as_param(),
                     d_grad_wgate.as_param(),
-                    arg_ptr(&mut n_blk_i32),
+                    arg_ptr(&mut bwd_n_blk_i32),
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut ne_i32),
                 ];
@@ -5485,8 +6000,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 // B2(a): the same sums over each expert's own routes only (the buckets built above for this block).
                 let mut rb_params = [
-                    gb.saved_act_i8.as_param(),
-                    gb.expert_ids.as_param(),
+                    bwd_act_i8_ptr,
+                    bwd_expert_ids_ptr,
                     d_gate_diff.as_param(),
                     b1_bufs.perm.as_param(),
                     b1_bufs.starts.as_param(),
@@ -5554,14 +6069,14 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut nh_i32),
                 ];
                 if let (Some(_), Some((_, _, ref mut s3_sc))) = (&p13_kernels, &mut s3_native_state) {
-                    let mut dc_cnt = (n_blk * d) as i64;
+                    let mut dc_cnt = (bwd_n_blk * d) as i64;
                     let mut cp_params = [cur_dc.as_param(), s3_sc.dc_in.as_param(), arg_ptr(&mut dc_cnt)];
                     unsafe {
-                        drv.launch(kernels.s3a_copy_i32, ((n_blk * d).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp_params)?;
+                        drv.launch(kernels.s3a_copy_i32, ((bwd_n_blk * d).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp_params)?;
                     }
                 }
                 if b3_m10 {
-                    if gc_now {
+                    if gc_now && !surprise_compacted {
                         drv.htod_copy_into(&drv.dtoh_copy(cur_dc)?, &mut gc_b3_dc)?;
                         let mut tr_params = [
                             gb.saved_hmem_q18.as_param(),
@@ -5620,56 +6135,93 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
 
-                    let mut b3_scan_params = [
-                        gb.saved_normed.as_param(),
-                        gb.saved_v_proj.as_param(),
-                        gb.saved_kq_sh.as_param(),
-                        gb.saved_beta_q8.as_param(),
-                        gb.saved_hmem_q18.as_param(),
-                        gb.w_conv.as_param(),
-                        gb.w_sh_out.as_param(),
-                        cur_dc.as_param(),
-                        d_dv_proj.as_param(),
-                        d_bwd_kq_part.as_param(),
-                        d_bwd_db_part.as_param(),
-                        d_grad_w_conv.as_param(),
-                        d_grad_sh_out.as_param(),
-                        fuse_param,
-                        if diag_now { d_dhmem_gt4.as_param() } else { null_param(&null_ptr) },
-                        arg_ptr(&mut slot_i),
-                        arg_ptr(&mut b_i32),
-                        arg_ptr(&mut t_blk_i32),
-                        arg_ptr(&mut d_i32),
-                        arg_ptr(&mut nh_i32),
-                    ];
-                    unsafe {
-                        drv.launch(
-                            kernels.hopf_m10_bwd_scan,
-                            (gcfg.batch as u32, nh as u32, warps_per_head as u32),
-                            (32, 1, 1),
-                            0,
-                            &mut b3_scan_params,
-                        )?;
+                    if let Some(ref mut sc) = surprise_sc {
+                        let mut b3_scan_win_params = [
+                            gb.saved_normed.as_param(),
+                            gb.saved_v_proj.as_param(),
+                            gb.saved_kq_sh.as_param(),
+                            gb.saved_beta_q8.as_param(),
+                            gb.saved_hmem_q18.as_param(),
+                            gb.w_conv.as_param(),
+                            gb.w_sh_out.as_param(),
+                            cur_dc.as_param(),
+                            d_dv_proj.as_param(),
+                            d_bwd_kq_part.as_param(),
+                            d_bwd_db_part.as_param(),
+                            d_grad_w_conv.as_param(),
+                            d_grad_sh_out.as_param(),
+                            fuse_param,
+                            if diag_now { d_dhmem_gt4.as_param() } else { null_param(&null_ptr) },
+                            arg_ptr(&mut slot_i),
+                            sc.d_win_ids.as_param(),
+                            arg_ptr(&mut bwd_b_i32),
+                            arg_ptr(&mut bwd_t_i32),
+                            arg_ptr(&mut b_i32),
+                            arg_ptr(&mut t_blk_i32),
+                            arg_ptr(&mut d_i32),
+                            arg_ptr(&mut nh_i32),
+                        ];
+                        unsafe {
+                            drv.launch(
+                                kernels.hopf_m10_bwd_scan_win,
+                                (bwd_k_win as u32, nh as u32, warps_per_head as u32),
+                                (32, 1, 1),
+                                0,
+                                &mut b3_scan_win_params,
+                            )?;
+                        }
+                    } else {
+                        let mut b3_scan_params = [
+                            gb.saved_normed.as_param(),
+                            gb.saved_v_proj.as_param(),
+                            gb.saved_kq_sh.as_param(),
+                            gb.saved_beta_q8.as_param(),
+                            gb.saved_hmem_q18.as_param(),
+                            gb.w_conv.as_param(),
+                            gb.w_sh_out.as_param(),
+                            cur_dc.as_param(),
+                            d_dv_proj.as_param(),
+                            d_bwd_kq_part.as_param(),
+                            d_bwd_db_part.as_param(),
+                            d_grad_w_conv.as_param(),
+                            d_grad_sh_out.as_param(),
+                            fuse_param,
+                            if diag_now { d_dhmem_gt4.as_param() } else { null_param(&null_ptr) },
+                            arg_ptr(&mut slot_i),
+                            arg_ptr(&mut b_i32),
+                            arg_ptr(&mut t_blk_i32),
+                            arg_ptr(&mut d_i32),
+                            arg_ptr(&mut nh_i32),
+                        ];
+                        unsafe {
+                            drv.launch(
+                                kernels.hopf_m10_bwd_scan,
+                                (gcfg.batch as u32, nh as u32, warps_per_head as u32),
+                                (32, 1, 1),
+                                0,
+                                &mut b3_scan_params,
+                            )?;
+                        }
                     }
 
                     let mut b3_post_params = [
                         d_bwd_kq_part.as_param(),
                         d_bwd_db_part.as_param(),
-                        gb.saved_kq_sh.as_param(),
-                        gb.saved_kq_r.as_param(),
+                        bwd_kq_sh_ptr,
+                        bwd_kq_r_ptr,
                         d_dq_proj.as_param(),
                         d_dk_proj.as_param(),
                         fuse_param,
                         arg_ptr(&mut slot_i),
-                        arg_ptr(&mut b_i32),
-                        arg_ptr(&mut t_blk_i32),
+                        arg_ptr(&mut bwd_b_i32),
+                        arg_ptr(&mut bwd_t_i32),
                         arg_ptr(&mut d_i32),
                         arg_ptr(&mut nh_i32),
                     ];
                     unsafe {
                         drv.launch(
                             kernels.hopf_m10_bwd_kq_post,
-                            ((n_blk * nh).div_ceil(8) as u32, 1, 1),
+                            ((bwd_n_blk * nh).div_ceil(8) as u32, 1, 1),
                             (128, 1, 1),
                             0,
                             &mut b3_post_params,
@@ -5679,22 +6231,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     let mut b3_bias_params = [
                         d_dq_proj.as_param(),
                         d_grad_sh_q.as_param(),
-                        arg_ptr(&mut b_i32),
-                        arg_ptr(&mut t_blk_i32),
+                        arg_ptr(&mut bwd_b_i32),
+                        arg_ptr(&mut bwd_t_i32),
                         arg_ptr(&mut d_i32),
                         arg_ptr(&mut nh_i32),
                     ];
                     unsafe {
                         drv.launch(
                             kernels.hopf_m10_bwd_bias,
-                            (gcfg.batch as u32, nh as u32, 1),
+                            (bwd_b_i32 as u32, nh as u32, 1),
                             (32, 1, 1),
                             0,
                             &mut b3_bias_params,
                         )?;
                     }
 
-                    if gc_now {
+                    if gc_now && !surprise_compacted {
                         b3_compare_bits_f32(&drv, "bwd_dcarrier", bi, cur_dc, &gc_b3_dc, n_blk * d)?;
                         b3_compare_bits_f32(&drv, "bwd_dv", bi, &d_dv_proj, &gc_b3_dv, n_blk * d)?;
                         b3_compare_bits_f32(&drv, "bwd_dq", bi, &d_dq_proj, &gc_b3_dq, n_blk * qk_dim)?;
@@ -5736,12 +6288,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             if let (Some(pk), Some((ref mut tbl, ref mut s3_blks, ref mut s3_sc))) = (&p13_kernels, &mut s3_native_state) {
                 unsafe {
                     if tbl.s3_primary {
-                        launch_s3_primary_bwd(
-                            &drv, pk, tbl, &mut s3_blks[bi], s3_sc,
-                            gb.saved_normed.as_param(), gb.saved_v_proj.as_param(),
-                            d_dq_proj.as_param(), d_dv_proj.as_param(),
-                            gcfg.batch, t_blk, d, qk_dim, nh,
-                        )?;
+                        if let Some(ref mut sc) = surprise_sc {
+                            launch_s3_primary_bwd_win(
+                                &drv, pk, tbl, &mut s3_blks[bi], s3_sc,
+                                gb.saved_normed.as_param(), gb.saved_v_proj.as_param(),
+                                d_dq_proj.as_param(), d_dv_proj.as_param(),
+                                sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len,
+                                gcfg.batch, t_blk, d, qk_dim, nh,
+                            )?;
+                        } else {
+                            launch_s3_primary_bwd(
+                                &drv, pk, tbl, &mut s3_blks[bi], s3_sc,
+                                gb.saved_normed.as_param(), gb.saved_v_proj.as_param(),
+                                d_dq_proj.as_param(), d_dv_proj.as_param(),
+                                gcfg.batch, t_blk, d, qk_dim, nh,
+                            )?;
+                        }
                     } else {
                         let cur_dc_ptr = cur_dc.as_param();
                         launch_s3_native_bwd(
@@ -5765,7 +6327,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 gb.wk_neg.as_param(),
                 gb.wk_scale.as_param(),
                 cur_dc.as_param(),
-                arg_ptr(&mut n_blk_i32),
+                arg_ptr(&mut bwd_n_blk_i32),
                 arg_ptr(&mut d_i32),
                 arg_ptr(&mut qk_i32),
             ];
@@ -5776,7 +6338,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         let mut t_dc = drv.htod_copy(&drv.dtoh_copy(cur_dc)?)?;
                         let mut po = qk_bwd_dc_params;
                         po[8] = t_dc.as_param();
-                        drv.launch(kernels.qk_proj_bwd_add, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                        drv.launch(kernels.qk_proj_bwd_add, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
                         Some(t_dc)
                     } else {
                         None
@@ -5785,16 +6347,16 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         d_dq_proj.as_param(), d_dk_proj.as_param(),
                         gb.wq_pos.as_param(), gb.wq_neg.as_param(), gb.wq_scale.as_param(),
                         gb.wk_pos.as_param(), gb.wk_neg.as_param(), gb.wk_scale.as_param(),
-                        cur_dc.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut qk_i32),
+                        cur_dc.as_param(), arg_ptr(&mut bwd_n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut qk_i32),
                     ];
-                    drv.launch(pk.tc_qk_bwd_add, (n_blk.div_ceil(32) as u32, d.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_qk)?;
+                    drv.launch(pk.tc_qk_bwd_add, (bwd_n_blk.div_ceil(32) as u32, d.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_qk)?;
                     if let Some(t_dc) = ref_dc {
-                        b2_compare_print(&drv, "tc_qk_dcarrier", bi as i64, cur_dc, &t_dc, n_blk * d)?;
+                        b2_compare_print(&drv, "tc_qk_dcarrier", bi as i64, cur_dc, &t_dc, bwd_n_blk * d)?;
                     }
                 } else {
                     launch_b2_pair(
-                        &drv, gc_now, "qk_dcarrier", bi, kernels.qk_proj_bwd_add, n_blk, kernels.qk_proj_bwd_add_tok,
-                        n_blk.div_ceil(B2_TOK), 256, &qk_bwd_dc_params, &[(8, cur_dc)],
+                        &drv, gc_now, "qk_dcarrier", bi, kernels.qk_proj_bwd_add, bwd_n_blk, kernels.qk_proj_bwd_add_tok,
+                        bwd_n_blk.div_ceil(B2_TOK), 256, &qk_bwd_dc_params, &[(8, cur_dc)],
                     )?;
                 }
             }
@@ -5805,7 +6367,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 gb.wv_neg.as_param(),
                 gb.wv_scale.as_param(),
                 cur_dc.as_param(),
-                arg_ptr(&mut n_blk_i32),
+                arg_ptr(&mut bwd_n_blk_i32),
                 arg_ptr(&mut d_i32),
             ];
             unsafe {
@@ -5815,7 +6377,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         let mut t_dc = drv.htod_copy(&drv.dtoh_copy(cur_dc)?)?;
                         let mut po = v_bwd_dc_params;
                         po[4] = t_dc.as_param();
-                        drv.launch(kernels.v_proj_bwd_add, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                        drv.launch(kernels.v_proj_bwd_add, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
                         Some(t_dc)
                     } else {
                         None
@@ -5823,42 +6385,42 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     let mut p_v = [
                         d_dv_proj.as_param(),
                         gb.wv_pos.as_param(), gb.wv_neg.as_param(), gb.wv_scale.as_param(),
-                        cur_dc.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32),
+                        cur_dc.as_param(), arg_ptr(&mut bwd_n_blk_i32), arg_ptr(&mut d_i32),
                     ];
-                    drv.launch(pk.tc_v_bwd_add, (n_blk.div_ceil(32) as u32, d.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_v)?;
+                    drv.launch(pk.tc_v_bwd_add, (bwd_n_blk.div_ceil(32) as u32, d.div_ceil(64) as u32, 1), (128, 1, 1), 0, &mut p_v)?;
                     if let Some(t_dc) = ref_dc {
-                        b2_compare_print(&drv, "tc_v_dcarrier", bi as i64, cur_dc, &t_dc, n_blk * d)?;
+                        b2_compare_print(&drv, "tc_v_dcarrier", bi as i64, cur_dc, &t_dc, bwd_n_blk * d)?;
                     }
                 } else {
                     launch_b2_pair(
-                        &drv, gc_now, "v_dcarrier", bi, kernels.v_proj_bwd_add, n_blk, kernels.v_proj_bwd_add_tok,
-                        n_blk.div_ceil(B2_TOK), 256, &v_bwd_dc_params, &[(4, cur_dc)],
+                        &drv, gc_now, "v_dcarrier", bi, kernels.v_proj_bwd_add, bwd_n_blk, kernels.v_proj_bwd_add_tok,
+                        bwd_n_blk.div_ceil(B2_TOK), 256, &v_bwd_dc_params, &[(4, cur_dc)],
                     )?;
                 }
             }
 
             // UORL v5/v8 hypersphere-tangent backward through pre-block Centered-RMSNorm (keeps embed_rms steady!)
             let mut sh_norm_bwd_params = [
-                gb.saved_normed.as_param(),
+                bwd_normed_ptr,
                 cur_dc.as_param(),
-                arg_ptr(&mut n_blk_i32),
+                arg_ptr(&mut bwd_n_blk_i32),
                 arg_ptr(&mut d_i32),
             ];
             if gcfg.norm_true_scale {
                 // P1: same projection, scaled by 256 / rms(residual carrier entering the block).
                 let mut inscale_params = [
-                    gb.saved_normed.as_param(),
-                    d_rms_pre[bi].as_param(),
+                    bwd_normed_ptr,
+                    bwd_rms_pre_ptr,
                     cur_dc.as_param(),
-                    arg_ptr(&mut n_blk_i32),
+                    arg_ptr(&mut bwd_n_blk_i32),
                     arg_ptr(&mut d_i32),
                 ];
                 unsafe {
-                    drv.launch(kernels.rmsnorm_bwd_inscale, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut inscale_params)?;
+                    drv.launch(kernels.rmsnorm_bwd_inscale, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut inscale_params)?;
                 }
             } else {
                 unsafe {
-                    drv.launch(kernels.centered_rmsnorm_bwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut sh_norm_bwd_params)?;
+                    drv.launch(kernels.centered_rmsnorm_bwd, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut sh_norm_bwd_params)?;
                 }
             }
 
@@ -5867,9 +6429,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 if gb.wq_rows > 0 {
                     let wq_g_params = [
                         d_dq_proj.as_param(),
-                        gb.saved_pre_act_i8.as_param(),
+                        bwd_pre_act_i8_ptr,
                         d_grad_wq.as_param(),
-                        arg_ptr(&mut n_blk_i32),
+                        arg_ptr(&mut bwd_n_blk_i32),
                         arg_ptr(&mut d_i32),
                         arg_ptr(&mut qk_i32),
                     ];
@@ -5881,7 +6443,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     unsafe {
-                        launch_seqred_proj(&drv, &kernels, p13_tc, d_dq_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wq, n_blk, d, qk_dim, gb.wq_rows)?;
+                        launch_seqred_proj(&drv, &kernels, p13_tc, d_dq_proj.as_param(), bwd_pre_act_i8_ptr, d_grad_wq, bwd_n_blk, d, qk_dim, gb.wq_rows)?;
                     }
                     if gc_now {
                         b2_compare_print(&drv, "wq", bi as i64, d_grad_wq, &gc2_out, gb.wq_rows * d)?;
@@ -5890,9 +6452,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
                 let wk_g_params = [
                     d_dk_proj.as_param(),
-                    gb.saved_pre_act_i8.as_param(),
+                    bwd_pre_act_i8_ptr,
                     d_grad_wk.as_param(),
-                    arg_ptr(&mut n_blk_i32),
+                    arg_ptr(&mut bwd_n_blk_i32),
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut qk_i32),
                 ];
@@ -5904,7 +6466,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 unsafe {
-                    launch_seqred_proj(&drv, &kernels, p13_tc, d_dk_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wk, n_blk, d, qk_dim, qk_dim)?;
+                    launch_seqred_proj(&drv, &kernels, p13_tc, d_dk_proj.as_param(), bwd_pre_act_i8_ptr, d_grad_wk, bwd_n_blk, d, qk_dim, qk_dim)?;
                 }
                 if gc_now {
                     b2_compare_print(&drv, "wk", bi as i64, d_grad_wk, &gc2_out, qk_dim * d)?;
@@ -5912,9 +6474,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
                 let wv_g_params = [
                     d_dv_proj.as_param(),
-                    gb.saved_pre_act_i8.as_param(),
+                    bwd_pre_act_i8_ptr,
                     d_grad_wv.as_param(),
-                    arg_ptr(&mut n_blk_i32),
+                    arg_ptr(&mut bwd_n_blk_i32),
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut d_i32),
                 ];
@@ -5926,7 +6488,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 unsafe {
-                    launch_seqred_proj(&drv, &kernels, p13_tc, d_dv_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wv, n_blk, d, d, d)?;
+                    launch_seqred_proj(&drv, &kernels, p13_tc, d_dv_proj.as_param(), bwd_pre_act_i8_ptr, d_grad_wv, bwd_n_blk, d, d, d)?;
                 }
                 if gc_now {
                     b2_compare_print(&drv, "wv", bi as i64, d_grad_wv, &gc2_out, d * d)?;
@@ -5971,31 +6533,68 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             drv.stream_wait_event(null_mut(), &ev_wg_done)?;
         }
 
+        let emb_dc: &mut DeviceBuf<'_, f32> = if surprise_compacted { &mut d_c_dcarrier } else { &mut d_dcarrier };
         if diag_now {
             // Read-only: carrier gradient reaching the embedding (slot nb).
             let mut sl = nb as i32;
-            launch_sumsq(&drv, &kernels, &mut d_dcarrier, 1.0, &mut d_car_sq, &mut sl)?;
-            launch_absmax(&drv, &kernels, &mut d_dcarrier, 1.0, 3.999, &mut d_car_max, &mut d_car_cnt, nb as i32)?;
+            launch_sumsq(&drv, &kernels, emb_dc, 1.0, &mut d_car_sq, &mut sl)?;
+            launch_absmax(&drv, &kernels, emb_dc, 1.0, 3.999, &mut d_car_max, &mut d_car_cnt, nb as i32)?;
         }
         // --- EMBEDDING BACKWARD + SPARSE-SAFE ADAMW COMMIT ---
         let mut ebwd_sc_params = [
-            d_tokens.as_param(),
-            d_dcarrier.as_param(),
+            bwd_tokens_ptr,
+            emb_dc.as_param(),
             d_grad_embed.as_param(),
-            arg_ptr(&mut n_i32),
+            arg_ptr(&mut bwd_n_i32),
             arg_ptr(&mut d_i32),
             arg_ptr(&mut vocab_i32),
         ];
         unsafe {
-            drv.launch(kernels.embed_bwd, (n_tok as u32, 1, 1), (d.min(256) as u32, 1, 1), 0, &mut ebwd_sc_params)?;
+            drv.launch(kernels.embed_bwd, (bwd_n_tok as u32, 1, 1), (d.min(256) as u32, 1, 1), 0, &mut ebwd_sc_params)?;
         }
 
+        if let Some(out) = grad_dump.as_deref_mut() {
+            if step == 1 {
+                drv.synchronize()?;
+                out.push(("voc".to_string(), drv.dtoh_copy(&d_grad_voc)?));
+                out.push(("voc_bias".to_string(), drv.dtoh_copy(&d_grad_voc_bias)?));
+                out.push(("ro".to_string(), drv.dtoh_copy(&d_grad_ro)?));
+                out.push(("embed".to_string(), drv.dtoh_copy(&d_grad_embed)?));
+                for (bi, bg) in blk_grads.iter().enumerate() {
+                    for (name, b) in [
+                        ("shared_up", &bg.shared_up), ("shared_dn", &bg.shared_dn), ("wgate", &bg.wgate),
+                        ("up", &bg.up), ("down", &bg.down), ("wq", &bg.wq), ("wk", &bg.wk), ("wv", &bg.wv),
+                        ("w_conv", &bg.w_conv), ("sh_out", &bg.sh_out), ("sh_q", &bg.sh_q), ("sh_k", &bg.sh_k),
+                    ] {
+                        out.push((format!("blk[{bi}].{name}"), drv.dtoh_copy(b)?));
+                    }
+                }
+                if let Some((_, ref s3_blks, _)) = s3_native_state {
+                    for (bi, sb) in s3_blks.iter().enumerate() {
+                        for (name, b) in [
+                            ("grad_gains", &sb.grad_gains), ("grad_class", &sb.grad_class),
+                            ("grad_omega_head", &sb.grad_omega_head), ("grad_w_rotor_p13", &sb.grad_w_rotor_p13),
+                            ("grad_gate_s3", &sb.grad_gate_s3),
+                        ] {
+                            out.push((format!("s3_blks[{bi}].{name}"), drv.dtoh_copy(b)?));
+                        }
+                    }
+                }
+                if let Some((_, ref m_blks, _)) = moe_state {
+                    for (bi, mb) in m_blks.iter().enumerate() {
+                        out.push((format!("m_blks[{bi}].grad_r1"), drv.dtoh_copy(&mb.grad_r1)?));
+                        out.push((format!("m_blks[{bi}].grad_r2"), drv.dtoh_copy(&mb.grad_r2)?));
+                    }
+                }
+                return Ok(());
+            }
+        }
 
         // --- P0: every gradient is computed above; no weight has been committed yet this step. ---
         // Global gradient-norm clip: norm over the effective gradients (raw * per-group 1/tokens)
         // of every parameter group that is committed below. Deterministic: per-CTA partials,
         // summed on the host in a fixed order.
-        let mut inv_exp_tok = ((ne as f32) / 2.0).sqrt() / (active_tokens as f32);
+        let mut inv_exp_tok = ((ne as f32) / 2.0).sqrt() / (bwd_active_tokens as f32);
         let mut clip_scale = 1.0f32;
         if gcfg.clip_norm > 0.0 {
             let it = inv_tok_arg;
@@ -7053,6 +7652,19 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         (wr2_sum.sqrt()) * inv_tok_arg as f64,
                         om_l2 * inv_tok_arg as f64,
                         (gt2_sum.sqrt()) * inv_tok_arg as f64
+                    );
+                }
+                if let Some((kw, nw, abt, tat, mkl, msl)) = last_p2a_stats {
+                    let mode_str = if gcfg.surprise_bwd_random {
+                        "random-null"
+                    } else if gcfg.surprise_bwd_keep >= 1.0 {
+                        "off-compact"
+                    } else {
+                        "top-surprise"
+                    };
+                    println!(
+                        "[P2A   step={:4}] mode={} keep={:.3} W={} | win={}/{} tok={}/{} | mean_kept_loss={:.4} mean_skipped_loss={:.4}",
+                        step, mode_str, gcfg.surprise_bwd_keep, gcfg.surprise_bwd_win, kw, nw, abt, tat, mkl, msl
                     );
                 }
                 // P0 window stats since the last log line.

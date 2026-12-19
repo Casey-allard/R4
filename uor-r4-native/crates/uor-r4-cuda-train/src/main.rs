@@ -587,6 +587,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut verify_p13_native = false;
     let mut verify_stage2b_ham = false;
     let mut verify_stage3c = false;
+    let mut verify_p2a = false;
     let mut tc_trunk = false;
     let mut s3_harmonics_native = false;
     let mut s3_primary = false;
@@ -596,6 +597,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut hopf_fibre_mode: i32 = 0;
     let mut uor_addr_tiles: usize = 1024;
     let mut moe_2i2i = false;
+    let mut surprise_bwd_keep: f32 = 1.0;
+    let mut surprise_bwd_win: usize = 512;
+    let mut surprise_bwd_random = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -864,6 +868,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 verify_stage3c = true;
                 i += 1;
             }
+            "--verify-p2a" => {
+                verify_p2a = true;
+                i += 1;
+            }
+            "--surprise-bwd-keep" if i + 1 < args.len() => {
+                surprise_bwd_keep = args[i + 1].parse().expect("--surprise-bwd-keep takes a float in (0, 1]");
+                assert!(surprise_bwd_keep.is_finite() && surprise_bwd_keep > 0.0 && surprise_bwd_keep <= 1.0, "--surprise-bwd-keep must be in (0, 1]");
+                i += 2;
+            }
+            "--surprise-bwd-win" if i + 1 < args.len() => {
+                surprise_bwd_win = args[i + 1].parse().expect("--surprise-bwd-win takes an integer >= 64");
+                i += 2;
+            }
+            "--surprise-bwd-random" => {
+                surprise_bwd_random = true;
+                i += 1;
+            }
             "--uor-addr-tiles" if i + 1 < args.len() => {
                 let k: usize = args[i + 1].parse().expect("--uor-addr-tiles takes an integer in 1..=65536");
                 uor_addr_tiles = k.clamp(1, 65_536);
@@ -941,6 +962,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if verify_stage3c {
         return p13_native::run_verify_stage3c(cfg);
+    }
+    if verify_p2a {
+        return p13_native::run_verify_p2a();
     }
     if grad_check {
         return gradcheck::run_grad_check(cfg);
@@ -1062,6 +1086,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             hopf_fibre_mode,
             uor_addr_tiles,
             moe_2i2i,
+            surprise_bwd_keep,
+            surprise_bwd_win,
+            surprise_bwd_random,
+            surprise_force_compact: false,
         };
         gate1::run_gate1(gcfg)
     } else {
