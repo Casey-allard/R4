@@ -11,15 +11,18 @@
 
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUstream, CudaDriver, DeviceBuf};
 use crate::p13_native::{
-    commit_s3_native_adamw, launch_compact_win_raw, launch_hopf2i_ham_commit_matrix,
-    launch_hopf2i_ham_init_matrix, launch_hopf2i_ham_quantize_scratch,
-    launch_hopf2i_ham_resume_expand, launch_moe_2i2i_router_adamw, launch_s3_native_bwd,
-    launch_s3_native_fwd, launch_s3_primary_bwd, launch_s3_primary_bwd_win, launch_s3_primary_fwd,
-    launch_s3_primary_serving_fwd, launch_uor_addr4_commit_matrix, launch_uor_addr4_init_matrix,
-    launch_uor_addr_commit_matrix, launch_uor_addr_init_matrix, Hopf2IHamBlock, Hopf2IHamTables,
-    MoE2I2IBlock, MoE2I2IScratch, MoE2I2ITables, P13Kernels, S3GradRoute, S3NativeBlock,
-    S3NativeScratch, S3NativeTables, S3NullMode, UorAddr4Block, UorAddr4Tables, UorAddrBlock,
-    UorAddrTables,
+    commit_s3_native_adamw, launch_compact_win_raw,
+    launch_hopf2i_ham_commit_lowstate_matrix, launch_hopf2i_ham_commit_matrix,
+    launch_hopf2i_ham_init_lowstate_matrix, launch_hopf2i_ham_init_matrix,
+    launch_hopf2i_ham_quantize_scratch, launch_hopf2i_ham_quantize_scratch_q15,
+    launch_hopf2i_ham_resume_expand, launch_moe_2i2i_router_adamw,
+    launch_s3_native_bwd, launch_s3_native_fwd, launch_s3_primary_bwd, launch_s3_primary_bwd_win,
+    launch_s3_primary_fwd, launch_s3_primary_serving_fwd, launch_uor_addr4_commit_lowstate_matrix,
+    launch_uor_addr4_commit_matrix, launch_uor_addr4_init_lowstate_matrix,
+    launch_uor_addr4_init_matrix, launch_uor_addr_commit_matrix, launch_uor_addr_init_matrix,
+    Hopf2IHamBlock, Hopf2IHamTables, MoE2I2IBlock, MoE2I2IScratch, MoE2I2ITables, P13Kernels,
+    S3GradRoute, S3NativeBlock, S3NativeScratch, S3NativeTables, S3NullMode, UorAddr4Block,
+    UorAddr4Tables, UorAddrBlock, UorAddrTables,
 };
 use std::f64::consts::LN_2;
 use std::ffi::c_void;
@@ -37,6 +40,7 @@ use uor_r4_core::model::{
 };
 use uor_r4_core::p2a_surprise::{select_surprise_windows, SurpriseSelectMode};
 use uor_r4_core::p2b_growth::{HarmonicGrowthSchedule, MoE2I2IGrowthSchedule};
+use uor_r4_core::p2c_opt_scan::lowstate_vram_bytes;
 use uor_r4_core::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams};
 use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3BParams};
 use uor_r4_core::stage3c::{
@@ -156,6 +160,9 @@ pub struct Gate1Config {
     pub surprise_bwd_win: usize,
     pub surprise_bwd_random: bool,
     pub surprise_force_compact: bool,
+    /// Phase 2 / P2-C: 2-pass exact chunkwise-parallel V11-F backward scan (`W=256`) + `4.77x` low-state optimizer.
+    pub chunk_bwd_scan: bool,
+    pub opt_low_state: bool,
 }
 
 #[inline]
@@ -1507,6 +1514,10 @@ struct Gate1Kernels {
     hopf_m10_fwd_scan: CUfunction,
     hopf_m10_bwd_scan: CUfunction,
     hopf_m10_bwd_scan_win: CUfunction,
+    hopf_m10_chunk_bwd_mat: CUfunction,
+    hopf_m10_chunk_bwd_pass1: CUfunction,
+    hopf_m10_chunk_bwd_prefix: CUfunction,
+    hopf_m10_chunk_bwd_pass2: CUfunction,
     hopf_m10_bwd_kq_post: CUfunction,
     hopf_m10_bwd_bias: CUfunction,
     b3_hmem_coalesced_to_strided: CUfunction,
@@ -3021,6 +3032,8 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         surprise_bwd_win: 128,
         surprise_bwd_random: false,
         surprise_force_compact: false,
+        chunk_bwd_scan: false,
+        opt_low_state: false,
     };
     let tensor_rel_cos = |a: &[f32], b: &[f32]| -> (f64, f64, f64) {
         let mut num = 0.0f64;
@@ -3326,6 +3339,10 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         hopf_m10_fwd_scan: drv.get_function(module, "hopf_qkn_m10_seq_fwd_scan_kernel")?,
         hopf_m10_bwd_scan: drv.get_function(module, "hopf_qkn_m10_seq_bwd_scan_kernel")?,
         hopf_m10_bwd_scan_win: drv.get_function(module, "hopf_qkn_m10_seq_bwd_scan_win_kernel")?,
+        hopf_m10_chunk_bwd_mat: drv.get_function(module, "hopf_qkn_m10_chunk_bwd_mat_kernel")?,
+        hopf_m10_chunk_bwd_pass1: drv.get_function(module, "hopf_qkn_m10_chunk_bwd_pass1_kernel")?,
+        hopf_m10_chunk_bwd_prefix: drv.get_function(module, "hopf_qkn_m10_chunk_bwd_prefix_kernel")?,
+        hopf_m10_chunk_bwd_pass2: drv.get_function(module, "hopf_qkn_m10_chunk_bwd_pass2_kernel")?,
         hopf_m10_bwd_kq_post: drv.get_function(module, "hopf_qkn_m10_bwd_kq_post_kernel")?,
         hopf_m10_bwd_bias: drv.get_function(module, "hopf_qkn_m10_bwd_bias_kernel")?,
         b3_hmem_coalesced_to_strided: drv.get_function(module, "b3_hmem_coalesced_to_strided_kernel")?,
@@ -3773,28 +3790,28 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             up_pos: drv.htod_copy(&up_p)?,
             up_neg: drv.htod_copy(&up_n)?,
             up_scale: drv.htod_copy(&up_s)?,
-            up_shadow: if hopf2i_ham {
+            up_shadow: if hopf2i_ham || (uor_addr4 && gcfg.opt_low_state) {
                 drv.alloc_zeros::<f32>(1)?
             } else if let Some(ref s) = s3c_up_sh_opt {
                 drv.htod_copy(s)?
             } else {
                 drv.htod_copy(&up_sh)?
             },
-            up_m: drv.alloc_zeros::<f32>(if hopf2i_ham { 1 } else { eff_ne * eff_inter * d })?,
-            up_v: drv.alloc_zeros::<f32>(if hopf2i_ham { 1 } else { eff_ne * eff_inter * d })?,
+            up_m: drv.alloc_zeros::<f32>(if hopf2i_ham || (uor_addr4 && gcfg.opt_low_state) { 1 } else { eff_ne * eff_inter * d })?,
+            up_v: drv.alloc_zeros::<f32>(if hopf2i_ham || (uor_addr4 && gcfg.opt_low_state) { 1 } else { eff_ne * eff_inter * d })?,
 
             down_pos: drv.htod_copy(&dn_p)?,
             down_neg: drv.htod_copy(&dn_n)?,
             down_scale: drv.htod_copy(&dn_s)?,
-            down_shadow: if hopf2i_ham {
+            down_shadow: if hopf2i_ham || (uor_addr4 && gcfg.opt_low_state) {
                 drv.alloc_zeros::<f32>(1)?
             } else if let Some(ref s) = s3c_dn_sh_opt {
                 drv.htod_copy(s)?
             } else {
                 drv.htod_copy(&dn_sh)?
             },
-            down_m: drv.alloc_zeros::<f32>(if hopf2i_ham { 1 } else { eff_ne * d * eff_inter })?,
-            down_v: drv.alloc_zeros::<f32>(if hopf2i_ham { 1 } else { eff_ne * d * eff_inter })?,
+            down_m: drv.alloc_zeros::<f32>(if hopf2i_ham || (uor_addr4 && gcfg.opt_low_state) { 1 } else { eff_ne * d * eff_inter })?,
+            down_v: drv.alloc_zeros::<f32>(if hopf2i_ham || (uor_addr4 && gcfg.opt_low_state) { 1 } else { eff_ne * d * eff_inter })?,
             up_deq: drv.alloc_zeros::<f32>(if gcfg.weight_code != 0 { eff_ne * eff_inter * d } else { 1 })?,
             down_deq: drv.alloc_zeros::<f32>(if gcfg.weight_code != 0 { eff_ne * d * eff_inter } else { 1 })?,
             up_idx: drv.alloc_zeros::<u8>(if gcfg.weight_code == 3 { up_sh.len() / 4 } else { 1 })?,
@@ -3862,8 +3879,11 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         let mut d_init_bad = drv.alloc_zeros::<i32>(1)?;
         let mut d_recon = drv.alloc_zeros::<f32>(2)?;
         if let Some((ref h2_up, ref h2_down)) = resume_ham2 {
+            let up_q_len = ((ne * inter) / 4) * (d / 4) * hopf_r * 4;
+            let dn_q_len = ((ne * d) / 4) * (inter / 4) * hopf_r * 4;
+            let mut d_tmp_qsh = drv.alloc_zeros::<f32>(if gcfg.opt_low_state { up_q_len.max(dn_q_len) } else { 1 })?;
             for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
-                let mut hb = Hopf2IHamBlock::alloc(&drv, ne, inter, d, hopf_r, hopf_permuted)?;
+                let mut hb = Hopf2IHamBlock::alloc(&drv, ne, inter, d, hopf_r, hopf_permuted, gcfg.opt_low_state)?;
                 for which in 0..2 {
                     let (mats, rows, cols) = if which == 0 { (&h2_up[bi], ne * inter, d) } else { (&h2_down[bi], ne * d, inter) };
                     let (idx, q, g) = flatten_ham2_planes(mats);
@@ -3872,22 +3892,34 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                         drv.htod_copy_into(&q, &mut hb.up_q)?;
                         drv.htod_copy_into(&g, &mut hb.up_g)?;
                         unsafe {
+                            let q_dest = if gcfg.opt_low_state { &mut d_tmp_qsh } else { &mut hb.up_q_shadow };
                             launch_hopf2i_ham_resume_expand(
                                 &drv, pk, &mut h_tbl, &mut hb.up_idx, &mut hb.up_q, &mut hb.up_g,
-                                &mut hb.up_q_shadow, &mut gb.up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b,
+                                q_dest, &mut gb.up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b,
                                 &mut d_init_bad, rows, cols,
                             )?;
+                            if gcfg.opt_low_state {
+                                let mut n_i64 = up_q_len as i64;
+                                let mut cp = [d_tmp_qsh.as_param(), hb.up_q_w15.as_param(), arg_ptr(&mut n_i64)];
+                                drv.launch(pk.f32_to_q15, (up_q_len.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp)?;
+                            }
                         }
                     } else {
                         drv.htod_copy_into(&idx, &mut hb.down_idx)?;
                         drv.htod_copy_into(&q, &mut hb.down_q)?;
                         drv.htod_copy_into(&g, &mut hb.down_g)?;
                         unsafe {
+                            let q_dest = if gcfg.opt_low_state { &mut d_tmp_qsh } else { &mut hb.down_q_shadow };
                             launch_hopf2i_ham_resume_expand(
                                 &drv, pk, &mut h_tbl, &mut hb.down_idx, &mut hb.down_q, &mut hb.down_g,
-                                &mut hb.down_q_shadow, &mut gb.down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b,
+                                q_dest, &mut gb.down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b,
                                 &mut d_init_bad, rows, cols,
                             )?;
+                            if gcfg.opt_low_state {
+                                let mut n_i64 = dn_q_len as i64;
+                                let mut cp = [d_tmp_qsh.as_param(), hb.down_q_w15.as_param(), arg_ptr(&mut n_i64)];
+                                drv.launch(pk.f32_to_q15, (dn_q_len.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp)?;
+                            }
                         }
                     }
                 }
@@ -3900,6 +3932,9 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             println!("[RESUME] routed experts: the file's Ham2 v10 planes (idx/q/g) are the live planes; q_shadow/w8_a/w8_b/deq expanded directly (no starting quantization)");
         } else {
             let mut d_tmp_sh = drv.alloc_zeros::<f32>((eff_ne * eff_inter * d).max(eff_ne * d * eff_inter))?;
+            let up_q_len = ((eff_ne * eff_inter) / 4) * (d / 4) * hopf_r * 4;
+            let dn_q_len = ((eff_ne * d) / 4) * (eff_inter / 4) * hopf_r * 4;
+            let mut d_tmp_qsh = drv.alloc_zeros::<f32>(if gcfg.opt_low_state { up_q_len.max(dn_q_len) } else { 1 })?;
             for (bi, blk) in init_model.blocks.iter().enumerate() {
                 let (up_sh, dn_sh) = if moe_2i2i {
                     let mut m_up = TernaryBitPlaneMatrix::new_deterministic(
@@ -3920,7 +3955,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                     let (_, _, _, dn) = flatten_experts_bitplane(&blk.experts_down);
                     (u, dn)
                 };
-                let mut hb = Hopf2IHamBlock::alloc(&drv, eff_ne, eff_inter, d, hopf_r, hopf_permuted)?;
+                let mut hb = Hopf2IHamBlock::alloc(&drv, eff_ne, eff_inter, d, hopf_r, hopf_permuted, gcfg.opt_low_state)?;
                 drv.htod_copy_into(&up_sh, &mut d_tmp_sh)?;
                 unsafe {
                     let (idx_opt, q_opt) = if exportable_ham2 {
@@ -3928,11 +3963,19 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                     } else {
                         (None, None)
                     };
-                    launch_hopf2i_ham_init_matrix(
-                        &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut hb.up_q_shadow,
-                        &mut gpu_blocks[bi].up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
-                        idx_opt, q_opt, &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, eff_ne * eff_inter, d,
-                    )?;
+                    if gcfg.opt_low_state {
+                        launch_hopf2i_ham_init_lowstate_matrix(
+                            &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut d_tmp_qsh, &mut hb.up_q_w15,
+                            &mut gpu_blocks[bi].up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
+                            idx_opt, q_opt, &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, eff_ne * eff_inter, d,
+                        )?;
+                    } else {
+                        launch_hopf2i_ham_init_matrix(
+                            &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut hb.up_q_shadow,
+                            &mut gpu_blocks[bi].up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
+                            idx_opt, q_opt, &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, eff_ne * eff_inter, d,
+                        )?;
+                    }
                 }
                 drv.htod_copy_into(&dn_sh, &mut d_tmp_sh)?;
                 unsafe {
@@ -3941,11 +3984,19 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                     } else {
                         (None, None)
                     };
-                    launch_hopf2i_ham_init_matrix(
-                        &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut hb.down_q_shadow,
-                        &mut gpu_blocks[bi].down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
-                        idx_opt, q_opt, &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, eff_ne * d, eff_inter,
-                    )?;
+                    if gcfg.opt_low_state {
+                        launch_hopf2i_ham_init_lowstate_matrix(
+                            &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut d_tmp_qsh, &mut hb.down_q_w15,
+                            &mut gpu_blocks[bi].down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
+                            idx_opt, q_opt, &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, eff_ne * d, eff_inter,
+                        )?;
+                    } else {
+                        launch_hopf2i_ham_init_matrix(
+                            &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut hb.down_q_shadow,
+                            &mut gpu_blocks[bi].down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
+                            idx_opt, q_opt, &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, eff_ne * d, eff_inter,
+                        )?;
+                    }
                 }
                 h_blks.push(hb);
             }
@@ -3965,6 +4016,17 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 gcfg.weight_code, hopf_r, bpw, fstr,
                 (q_bytes as f64) / (1024.0 * 1024.0), (dense_bytes as f64) / (1024.0 * 1024.0), saved_pct, recon_err
             );
+            if gcfg.opt_low_state {
+                let ls_bytes = nb * (
+                    lowstate_vram_bytes((eff_ne * eff_inter) / 4, d * hopf_r)
+                    + lowstate_vram_bytes((eff_ne * d) / 4, eff_inter * hopf_r)
+                );
+                let ratio = (q_bytes as f64) / (ls_bytes as f64);
+                println!(
+                    "[P2C-OPT] --opt-low-state ON (Ham{}) | q_w15+m_i4+row_rms={:.1} MiB vs FP32 compact AdamW={:.1} MiB ({:.2}x compression)",
+                    hopf_r, (ls_bytes as f64) / 1048576.0, (q_bytes as f64) / 1048576.0, ratio
+                );
+            }
         }
         hopf_state = Some((h_tbl, h_blks, d_recon));
     } else if uor_addr {
@@ -4011,21 +4073,63 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         let mut u4_blks = Vec::with_capacity(nb);
         let mut d_init_bad = drv.alloc_zeros::<i32>(1)?;
         let mut d_recon = drv.alloc_zeros::<f32>(2)?;
-        for gb in gpu_blocks.iter_mut() {
-            let mut ub4 = UorAddr4Block::alloc(&drv, eff_ne, eff_inter, d, ua4_tbl.k_tiles)?;
-            unsafe {
-                launch_uor_addr4_init_matrix(
-                    &drv, pk, &mut ua4_tbl, &mut gb.up_shadow,
-                    &mut ub4.up_cb_f32, &mut ub4.up_cb_i8, &mut ub4.up_cb_col_i32, &mut ub4.up_cb_inv_norm,
-                    &mut gb.up_deq, &mut ub4.up_w8, &mut ub4.up_packed_slots, &mut ub4.up_g,
-                    &mut d_init_bad, &mut d_recon, eff_ne * eff_inter, d,
-                )?;
-                launch_uor_addr4_init_matrix(
-                    &drv, pk, &mut ua4_tbl, &mut gb.down_shadow,
-                    &mut ub4.down_cb_f32, &mut ub4.down_cb_i8, &mut ub4.down_cb_col_i32, &mut ub4.down_cb_inv_norm,
-                    &mut gb.down_deq, &mut ub4.down_w8, &mut ub4.down_packed_slots, &mut ub4.down_g,
-                    &mut d_init_bad, &mut d_recon, eff_ne * d, eff_inter,
-                )?;
+        let mut d_tmp_sh = drv.alloc_zeros::<f32>(if gcfg.opt_low_state { (eff_ne * eff_inter * d).max(eff_ne * d * eff_inter) } else { 1 })?;
+        for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
+            let mut ub4 = UorAddr4Block::alloc(&drv, eff_ne, eff_inter, d, ua4_tbl.k_tiles, gcfg.opt_low_state)?;
+            if gcfg.opt_low_state {
+                let (up_sh, dn_sh) = if moe_2i2i {
+                    let mut m_up = TernaryBitPlaneMatrix::new_deterministic(
+                        eff_ne * eff_inter,
+                        d,
+                        0x3C21_0A01u64 ^ ((bi as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+                    );
+                    m_up.row_scale_q15.fill(128);
+                    let mut m_dn = TernaryBitPlaneMatrix::new_deterministic(
+                        eff_ne * d,
+                        eff_inter,
+                        0x3C21_0B01u64 ^ ((bi as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+                    );
+                    m_dn.row_scale_q15.fill(128);
+                    (bitplane_to_shadow_f32(&m_up), bitplane_to_shadow_f32(&m_dn))
+                } else {
+                    let blk = &init_model.blocks[bi];
+                    let (_, _, _, u) = flatten_experts_bitplane(&blk.experts_up);
+                    let (_, _, _, dn) = flatten_experts_bitplane(&blk.experts_down);
+                    (u, dn)
+                };
+                drv.htod_copy_into(&up_sh, &mut d_tmp_sh)?;
+                unsafe {
+                    launch_uor_addr4_init_lowstate_matrix(
+                        &drv, pk, &mut ua4_tbl, &mut d_tmp_sh, &mut ub4.up_w_q15,
+                        &mut ub4.up_cb_f32, &mut ub4.up_cb_i8, &mut ub4.up_cb_col_i32, &mut ub4.up_cb_inv_norm,
+                        &mut gb.up_deq, &mut ub4.up_w8, &mut ub4.up_packed_slots, &mut ub4.up_g,
+                        &mut d_init_bad, &mut d_recon, eff_ne * eff_inter, d,
+                    )?;
+                }
+                drv.htod_copy_into(&dn_sh, &mut d_tmp_sh)?;
+                unsafe {
+                    launch_uor_addr4_init_lowstate_matrix(
+                        &drv, pk, &mut ua4_tbl, &mut d_tmp_sh, &mut ub4.down_w_q15,
+                        &mut ub4.down_cb_f32, &mut ub4.down_cb_i8, &mut ub4.down_cb_col_i32, &mut ub4.down_cb_inv_norm,
+                        &mut gb.down_deq, &mut ub4.down_w8, &mut ub4.down_packed_slots, &mut ub4.down_g,
+                        &mut d_init_bad, &mut d_recon, eff_ne * d, eff_inter,
+                    )?;
+                }
+            } else {
+                unsafe {
+                    launch_uor_addr4_init_matrix(
+                        &drv, pk, &mut ua4_tbl, &mut gb.up_shadow,
+                        &mut ub4.up_cb_f32, &mut ub4.up_cb_i8, &mut ub4.up_cb_col_i32, &mut ub4.up_cb_inv_norm,
+                        &mut gb.up_deq, &mut ub4.up_w8, &mut ub4.up_packed_slots, &mut ub4.up_g,
+                        &mut d_init_bad, &mut d_recon, eff_ne * eff_inter, d,
+                    )?;
+                    launch_uor_addr4_init_matrix(
+                        &drv, pk, &mut ua4_tbl, &mut gb.down_shadow,
+                        &mut ub4.down_cb_f32, &mut ub4.down_cb_i8, &mut ub4.down_cb_col_i32, &mut ub4.down_cb_inv_norm,
+                        &mut gb.down_deq, &mut ub4.down_w8, &mut ub4.down_packed_slots, &mut ub4.down_g,
+                        &mut d_init_bad, &mut d_recon, eff_ne * d, eff_inter,
+                    )?;
+                }
             }
             u4_blks.push(ub4);
         }
@@ -4040,6 +4144,18 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             "[BAKEOFF-STAGE3C] weight_code=7 (uor-addr-tile4, raw_bpw=1.1250, eff_bpw={:.4}, K={} 4x4 canonical tiles -> {} rotated via B_4) | step-0 recon_rel_sq_err={:.4}",
             eff_bpw, ua4_tbl.k_tiles, ua4_tbl.k_tiles * 384, recon_err
         );
+        if gcfg.opt_low_state && !u4_blks.is_empty() {
+            let fp_bytes = nb * (eff_ne * eff_inter * d + eff_ne * d * eff_inter) * 12;
+            let ls_bytes = nb * (
+                lowstate_vram_bytes(u4_blks[0].up_opt_rows, u4_blks[0].up_opt_cols)
+                + lowstate_vram_bytes(u4_blks[0].down_opt_rows, u4_blks[0].down_opt_cols)
+            );
+            let ratio = (fp_bytes as f64) / (ls_bytes as f64);
+            println!(
+                "[P2C-OPT] --opt-low-state ON (uor-addr-tile4) | w_q15+m_i4+row_rms={:.1} MiB vs FP32 AdamW={:.1} MiB ({:.2}x compression)",
+                (ls_bytes as f64) / 1048576.0, (fp_bytes as f64) / 1048576.0, ratio
+            );
+        }
         uor4_state = Some((ua4_tbl, u4_blks, d_recon));
     } else if gcfg.weight_code != 0 {
         // Bake-off: quantize the starting shadows once so step 1 already trains through the code.
@@ -4162,6 +4278,21 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     let b3_sz = |n: usize| if b3_m10 { n } else { 1 };
     let mut d_bwd_kq_part = drv.alloc_zeros::<f32>(b3_sz(n_tok * nh * warps_per_head * 32))?;
     let mut d_bwd_db_part = drv.alloc_zeros::<f32>(b3_sz(n_tok * nh * warps_per_head))?;
+    let chunk_scan_w = 256usize;
+    let chunk_scan_on = b3_m10 && gcfg.chunk_bwd_scan && gcfg.seq_len > chunk_scan_w && gcfg.seq_len % chunk_scan_w == 0;
+    let chunk_scan_c = if chunk_scan_on { gcfg.seq_len / chunk_scan_w } else { 1 };
+    let cs_sz = |n: usize| if chunk_scan_on { n } else { 1 };
+    let mut d_chunk_m = drv.alloc_zeros::<f32>(cs_sz(gcfg.batch * chunk_scan_c * nh * 256))?;
+    let mut d_chunk_loc = drv.alloc_zeros::<f32>(cs_sz(gcfg.batch * chunk_scan_c * nh * 16 * (d / nh)))?;
+    let mut d_chunk_init = drv.alloc_zeros::<f32>(cs_sz(gcfg.batch * chunk_scan_c * nh * 16 * (d / nh)))?;
+    let mut d_chunk_tail = drv.alloc_zeros::<f32>(cs_sz(gcfg.batch * chunk_scan_c * d * 3))?;
+    if gcfg.chunk_bwd_scan {
+        println!(
+            "[P2C-SCAN] --chunk-bwd-scan {} | W={} C={} (2-pass exact V11-F parallel backward scan)",
+            if chunk_scan_on { "ON" } else { "AUTO-FALLBACK(seq)" },
+            chunk_scan_w, chunk_scan_c
+        );
+    }
     let b3_cmp_sz = |n: usize| if b3_m10 && gcfg.grad_compare { n } else { 1 };
     let mut gc_b3_car = drv.alloc_zeros::<i32>(b3_cmp_sz(n_tok * d))?;
     let mut gc_b3_kq_sh = drv.alloc_zeros::<i16>(b3_cmp_sz(n_tok * nh * 2 * shm))?;
@@ -6254,6 +6385,77 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                                 &mut b3_scan_win_params,
                             )?;
                         }
+                    } else if chunk_scan_on && (t_blk_i32 as usize) > chunk_scan_w && (t_blk_i32 as usize) % chunk_scan_w == 0 {
+                        let c_blk = (t_blk_i32 as usize) / chunk_scan_w;
+                        let bc_blk = (b_i32 as usize) * c_blk;
+                        let mut w_i32 = chunk_scan_w as i32;
+                        let mut c_i32 = c_blk as i32;
+                        let mut p_mat = [
+                            gb.saved_kq_sh.as_param(),
+                            gb.saved_beta_q8.as_param(),
+                            d_chunk_m.as_param(),
+                            arg_ptr(&mut b_i32),
+                            arg_ptr(&mut t_blk_i32),
+                            arg_ptr(&mut w_i32),
+                            arg_ptr(&mut nh_i32),
+                        ];
+                        let mut p_p1 = [
+                            gb.saved_normed.as_param(),
+                            gb.saved_v_proj.as_param(),
+                            gb.saved_kq_sh.as_param(),
+                            gb.saved_beta_q8.as_param(),
+                            gb.saved_hmem_q18.as_param(),
+                            gb.w_conv.as_param(),
+                            gb.w_sh_out.as_param(),
+                            cur_dc.as_param(),
+                            d_chunk_loc.as_param(),
+                            d_chunk_tail.as_param(),
+                            arg_ptr(&mut b_i32),
+                            arg_ptr(&mut t_blk_i32),
+                            arg_ptr(&mut w_i32),
+                            arg_ptr(&mut d_i32),
+                            arg_ptr(&mut nh_i32),
+                        ];
+                        let mut p_pre = [
+                            d_chunk_m.as_param(),
+                            d_chunk_loc.as_param(),
+                            d_chunk_init.as_param(),
+                            arg_ptr(&mut b_i32),
+                            arg_ptr(&mut c_i32),
+                            arg_ptr(&mut d_i32),
+                            arg_ptr(&mut nh_i32),
+                        ];
+                        let mut p_p2 = [
+                            gb.saved_normed.as_param(),
+                            gb.saved_v_proj.as_param(),
+                            gb.saved_kq_sh.as_param(),
+                            gb.saved_beta_q8.as_param(),
+                            gb.saved_hmem_q18.as_param(),
+                            gb.w_conv.as_param(),
+                            gb.w_sh_out.as_param(),
+                            cur_dc.as_param(),
+                            d_dv_proj.as_param(),
+                            d_bwd_kq_part.as_param(),
+                            d_bwd_db_part.as_param(),
+                            d_grad_w_conv.as_param(),
+                            d_grad_sh_out.as_param(),
+                            fuse_param,
+                            if diag_now { d_dhmem_gt4.as_param() } else { null_param(&null_ptr) },
+                            d_chunk_init.as_param(),
+                            d_chunk_tail.as_param(),
+                            arg_ptr(&mut slot_i),
+                            arg_ptr(&mut b_i32),
+                            arg_ptr(&mut t_blk_i32),
+                            arg_ptr(&mut w_i32),
+                            arg_ptr(&mut d_i32),
+                            arg_ptr(&mut nh_i32),
+                        ];
+                        unsafe {
+                            drv.launch(kernels.hopf_m10_chunk_bwd_mat, (bc_blk as u32, nh as u32, 1), (16, 16, 1), 0, &mut p_mat)?;
+                            drv.launch(kernels.hopf_m10_chunk_bwd_pass1, (bc_blk as u32, nh as u32, warps_per_head as u32), (32, 1, 1), 0, &mut p_p1)?;
+                            drv.launch(kernels.hopf_m10_chunk_bwd_prefix, (b_i32 as u32, nh as u32, warps_per_head as u32), (32, 1, 1), 0, &mut p_pre)?;
+                            drv.launch(kernels.hopf_m10_chunk_bwd_pass2, (bc_blk as u32, nh as u32, warps_per_head as u32), (32, 1, 1), 0, &mut p_p2)?;
+                        }
                     } else {
                         let mut b3_scan_params = [
                             gb.saved_normed.as_param(),
@@ -7116,15 +7318,28 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                     if let (Some(pk), Some((ref mut ua4_tbl, ref mut u4_blks, _))) = (&p13_kernels, &mut uor4_state) {
                         let ub4 = &mut u4_blks[bi];
                         unsafe {
-                            launch_uor_addr4_commit_matrix(
-                                &drv, pk, ua4_tbl, &mut gb.up_shadow, &mut gb.up_m, &mut gb.up_v,
-                                d_grad_up.as_param(), &mut ub4.up_cb_f32, &mut ub4.up_cb_m, &mut ub4.up_cb_v,
-                                &mut ub4.up_d_cb, &mut ub4.up_cb_i8, &mut ub4.up_cb_col_i32, &mut ub4.up_cb_inv_norm,
-                                &mut gb.up_deq, &mut ub4.up_w8, &mut ub4.up_packed_slots, &mut ub4.up_g,
-                                &mut fwd_i8.bad, None,
-                                eff_up_commit_rows, d, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
-                                gcfg.uor_addr4_cb_lr_mult, gcfg.uor_addr4_cb_wd,
-                            )?;
+                            if ub4.opt_low_state {
+                                launch_uor_addr4_commit_lowstate_matrix(
+                                    &drv, pk, ua4_tbl, &mut ub4.up_w_q15, &mut ub4.up_m_i4,
+                                    &mut ub4.up_m_scale, &mut ub4.up_v_row, ub4.up_opt_rows, ub4.up_opt_cols,
+                                    d_grad_up.as_param(), &mut ub4.up_cb_f32, &mut ub4.up_cb_m, &mut ub4.up_cb_v,
+                                    &mut ub4.up_d_cb, &mut ub4.up_cb_i8, &mut ub4.up_cb_col_i32, &mut ub4.up_cb_inv_norm,
+                                    &mut gb.up_deq, &mut ub4.up_w8, &mut ub4.up_packed_slots, &mut ub4.up_g,
+                                    &mut fwd_i8.bad, None,
+                                    eff_up_commit_rows, d, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                    gcfg.uor_addr4_cb_lr_mult, gcfg.uor_addr4_cb_wd,
+                                )?;
+                            } else {
+                                launch_uor_addr4_commit_matrix(
+                                    &drv, pk, ua4_tbl, &mut gb.up_shadow, &mut gb.up_m, &mut gb.up_v,
+                                    d_grad_up.as_param(), &mut ub4.up_cb_f32, &mut ub4.up_cb_m, &mut ub4.up_cb_v,
+                                    &mut ub4.up_d_cb, &mut ub4.up_cb_i8, &mut ub4.up_cb_col_i32, &mut ub4.up_cb_inv_norm,
+                                    &mut gb.up_deq, &mut ub4.up_w8, &mut ub4.up_packed_slots, &mut ub4.up_g,
+                                    &mut fwd_i8.bad, None,
+                                    eff_up_commit_rows, d, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                    gcfg.uor_addr4_cb_lr_mult, gcfg.uor_addr4_cb_wd,
+                                )?;
+                            }
                         }
                     }
                 } else if kernels.code == 6 {
@@ -7151,14 +7366,26 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                             } else {
                                 (None, None)
                             };
-                            launch_hopf2i_ham_commit_matrix(
-                                &drv, pk, h_tbl, &mut hb.up_q_shadow, &mut hb.up_q_m, &mut hb.up_q_v,
-                                d_grad_up.as_param(), &mut hb.up_rg_touched, &mut gb.up_deq,
-                                &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
-                                idx_opt, q_opt,
-                                &mut d_v10_ovf, &mut fwd_i8.bad, None,
-                                eff_up_commit_rows, d, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
-                            )?;
+                            if hb.opt_low_state {
+                                launch_hopf2i_ham_commit_lowstate_matrix(
+                                    &drv, pk, h_tbl, &mut hb.up_q_w15, &mut hb.up_q_m_i4,
+                                    &mut hb.up_q_m_scale, &mut hb.up_q_v_row,
+                                    d_grad_up.as_param(), &mut hb.up_rg_touched, &mut gb.up_deq,
+                                    &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
+                                    idx_opt, q_opt,
+                                    &mut d_v10_ovf, &mut fwd_i8.bad, None,
+                                    eff_up_commit_rows, d, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                )?;
+                            } else {
+                                launch_hopf2i_ham_commit_matrix(
+                                    &drv, pk, h_tbl, &mut hb.up_q_shadow, &mut hb.up_q_m, &mut hb.up_q_v,
+                                    d_grad_up.as_param(), &mut hb.up_rg_touched, &mut gb.up_deq,
+                                    &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
+                                    idx_opt, q_opt,
+                                    &mut d_v10_ovf, &mut fwd_i8.bad, None,
+                                    eff_up_commit_rows, d, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                )?;
+                            }
                         }
                     }
                 } else if kernels.code != 0 {
@@ -7216,15 +7443,28 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                     if let (Some(pk), Some((ref mut ua4_tbl, ref mut u4_blks, _))) = (&p13_kernels, &mut uor4_state) {
                         let ub4 = &mut u4_blks[bi];
                         unsafe {
-                            launch_uor_addr4_commit_matrix(
-                                &drv, pk, ua4_tbl, &mut gb.down_shadow, &mut gb.down_m, &mut gb.down_v,
-                                d_grad_down.as_param(), &mut ub4.down_cb_f32, &mut ub4.down_cb_m, &mut ub4.down_cb_v,
-                                &mut ub4.down_d_cb, &mut ub4.down_cb_i8, &mut ub4.down_cb_col_i32, &mut ub4.down_cb_inv_norm,
-                                &mut gb.down_deq, &mut ub4.down_w8, &mut ub4.down_packed_slots, &mut ub4.down_g,
-                                &mut fwd_i8.bad, None,
-                                eff_dn_commit_rows, eff_inter, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
-                                gcfg.uor_addr4_cb_lr_mult, gcfg.uor_addr4_cb_wd,
-                            )?;
+                            if ub4.opt_low_state {
+                                launch_uor_addr4_commit_lowstate_matrix(
+                                    &drv, pk, ua4_tbl, &mut ub4.down_w_q15, &mut ub4.down_m_i4,
+                                    &mut ub4.down_m_scale, &mut ub4.down_v_row, ub4.down_opt_rows, ub4.down_opt_cols,
+                                    d_grad_down.as_param(), &mut ub4.down_cb_f32, &mut ub4.down_cb_m, &mut ub4.down_cb_v,
+                                    &mut ub4.down_d_cb, &mut ub4.down_cb_i8, &mut ub4.down_cb_col_i32, &mut ub4.down_cb_inv_norm,
+                                    &mut gb.down_deq, &mut ub4.down_w8, &mut ub4.down_packed_slots, &mut ub4.down_g,
+                                    &mut fwd_i8.bad, None,
+                                    eff_dn_commit_rows, eff_inter, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                    gcfg.uor_addr4_cb_lr_mult, gcfg.uor_addr4_cb_wd,
+                                )?;
+                            } else {
+                                launch_uor_addr4_commit_matrix(
+                                    &drv, pk, ua4_tbl, &mut gb.down_shadow, &mut gb.down_m, &mut gb.down_v,
+                                    d_grad_down.as_param(), &mut ub4.down_cb_f32, &mut ub4.down_cb_m, &mut ub4.down_cb_v,
+                                    &mut ub4.down_d_cb, &mut ub4.down_cb_i8, &mut ub4.down_cb_col_i32, &mut ub4.down_cb_inv_norm,
+                                    &mut gb.down_deq, &mut ub4.down_w8, &mut ub4.down_packed_slots, &mut ub4.down_g,
+                                    &mut fwd_i8.bad, None,
+                                    eff_dn_commit_rows, eff_inter, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                    gcfg.uor_addr4_cb_lr_mult, gcfg.uor_addr4_cb_wd,
+                                )?;
+                            }
                         }
                     }
                 } else if kernels.code == 6 {
@@ -7251,14 +7491,26 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                             } else {
                                 (None, None)
                             };
-                            launch_hopf2i_ham_commit_matrix(
-                                &drv, pk, h_tbl, &mut hb.down_q_shadow, &mut hb.down_q_m, &mut hb.down_q_v,
-                                d_grad_down.as_param(), &mut hb.down_rg_touched, &mut gb.down_deq,
-                                &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
-                                idx_opt, q_opt,
-                                &mut d_v10_ovf, &mut fwd_i8.bad, None,
-                                eff_dn_commit_rows, eff_inter, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
-                            )?;
+                            if hb.opt_low_state {
+                                launch_hopf2i_ham_commit_lowstate_matrix(
+                                    &drv, pk, h_tbl, &mut hb.down_q_w15, &mut hb.down_q_m_i4,
+                                    &mut hb.down_q_m_scale, &mut hb.down_q_v_row,
+                                    d_grad_down.as_param(), &mut hb.down_rg_touched, &mut gb.down_deq,
+                                    &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
+                                    idx_opt, q_opt,
+                                    &mut d_v10_ovf, &mut fwd_i8.bad, None,
+                                    eff_dn_commit_rows, eff_inter, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                )?;
+                            } else {
+                                launch_hopf2i_ham_commit_matrix(
+                                    &drv, pk, h_tbl, &mut hb.down_q_shadow, &mut hb.down_q_m, &mut hb.down_q_v,
+                                    d_grad_down.as_param(), &mut hb.down_rg_touched, &mut gb.down_deq,
+                                    &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
+                                    idx_opt, q_opt,
+                                    &mut d_v10_ovf, &mut fwd_i8.bad, None,
+                                    eff_dn_commit_rows, eff_inter, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                )?;
+                            }
                         }
                     }
                 } else if kernels.code != 0 {
@@ -8099,10 +8351,18 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 let gb = &mut gpu_blocks[bi];
                 let hb = &mut h_blks[bi];
                 for which in 0..2 {
-                    let (name, rows, cols, q_sh, dq, wa, wb, gp) = if which == 0 {
-                        ("up", eff_ne * eff_inter, d, &mut hb.up_q_shadow, &mut gb.up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g)
+                    let (name, rows, cols, q_sh_param, dq, wa, wb, gp) = if which == 0 {
+                        (
+                            "up", eff_ne * eff_inter, d,
+                            if hb.opt_low_state { hb.up_q_w15.as_param() } else { hb.up_q_shadow.as_param() },
+                            &mut gb.up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
+                        )
                     } else {
-                        ("down", eff_ne * d, eff_inter, &mut hb.down_q_shadow, &mut gb.down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g)
+                        (
+                            "down", eff_ne * d, eff_inter,
+                            if hb.opt_low_state { hb.down_q_w15.as_param() } else { hb.down_q_shadow.as_param() },
+                            &mut gb.down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
+                        )
                     };
                     drv.zero_buf(d_recon)?;
                     let mut n_i32 = rows as i32;
@@ -8111,7 +8371,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                     let mut fm_i32 = h_tbl.fibre_mode;
                     let num_groups = (rows / 4) * (cols / 64);
                     let mut qp = [
-                        q_sh.as_param(), h_tbl.quats_f32.as_param(), h_tbl.coset_table.as_param(),
+                        q_sh_param, h_tbl.quats_f32.as_param(), h_tbl.coset_table.as_param(),
                         h_tbl.z_phi_a.as_param(), h_tbl.z_phi_b.as_param(), dq.as_param(),
                         wa.as_param(), wb.as_param(), gp.as_param(),
                         null_param(&null_ptr), null_param(&null_ptr),
@@ -8119,8 +8379,9 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                         null_param(&null_ptr),
                         arg_ptr(&mut n_i32), arg_ptr(&mut k_i32), arg_ptr(&mut r_i32), arg_ptr(&mut fm_i32),
                     ];
+                    let f_qe = if hb.opt_low_state { pk.hopf2i_ham_quantize_expand_q15 } else { pk.hopf2i_ham_quantize_expand };
                     unsafe {
-                        drv.launch(pk.hopf2i_ham_quantize_expand, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)?;
+                        drv.launch(f_qe, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)?;
                     }
                     drv.synchronize()?;
                     let rh = drv.dtoh_copy(d_recon)?;
@@ -8180,15 +8441,17 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 let gb = &mut gpu_blocks[bi];
                 let ub4 = &mut u4_blks[bi];
                 for which in 0..2 {
-                    let (name, rows, cols, w_sh, cb_i8, cb_col, cb_inv, dq, w8, pslots, gp) = if which == 0 {
+                    let (name, rows, cols, w_sh_param, cb_i8, cb_col, cb_inv, dq, w8, pslots, gp) = if which == 0 {
                         (
-                            "up", eff_ne * eff_inter, d, &mut gb.up_shadow,
+                            "up", eff_ne * eff_inter, d,
+                            if ub4.opt_low_state { ub4.up_w_q15.as_param() } else { gb.up_shadow.as_param() },
                             &mut ub4.up_cb_i8, &mut ub4.up_cb_col_i32, &mut ub4.up_cb_inv_norm, &mut gb.up_deq, &mut ub4.up_w8,
                             &mut ub4.up_packed_slots, &mut ub4.up_g,
                         )
                     } else {
                         (
-                            "down", eff_ne * d, eff_inter, &mut gb.down_shadow,
+                            "down", eff_ne * d, eff_inter,
+                            if ub4.opt_low_state { ub4.down_w_q15.as_param() } else { gb.down_shadow.as_param() },
                             &mut ub4.down_cb_i8, &mut ub4.down_cb_col_i32, &mut ub4.down_cb_inv_norm, &mut gb.down_deq, &mut ub4.down_w8,
                             &mut ub4.down_packed_slots, &mut ub4.down_g,
                         )
@@ -8197,14 +8460,15 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                     let (mut n_i32, mut k_i32) = (rows as i32, cols as i32);
                     let num_slots = (rows / 4) * (cols / 4);
                     let mut qp = [
-                        w_sh.as_param(), cb_i8.as_param(), cb_col.as_param(), cb_inv.as_param(),
+                        w_sh_param, cb_i8.as_param(), cb_col.as_param(), cb_inv.as_param(),
                         ua4_tbl.b4_perm.as_param(),
                         dq.as_param(), w8.as_param(), pslots.as_param(), gp.as_param(),
                         fwd_i8.bad.as_param(), d_recon.as_param(),
                         arg_ptr(&mut n_i32), arg_ptr(&mut k_i32), arg_ptr(&mut kt_i32),
                     ];
+                    let f_qe = if ub4.opt_low_state { pk.uor_addr4_quantize_expand_q15 } else { pk.uor_addr4_quantize_expand };
                     unsafe {
-                        drv.launch(pk.uor_addr4_quantize_expand, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)?;
+                        drv.launch(f_qe, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)?;
                     }
                     drv.synchronize()?;
                     let rh = drv.dtoh_copy(d_recon)?;
@@ -8626,12 +8890,20 @@ fn export_v10(
                 drv.zero_buf(&mut s_ovf)?;
                 drv.zero_buf(&mut s_bad)?;
                 {
-                    let q_sh = if which == 0 { &mut hb.up_q_shadow } else { &mut hb.down_q_shadow };
                     unsafe {
-                        launch_hopf2i_ham_quantize_scratch(
-                            drv, pk, h_tbl, q_sh, &mut s_deq, &mut s_wa, &mut s_wb,
-                            &mut s_g, &mut s_idx, &mut s_q, &mut s_ovf, &mut s_bad, ne * rows, cols,
-                        )?;
+                        if hb.opt_low_state {
+                            let qw = if which == 0 { &mut hb.up_q_w15 } else { &mut hb.down_q_w15 };
+                            launch_hopf2i_ham_quantize_scratch_q15(
+                                drv, pk, h_tbl, qw, &mut s_deq, &mut s_wa, &mut s_wb,
+                                &mut s_g, &mut s_idx, &mut s_q, &mut s_ovf, &mut s_bad, ne * rows, cols,
+                            )?;
+                        } else {
+                            let q_sh = if which == 0 { &mut hb.up_q_shadow } else { &mut hb.down_q_shadow };
+                            launch_hopf2i_ham_quantize_scratch(
+                                drv, pk, h_tbl, q_sh, &mut s_deq, &mut s_wa, &mut s_wb,
+                                &mut s_g, &mut s_idx, &mut s_q, &mut s_ovf, &mut s_bad, ne * rows, cols,
+                            )?;
+                        }
                     }
                     drv.synchronize()?;
                 }
@@ -8670,8 +8942,13 @@ fn export_v10(
                 let mut untrained = 0usize;
                 let mut masked_q = Vec::new();
                 if let (true, Some(f)) = (delta > 0 && !file_groups.is_empty(), file) {
-                    let q_sh = if which == 0 { &hb.up_q_shadow } else { &hb.down_q_shadow };
-                    masked_q = drv.dtoh_copy(q_sh)?;
+                    if hb.opt_low_state {
+                        let qw = if which == 0 { &hb.up_q_w15 } else { &hb.down_q_w15 };
+                        masked_q = drv.dtoh_copy(qw)?.into_iter().map(|v| (v as f32) / 32_768.0).collect();
+                    } else {
+                        let q_sh = if which == 0 { &hb.up_q_shadow } else { &hb.down_q_shadow };
+                        masked_q = drv.dtoh_copy(q_sh)?;
+                    }
                     let g_cols = cols / 64;
                     let cols4 = cols / 4;
                     let rows4 = rows / 4;
@@ -8698,6 +8975,11 @@ fn export_v10(
                                 let u1 = cb.quats_f32[grp.idx1_1[b] as usize];
                                 for k in 0..4 {
                                     exp_q[4 + k] = g1s * u1[k];
+                                }
+                            }
+                            if hb.opt_low_state {
+                                for k in 0..8 {
+                                    exp_q[k] = ((exp_q[k] * 32_768.0f32).round().clamp(-32_767.0, 32_767.0) as i16) as f32 / 32_768.0;
                                 }
                             }
                             if !exp_q.iter().zip(&masked_q[qoff..qoff + 8]).all(|(a, b)| a.to_bits() == b.to_bits()) {

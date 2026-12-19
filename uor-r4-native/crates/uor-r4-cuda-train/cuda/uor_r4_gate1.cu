@@ -6285,3 +6285,505 @@ extern "C" __global__ __launch_bounds__(256, 2) void stage3b_chunk_pool_bwd_kern
         out_ptr[i] = low_ptr[i] + up_ptr[i] * inv_s;
     }
 }
+
+/// Phase 2 / P2-C: Chunk transition matrix `M_c[16][16]` for 2-pass exact V11-F backward scan.
+/// Grid: (B * C, num_heads, 1), Block: (16, 16, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void hopf_qkn_m10_chunk_bwd_mat_kernel(
+    const int16_t* __restrict__ saved_kq_sh,
+    const uint16_t* __restrict__ saved_beta_q8,
+    float* __restrict__ chunk_M,
+    int32_t B,
+    int32_t T,
+    int32_t W,
+    int32_t num_heads
+) {
+    const int bc = static_cast<int>(blockIdx.x);
+    const int head = static_cast<int>(blockIdx.y);
+    const int C = T / W;
+    if (bc >= B * C || head >= num_heads) return;
+
+    const int b = bc / C;
+    const int c_chunk = bc - b * C;
+    const int t_start = c_chunk * W;
+    const int t_end = t_start + W;
+
+    const int i = static_cast<int>(threadIdx.y);
+    const int j = static_cast<int>(threadIdx.x);
+    const int tid = i * 16 + j;
+
+    const int decay_idx = (num_heads <= 4) ? ((head * 2 + 1) & 7) : (head & 7);
+    const float decay_f = static_cast<float>(HEAD_DECAY_Q10_V11D[decay_idx]) * (1.0f / 1024.0f);
+
+    float m_ij = (i == j) ? 1.0f : 0.0f;
+
+    __shared__ float s_k[32][16];
+    __shared__ float s_beta[32];
+
+    for (int t_blk = t_start; t_blk < t_end; t_blk += 32) {
+        const int n_tile = (t_end - t_blk < 32) ? (t_end - t_blk) : 32;
+        for (int idx = tid; idx < n_tile * 16; idx += 256) {
+            const int s = idx >> 4;
+            const int l = idx & 15;
+            const int t = t_blk + s;
+            const size_t tok_idx = static_cast<size_t>(b) * T + t;
+            const size_t ht = tok_idx * num_heads + head;
+            const int16_t k_q8 = (t > 0) ? saved_kq_sh[(ht - num_heads) * 32 + l] : 0;
+            s_k[s][l] = static_cast<float>(k_q8) * (1.0f / 256.0f);
+        }
+        if (tid < n_tile) {
+            const int t = t_blk + tid;
+            const size_t ht = (static_cast<size_t>(b) * T + t) * num_heads + head;
+            s_beta[tid] = static_cast<float>(saved_beta_q8[ht]) * (1.0f / 256.0f);
+        }
+        __syncthreads();
+
+        for (int s = 0; s < n_tile; ++s) {
+            const float kj = s_k[s][j];
+            const float bf = s_beta[s];
+            float dot_i = m_ij * kj;
+            dot_i += __shfl_xor_sync(0xFFFFFFFFU, dot_i, 1);
+            dot_i += __shfl_xor_sync(0xFFFFFFFFU, dot_i, 2);
+            dot_i += __shfl_xor_sync(0xFFFFFFFFU, dot_i, 4);
+            dot_i += __shfl_xor_sync(0xFFFFFFFFU, dot_i, 8);
+            m_ij = decay_f * (m_ij - bf * dot_i * kj);
+        }
+        __syncthreads();
+    }
+
+    chunk_M[(static_cast<size_t>(bc) * num_heads + head) * 256 + tid] = m_ij;
+}
+
+/// Phase 2 / P2-C: Pass 1A per-chunk local `dhmem` & 3-tap conv tail.
+/// Grid: (B * C, num_heads, warps_per_head), Block: (32, 1, 1).
+extern "C" __global__ __launch_bounds__(32, 4) void hopf_qkn_m10_chunk_bwd_pass1_kernel(
+    const int32_t* __restrict__ saved_normed,
+    const int32_t* __restrict__ saved_v_proj,
+    const int16_t* __restrict__ saved_kq_sh,
+    const uint16_t* __restrict__ saved_beta_q8,
+    const int32_t* __restrict__ saved_hmem_q18,
+    const int16_t* __restrict__ w_conv,
+    const int16_t* __restrict__ w_sh_out,
+    const float* __restrict__ d_carrier,
+    float* __restrict__ chunk_dhmem_local,
+    float* __restrict__ chunk_conv_tail,
+    int32_t B,
+    int32_t T,
+    int32_t W,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    const int bc = static_cast<int>(blockIdx.x);
+    const int head = static_cast<int>(blockIdx.y);
+    const int warp_id = static_cast<int>(blockIdx.z);
+    const int lane = static_cast<int>(threadIdx.x);
+    const int C = T / W;
+    const int d_head = d_model / num_heads;
+    const int c = warp_id * 32 + lane;
+    if (bc >= B * C || head >= num_heads || c >= d_head || W <= 0) return;
+
+    const int b = bc / C;
+    const int c_chunk = bc - b * C;
+    const int t_start = c_chunk * W;
+    const int t_end = t_start + W;
+    const int dim = head * d_head + c;
+
+    // Exact 3-tap conv tail exiting t_start for chunk (c_chunk - 1).
+    if (c_chunk > 0) {
+        const int64_t wc0_i = w_conv[dim];
+        const int64_t wc1_i = w_conv[d_model + dim];
+        const int64_t wc2_i = w_conv[2 * d_model + dim];
+        const int64_t wc3_i = w_conv[3 * d_model + dim];
+        const float wc1 = static_cast<float>(wc1_i) * (1.0f / 1024.0f);
+        const float wc2 = static_cast<float>(wc2_i) * (1.0f / 1024.0f);
+        const float wc3 = static_cast<float>(wc3_i) * (1.0f / 1024.0f);
+        float d_lag1 = 0.0f, d_lag2 = 0.0f, d_lag3 = 0.0f;
+        const int t_top = (t_start + 2 < t_end) ? (t_start + 2) : (t_end - 1);
+        for (int t = t_top; t >= t_start; --t) {
+            const size_t tok_idx = static_cast<size_t>(b) * T + t;
+            const int32_t x0_i = saved_normed[tok_idx * d_model + dim];
+            const int32_t x1_i = (t >= 1) ? saved_normed[(tok_idx - 1) * d_model + dim] : 0;
+            const int32_t x2_i = (t >= 2) ? saved_normed[(tok_idx - 2) * d_model + dim] : 0;
+            const int32_t x3_i = (t >= 3) ? saved_normed[(tok_idx - 3) * d_model + dim] : 0;
+            const int64_t conv_raw = (static_cast<int64_t>(x0_i) * wc0_i
+                                    + static_cast<int64_t>(x1_i) * wc1_i
+                                    + static_cast<int64_t>(x2_i) * wc2_i
+                                    + static_cast<int64_t>(x3_i) * wc3_i) >> 10;
+            const bool conv_live = (conv_raw >= -512) && (conv_raw <= 512);
+            const float dcc = conv_live ? d_carrier[tok_idx * d_model + dim] : 0.0f;
+            d_lag1 = d_lag2 + dcc * wc1;
+            d_lag2 = d_lag3 + dcc * wc2;
+            d_lag3 = dcc * wc3;
+        }
+        const size_t out_off = (static_cast<size_t>(bc) * d_model + dim) * 3;
+        chunk_conv_tail[out_off] = d_lag1;
+        chunk_conv_tail[out_off + 1] = d_lag2;
+        chunk_conv_tail[out_off + 2] = d_lag3;
+    }
+
+    // Only chunks c_chunk > 0 feed carry into c_chunk - 1; skip dhmem scan on c_chunk == 0!
+    if (c_chunk == 0) return;
+
+    __shared__ int16_t sm_kq_cur[16];
+    __shared__ int16_t sm_kw[16];
+
+    const int decay_idx = (num_heads <= 4) ? ((head * 2 + 1) & 7) : (head & 7);
+    const int64_t decay_q = HEAD_DECAY_Q10_V11D[decay_idx];
+    const float decay_f = static_cast<float>(decay_q) * (1.0f / 1024.0f);
+    const int64_t wout_i = w_sh_out[dim];
+    const float wout_f = static_cast<float>(wout_i) * (1.0f / 1024.0f);
+
+    float dhmem[16];
+    int32_t hm_cur[16];
+    const size_t tok_last = static_cast<size_t>(b) * T + (t_end - 1);
+    const size_t hm_last_base = (tok_last * num_heads + head) * 16 * d_head + c;
+    for (int m = 0; m < 16; ++m) {
+        dhmem[m] = 0.0f;
+        hm_cur[m] = saved_hmem_q18[hm_last_base + m * d_head];
+    }
+
+    for (int t = t_end - 1; t >= t_start; --t) {
+        const size_t tok_idx = static_cast<size_t>(b) * T + t;
+        const size_t ht = tok_idx * num_heads + head;
+
+        if (lane < 16) {
+            sm_kq_cur[lane] = saved_kq_sh[ht * 32 + lane];
+        } else {
+            const int l16 = lane - 16;
+            sm_kw[l16] = (t > 0) ? saved_kq_sh[(ht - num_heads) * 32 + l16] : 0;
+        }
+        __syncwarp();
+
+        int32_t hm_prev[16];
+        if (t > 0) {
+            const size_t hm_prev_base = ((tok_idx - 1) * num_heads + head) * 16 * d_head + c;
+            for (int m = 0; m < 16; ++m) {
+                hm_prev[m] = saved_hmem_q18[hm_prev_base + m * d_head];
+            }
+        } else {
+            #pragma unroll
+            for (int m = 0; m < 16; ++m) hm_prev[m] = 0;
+        }
+
+        const int64_t v0_i = clamp_i64(static_cast<int64_t>(saved_v_proj[tok_idx * d_model + dim]), -2048, 2048);
+        const float dc = d_carrier[tok_idx * d_model + dim];
+
+        int64_t acc_i = 0;
+        for (int m = 0; m < 16; ++m) {
+            acc_i += static_cast<int64_t>(sm_kq_cur[m]) * static_cast<int64_t>(hm_cur[m]);
+        }
+        const int64_t mix_raw = ((acc_i >> 18) * wout_i) >> 10;
+        const float dcm = ((mix_raw >= -512) && (mix_raw <= 512)) ? dc : 0.0f;
+
+        int64_t vold_i = 0;
+        for (int m = 0; m < 16; ++m) {
+            vold_i += static_cast<int64_t>(sm_kw[m]) * decay_q18_q10_dev(static_cast<int64_t>(hm_prev[m]), decay_q);
+        }
+        const int64_t err_raw = v0_i - (vold_i >> 18);
+        const bool err_live = (err_raw >= -2048) && (err_raw <= 2048);
+
+        const float d_read = dcm * wout_f;
+        float dh[16];
+        float proj = 0.0f;
+        for (int m = 0; m < 16; ++m) {
+            const float qm = static_cast<float>(sm_kq_cur[m]) * (1.0f / 256.0f);
+            const float km = static_cast<float>(sm_kw[m]) * (1.0f / 256.0f);
+            const float x = dhmem[m] + d_read * qm;
+            dh[m] = fminf(fmaxf(x, -QKN_DHMEM_FUSE), QKN_DHMEM_FUSE);
+            proj += km * dh[m];
+        }
+        const float beta_f = static_cast<float>(saved_beta_q8[ht]) * (1.0f / 256.0f);
+        const float d_err = err_live ? beta_f * proj : 0.0f;
+        for (int m = 0; m < 16; ++m) {
+            const float km = static_cast<float>(sm_kw[m]) * (1.0f / 256.0f);
+            dhmem[m] = decay_f * (dh[m] - d_err * km);
+            hm_cur[m] = hm_prev[m];
+        }
+    }
+
+    const size_t loc_base = (static_cast<size_t>(bc) * num_heads + head) * 16 * d_head + c;
+    for (int m = 0; m < 16; ++m) {
+        chunk_dhmem_local[loc_base + m * d_head] = dhmem[m];
+    }
+}
+
+/// Phase 2 / P2-C: Sequential C-step chunk prefix propagation `carry[c-1] = M[c] @ carry[c] + local[c]`.
+/// Grid: (B, num_heads, warps_per_head), Block: (32, 1, 1).
+extern "C" __global__ __launch_bounds__(32, 4) void hopf_qkn_m10_chunk_bwd_prefix_kernel(
+    const float* __restrict__ chunk_M,
+    const float* __restrict__ chunk_dhmem_local,
+    float* __restrict__ chunk_dhmem_init,
+    int32_t B,
+    int32_t C,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    const int b = static_cast<int>(blockIdx.x);
+    const int head = static_cast<int>(blockIdx.y);
+    const int warp_id = static_cast<int>(blockIdx.z);
+    const int lane = static_cast<int>(threadIdx.x);
+    const int d_head = d_model / num_heads;
+    const int c = warp_id * 32 + lane;
+    if (b >= B || head >= num_heads || c >= d_head || C <= 0) return;
+
+    __shared__ float s_M[16][16];
+
+    float carry[16];
+    #pragma unroll
+    for (int m = 0; m < 16; ++m) carry[m] = 0.0f;
+
+    const size_t last_bc = static_cast<size_t>(b) * C + (C - 1);
+    const size_t last_base = (last_bc * num_heads + head) * 16 * d_head + c;
+    for (int m = 0; m < 16; ++m) {
+        chunk_dhmem_init[last_base + m * d_head] = 0.0f;
+    }
+
+    for (int cc = C - 1; cc >= 1; --cc) {
+        const size_t bc = static_cast<size_t>(b) * C + cc;
+        const float* M_ptr = chunk_M + (bc * num_heads + head) * 256;
+        for (int idx = lane; idx < 256; idx += 32) {
+            s_M[0][idx] = M_ptr[idx];
+        }
+        __syncwarp();
+
+        const size_t loc_base = (bc * num_heads + head) * 16 * d_head + c;
+        float next[16];
+        for (int i = 0; i < 16; ++i) {
+            float acc = chunk_dhmem_local[loc_base + i * d_head];
+            for (int j = 0; j < 16; ++j) {
+                acc += s_M[i][j] * carry[j];
+            }
+            next[i] = acc;
+        }
+        const size_t prev_base = ((bc - 1) * num_heads + head) * 16 * d_head + c;
+        for (int i = 0; i < 16; ++i) {
+            carry[i] = next[i];
+            chunk_dhmem_init[prev_base + i * d_head] = next[i];
+        }
+        __syncwarp();
+    }
+}
+
+/// Phase 2 / P2-C: Pass 2 independent per-chunk V11-F backward scan (reproduces `hopf_qkn_m10_seq_bwd_scan_kernel`).
+/// Grid: (B * C, num_heads, warps_per_head), Block: (32, 1, 1).
+extern "C" __global__ __launch_bounds__(32, 2) void hopf_qkn_m10_chunk_bwd_pass2_kernel(
+    const int32_t* __restrict__ saved_normed,
+    const int32_t* __restrict__ saved_v_proj,
+    const int16_t* __restrict__ saved_kq_sh,
+    const uint16_t* __restrict__ saved_beta_q8,
+    const int32_t* __restrict__ saved_hmem_q18,
+    const int16_t* __restrict__ w_conv,
+    const int16_t* __restrict__ w_sh_out,
+    float* __restrict__ d_carrier,
+    float* __restrict__ d_v_out,
+    float* __restrict__ bwd_kq_part,
+    float* __restrict__ bwd_db_part,
+    float* __restrict__ grad_w_conv,
+    float* __restrict__ grad_w_sh_out,
+    uint32_t* __restrict__ fuse_counts,
+    uint32_t* __restrict__ dhmem_gt4,
+    const float* __restrict__ chunk_dhmem_init,
+    const float* __restrict__ chunk_conv_tail,
+    int32_t slot,
+    int32_t B,
+    int32_t T,
+    int32_t W,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    const int bc = static_cast<int>(blockIdx.x);
+    const int head = static_cast<int>(blockIdx.y);
+    const int warp_id = static_cast<int>(blockIdx.z);
+    const int lane = static_cast<int>(threadIdx.x);
+    const int C = T / W;
+    const int d_head = d_model / num_heads;
+    const int c = warp_id * 32 + lane;
+    if (bc >= B * C || head >= num_heads || c >= d_head || W <= 0) return;
+
+    const int b = bc / C;
+    const int c_chunk = bc - b * C;
+    const int t_start = c_chunk * W;
+    const int t_end = t_start + W;
+    const int dim = head * d_head + c;
+    const int warps_per_head = d_head >> 5;
+    const float hm_scale = 1.0f / 262144.0f;
+
+    __shared__ float sm_kq_out[32];
+    __shared__ int16_t sm_kq_cur[16];
+    __shared__ int16_t sm_kw[16];
+
+    const int decay_idx = (num_heads <= 4) ? ((head * 2 + 1) & 7) : (head & 7);
+    const int64_t decay_q = HEAD_DECAY_Q10_V11D[decay_idx];
+    const float decay_f = static_cast<float>(decay_q) * (1.0f / 1024.0f);
+    const int64_t wc0_i = w_conv[dim];
+    const int64_t wc1_i = w_conv[d_model + dim];
+    const int64_t wc2_i = w_conv[2 * d_model + dim];
+    const int64_t wc3_i = w_conv[3 * d_model + dim];
+    const int64_t wout_i = w_sh_out[dim];
+    const float wout_f = static_cast<float>(wout_i) * (1.0f / 1024.0f);
+    const float wc0 = static_cast<float>(wc0_i) * (1.0f / 1024.0f);
+    const float wc1 = static_cast<float>(wc1_i) * (1.0f / 1024.0f);
+    const float wc2 = static_cast<float>(wc2_i) * (1.0f / 1024.0f);
+    const float wc3 = static_cast<float>(wc3_i) * (1.0f / 1024.0f);
+
+    float dhmem[16];
+    int32_t hm_cur[16];
+    const int t_last = t_end - 1;
+    const size_t tok_last = static_cast<size_t>(b) * T + t_last;
+    const size_t hm_last_base = (tok_last * num_heads + head) * 16 * d_head + c;
+    const size_t init_base = (static_cast<size_t>(bc) * num_heads + head) * 16 * d_head + c;
+    for (int m = 0; m < 16; ++m) {
+        dhmem[m] = chunk_dhmem_init[init_base + m * d_head];
+        hm_cur[m] = saved_hmem_q18[hm_last_base + m * d_head];
+    }
+
+    int32_t x0_i = saved_normed[tok_last * d_model + dim];
+    int32_t x1_i = (t_last >= 1) ? saved_normed[(tok_last - 1) * d_model + dim] : 0;
+    int32_t x2_i = (t_last >= 2) ? saved_normed[(tok_last - 2) * d_model + dim] : 0;
+    int32_t x3_i = (t_last >= 3) ? saved_normed[(tok_last - 3) * d_model + dim] : 0;
+
+    float gw_c0 = 0.0f, gw_c1 = 0.0f, gw_c2 = 0.0f, gw_c3 = 0.0f;
+    float d_lag1 = 0.0f, d_lag2 = 0.0f, d_lag3 = 0.0f;
+    if (c_chunk + 1 < C) {
+        const size_t tail_off = (static_cast<size_t>(bc + 1) * d_model + dim) * 3;
+        d_lag1 = chunk_conv_tail[tail_off];
+        d_lag2 = chunk_conv_tail[tail_off + 1];
+        d_lag3 = chunk_conv_tail[tail_off + 2];
+    }
+    float g_wout_acc = 0.0f;
+    uint32_t n_gt4 = 0, n_fuse_hm = 0, n_fuse_v = 0, n_fuse_dc = 0;
+
+    for (int t = t_last; t >= t_start; --t) {
+        const size_t tok_idx = static_cast<size_t>(b) * T + t;
+        const size_t ht = tok_idx * num_heads + head;
+
+        if (lane < 16) {
+            sm_kq_cur[lane] = saved_kq_sh[ht * 32 + lane];
+        } else {
+            const int l16 = lane - 16;
+            sm_kw[l16] = (t > 0) ? saved_kq_sh[(ht - num_heads) * 32 + l16] : 0;
+        }
+        __syncwarp();
+
+        int32_t hm_prev[16];
+        if (t > 0) {
+            const size_t hm_prev_base = ((tok_idx - 1) * num_heads + head) * 16 * d_head + c;
+            for (int m = 0; m < 16; ++m) {
+                hm_prev[m] = saved_hmem_q18[hm_prev_base + m * d_head];
+            }
+        } else {
+            #pragma unroll
+            for (int m = 0; m < 16; ++m) hm_prev[m] = 0;
+        }
+
+        const int32_t v_raw = saved_v_proj[tok_idx * d_model + dim];
+        const int64_t v0_i = clamp_i64(static_cast<int64_t>(v_raw), -2048, 2048);
+        const float dc = d_carrier[tok_idx * d_model + dim];
+
+        const int64_t conv_raw = (static_cast<int64_t>(x0_i) * wc0_i
+                                + static_cast<int64_t>(x1_i) * wc1_i
+                                + static_cast<int64_t>(x2_i) * wc2_i
+                                + static_cast<int64_t>(x3_i) * wc3_i) >> 10;
+        const bool conv_live = (conv_raw >= -512) && (conv_raw <= 512);
+
+        int64_t acc_i = 0;
+        for (int m = 0; m < 16; ++m) {
+            acc_i += static_cast<int64_t>(sm_kq_cur[m]) * static_cast<int64_t>(hm_cur[m]);
+        }
+        const int64_t read_i = acc_i >> 18;
+        const int64_t mix_raw = (read_i * wout_i) >> 10;
+        const bool mix_live = (mix_raw >= -512) && (mix_raw <= 512);
+        const bool v_live = (v_raw >= -2048) && (v_raw <= 2048);
+        const float dcc = conv_live ? dc : 0.0f;
+        const float dcm = mix_live ? dc : 0.0f;
+
+        gw_c0 += dcc * (static_cast<float>(x0_i) * (1.0f / 256.0f));
+        gw_c1 += dcc * (static_cast<float>(x1_i) * (1.0f / 256.0f));
+        gw_c2 += dcc * (static_cast<float>(x2_i) * (1.0f / 256.0f));
+        gw_c3 += dcc * (static_cast<float>(x3_i) * (1.0f / 256.0f));
+        const float d_from_conv = dcc * wc0 + d_lag1;
+        d_lag1 = d_lag2 + dcc * wc1;
+        d_lag2 = d_lag3 + dcc * wc2;
+        d_lag3 = dcc * wc3;
+
+        int64_t vold_i = 0;
+        for (int m = 0; m < 16; ++m) {
+            const int64_t hp = static_cast<int64_t>(hm_prev[m]);
+            const int64_t dmi = decay_q18_q10_dev(hp, decay_q);
+            vold_i += static_cast<int64_t>(sm_kw[m]) * dmi;
+        }
+        const int64_t err_raw = v0_i - (vold_i >> 18);
+        const bool err_live = (err_raw >= -2048) && (err_raw <= 2048);
+        const float err_f = static_cast<float>(clamp_i64(err_raw, -2048, 2048)) * (1.0f / 256.0f);
+
+        const float d_read = dcm * wout_f;
+        float dh[16];
+        float proj = 0.0f;
+        for (int m = 0; m < 16; ++m) {
+            const float qm = static_cast<float>(sm_kq_cur[m]) * (1.0f / 256.0f);
+            const float km = static_cast<float>(sm_kw[m]) * (1.0f / 256.0f);
+            const float x = dhmem[m] + d_read * qm;
+            if (fabsf(x) > 4.0f) ++n_gt4;
+            if (fabsf(x) > QKN_DHMEM_FUSE) ++n_fuse_hm;
+            dh[m] = fminf(fmaxf(x, -QKN_DHMEM_FUSE), QKN_DHMEM_FUSE);
+            proj += km * dh[m];
+        }
+
+        const float beta_f = static_cast<float>(saved_beta_q8[ht]) * (1.0f / 256.0f);
+        const float d_err = err_live ? beta_f * proj : 0.0f;
+        const float d_val_v = d_err;
+
+        float db = err_f * proj;
+        for (int off = 16; off > 0; off >>= 1) db += __shfl_down_sync(0xFFFFFFFFU, db, off);
+        if (lane == 0) bwd_db_part[ht * warps_per_head + warp_id] = db;
+
+        #pragma unroll 1
+        for (int m = 0; m < 16; ++m) {
+            const float hm = static_cast<float>(hm_cur[m]) * hm_scale;
+            const float dfm_m = decay_f * static_cast<float>(hm_prev[m]) * hm_scale;
+            const float km = static_cast<float>(sm_kw[m]) * (1.0f / 256.0f);
+            float dq = d_read * hm;
+            float d_km = beta_f * err_f * dh[m] - d_err * dfm_m;
+            dhmem[m] = decay_f * (dh[m] - d_err * km);
+            for (int off = 16; off > 0; off >>= 1) {
+                dq += __shfl_down_sync(0xFFFFFFFFU, dq, off);
+                d_km += __shfl_down_sync(0xFFFFFFFFU, d_km, off);
+            }
+            if (lane == 0) {
+                sm_kq_out[m] = dq;
+                sm_kq_out[16 + m] = d_km;
+            }
+        }
+        __syncwarp();
+        bwd_kq_part[(ht * warps_per_head + warp_id) * 32 + lane] = sm_kq_out[lane];
+
+        g_wout_acc += dcm * (static_cast<float>(read_i) * (1.0f / 256.0f));
+        const float dv = v_live ? d_val_v : 0.0f;
+        if (fabsf(dv) > 4.0f) ++n_fuse_v;
+        d_v_out[tok_idx * d_model + dim] = fminf(fmaxf(dv, -4.0f), 4.0f);
+        const float dcar = dc + d_from_conv;
+        if (fabsf(dcar) > 4.0f) ++n_fuse_dc;
+        d_carrier[tok_idx * d_model + dim] = fminf(fmaxf(dcar, -4.0f), 4.0f);
+
+        if (t > t_start) {
+            const int32_t x3_next = (t >= 4) ? saved_normed[(tok_idx - 4) * d_model + dim] : 0;
+            x0_i = x1_i;
+            x1_i = x2_i;
+            x2_i = x3_i;
+            x3_i = x3_next;
+            for (int m = 0; m < 16; ++m) hm_cur[m] = hm_prev[m];
+        }
+    }
+
+    atomicAdd(&grad_w_conv[dim], gw_c0);
+    atomicAdd(&grad_w_conv[d_model + dim], gw_c1);
+    atomicAdd(&grad_w_conv[2 * d_model + dim], gw_c2);
+    atomicAdd(&grad_w_conv[3 * d_model + dim], gw_c3);
+    atomicAdd(&grad_w_sh_out[dim], g_wout_acc);
+    if (dhmem_gt4 != nullptr && n_gt4) atomicAdd(&dhmem_gt4[slot], n_gt4);
+    if (fuse_counts != nullptr) {
+        uint32_t* fc = fuse_counts + slot * 4;
+        if (n_fuse_hm) atomicAdd(&fc[0], n_fuse_hm);
+        if (n_fuse_v) atomicAdd(&fc[1], n_fuse_v);
+        if (n_fuse_dc) atomicAdd(&fc[3], n_fuse_dc);
+    }
+}

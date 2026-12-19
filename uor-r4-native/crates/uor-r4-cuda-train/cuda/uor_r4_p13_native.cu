@@ -4237,8 +4237,22 @@ __device__ __forceinline__ void hopf2i_quantize_nearest_smem(
 /// and expands exact `Z[phi]` `w8_a` (`|.| <= 118`), `w8_b` (`|.| <= 59`), `g_plane`, and `deq`.
 /// Supports `fibre_mode`: `0=full`, `1=base-only`, `2=permuted` (`deq` only, twisted codebook).
 /// Grid: (ceil(num_groups / 16), 1, 1), Block: (256, 1, 1).
-extern "C" __global__ __launch_bounds__(256, 2) void hopf2i_ham_quantize_expand_kernel(
-    const float* __restrict__ q_shadow,    // [(N/4)*(K/4)*r*4]
+template <typename T>
+__device__ __forceinline__ float p13_load_shadow(const T* p, size_t idx);
+
+template <>
+__device__ __forceinline__ float p13_load_shadow<float>(const float* p, size_t idx) {
+    return p[idx];
+}
+
+template <>
+__device__ __forceinline__ float p13_load_shadow<int16_t>(const int16_t* p, size_t idx) {
+    return static_cast<float>(p[idx]) * (1.0f / 32768.0f);
+}
+
+template <typename ShadowT>
+__device__ __forceinline__ void hopf2i_ham_quantize_expand_body(
+    const ShadowT* __restrict__ q_shadow,  // [(N/4)*(K/4)*r*4]
     const float* __restrict__ quats_f32,   // [120, 4] (pre-twisted if fibre_mode==2)
     const uint8_t* __restrict__ coset_table, // [30, 4]
     const int8_t* __restrict__ z_phi_a,    // [120, 4]
@@ -4295,16 +4309,16 @@ extern "C" __global__ __launch_bounds__(256, 2) void hopf2i_ham_quantize_expand_
     if (active) {
         const size_t blk = static_cast<size_t>(gidx) * 16 + b;
         const size_t qoff = blk * static_cast<size_t>(r) * 4;
-        q0_sh[0] = q_shadow[qoff];
-        q0_sh[1] = q_shadow[qoff + 1];
-        q0_sh[2] = q_shadow[qoff + 2];
-        q0_sh[3] = q_shadow[qoff + 3];
+        q0_sh[0] = p13_load_shadow(q_shadow, qoff);
+        q0_sh[1] = p13_load_shadow(q_shadow, qoff + 1);
+        q0_sh[2] = p13_load_shadow(q_shadow, qoff + 2);
+        q0_sh[3] = p13_load_shadow(q_shadow, qoff + 3);
         hopf2i_quantize_nearest_smem(q0_sh, s_quats, s_coset, fibre_mode, raw_i0, raw_g0);
         if (r == 2) {
-            q1_sh[0] = q_shadow[qoff + 4];
-            q1_sh[1] = q_shadow[qoff + 5];
-            q1_sh[2] = q_shadow[qoff + 6];
-            q1_sh[3] = q_shadow[qoff + 7];
+            q1_sh[0] = p13_load_shadow(q_shadow, qoff + 4);
+            q1_sh[1] = p13_load_shadow(q_shadow, qoff + 5);
+            q1_sh[2] = p13_load_shadow(q_shadow, qoff + 6);
+            q1_sh[3] = p13_load_shadow(q_shadow, qoff + 7);
             hopf2i_quantize_nearest_smem(q1_sh, s_quats, s_coset, fibre_mode, raw_i1, raw_g1);
         }
     }
@@ -4559,6 +4573,62 @@ extern "C" __global__ __launch_bounds__(256, 2) void hopf2i_ham_quantize_expand_
         atomicAdd(&recon_accum[0], err_sq);
         atomicAdd(&recon_accum[1], ref_sq);
     }
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void hopf2i_ham_quantize_expand_kernel(
+    const float* __restrict__ q_shadow,
+    const float* __restrict__ quats_f32,
+    const uint8_t* __restrict__ coset_table,
+    const int8_t* __restrict__ z_phi_a,
+    const int8_t* __restrict__ z_phi_b,
+    float* __restrict__ deq,
+    int8_t* __restrict__ w8_a,
+    int8_t* __restrict__ w8_b,
+    uint16_t* __restrict__ g_plane,
+    uint8_t* __restrict__ idx_plane,
+    uint8_t* __restrict__ q_plane,
+    int32_t* __restrict__ overflow_count,
+    int32_t* __restrict__ bad_bound,
+    float* __restrict__ recon_accum,
+    const uint8_t* __restrict__ rg_touched,
+    int32_t N,
+    int32_t K,
+    int32_t r,
+    int32_t fibre_mode
+) {
+    hopf2i_ham_quantize_expand_body<float>(
+        q_shadow, quats_f32, coset_table, z_phi_a, z_phi_b,
+        deq, w8_a, w8_b, g_plane, idx_plane, q_plane,
+        overflow_count, bad_bound, recon_accum, rg_touched, N, K, r, fibre_mode
+    );
+}
+
+extern "C" __global__ __launch_bounds__(256, 2) void hopf2i_ham_quantize_expand_q15_kernel(
+    const int16_t* __restrict__ q_w_q15,
+    const float* __restrict__ quats_f32,
+    const uint8_t* __restrict__ coset_table,
+    const int8_t* __restrict__ z_phi_a,
+    const int8_t* __restrict__ z_phi_b,
+    float* __restrict__ deq,
+    int8_t* __restrict__ w8_a,
+    int8_t* __restrict__ w8_b,
+    uint16_t* __restrict__ g_plane,
+    uint8_t* __restrict__ idx_plane,
+    uint8_t* __restrict__ q_plane,
+    int32_t* __restrict__ overflow_count,
+    int32_t* __restrict__ bad_bound,
+    float* __restrict__ recon_accum,
+    const uint8_t* __restrict__ rg_touched,
+    int32_t N,
+    int32_t K,
+    int32_t r,
+    int32_t fibre_mode
+) {
+    hopf2i_ham_quantize_expand_body<int16_t>(
+        q_w_q15, quats_f32, coset_table, z_phi_a, z_phi_b,
+        deq, w8_a, w8_b, g_plane, idx_plane, q_plane,
+        overflow_count, bad_bound, recon_accum, rg_touched, N, K, r, fibre_mode
+    );
 }
 
 /// Pure-integer INT8 WMMA Stage 2B forward kernel body (0 FP ops in PTX, 0 spills):
@@ -6620,8 +6690,9 @@ extern "C" __global__ __launch_bounds__(16) void uor_addr4_init_codebook_kernel(
 /// Fast `__dp4a`-accelerated 4x4 B_4 (`384`-sym, `1.125 bpw`) quantize + expand kernel (`0` stack spills).
 /// Half-warp (`16` threads) handles one `4x64` (`g_plane`) group via `__shfl_xor_sync(0xFFFFFFFFU, ...)`.
 /// Grid: (ceil(num_slots / 256), 1, 1), Block: (256, 1, 1).
-extern "C" __global__ __launch_bounds__(256) void uor_addr4_quantize_expand_kernel(
-    const float* __restrict__ w_shadow,     // [N, K]
+template <typename ShadowT>
+__device__ __forceinline__ void uor_addr4_quantize_expand_body(
+    const ShadowT* __restrict__ w_shadow,   // [N, K]
     const int8_t* __restrict__ cb_i8,       // [K_tiles, 16]
     const int32_t* __restrict__ cb_col_i32, // [K_tiles, 4]
     const float* __restrict__ cb_inv_norm,  // [K_tiles]
@@ -6669,23 +6740,31 @@ extern "C" __global__ __launch_bounds__(256) void uor_addr4_quantize_expand_kern
 
         float max_abs = 0.0f;
         for (int r = 0; r < 4; ++r) {
-            const float* wp = w_shadow + static_cast<size_t>(r0 + r) * K + c0;
+            const size_t ro = static_cast<size_t>(r0 + r) * K + c0;
             for (int c = 0; c < 4; ++c) {
-                max_abs = fmaxf(max_abs, fabsf(wp[c]));
+                max_abs = fmaxf(max_abs, fabsf(p13_load_shadow(w_shadow, ro + c)));
             }
         }
         const float sc = (max_abs > 1e-12f) ? (127.0f / max_abs) : 0.0f;
         auto q_val = [sc](float v) -> int32_t {
             return p13_clamp_i32(static_cast<int64_t>(rintf(v * sc)), -127, 127);
         };
-        const float* r0p = w_shadow + static_cast<size_t>(r0) * K + c0;
-        const float* r1p = w_shadow + static_cast<size_t>(r0 + 1) * K + c0;
-        const float* r2p = w_shadow + static_cast<size_t>(r0 + 2) * K + c0;
-        const float* r3p = w_shadow + static_cast<size_t>(r0 + 3) * K + c0;
-        t_col0 = static_cast<int32_t>(p13_pack4_i8(q_val(r0p[0]), q_val(r1p[0]), q_val(r2p[0]), q_val(r3p[0])));
-        t_col1 = static_cast<int32_t>(p13_pack4_i8(q_val(r0p[1]), q_val(r1p[1]), q_val(r2p[1]), q_val(r3p[1])));
-        t_col2 = static_cast<int32_t>(p13_pack4_i8(q_val(r0p[2]), q_val(r1p[2]), q_val(r2p[2]), q_val(r3p[2])));
-        t_col3 = static_cast<int32_t>(p13_pack4_i8(q_val(r0p[3]), q_val(r1p[3]), q_val(r2p[3]), q_val(r3p[3])));
+        const size_t r0o = static_cast<size_t>(r0) * K + c0;
+        const size_t r1o = r0o + K;
+        const size_t r2o = r1o + K;
+        const size_t r3o = r2o + K;
+        t_col0 = static_cast<int32_t>(p13_pack4_i8(
+            q_val(p13_load_shadow(w_shadow, r0o)), q_val(p13_load_shadow(w_shadow, r1o)),
+            q_val(p13_load_shadow(w_shadow, r2o)), q_val(p13_load_shadow(w_shadow, r3o))));
+        t_col1 = static_cast<int32_t>(p13_pack4_i8(
+            q_val(p13_load_shadow(w_shadow, r0o + 1)), q_val(p13_load_shadow(w_shadow, r1o + 1)),
+            q_val(p13_load_shadow(w_shadow, r2o + 1)), q_val(p13_load_shadow(w_shadow, r3o + 1))));
+        t_col2 = static_cast<int32_t>(p13_pack4_i8(
+            q_val(p13_load_shadow(w_shadow, r0o + 2)), q_val(p13_load_shadow(w_shadow, r1o + 2)),
+            q_val(p13_load_shadow(w_shadow, r2o + 2)), q_val(p13_load_shadow(w_shadow, r3o + 2))));
+        t_col3 = static_cast<int32_t>(p13_pack4_i8(
+            q_val(p13_load_shadow(w_shadow, r0o + 3)), q_val(p13_load_shadow(w_shadow, r1o + 3)),
+            q_val(p13_load_shadow(w_shadow, r2o + 3)), q_val(p13_load_shadow(w_shadow, r3o + 3))));
     }
 
     int b_k = 0, b_pi = 0;
@@ -6730,11 +6809,14 @@ extern "C" __global__ __launch_bounds__(256) void uor_addr4_quantize_expand_kern
         float df0 = 0.0f, df1 = 0.0f, df2 = 0.0f, df3 = 0.0f;
         float norm2 = 0.0f;
         for (int r = 0; r < 4; ++r) {
-            const float* wp = w_shadow + static_cast<size_t>(r0 + r) * K + c0;
+            const size_t woff = static_cast<size_t>(r0 + r) * K + c0;
             const int8_t* cr = cb + r * 4;
             const float c0v = static_cast<float>(cr[p0]), c1v = static_cast<float>(cr[p1]);
             const float c2v = static_cast<float>(cr[p2]), c3v = static_cast<float>(cr[p3]);
-            df0 += wp[0] * c0v; df1 += wp[1] * c1v; df2 += wp[2] * c2v; df3 += wp[3] * c3v;
+            df0 += p13_load_shadow(w_shadow, woff) * c0v;
+            df1 += p13_load_shadow(w_shadow, woff + 1) * c1v;
+            df2 += p13_load_shadow(w_shadow, woff + 2) * c2v;
+            df3 += p13_load_shadow(w_shadow, woff + 3) * c3v;
             norm2 += c0v * c0v + c1v * c1v + c2v * c2v + c3v * c3v;
         }
         if (df0 < 0.0f) b_sgn |= 1;
@@ -6800,10 +6882,11 @@ extern "C" __global__ __launch_bounds__(256) void uor_addr4_quantize_expand_kern
             const float d2 = static_cast<float>(wv2) * gs, d3 = static_cast<float>(wv3) * gs;
             deq[ro] = d0; deq[ro + 1] = d1; deq[ro + 2] = d2; deq[ro + 3] = d3;
             if (recon_accum != nullptr) {
-                const float* wp = w_shadow + ro;
-                const float e0 = d0 - wp[0], e1 = d1 - wp[1], e2 = d2 - wp[2], e3 = d3 - wp[3];
+                const float w0 = p13_load_shadow(w_shadow, ro), w1 = p13_load_shadow(w_shadow, ro + 1);
+                const float w2 = p13_load_shadow(w_shadow, ro + 2), w3 = p13_load_shadow(w_shadow, ro + 3);
+                const float e0 = d0 - w0, e1 = d1 - w1, e2 = d2 - w2, e3 = d3 - w3;
                 err_sq += e0 * e0 + e1 * e1 + e2 * e2 + e3 * e3;
-                ref_sq += wp[0] * wp[0] + wp[1] * wp[1] + wp[2] * wp[2] + wp[3] * wp[3];
+                ref_sq += w0 * w0 + w1 * w1 + w2 * w2 + w3 * w3;
             }
         }
         if (recon_accum != nullptr) {
@@ -6811,6 +6894,50 @@ extern "C" __global__ __launch_bounds__(256) void uor_addr4_quantize_expand_kern
             atomicAdd(&recon_accum[1], ref_sq);
         }
     }
+}
+
+extern "C" __global__ __launch_bounds__(256) void uor_addr4_quantize_expand_kernel(
+    const float* __restrict__ w_shadow,
+    const int8_t* __restrict__ cb_i8,
+    const int32_t* __restrict__ cb_col_i32,
+    const float* __restrict__ cb_inv_norm,
+    const uint8_t* __restrict__ b4_perm,
+    float* __restrict__ deq,
+    int8_t* __restrict__ w8_out,
+    uint32_t* __restrict__ packed_slots,
+    uint16_t* __restrict__ g_plane,
+    int32_t* __restrict__ bad_bound,
+    float* __restrict__ recon_accum,
+    int32_t N,
+    int32_t K,
+    int32_t K_tiles
+) {
+    uor_addr4_quantize_expand_body<float>(
+        w_shadow, cb_i8, cb_col_i32, cb_inv_norm, b4_perm,
+        deq, w8_out, packed_slots, g_plane, bad_bound, recon_accum, N, K, K_tiles
+    );
+}
+
+extern "C" __global__ __launch_bounds__(256) void uor_addr4_quantize_expand_q15_kernel(
+    const int16_t* __restrict__ w_q15,
+    const int8_t* __restrict__ cb_i8,
+    const int32_t* __restrict__ cb_col_i32,
+    const float* __restrict__ cb_inv_norm,
+    const uint8_t* __restrict__ b4_perm,
+    float* __restrict__ deq,
+    int8_t* __restrict__ w8_out,
+    uint32_t* __restrict__ packed_slots,
+    uint16_t* __restrict__ g_plane,
+    int32_t* __restrict__ bad_bound,
+    float* __restrict__ recon_accum,
+    int32_t N,
+    int32_t K,
+    int32_t K_tiles
+) {
+    uor_addr4_quantize_expand_body<int16_t>(
+        w_q15, cb_i8, cb_col_i32, cb_inv_norm, b4_perm,
+        deq, w8_out, packed_slots, g_plane, bad_bound, recon_accum, N, K, K_tiles
+    );
 }
 
 /// Exact analytical gradient into `4x4 B_4` canonical codebook matching `UorAddrTile4Matrix::uor_addr4_codebook_bwd_accum`.
@@ -7173,3 +7300,281 @@ extern "C" __global__ __launch_bounds__(256) void compact_win_u32_kernel(
     const uint32_t* __restrict__ src, uint32_t* __restrict__ dst, const uint32_t* __restrict__ win_ids,
     int32_t K_win, int32_t win_len, int32_t cols
 ) { compact_win_body<uint32_t>(src, dst, win_ids, K_win, win_len, cols); }
+
+/// Phase 2 / P2-C: Converts FP32 shadow weights to Q15 int16 (`roundf(w * 32768)` clamped to `[-32767, 32767]`).
+/// Grid: (ceil(n / 256), 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 4) void f32_to_q15_kernel(
+    const float* __restrict__ src,
+    int16_t* __restrict__ dst,
+    int64_t n
+) {
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+    dst[idx] = static_cast<int16_t>(p13_clamp_i32(static_cast<int64_t>(roundf(src[idx] * 32768.0f)), -32767, 32767));
+}
+
+/// Phase 2 / P2-C: Exact row-wise `4.77x` Low-State (`Q15 + Packed INT4 Momentum + Row-RMS`) AdamW update.
+/// Matches `uor_r4_core::p2c_opt_scan::lowstate_opt_step_row` (`beta1=0.9, beta2=0.999, eps=1e-6`).
+/// Grid: (rows, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 4) void lowstate_adamw_row_update_kernel(
+    int16_t* __restrict__ w_q15,
+    uint8_t* __restrict__ m_i4_packed,
+    float* __restrict__ m_scale,
+    float* __restrict__ v_row,
+    const float* __restrict__ grad,
+    int32_t rows,
+    int32_t cols,
+    float lr,
+    float inv_tokens,
+    float wd,
+    float bc1_inv,
+    float bc2_inv,
+    float max_w
+) {
+    const int32_t row = static_cast<int32_t>(blockIdx.x);
+    if (row >= rows || cols <= 0) return;
+
+    __shared__ float s_red[256];
+    __shared__ float s_m[2048];
+
+    const size_t base = static_cast<size_t>(row) * cols;
+    const size_t pbase = static_cast<size_t>(row) * (cols >> 1);
+    const float* g_row = grad + base;
+    int16_t* w_row = w_q15 + base;
+    uint8_t* m_row = m_i4_packed + pbase;
+
+    float local_max_g = 0.0f;
+    for (int32_t c = threadIdx.x; c < cols; c += 256) {
+        local_max_g = fmaxf(local_max_g, fabsf(g_row[c]));
+    }
+    s_red[threadIdx.x] = local_max_g;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) {
+            s_red[threadIdx.x] = fmaxf(s_red[threadIdx.x], s_red[threadIdx.x + stride]);
+        }
+        __syncthreads();
+    }
+    if (s_red[0] == 0.0f) return;
+
+    for (int32_t c = threadIdx.x; c < cols; c += 256) {
+        const float gc = fminf(fmaxf(__fmul_rn(g_row[c], inv_tokens), -2.0f), 2.0f);
+        s_m[c] = __fmul_rn(gc, gc);
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        float sum = 0.0f;
+        for (int32_t c = 0; c < cols; ++c) {
+            sum = __fadd_rn(sum, s_m[c]);
+        }
+        s_red[0] = sum;
+    }
+    __syncthreads();
+    const float v_new = __fadd_rn(
+        __fmul_rn(0.999f, v_row[row]),
+        __fmul_rn(0.001f, __fdiv_rn(s_red[0], static_cast<float>(cols)))
+    );
+    if (threadIdx.x == 0) v_row[row] = v_new;
+    const float rms_inv = __fdiv_rn(1.0f, __fadd_rn(__fsqrt_rn(__fmul_rn(v_new, bc2_inv)), 1e-6f));
+
+    const float old_scale = __fmul_rn(m_scale[row], 1.0f / 7.0f);
+    const int32_t half_cols = cols >> 1;
+    float local_m_max = 0.0f;
+    for (int32_t p = threadIdx.x; p < half_cols; p += 256) {
+        const uint8_t b = m_row[p];
+        const int32_t mq0 = min(static_cast<int32_t>(b & 0x0FU), 14) - 7;
+        const int32_t mq1 = min(static_cast<int32_t>((b >> 4) & 0x0FU), 14) - 7;
+        const int32_t c0 = p << 1;
+        const int32_t c1 = c0 + 1;
+        const float g0 = fminf(fmaxf(__fmul_rn(g_row[c0], inv_tokens), -2.0f), 2.0f);
+        const float g1 = fminf(fmaxf(__fmul_rn(g_row[c1], inv_tokens), -2.0f), 2.0f);
+        const float mn0 = __fadd_rn(__fmul_rn(0.9f, __fmul_rn(static_cast<float>(mq0), old_scale)), __fmul_rn(0.1f, g0));
+        const float mn1 = __fadd_rn(__fmul_rn(0.9f, __fmul_rn(static_cast<float>(mq1), old_scale)), __fmul_rn(0.1f, g1));
+        s_m[c0] = mn0;
+        s_m[c1] = mn1;
+        local_m_max = fmaxf(local_m_max, fmaxf(fabsf(mn0), fabsf(mn1)));
+    }
+    s_red[threadIdx.x] = local_m_max;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) {
+            s_red[threadIdx.x] = fmaxf(s_red[threadIdx.x], s_red[threadIdx.x + stride]);
+        }
+        __syncthreads();
+    }
+    const float m_max = s_red[0];
+    if (threadIdx.x == 0) m_scale[row] = m_max;
+
+    const float inv_m_max_7 = (m_max > 0.0f) ? __fdiv_rn(7.0f, m_max) : 0.0f;
+    const float decay_mul = __fsub_rn(1.0f, __fmul_rn(lr, wd));
+    for (int32_t p = threadIdx.x; p < half_cols; p += 256) {
+        const int32_t c0 = p << 1;
+        const int32_t c1 = c0 + 1;
+        const int32_t nq0 = (m_max > 0.0f) ? p13_clamp_i32(static_cast<int64_t>(roundf(__fmul_rn(s_m[c0], inv_m_max_7))), -7, 7) : 0;
+        const int32_t nq1 = (m_max > 0.0f) ? p13_clamp_i32(static_cast<int64_t>(roundf(__fmul_rn(s_m[c1], inv_m_max_7))), -7, 7) : 0;
+        m_row[p] = static_cast<uint8_t>(((nq0 + 7) & 0x0F) | (((nq1 + 7) & 0x0F) << 4));
+
+        const float w0_old = __fmul_rn(static_cast<float>(w_row[c0]), 1.0f / 32768.0f);
+        const float w0_new = fminf(fmaxf(__fsub_rn(__fmul_rn(w0_old, decay_mul), __fmul_rn(__fmul_rn(lr, __fmul_rn(s_m[c0], bc1_inv)), rms_inv)), -max_w), max_w);
+        w_row[c0] = static_cast<int16_t>(p13_clamp_i32(static_cast<int64_t>(roundf(__fmul_rn(w0_new, 32768.0f))), -32767, 32767));
+
+        const float w1_old = __fmul_rn(static_cast<float>(w_row[c1]), 1.0f / 32768.0f);
+        const float w1_new = fminf(fmaxf(__fsub_rn(__fmul_rn(w1_old, decay_mul), __fmul_rn(__fmul_rn(lr, __fmul_rn(s_m[c1], bc1_inv)), rms_inv)), -max_w), max_w);
+        w_row[c1] = static_cast<int16_t>(p13_clamp_i32(static_cast<int64_t>(roundf(__fmul_rn(w1_new, 32768.0f))), -32767, 32767));
+    }
+}
+
+/// Phase 2 / P2-C: Fused Hamilton 4x4 `dq` projection + `4.77x` Low-State (`Q15 + INT4 m + Row-RMS`) AdamW update.
+/// Grid: (N / 4, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 4) void hopf2i_ham_lowstate_adamw_update_kernel(
+    int16_t* __restrict__ q_w_q15,
+    uint8_t* __restrict__ q_m_i4,
+    float* __restrict__ q_m_scale,
+    float* __restrict__ q_v_row,
+    const float* __restrict__ grad, // [N, K]
+    uint8_t* __restrict__ rg_touched, // [N/4]
+    int32_t N,
+    int32_t K,
+    int32_t r,
+    float lr,
+    float inv_tokens,
+    float weight_decay,
+    float bc1_inv,
+    float bc2_inv,
+    float max_q
+) {
+    const int32_t rg = static_cast<int32_t>(blockIdx.x);
+    if (rg >= (N >> 2)) return;
+
+    __shared__ float s_red[256];
+    __shared__ float s_dq[1024];
+    __shared__ float s_m[1024];
+
+    const size_t r0 = static_cast<size_t>(rg) << 2;
+    const float* g_base = grad + r0 * K;
+    const int32_t total_g = 4 * K;
+
+    float local_g = 0.0f;
+    for (int32_t idx = threadIdx.x; idx < total_g; idx += blockDim.x) {
+        local_g += fabsf(g_base[idx]);
+    }
+    s_red[threadIdx.x] = local_g;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    if (s_red[0] == 0.0f) {
+        if (threadIdx.x == 0) rg_touched[rg] = 0;
+        return;
+    }
+    if (threadIdx.x == 0) rg_touched[rg] = 1;
+
+    const int32_t g_cols_4 = K >> 2;
+    const int32_t cols = K * r;
+    const int32_t half_cols = cols >> 1;
+
+    for (int32_t bg = threadIdx.x; bg < g_cols_4; bg += blockDim.x) {
+        const size_t c0 = static_cast<size_t>(bg) << 2;
+        const float* row0 = g_base + c0;
+        const float* row1 = row0 + K;
+        const float* row2 = row1 + K;
+        const float* row3 = row2 + K;
+
+        const float m00 = row0[0], m01 = row0[1], m02 = row0[2], m03 = row0[3];
+        const float m10 = row1[0], m11 = row1[1], m12 = row1[2], m13 = row1[3];
+        const float m20 = row2[0], m21 = row2[1], m22 = row2[2], m23 = row2[3];
+        const float m30 = row3[0], m31 = row3[1], m32 = row3[2], m33 = row3[3];
+
+        const int32_t off = bg * r * 4;
+        s_dq[off]     = __fadd_rn(__fadd_rn(m00, m11), __fadd_rn(m22, m33));
+        s_dq[off + 1] = __fadd_rn(__fsub_rn(m10, m01), __fsub_rn(m32, m23));
+        s_dq[off + 2] = __fadd_rn(__fsub_rn(m13, m02), __fsub_rn(m20, m31));
+        s_dq[off + 3] = __fadd_rn(__fsub_rn(-m03, m12), __fadd_rn(m21, m30));
+        if (r == 2) {
+            s_dq[off + 4] = __fsub_rn(__fadd_rn(m00, m11), __fadd_rn(m22, m33));
+            s_dq[off + 5] = __fadd_rn(__fsub_rn(m10, m01), __fsub_rn(m23, m32));
+            s_dq[off + 6] = __fadd_rn(__fsub_rn(m02, m13), __fsub_rn(m20, m31));
+            s_dq[off + 7] = __fadd_rn(__fadd_rn(m03, m12), __fadd_rn(m21, m30));
+        }
+    }
+    __syncthreads();
+
+    float local_max_dq = 0.0f;
+    for (int32_t c = threadIdx.x; c < cols; c += 256) {
+        const float dqv = s_dq[c];
+        local_max_dq = fmaxf(local_max_dq, fabsf(dqv));
+        const float gc = fminf(fmaxf(__fmul_rn(dqv, inv_tokens), -2.0f), 2.0f);
+        s_m[c] = __fmul_rn(gc, gc);
+    }
+    s_red[threadIdx.x] = local_max_dq;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] = fmaxf(s_red[threadIdx.x], s_red[threadIdx.x + stride]);
+        __syncthreads();
+    }
+    if (s_red[0] == 0.0f) return;
+
+    if (threadIdx.x == 0) {
+        float sum = 0.0f;
+        for (int32_t c = 0; c < cols; ++c) {
+            sum = __fadd_rn(sum, s_m[c]);
+        }
+        s_red[0] = sum;
+    }
+    __syncthreads();
+    const float v_new = __fadd_rn(
+        __fmul_rn(0.999f, q_v_row[rg]),
+        __fmul_rn(0.001f, __fdiv_rn(s_red[0], static_cast<float>(cols)))
+    );
+    if (threadIdx.x == 0) q_v_row[rg] = v_new;
+    const float rms_inv = __fdiv_rn(1.0f, __fadd_rn(__fsqrt_rn(__fmul_rn(v_new, bc2_inv)), 1e-6f));
+
+    const size_t qbase = static_cast<size_t>(rg) * cols;
+    const size_t pbase = static_cast<size_t>(rg) * half_cols;
+    int16_t* w_row = q_w_q15 + qbase;
+    uint8_t* m_row = q_m_i4 + pbase;
+
+    const float old_scale = __fmul_rn(q_m_scale[rg], 1.0f / 7.0f);
+    float local_m_max = 0.0f;
+    for (int32_t p = threadIdx.x; p < half_cols; p += 256) {
+        const uint8_t b = m_row[p];
+        const int32_t mq0 = min(static_cast<int32_t>(b & 0x0FU), 14) - 7;
+        const int32_t mq1 = min(static_cast<int32_t>((b >> 4) & 0x0FU), 14) - 7;
+        const int32_t c0 = p << 1;
+        const int32_t c1 = c0 + 1;
+        const float g0 = fminf(fmaxf(__fmul_rn(s_dq[c0], inv_tokens), -2.0f), 2.0f);
+        const float g1 = fminf(fmaxf(__fmul_rn(s_dq[c1], inv_tokens), -2.0f), 2.0f);
+        const float mn0 = __fadd_rn(__fmul_rn(0.9f, __fmul_rn(static_cast<float>(mq0), old_scale)), __fmul_rn(0.1f, g0));
+        const float mn1 = __fadd_rn(__fmul_rn(0.9f, __fmul_rn(static_cast<float>(mq1), old_scale)), __fmul_rn(0.1f, g1));
+        s_m[c0] = mn0;
+        s_m[c1] = mn1;
+        local_m_max = fmaxf(local_m_max, fmaxf(fabsf(mn0), fabsf(mn1)));
+    }
+    s_red[threadIdx.x] = local_m_max;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] = fmaxf(s_red[threadIdx.x], s_red[threadIdx.x + stride]);
+        __syncthreads();
+    }
+    const float m_max = s_red[0];
+    if (threadIdx.x == 0) q_m_scale[rg] = m_max;
+
+    const float inv_m_max_7 = (m_max > 0.0f) ? __fdiv_rn(7.0f, m_max) : 0.0f;
+    const float decay_mul = __fsub_rn(1.0f, __fmul_rn(lr, weight_decay));
+    for (int32_t p = threadIdx.x; p < half_cols; p += 256) {
+        const int32_t c0 = p << 1;
+        const int32_t c1 = c0 + 1;
+        const int32_t nq0 = (m_max > 0.0f) ? p13_clamp_i32(static_cast<int64_t>(roundf(__fmul_rn(s_m[c0], inv_m_max_7))), -7, 7) : 0;
+        const int32_t nq1 = (m_max > 0.0f) ? p13_clamp_i32(static_cast<int64_t>(roundf(__fmul_rn(s_m[c1], inv_m_max_7))), -7, 7) : 0;
+        m_row[p] = static_cast<uint8_t>(((nq0 + 7) & 0x0F) | (((nq1 + 7) & 0x0F) << 4));
+
+        const float w0_old = __fmul_rn(static_cast<float>(w_row[c0]), 1.0f / 32768.0f);
+        const float w0_new = fminf(fmaxf(__fsub_rn(__fmul_rn(w0_old, decay_mul), __fmul_rn(__fmul_rn(lr, __fmul_rn(s_m[c0], bc1_inv)), rms_inv)), -max_q), max_q);
+        w_row[c0] = static_cast<int16_t>(p13_clamp_i32(static_cast<int64_t>(roundf(__fmul_rn(w0_new, 32768.0f))), -32767, 32767));
+
+        const float w1_old = __fmul_rn(static_cast<float>(w_row[c1]), 1.0f / 32768.0f);
+        const float w1_new = fminf(fmaxf(__fsub_rn(__fmul_rn(w1_old, decay_mul), __fmul_rn(__fmul_rn(lr, __fmul_rn(s_m[c1], bc1_inv)), rms_inv)), -max_q), max_q);
+        w_row[c1] = static_cast<int16_t>(p13_clamp_i32(static_cast<int64_t>(roundf(__fmul_rn(w1_new, 32768.0f))), -32767, 32767));
+    }
+}

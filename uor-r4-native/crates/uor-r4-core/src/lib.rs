@@ -8,6 +8,7 @@ pub mod hopf2i;
 pub mod model;
 pub mod p2a_surprise;
 pub mod p2b_growth;
+pub mod p2c_opt_scan;
 pub mod s3_harmonics;
 pub mod stage2c;
 pub mod stage3;

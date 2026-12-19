@@ -589,6 +589,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut verify_stage3c = false;
     let mut verify_p2a = false;
     let mut verify_p2b = false;
+    let mut verify_p2c = false;
+    let mut chunk_bwd_scan = false;
+    let mut opt_low_state = false;
     let mut tc_trunk = false;
     let mut s3_harmonics_native = false;
     let mut s3_primary = false;
@@ -884,6 +887,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 verify_p2b = true;
                 i += 1;
             }
+            "--verify-p2c" => {
+                verify_p2c = true;
+                i += 1;
+            }
+            "--chunk-bwd-scan" => {
+                chunk_bwd_scan = true;
+                i += 1;
+            }
+            "--opt-low-state" => {
+                opt_low_state = true;
+                i += 1;
+            }
             "--s3-grow-steps" if i + 1 < args.len() => {
                 let parts: Vec<usize> = args[i + 1]
                     .split(',')
@@ -1016,6 +1031,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if verify_p2b {
         return p13_native::run_verify_p2b();
+    }
+    if verify_p2c {
+        return p13_native::run_verify_p2c();
     }
     if grad_check {
         return gradcheck::run_grad_check(cfg);
@@ -1153,6 +1171,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             surprise_bwd_win,
             surprise_bwd_random,
             surprise_force_compact: false,
+            chunk_bwd_scan,
+            opt_low_state,
         };
         gate1::run_gate1(gcfg)
     } else {

@@ -13,6 +13,9 @@ use uor_r4_core::hopf2i::{
     hopf2i_zphi_tables_fnv1a64, Hopf2IFibreMode, Hopf2IGroupAlgebra, Hopf2IHamMode,
 };
 use uor_r4_core::p2b_growth::{HarmonicGrowthSchedule, MoE2I2IGrowthSchedule};
+use uor_r4_core::p2c_opt_scan::{
+    lowstate_opt_step_row, lowstate_vram_bytes, lowstate_vram_ratio, seq_bwd_scan_ref, HMEM_MODES,
+};
 use uor_r4_core::s3_harmonics::{
     encode_gain_shape_int, extract_kuramoto_quadrant_2bit, kuramoto_phase_coupling_q15,
     lie_rotor_step_q30, quats_q15_fnv1a32, quats_q15_fnv1a64, rel_class_lut_fnv1a32,
@@ -150,7 +153,9 @@ pub struct P13Kernels {
     pub hopf2i_ham_init_q_shadow: CUfunction,
     pub hopf2i_ham_bwd_dq: CUfunction,
     pub hopf2i_ham_adamw_update: CUfunction,
+    pub hopf2i_ham_lowstate_adamw_update: CUfunction,
     pub hopf2i_ham_quantize_expand: CUfunction,
+    pub hopf2i_ham_quantize_expand_q15: CUfunction,
     pub hopf2i_ham_fwd_i8_up: CUfunction,
     pub hopf2i_ham_fwd_i8_down: CUfunction,
     pub hopf2i_ham_fwd_i8_raw: CUfunction,
@@ -167,12 +172,15 @@ pub struct P13Kernels {
     pub moe_2i2i_uor_addr_up_raw: CUfunction,
     pub uor_addr4_init_cb: CUfunction,
     pub uor_addr4_quantize_expand: CUfunction,
+    pub uor_addr4_quantize_expand_q15: CUfunction,
     pub uor_addr4_cb_bwd_accum: CUfunction,
     pub uor_addr4_cb_adamw_commit: CUfunction,
     pub uor_addr4_fwd_i8_up: CUfunction,
     pub uor_addr4_fwd_i8_down: CUfunction,
     pub uor_addr4_fwd_i8_raw: CUfunction,
     pub moe_2i2i_uor_addr4_up_raw: CUfunction,
+    pub lowstate_adamw_row_update: CUfunction,
+    pub f32_to_q15: CUfunction,
     pub moe_2i2i_route: CUfunction,
     pub moe_2i2i_rot_up: CUfunction,
     pub moe_2i2i_combine_fwd: CUfunction,
@@ -237,7 +245,9 @@ impl P13Kernels {
             hopf2i_ham_init_q_shadow: drv.get_function(m, "hopf2i_ham_init_q_shadow_kernel")?,
             hopf2i_ham_bwd_dq: drv.get_function(m, "hopf2i_ham_bwd_dq_kernel")?,
             hopf2i_ham_adamw_update: drv.get_function(m, "hopf2i_ham_adamw_update_kernel")?,
+            hopf2i_ham_lowstate_adamw_update: drv.get_function(m, "hopf2i_ham_lowstate_adamw_update_kernel")?,
             hopf2i_ham_quantize_expand: drv.get_function(m, "hopf2i_ham_quantize_expand_kernel")?,
+            hopf2i_ham_quantize_expand_q15: drv.get_function(m, "hopf2i_ham_quantize_expand_q15_kernel")?,
             hopf2i_ham_fwd_i8_up: drv.get_function(m, "hopf2i_ham_fwd_i8_up_kernel")?,
             hopf2i_ham_fwd_i8_down: drv.get_function(m, "hopf2i_ham_fwd_i8_down_kernel")?,
             hopf2i_ham_fwd_i8_raw: drv.get_function(m, "hopf2i_ham_fwd_i8_raw_kernel")?,
@@ -254,12 +264,15 @@ impl P13Kernels {
             moe_2i2i_uor_addr_up_raw: drv.get_function(m, "moe_2i2i_uor_addr_up_raw_kernel")?,
             uor_addr4_init_cb: drv.get_function(m, "uor_addr4_init_codebook_kernel")?,
             uor_addr4_quantize_expand: drv.get_function(m, "uor_addr4_quantize_expand_kernel")?,
+            uor_addr4_quantize_expand_q15: drv.get_function(m, "uor_addr4_quantize_expand_q15_kernel")?,
             uor_addr4_cb_bwd_accum: drv.get_function(m, "uor_addr4_codebook_bwd_accum_kernel")?,
             uor_addr4_cb_adamw_commit: drv.get_function(m, "uor_addr4_codebook_adamw_commit_kernel")?,
             uor_addr4_fwd_i8_up: drv.get_function(m, "uor_addr4_fwd_i8_up_kernel")?,
             uor_addr4_fwd_i8_down: drv.get_function(m, "uor_addr4_fwd_i8_down_kernel")?,
             uor_addr4_fwd_i8_raw: drv.get_function(m, "uor_addr4_fwd_i8_raw_kernel")?,
             moe_2i2i_uor_addr4_up_raw: drv.get_function(m, "moe_2i2i_uor_addr4_up_raw_kernel")?,
+            lowstate_adamw_row_update: drv.get_function(m, "lowstate_adamw_row_update_kernel")?,
+            f32_to_q15: drv.get_function(m, "f32_to_q15_kernel")?,
             moe_2i2i_route: drv.get_function(m, "moe_2i2i_route_kernel")?,
             moe_2i2i_rot_up: drv.get_function(m, "moe_2i2i_rot_up_kernel")?,
             moe_2i2i_combine_fwd: drv.get_function(m, "moe_2i2i_combine_fwd_kernel")?,
@@ -340,9 +353,14 @@ impl<'a> Hopf2IHamTables<'a> {
 
 /// Per-block Stage 2B compact Hamilton quaternion optimizer state + `ℤ[φ]` `INT8` forward buffers.
 pub struct Hopf2IHamBlock<'a> {
+    pub opt_low_state: bool,
     pub up_q_shadow: DeviceBuf<'a, f32>,
     pub up_q_m: DeviceBuf<'a, f32>,
     pub up_q_v: DeviceBuf<'a, f32>,
+    pub up_q_w15: DeviceBuf<'a, i16>,
+    pub up_q_m_i4: DeviceBuf<'a, u8>,
+    pub up_q_m_scale: DeviceBuf<'a, f32>,
+    pub up_q_v_row: DeviceBuf<'a, f32>,
     pub up_w8_a: DeviceBuf<'a, i8>,
     pub up_w8_b: DeviceBuf<'a, i8>,
     pub up_idx: DeviceBuf<'a, u8>,
@@ -352,6 +370,10 @@ pub struct Hopf2IHamBlock<'a> {
     pub down_q_shadow: DeviceBuf<'a, f32>,
     pub down_q_m: DeviceBuf<'a, f32>,
     pub down_q_v: DeviceBuf<'a, f32>,
+    pub down_q_w15: DeviceBuf<'a, i16>,
+    pub down_q_m_i4: DeviceBuf<'a, u8>,
+    pub down_q_m_scale: DeviceBuf<'a, f32>,
+    pub down_q_v_row: DeviceBuf<'a, f32>,
     pub down_w8_a: DeviceBuf<'a, i8>,
     pub down_w8_b: DeviceBuf<'a, i8>,
     pub down_idx: DeviceBuf<'a, u8>,
@@ -361,7 +383,7 @@ pub struct Hopf2IHamBlock<'a> {
 }
 
 impl<'a> Hopf2IHamBlock<'a> {
-    pub fn alloc(drv: &'a CudaDriver, ne: usize, inter: usize, d: usize, r: usize, permuted: bool) -> Result<Self, String> {
+    pub fn alloc(drv: &'a CudaDriver, ne: usize, inter: usize, d: usize, r: usize, permuted: bool, opt_low_state: bool) -> Result<Self, String> {
         let up_n = ne * inter;
         let dn_n = ne * d;
         let up_q_len = (up_n / 4) * (d / 4) * r * 4;
@@ -371,19 +393,34 @@ impl<'a> Hopf2IHamBlock<'a> {
         let w8_up_len = if permuted { 1 } else { up_n * d };
         let w8_dn_len = if permuted { 1 } else { dn_n * inter };
         let export_planes = r == 2 && !permuted;
+        let fp_up_len = if opt_low_state { 1 } else { up_q_len };
+        let fp_dn_len = if opt_low_state { 1 } else { dn_q_len };
+        let ls_up_len = if opt_low_state { up_q_len } else { 1 };
+        let ls_dn_len = if opt_low_state { dn_q_len } else { 1 };
+        let ls_up_rows = if opt_low_state { up_n / 4 } else { 1 };
+        let ls_dn_rows = if opt_low_state { dn_n / 4 } else { 1 };
         Ok(Self {
-            up_q_shadow: drv.alloc_zeros::<f32>(up_q_len)?,
-            up_q_m: drv.alloc_zeros::<f32>(up_q_len)?,
-            up_q_v: drv.alloc_zeros::<f32>(up_q_len)?,
+            opt_low_state,
+            up_q_shadow: drv.alloc_zeros::<f32>(fp_up_len)?,
+            up_q_m: drv.alloc_zeros::<f32>(fp_up_len)?,
+            up_q_v: drv.alloc_zeros::<f32>(fp_up_len)?,
+            up_q_w15: drv.alloc_zeros::<i16>(ls_up_len)?,
+            up_q_m_i4: drv.alloc_zeros::<u8>(if opt_low_state { ls_up_len / 2 } else { 1 })?,
+            up_q_m_scale: drv.alloc_zeros::<f32>(ls_up_rows)?,
+            up_q_v_row: drv.alloc_zeros::<f32>(ls_up_rows)?,
             up_w8_a: drv.alloc_zeros::<i8>(w8_up_len)?,
             up_w8_b: drv.alloc_zeros::<i8>(w8_up_len)?,
             up_idx: drv.alloc_zeros::<u8>(if export_planes { up_g_len * 48 } else { 1 })?,
             up_q: drv.alloc_zeros::<u8>(if export_planes { up_g_len * 16 } else { 1 })?,
             up_g: drv.alloc_zeros::<u16>(up_g_len)?,
             up_rg_touched: drv.alloc_zeros::<u8>(up_n / 4)?,
-            down_q_shadow: drv.alloc_zeros::<f32>(dn_q_len)?,
-            down_q_m: drv.alloc_zeros::<f32>(dn_q_len)?,
-            down_q_v: drv.alloc_zeros::<f32>(dn_q_len)?,
+            down_q_shadow: drv.alloc_zeros::<f32>(fp_dn_len)?,
+            down_q_m: drv.alloc_zeros::<f32>(fp_dn_len)?,
+            down_q_v: drv.alloc_zeros::<f32>(fp_dn_len)?,
+            down_q_w15: drv.alloc_zeros::<i16>(ls_dn_len)?,
+            down_q_m_i4: drv.alloc_zeros::<u8>(if opt_low_state { ls_dn_len / 2 } else { 1 })?,
+            down_q_m_scale: drv.alloc_zeros::<f32>(ls_dn_rows)?,
+            down_q_v_row: drv.alloc_zeros::<f32>(ls_dn_rows)?,
             down_w8_a: drv.alloc_zeros::<i8>(w8_dn_len)?,
             down_w8_b: drv.alloc_zeros::<i8>(w8_dn_len)?,
             down_idx: drv.alloc_zeros::<u8>(if export_planes { dn_g_len * 48 } else { 1 })?,
@@ -456,6 +493,159 @@ pub unsafe fn launch_hopf2i_ham_init_matrix(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_hopf2i_ham_init_lowstate_matrix(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut Hopf2IHamTables<'_>,
+    d_dense_sh: &mut DeviceBuf<'_, f32>,
+    d_tmp_qsh: &mut DeviceBuf<'_, f32>,
+    q_w_q15: &mut DeviceBuf<'_, i16>,
+    deq: &mut DeviceBuf<'_, f32>,
+    w8_a: &mut DeviceBuf<'_, i8>,
+    w8_b: &mut DeviceBuf<'_, i8>,
+    g_plane: &mut DeviceBuf<'_, u16>,
+    idx_plane_opt: Option<&mut DeviceBuf<'_, u8>>,
+    q_plane_opt: Option<&mut DeviceBuf<'_, u8>>,
+    d_ovf: &mut DeviceBuf<'_, i32>,
+    d_bad: &mut DeviceBuf<'_, i32>,
+    d_recon: &mut DeviceBuf<'_, f32>,
+    rows: usize,
+    cols: usize,
+) -> Result<(), String> {
+    let mut n_i32 = rows as i32;
+    let mut k_i32 = cols as i32;
+    let mut r_i32 = tbl.r;
+    let mut fm_i32 = tbl.fibre_mode;
+    let total_blks = (rows / 4) * (cols / 4);
+    let q_elems = total_blks * (tbl.r as usize) * 4;
+    let mut ip = [
+        d_dense_sh.as_param(),
+        d_tmp_qsh.as_param(),
+        arg_ptr(&mut n_i32),
+        arg_ptr(&mut k_i32),
+        arg_ptr(&mut r_i32),
+    ];
+    drv.launch(pk.hopf2i_ham_init_q_shadow, (total_blks.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut ip)?;
+
+    let mut q_elems_i64 = q_elems as i64;
+    let mut cp = [d_tmp_qsh.as_param(), q_w_q15.as_param(), arg_ptr(&mut q_elems_i64)];
+    drv.launch(pk.f32_to_q15, (q_elems.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp)?;
+
+    let null_ptr: CUdeviceptr = 0;
+    let idx_p = idx_plane_opt.map(|b| b.as_param()).unwrap_or_else(|| null_param(&null_ptr));
+    let q_p = q_plane_opt.map(|b| b.as_param()).unwrap_or_else(|| null_param(&null_ptr));
+    let num_groups = (rows / 4) * (cols / 64);
+    let mut qp = [
+        q_w_q15.as_param(),
+        tbl.quats_f32.as_param(),
+        tbl.coset_table.as_param(),
+        tbl.z_phi_a.as_param(),
+        tbl.z_phi_b.as_param(),
+        deq.as_param(),
+        w8_a.as_param(),
+        w8_b.as_param(),
+        g_plane.as_param(),
+        idx_p,
+        q_p,
+        d_ovf.as_param(),
+        d_bad.as_param(),
+        d_recon.as_param(),
+        null_param(&null_ptr),
+        arg_ptr(&mut n_i32),
+        arg_ptr(&mut k_i32),
+        arg_ptr(&mut r_i32),
+        arg_ptr(&mut fm_i32),
+    ];
+    drv.launch(pk.hopf2i_ham_quantize_expand_q15, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_hopf2i_ham_commit_lowstate_matrix(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut Hopf2IHamTables<'_>,
+    q_w_q15: &mut DeviceBuf<'_, i16>,
+    q_m_i4: &mut DeviceBuf<'_, u8>,
+    q_m_scale: &mut DeviceBuf<'_, f32>,
+    q_v_row: &mut DeviceBuf<'_, f32>,
+    grad: *mut c_void,
+    rg_touched: &mut DeviceBuf<'_, u8>,
+    deq: &mut DeviceBuf<'_, f32>,
+    w8_a: &mut DeviceBuf<'_, i8>,
+    w8_b: &mut DeviceBuf<'_, i8>,
+    g_plane: &mut DeviceBuf<'_, u16>,
+    idx_plane_opt: Option<&mut DeviceBuf<'_, u8>>,
+    q_plane_opt: Option<&mut DeviceBuf<'_, u8>>,
+    d_ovf: &mut DeviceBuf<'_, i32>,
+    d_bad: &mut DeviceBuf<'_, i32>,
+    d_recon_opt: Option<&mut DeviceBuf<'_, f32>>,
+    rows: usize,
+    cols: usize,
+    lr: f32,
+    inv_tokens: f32,
+    weight_decay: f32,
+    bc1_inv: f32,
+    bc2_inv: f32,
+) -> Result<(), String> {
+    let mut n_i32 = rows as i32;
+    let mut k_i32 = cols as i32;
+    let mut r_i32 = tbl.r;
+    let mut fm_i32 = tbl.fibre_mode;
+    let mut lr_a = lr;
+    let mut it_a = inv_tokens;
+    let mut wd_a = weight_decay;
+    let mut b1_a = bc1_inv;
+    let mut b2_a = bc2_inv;
+    let mut max_q = 0.75f32;
+    let mut up_p = [
+        q_w_q15.as_param(),
+        q_m_i4.as_param(),
+        q_m_scale.as_param(),
+        q_v_row.as_param(),
+        grad,
+        rg_touched.as_param(),
+        arg_ptr(&mut n_i32),
+        arg_ptr(&mut k_i32),
+        arg_ptr(&mut r_i32),
+        arg_ptr(&mut lr_a),
+        arg_ptr(&mut it_a),
+        arg_ptr(&mut wd_a),
+        arg_ptr(&mut b1_a),
+        arg_ptr(&mut b2_a),
+        arg_ptr(&mut max_q),
+    ];
+    drv.launch(pk.hopf2i_ham_lowstate_adamw_update, ((rows / 4) as u32, 1, 1), (256, 1, 1), 0, &mut up_p)?;
+
+    let null_ptr: CUdeviceptr = 0;
+    let idx_p = idx_plane_opt.map(|b| b.as_param()).unwrap_or_else(|| null_param(&null_ptr));
+    let q_p = q_plane_opt.map(|b| b.as_param()).unwrap_or_else(|| null_param(&null_ptr));
+    let recon_p = d_recon_opt.map(|b| b.as_param()).unwrap_or_else(|| null_param(&null_ptr));
+    let num_groups = (rows / 4) * (cols / 64);
+    let mut qp = [
+        q_w_q15.as_param(),
+        tbl.quats_f32.as_param(),
+        tbl.coset_table.as_param(),
+        tbl.z_phi_a.as_param(),
+        tbl.z_phi_b.as_param(),
+        deq.as_param(),
+        w8_a.as_param(),
+        w8_b.as_param(),
+        g_plane.as_param(),
+        idx_p,
+        q_p,
+        d_ovf.as_param(),
+        d_bad.as_param(),
+        recon_p,
+        rg_touched.as_param(),
+        arg_ptr(&mut n_i32),
+        arg_ptr(&mut k_i32),
+        arg_ptr(&mut r_i32),
+        arg_ptr(&mut fm_i32),
+    ];
+    drv.launch(pk.hopf2i_ham_quantize_expand_q15, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn launch_hopf2i_ham_quantize_scratch(
     drv: &CudaDriver,
     pk: &P13Kernels,
@@ -500,6 +690,53 @@ pub unsafe fn launch_hopf2i_ham_quantize_scratch(
         arg_ptr(&mut fm_i32),
     ];
     drv.launch(pk.hopf2i_ham_quantize_expand, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_hopf2i_ham_quantize_scratch_q15(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut Hopf2IHamTables<'_>,
+    q_w_q15: &mut DeviceBuf<'_, i16>,
+    deq: &mut DeviceBuf<'_, f32>,
+    w8_a: &mut DeviceBuf<'_, i8>,
+    w8_b: &mut DeviceBuf<'_, i8>,
+    g_plane: &mut DeviceBuf<'_, u16>,
+    idx_plane: &mut DeviceBuf<'_, u8>,
+    q_plane: &mut DeviceBuf<'_, u8>,
+    d_ovf: &mut DeviceBuf<'_, i32>,
+    d_bad: &mut DeviceBuf<'_, i32>,
+    rows: usize,
+    cols: usize,
+) -> Result<(), String> {
+    let mut n_i32 = rows as i32;
+    let mut k_i32 = cols as i32;
+    let mut r_i32 = tbl.r;
+    let mut fm_i32 = tbl.fibre_mode;
+    let null_ptr: CUdeviceptr = 0;
+    let num_groups = (rows / 4) * (cols / 64);
+    let mut qp = [
+        q_w_q15.as_param(),
+        tbl.quats_f32.as_param(),
+        tbl.coset_table.as_param(),
+        tbl.z_phi_a.as_param(),
+        tbl.z_phi_b.as_param(),
+        deq.as_param(),
+        w8_a.as_param(),
+        w8_b.as_param(),
+        g_plane.as_param(),
+        idx_plane.as_param(),
+        q_plane.as_param(),
+        d_ovf.as_param(),
+        d_bad.as_param(),
+        null_param(&null_ptr),
+        null_param(&null_ptr),
+        arg_ptr(&mut n_i32),
+        arg_ptr(&mut k_i32),
+        arg_ptr(&mut r_i32),
+        arg_ptr(&mut fm_i32),
+    ];
+    drv.launch(pk.hopf2i_ham_quantize_expand_q15, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4821,6 +5058,14 @@ impl<'a> UorAddr4Tables<'a> {
 
 /// Per-block Stage 3C `4x4 B_4` (`1.125 bpw`) tile codebook + packed slot buffers (`up` + `down`).
 pub struct UorAddr4Block<'a> {
+    pub opt_low_state: bool,
+    pub up_opt_rows: usize,
+    pub up_opt_cols: usize,
+    pub up_w_q15: DeviceBuf<'a, i16>,
+    pub up_m_i4: DeviceBuf<'a, u8>,
+    pub up_m_scale: DeviceBuf<'a, f32>,
+    pub up_v_row: DeviceBuf<'a, f32>,
+
     pub up_cb_f32: DeviceBuf<'a, f32>,
     pub up_cb_m: DeviceBuf<'a, f32>,
     pub up_cb_v: DeviceBuf<'a, f32>,
@@ -4831,6 +5076,13 @@ pub struct UorAddr4Block<'a> {
     pub up_w8: DeviceBuf<'a, i8>,
     pub up_packed_slots: DeviceBuf<'a, u32>,
     pub up_g: DeviceBuf<'a, u16>,
+
+    pub down_opt_rows: usize,
+    pub down_opt_cols: usize,
+    pub down_w_q15: DeviceBuf<'a, i16>,
+    pub down_m_i4: DeviceBuf<'a, u8>,
+    pub down_m_scale: DeviceBuf<'a, f32>,
+    pub down_v_row: DeviceBuf<'a, f32>,
 
     pub down_cb_f32: DeviceBuf<'a, f32>,
     pub down_cb_m: DeviceBuf<'a, f32>,
@@ -4845,7 +5097,7 @@ pub struct UorAddr4Block<'a> {
 }
 
 impl<'a> UorAddr4Block<'a> {
-    pub fn alloc(drv: &'a CudaDriver, ne: usize, inter: usize, d: usize, k_tiles: usize) -> Result<Self, String> {
+    pub fn alloc(drv: &'a CudaDriver, ne: usize, inter: usize, d: usize, k_tiles: usize, opt_low_state: bool) -> Result<Self, String> {
         let up_n = ne * inter;
         let dn_n = ne * d;
         let up_slots = (up_n / 4) * (d / 4);
@@ -4853,7 +5105,23 @@ impl<'a> UorAddr4Block<'a> {
         let up_grps = up_slots / 16;
         let dn_grps = dn_slots / 16;
         let cb_len = k_tiles * TILE4_ELEMS;
+
+        let up_elems = up_n * d;
+        let dn_elems = dn_n * inter;
+        let up_opt_cols = if d < 256 && up_elems % 512 == 0 { 512 } else { d };
+        let up_opt_rows = up_elems / up_opt_cols;
+        let dn_opt_cols = if inter < 256 && dn_elems % 512 == 0 { 512 } else { inter };
+        let dn_opt_rows = dn_elems / dn_opt_cols;
+
         Ok(Self {
+            opt_low_state,
+            up_opt_rows,
+            up_opt_cols,
+            up_w_q15: drv.alloc_zeros::<i16>(if opt_low_state { up_elems } else { 1 })?,
+            up_m_i4: drv.alloc_zeros::<u8>(if opt_low_state { up_elems / 2 } else { 1 })?,
+            up_m_scale: drv.alloc_zeros::<f32>(if opt_low_state { up_opt_rows } else { 1 })?,
+            up_v_row: drv.alloc_zeros::<f32>(if opt_low_state { up_opt_rows } else { 1 })?,
+
             up_cb_f32: drv.alloc_zeros::<f32>(cb_len)?,
             up_cb_m: drv.alloc_zeros::<f32>(cb_len)?,
             up_cb_v: drv.alloc_zeros::<f32>(cb_len)?,
@@ -4861,9 +5129,16 @@ impl<'a> UorAddr4Block<'a> {
             up_cb_i8: drv.alloc_zeros::<i8>(cb_len)?,
             up_cb_col_i32: drv.alloc_zeros::<i32>(k_tiles * 4)?,
             up_cb_inv_norm: drv.alloc_zeros::<f32>(k_tiles)?,
-            up_w8: drv.alloc_zeros::<i8>(up_n * d)?,
+            up_w8: drv.alloc_zeros::<i8>(up_elems)?,
             up_packed_slots: drv.alloc_zeros::<u32>(up_slots)?,
             up_g: drv.alloc_zeros::<u16>(up_grps)?,
+
+            down_opt_rows: dn_opt_rows,
+            down_opt_cols: dn_opt_cols,
+            down_w_q15: drv.alloc_zeros::<i16>(if opt_low_state { dn_elems } else { 1 })?,
+            down_m_i4: drv.alloc_zeros::<u8>(if opt_low_state { dn_elems / 2 } else { 1 })?,
+            down_m_scale: drv.alloc_zeros::<f32>(if opt_low_state { dn_opt_rows } else { 1 })?,
+            down_v_row: drv.alloc_zeros::<f32>(if opt_low_state { dn_opt_rows } else { 1 })?,
 
             down_cb_f32: drv.alloc_zeros::<f32>(cb_len)?,
             down_cb_m: drv.alloc_zeros::<f32>(cb_len)?,
@@ -4872,11 +5147,183 @@ impl<'a> UorAddr4Block<'a> {
             down_cb_i8: drv.alloc_zeros::<i8>(cb_len)?,
             down_cb_col_i32: drv.alloc_zeros::<i32>(k_tiles * 4)?,
             down_cb_inv_norm: drv.alloc_zeros::<f32>(k_tiles)?,
-            down_w8: drv.alloc_zeros::<i8>(dn_n * inter)?,
+            down_w8: drv.alloc_zeros::<i8>(dn_elems)?,
             down_packed_slots: drv.alloc_zeros::<u32>(dn_slots)?,
             down_g: drv.alloc_zeros::<u16>(dn_grps)?,
         })
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_uor_addr4_init_lowstate_matrix(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut UorAddr4Tables<'_>,
+    d_tmp_sh: &mut DeviceBuf<'_, f32>,
+    w_q15: &mut DeviceBuf<'_, i16>,
+    cb_f32: &mut DeviceBuf<'_, f32>,
+    cb_i8: &mut DeviceBuf<'_, i8>,
+    cb_col_i32: &mut DeviceBuf<'_, i32>,
+    cb_inv_norm: &mut DeviceBuf<'_, f32>,
+    deq: &mut DeviceBuf<'_, f32>,
+    w8: &mut DeviceBuf<'_, i8>,
+    packed_slots: &mut DeviceBuf<'_, u32>,
+    g_plane: &mut DeviceBuf<'_, u16>,
+    d_bad: &mut DeviceBuf<'_, i32>,
+    d_recon: &mut DeviceBuf<'_, f32>,
+    rows: usize,
+    cols: usize,
+) -> Result<(), String> {
+    let mut n_i = rows as i32;
+    let mut k_i = cols as i32;
+    let mut kt_i = tbl.k_tiles as i32;
+    let mut ip = [
+        d_tmp_sh.as_param(),
+        cb_f32.as_param(),
+        cb_i8.as_param(),
+        cb_col_i32.as_param(),
+        cb_inv_norm.as_param(),
+        arg_ptr(&mut n_i),
+        arg_ptr(&mut k_i),
+        arg_ptr(&mut kt_i),
+    ];
+    drv.launch(pk.uor_addr4_init_cb, (tbl.k_tiles as u32, 1, 1), (16, 1, 1), 0, &mut ip)?;
+
+    let elems = rows * cols;
+    let mut elems_i64 = elems as i64;
+    let mut cp = [d_tmp_sh.as_param(), w_q15.as_param(), arg_ptr(&mut elems_i64)];
+    drv.launch(pk.f32_to_q15, (elems.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp)?;
+
+    let num_slots = (rows / 4) * (cols / 4);
+    let mut qp = [
+        w_q15.as_param(),
+        cb_i8.as_param(),
+        cb_col_i32.as_param(),
+        cb_inv_norm.as_param(),
+        tbl.b4_perm.as_param(),
+        deq.as_param(),
+        w8.as_param(),
+        packed_slots.as_param(),
+        g_plane.as_param(),
+        d_bad.as_param(),
+        d_recon.as_param(),
+        arg_ptr(&mut n_i),
+        arg_ptr(&mut k_i),
+        arg_ptr(&mut kt_i),
+    ];
+    drv.launch(pk.uor_addr4_quantize_expand_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_uor_addr4_commit_lowstate_matrix(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut UorAddr4Tables<'_>,
+    w_q15: &mut DeviceBuf<'_, i16>,
+    m_i4: &mut DeviceBuf<'_, u8>,
+    m_scale: &mut DeviceBuf<'_, f32>,
+    v_row: &mut DeviceBuf<'_, f32>,
+    opt_rows: usize,
+    opt_cols: usize,
+    grad: *mut c_void,
+    cb_f32: &mut DeviceBuf<'_, f32>,
+    cb_m: &mut DeviceBuf<'_, f32>,
+    cb_v: &mut DeviceBuf<'_, f32>,
+    d_cb: &mut DeviceBuf<'_, f32>,
+    cb_i8: &mut DeviceBuf<'_, i8>,
+    cb_col_i32: &mut DeviceBuf<'_, i32>,
+    cb_inv_norm: &mut DeviceBuf<'_, f32>,
+    deq: &mut DeviceBuf<'_, f32>,
+    w8: &mut DeviceBuf<'_, i8>,
+    packed_slots: &mut DeviceBuf<'_, u32>,
+    g_plane: &mut DeviceBuf<'_, u16>,
+    d_bad: &mut DeviceBuf<'_, i32>,
+    d_recon_opt: Option<&mut DeviceBuf<'_, f32>>,
+    rows: usize,
+    cols: usize,
+    lr: f32,
+    inv_tokens: f32,
+    weight_decay: f32,
+    bc1_inv: f32,
+    bc2_inv: f32,
+    cb_lr_mult: f32,
+    cb_wd: f32,
+) -> Result<(), String> {
+    let mut n_i = rows as i32;
+    let mut k_i = cols as i32;
+    let mut kt_i = tbl.k_tiles as i32;
+    let num_slots = (rows / 4) * (cols / 4);
+
+    drv.zero_buf(d_cb)?;
+    let mut bp = [
+        grad,
+        packed_slots.as_param(),
+        g_plane.as_param(),
+        tbl.b4_perm.as_param(),
+        d_cb.as_param(),
+        arg_ptr(&mut n_i),
+        arg_ptr(&mut k_i),
+    ];
+    drv.launch(pk.uor_addr4_cb_bwd_accum, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut bp)?;
+
+    let (mut lr_c, mut it_c, mut b1_c, mut b2_c, mut cbm_c, mut cbw_c) = (lr, inv_tokens, bc1_inv, bc2_inv, cb_lr_mult, cb_wd);
+    let mut cp = [
+        cb_f32.as_param(),
+        cb_m.as_param(),
+        cb_v.as_param(),
+        d_cb.as_param(),
+        cb_i8.as_param(),
+        cb_col_i32.as_param(),
+        cb_inv_norm.as_param(),
+        arg_ptr(&mut lr_c),
+        arg_ptr(&mut it_c),
+        arg_ptr(&mut b1_c),
+        arg_ptr(&mut b2_c),
+        arg_ptr(&mut cbm_c),
+        arg_ptr(&mut cbw_c),
+        arg_ptr(&mut kt_i),
+    ];
+    drv.launch(pk.uor_addr4_cb_adamw_commit, (tbl.k_tiles as u32, 1, 1), (16, 1, 1), 0, &mut cp)?;
+
+    let eff_opt_rows = ((rows * cols) / opt_cols).min(opt_rows);
+    let (mut or_i, mut oc_i) = (eff_opt_rows as i32, opt_cols as i32);
+    let (mut lr_w, mut it_w, mut wd_w, mut b1_w, mut b2_w, mut max_w) = (lr, inv_tokens, weight_decay, bc1_inv, bc2_inv, 0.75f32);
+    let mut wp = [
+        w_q15.as_param(),
+        m_i4.as_param(),
+        m_scale.as_param(),
+        v_row.as_param(),
+        grad,
+        arg_ptr(&mut or_i),
+        arg_ptr(&mut oc_i),
+        arg_ptr(&mut lr_w),
+        arg_ptr(&mut it_w),
+        arg_ptr(&mut wd_w),
+        arg_ptr(&mut b1_w),
+        arg_ptr(&mut b2_w),
+        arg_ptr(&mut max_w),
+    ];
+    drv.launch(pk.lowstate_adamw_row_update, (eff_opt_rows as u32, 1, 1), (256, 1, 1), 0, &mut wp)?;
+
+    let null_ptr: CUdeviceptr = 0;
+    let rec_p = d_recon_opt.map(|b| b.as_param()).unwrap_or_else(|| null_param(&null_ptr));
+    let mut qp = [
+        w_q15.as_param(),
+        cb_i8.as_param(),
+        cb_col_i32.as_param(),
+        cb_inv_norm.as_param(),
+        tbl.b4_perm.as_param(),
+        deq.as_param(),
+        w8.as_param(),
+        packed_slots.as_param(),
+        g_plane.as_param(),
+        d_bad.as_param(),
+        rec_p,
+        arg_ptr(&mut n_i),
+        arg_ptr(&mut k_i),
+        arg_ptr(&mut kt_i),
+    ];
+    drv.launch(pk.uor_addr4_quantize_expand_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -7144,5 +7591,455 @@ pub fn run_verify_p2b() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     println!("\n[VERIFY-P2B] ALL CHECKS PASSED");
+    Ok(())
+}
+
+/// Phase 2 / P2-C Verification (`--verify-p2c`):
+/// - `[G-P2C-CHUNK-SCAN]`: 2-pass exact chunkwise-parallel V11-F backward scan vs sequential scan
+///   (`B=2, T=512, W=128` + `B=6, T=2048, W=256`, all 8 heads incl. Head 7) + CPU `seq_bwd_scan_ref`
+/// - `[G-P2C-LOWSTATE-OPT]`: `4.77x` Low-State (`Q15 + Packed INT4 m + Row-RMS`) optimizer == CPU `0` mismatches
+///   + `UOR-ADDR-Tile4` & `Ham2` Q15 quantize-expand `0` mismatches + VRAM ratio `>= 4.70x`
+pub fn run_verify_p2c() -> Result<(), Box<dyn std::error::Error>> {
+    println!("=== UOR-R4 Phase 2 / P2-C Verification (`--verify-p2c`) ===");
+    let drv = CudaDriver::new(0)?;
+    let pk = P13Kernels::load(&drv)?;
+    let g1_mod = drv.load_ptx(GATE1_PTX)?;
+    let f_seq = drv.get_function(g1_mod, "hopf_qkn_m10_seq_bwd_scan_kernel")?;
+    let f_mat = drv.get_function(g1_mod, "hopf_qkn_m10_chunk_bwd_mat_kernel")?;
+    let f_p1 = drv.get_function(g1_mod, "hopf_qkn_m10_chunk_bwd_pass1_kernel")?;
+    let f_pre = drv.get_function(g1_mod, "hopf_qkn_m10_chunk_bwd_prefix_kernel")?;
+    let f_p2 = drv.get_function(g1_mod, "hopf_qkn_m10_chunk_bwd_pass2_kernel")?;
+    let mut seed = 0x5032_4301u64;
+
+    // 1. [G-P2C-CHUNK-SCAN] B=2 T=512 W=128 AND B=6 T=2048 W=256 across ALL 8 heads (incl. Head 7)
+    for &(b_len, t_len, w_len, tag) in &[(2usize, 512usize, 128usize, "B2_T512_W128"), (6usize, 2048usize, 256usize, "B6_T2048_W256")] {
+        let (d_model, nh) = (512usize, 8usize);
+        let d_head = d_model / nh;
+        let warps_per_head = d_head / 32;
+        let n_tok = b_len * t_len;
+        let n_chunks = t_len / w_len;
+
+        let mut saved_normed = vec![0i32; n_tok * d_model];
+        let mut saved_v_proj = vec![0i32; n_tok * d_model];
+        let mut saved_kq_sh = vec![0i16; n_tok * nh * 32];
+        let mut saved_beta_q8 = vec![0u16; n_tok * nh];
+        let mut saved_hmem_q18 = vec![0i32; n_tok * nh * 16 * d_head];
+        let mut d_carrier_init = vec![0.0f32; n_tok * d_model];
+        let mut w_conv = vec![0i16; 4 * d_model];
+        let mut w_sh_out = vec![2048i16; d_model];
+
+        for v in &mut saved_normed { seed = splitmix64(seed); *v = ((seed % 257) as i32) - 128; }
+        for v in &mut saved_v_proj { seed = splitmix64(seed); *v = ((seed % 2049) as i32) - 1024; }
+        for v in &mut saved_kq_sh { seed = splitmix64(seed); *v = ((seed % 129) as i16) - 64; }
+        for v in &mut saved_beta_q8 { seed = splitmix64(seed); *v = 8 + (seed % 56) as u16; }
+        for v in &mut saved_hmem_q18 { seed = splitmix64(seed); *v = ((seed % 16385) as i32) - 8192; }
+        for v in &mut d_carrier_init { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.6; }
+        for v in &mut w_conv { seed = splitmix64(seed); *v = ((seed % 321) as i16) - 160; }
+        for v in &mut w_sh_out { seed = splitmix64(seed); *v = 1024 + ((seed % 1024) as i16); }
+
+        let mut d_norm = drv.htod_copy(&saved_normed)?;
+        let mut d_vp = drv.htod_copy(&saved_v_proj)?;
+        let mut d_kq = drv.htod_copy(&saved_kq_sh)?;
+        let mut d_beta = drv.htod_copy(&saved_beta_q8)?;
+        let mut d_hmem = drv.htod_copy(&saved_hmem_q18)?;
+        let mut d_wc = drv.htod_copy(&w_conv)?;
+        let mut d_wout = drv.htod_copy(&w_sh_out)?;
+
+        // Run Sequential baseline
+        let mut d_car_seq = drv.htod_copy(&d_carrier_init)?;
+        let mut d_v_seq = drv.alloc_zeros::<f32>(n_tok * d_model)?;
+        let mut d_bkq_seq = drv.alloc_zeros::<f32>(n_tok * nh * warps_per_head * 32)?;
+        let mut d_bdb_seq = drv.alloc_zeros::<f32>(n_tok * nh * warps_per_head)?;
+        let mut d_gwc_seq = drv.alloc_zeros::<f32>(4 * d_model)?;
+        let mut d_gwo_seq = drv.alloc_zeros::<f32>(d_model)?;
+        let mut d_fuse_seq = drv.alloc_zeros::<u32>(4)?;
+        let mut d_gt4_seq = drv.alloc_zeros::<u32>(1)?;
+        let (mut slot_i, mut bi, mut ti, mut di, mut nhi, mut wi, mut ci) =
+            (0i32, b_len as i32, t_len as i32, d_model as i32, nh as i32, w_len as i32, n_chunks as i32);
+
+        let mut p_seq = [
+            d_norm.as_param(), d_vp.as_param(), d_kq.as_param(), d_beta.as_param(), d_hmem.as_param(),
+            d_wc.as_param(), d_wout.as_param(), d_car_seq.as_param(), d_v_seq.as_param(),
+            d_bkq_seq.as_param(), d_bdb_seq.as_param(), d_gwc_seq.as_param(), d_gwo_seq.as_param(),
+            d_fuse_seq.as_param(), d_gt4_seq.as_param(),
+            arg_ptr(&mut slot_i), arg_ptr(&mut bi), arg_ptr(&mut ti), arg_ptr(&mut di), arg_ptr(&mut nhi),
+        ];
+        unsafe {
+            drv.launch(f_seq, (b_len as u32, nh as u32, warps_per_head as u32), (32, 1, 1), 0, &mut p_seq)?;
+        }
+
+        // Run 2-Pass Chunkwise-Parallel Scan
+        let mut d_car_chk = drv.htod_copy(&d_carrier_init)?;
+        let mut d_v_chk = drv.alloc_zeros::<f32>(n_tok * d_model)?;
+        let mut d_bkq_chk = drv.alloc_zeros::<f32>(n_tok * nh * warps_per_head * 32)?;
+        let mut d_bdb_chk = drv.alloc_zeros::<f32>(n_tok * nh * warps_per_head)?;
+        let mut d_gwc_chk = drv.alloc_zeros::<f32>(4 * d_model)?;
+        let mut d_gwo_chk = drv.alloc_zeros::<f32>(d_model)?;
+        let mut d_fuse_chk = drv.alloc_zeros::<u32>(4)?;
+        let mut d_gt4_chk = drv.alloc_zeros::<u32>(1)?;
+
+        let bc_tot = b_len * n_chunks;
+        let mut d_cm = drv.alloc_zeros::<f32>(bc_tot * nh * 256)?;
+        let mut d_loc = drv.alloc_zeros::<f32>(bc_tot * nh * 16 * d_head)?;
+        let mut d_init = drv.alloc_zeros::<f32>(bc_tot * nh * 16 * d_head)?;
+        let mut d_tail = drv.alloc_zeros::<f32>(bc_tot * d_model * 3)?;
+
+        let mut p_mat = [
+            d_kq.as_param(), d_beta.as_param(), d_cm.as_param(),
+            arg_ptr(&mut bi), arg_ptr(&mut ti), arg_ptr(&mut wi), arg_ptr(&mut nhi),
+        ];
+        let mut p_p1 = [
+            d_norm.as_param(), d_vp.as_param(), d_kq.as_param(), d_beta.as_param(), d_hmem.as_param(),
+            d_wc.as_param(), d_wout.as_param(), d_car_chk.as_param(), d_loc.as_param(), d_tail.as_param(),
+            arg_ptr(&mut bi), arg_ptr(&mut ti), arg_ptr(&mut wi), arg_ptr(&mut di), arg_ptr(&mut nhi),
+        ];
+        let mut p_pre = [
+            d_cm.as_param(), d_loc.as_param(), d_init.as_param(),
+            arg_ptr(&mut bi), arg_ptr(&mut ci), arg_ptr(&mut di), arg_ptr(&mut nhi),
+        ];
+        let mut p_p2 = [
+            d_norm.as_param(), d_vp.as_param(), d_kq.as_param(), d_beta.as_param(), d_hmem.as_param(),
+            d_wc.as_param(), d_wout.as_param(), d_car_chk.as_param(), d_v_chk.as_param(),
+            d_bkq_chk.as_param(), d_bdb_chk.as_param(), d_gwc_chk.as_param(), d_gwo_chk.as_param(),
+            d_fuse_chk.as_param(), d_gt4_chk.as_param(), d_init.as_param(), d_tail.as_param(),
+            arg_ptr(&mut slot_i), arg_ptr(&mut bi), arg_ptr(&mut ti), arg_ptr(&mut wi), arg_ptr(&mut di), arg_ptr(&mut nhi),
+        ];
+        unsafe {
+            drv.launch(f_mat, (bc_tot as u32, nh as u32, 1), (16, 16, 1), 0, &mut p_mat)?;
+            drv.launch(f_p1, (bc_tot as u32, nh as u32, warps_per_head as u32), (32, 1, 1), 0, &mut p_p1)?;
+            drv.launch(f_pre, (b_len as u32, nh as u32, warps_per_head as u32), (32, 1, 1), 0, &mut p_pre)?;
+            drv.launch(f_p2, (bc_tot as u32, nh as u32, warps_per_head as u32), (32, 1, 1), 0, &mut p_p2)?;
+        }
+        drv.synchronize()?;
+
+        let mut max_rel = 0.0f64;
+        let mut min_cos = 1.0f64;
+        for (lbl, g_s, g_c) in [
+            ("d_carrier", drv.dtoh_copy(&d_car_seq)?, drv.dtoh_copy(&d_car_chk)?),
+            ("d_v_out", drv.dtoh_copy(&d_v_seq)?, drv.dtoh_copy(&d_v_chk)?),
+            ("bwd_kq_part", drv.dtoh_copy(&d_bkq_seq)?, drv.dtoh_copy(&d_bkq_chk)?),
+            ("bwd_db_part", drv.dtoh_copy(&d_bdb_seq)?, drv.dtoh_copy(&d_bdb_chk)?),
+            ("grad_w_conv", drv.dtoh_copy(&d_gwc_seq)?, drv.dtoh_copy(&d_gwc_chk)?),
+            ("grad_w_sh_out", drv.dtoh_copy(&d_gwo_seq)?, drv.dtoh_copy(&d_gwo_chk)?),
+        ] {
+            let s64: Vec<f64> = g_s.iter().map(|&x| x as f64).collect();
+            let c64: Vec<f64> = g_c.iter().map(|&x| x as f64).collect();
+            let (rel, cos) = rel_l2_and_cos_f64(&c64, &s64);
+            max_rel = max_rel.max(rel);
+            min_cos = min_cos.min(cos);
+            assert!(rel < 1e-5 && cos > 0.999999, "chunk scan {tag} {lbl} mismatch: rel={rel} cos={cos}");
+        }
+        assert_eq!(drv.dtoh_copy(&d_fuse_seq)?, drv.dtoh_copy(&d_fuse_chk)?, "fuse_counts mismatch on {tag}");
+        assert_eq!(drv.dtoh_copy(&d_gt4_seq)?, drv.dtoh_copy(&d_gt4_chk)?, "dhmem_gt4 mismatch on {tag}");
+        println!("  [G-P2C-CHUNK-SCAN] {tag} (all 8 heads incl. Head 7): max_rel={max_rel:.3e} (<1e-5) min_cos={min_cos:.8} (>0.999999) + exact fuses | PASS");
+    }
+
+    // Spot-check GPU seq/chunk scan vs uor_r4_core::p2c_opt_scan::seq_bwd_scan_ref on Head 7 pure recurrence
+    {
+        let (_b_len, t_len, d_model, nh) = (1usize, 64usize, 256usize, 8usize);
+        let d_head = d_model / nh; // 32 -> 1 warp/head
+        let saved_normed = vec![0i32; t_len * d_model];
+        let saved_v_proj = vec![0i32; t_len * d_model];
+        let mut saved_kq_sh = vec![0i16; t_len * nh * 32];
+        let mut saved_beta_q8 = vec![0u16; t_len * nh];
+        let saved_hmem_q18 = vec![0i32; t_len * nh * HMEM_MODES * d_head];
+        let mut d_car = vec![0.0f32; t_len * d_model];
+        for v in &mut saved_kq_sh { seed = splitmix64(seed); *v = ((seed % 129) as i16) - 64; }
+        for v in &mut saved_beta_q8 { seed = splitmix64(seed); *v = 8 + (seed % 48) as u16; }
+        for v in &mut d_car { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.4; }
+        let w_conv = vec![0i16; 4 * d_model];
+        let w_sh_out = vec![1024i16; d_model]; // 1.0
+
+        let mut d_norm = drv.htod_copy(&saved_normed)?;
+        let mut d_vp = drv.htod_copy(&saved_v_proj)?;
+        let mut d_kq = drv.htod_copy(&saved_kq_sh)?;
+        let mut d_beta = drv.htod_copy(&saved_beta_q8)?;
+        let mut d_hmem = drv.htod_copy(&saved_hmem_q18)?;
+        let mut d_wc = drv.htod_copy(&w_conv)?;
+        let mut d_wout = drv.htod_copy(&w_sh_out)?;
+        let mut d_car_g = drv.htod_copy(&d_car)?;
+        let mut d_v_g = drv.alloc_zeros::<f32>(t_len * d_model)?;
+        let mut d_bkq_g = drv.alloc_zeros::<f32>(t_len * nh * 32)?;
+        let mut d_bdb_g = drv.alloc_zeros::<f32>(t_len * nh)?;
+        let mut d_gwc_g = drv.alloc_zeros::<f32>(4 * d_model)?;
+        let mut d_gwo_g = drv.alloc_zeros::<f32>(d_model)?;
+        let mut d_fuse_g = drv.alloc_zeros::<u32>(4)?;
+        let mut d_gt4_g = drv.alloc_zeros::<u32>(1)?;
+        let (mut slot_i, mut bi, mut ti, mut di, mut nhi, mut wi, mut ci) = (0i32, 1i32, t_len as i32, d_model as i32, nh as i32, 16i32, 4i32);
+        let mut d_cm = drv.alloc_zeros::<f32>(4 * nh * 256)?;
+        let mut d_loc = drv.alloc_zeros::<f32>(4 * nh * 16 * d_head)?;
+        let mut d_init = drv.alloc_zeros::<f32>(4 * nh * 16 * d_head)?;
+        let mut d_tail = drv.alloc_zeros::<f32>(4 * d_model * 3)?;
+
+        let mut p_mat = [d_kq.as_param(), d_beta.as_param(), d_cm.as_param(), arg_ptr(&mut bi), arg_ptr(&mut ti), arg_ptr(&mut wi), arg_ptr(&mut nhi)];
+        let mut p_p1 = [d_norm.as_param(), d_vp.as_param(), d_kq.as_param(), d_beta.as_param(), d_hmem.as_param(), d_wc.as_param(), d_wout.as_param(), d_car_g.as_param(), d_loc.as_param(), d_tail.as_param(), arg_ptr(&mut bi), arg_ptr(&mut ti), arg_ptr(&mut wi), arg_ptr(&mut di), arg_ptr(&mut nhi)];
+        let mut p_pre = [d_cm.as_param(), d_loc.as_param(), d_init.as_param(), arg_ptr(&mut bi), arg_ptr(&mut ci), arg_ptr(&mut di), arg_ptr(&mut nhi)];
+        let mut p_p2 = [d_norm.as_param(), d_vp.as_param(), d_kq.as_param(), d_beta.as_param(), d_hmem.as_param(), d_wc.as_param(), d_wout.as_param(), d_car_g.as_param(), d_v_g.as_param(), d_bkq_g.as_param(), d_bdb_g.as_param(), d_gwc_g.as_param(), d_gwo_g.as_param(), d_fuse_g.as_param(), d_gt4_g.as_param(), d_init.as_param(), d_tail.as_param(), arg_ptr(&mut slot_i), arg_ptr(&mut bi), arg_ptr(&mut ti), arg_ptr(&mut wi), arg_ptr(&mut di), arg_ptr(&mut nhi)];
+        unsafe {
+            drv.launch(f_mat, (4, nh as u32, 1), (16, 16, 1), 0, &mut p_mat)?;
+            drv.launch(f_p1, (4, nh as u32, 1), (32, 1, 1), 0, &mut p_p1)?;
+            drv.launch(f_pre, (1, nh as u32, 1), (32, 1, 1), 0, &mut p_pre)?;
+            drv.launch(f_p2, (4, nh as u32, 1), (32, 1, 1), 0, &mut p_p2)?;
+        }
+        drv.synchronize()?;
+        let gpu_dv = drv.dtoh_copy(&d_v_g)?;
+        let head = 7usize;
+        let dim = head * d_head + 3;
+        let mut dr_cpu = vec![0.0f32; t_len];
+        let mut q_cpu = vec![[0.0f32; HMEM_MODES]; t_len];
+        let mut k_cpu = vec![[0.0f32; HMEM_MODES]; t_len];
+        let mut b_cpu = vec![0.0f32; t_len];
+        let err_live = vec![true; t_len];
+        for t in 0..t_len {
+            dr_cpu[t] = d_car[t * d_model + dim];
+            let ht = t * nh + head;
+            b_cpu[t] = (saved_beta_q8[ht] as f32) / 256.0;
+            for m in 0..HMEM_MODES {
+                q_cpu[t][m] = (saved_kq_sh[ht * 32 + m] as f32) / 256.0;
+                k_cpu[t][m] = if t > 0 { (saved_kq_sh[(ht - nh) * 32 + m] as f32) / 256.0 } else { 0.0 };
+            }
+        }
+        let cpu_out = seq_bwd_scan_ref(&dr_cpu, &q_cpu, &k_cpu, &b_cpu, 1023.0 / 1024.0, &err_live)?;
+        let gpu_dv_c: Vec<f64> = (0..t_len).map(|t| gpu_dv[t * d_model + dim] as f64).collect();
+        let cpu_dv_c: Vec<f64> = cpu_out.d_err.iter().map(|&x| x as f64).collect();
+        let (rel, cos) = rel_l2_and_cos_f64(&gpu_dv_c, &cpu_dv_c);
+        assert!(rel < 1e-6 && cos > 0.999999, "Head 7 CPU ref mismatch: rel={rel}");
+        println!("  [G-P2C-CPU-REF] Head 7 (decay=1023/1024) GPU chunk scan == p2c_opt_scan::seq_bwd_scan_ref: rel_l2={rel:.3e} cos={cos:.8} | PASS");
+    }
+
+    // 2. [G-P2C-LOWSTATE-OPT] Row-wise Q15+INT4 optimizer == CPU `0` mismatches + Q15 quantize == FP32 + VRAM ratio >= 4.70x
+    {
+        for &(rows, cols, tag) in &[(32usize, 512usize, "32x512"), (16usize, 192usize, "16x192")] {
+            let mut w_q15 = vec![0i16; rows * cols];
+            let mut m_i4 = vec![0x77u8; rows * (cols / 2)];
+            let mut m_scale = vec![0.0f32; rows];
+            let mut v_row = vec![0.0f32; rows];
+            let mut grad = vec![0.0f32; rows * cols];
+            for v in &mut w_q15 { seed = splitmix64(seed); *v = ((seed % 40001) as i16) - 20000; }
+            for v in &mut m_i4 { seed = splitmix64(seed); *v = (((seed % 15) as u8) & 0x0F) | ((((seed >> 8) % 15) as u8) << 4); }
+            for v in &mut m_scale { seed = splitmix64(seed); *v = ((seed & 0xFFFF) as f32) / 65535.0 * 0.2; }
+            for v in &mut v_row { seed = splitmix64(seed); *v = 0.001 + ((seed & 0xFFFF) as f32) / 65535.0 * 0.05; }
+            for v in &mut grad { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 400.0; }
+
+            let (lr, inv_t, wd, b1, b2, max_w) = (0.002f32, 1.0f32 / 128.0f32, 0.01f32, 1.0 / 0.9, 1.0 / 0.999, 0.75f32);
+            let mut cpu_w = w_q15.clone();
+            let mut cpu_m = m_i4.clone();
+            let mut cpu_ms = m_scale.clone();
+            let mut cpu_vr = v_row.clone();
+            for r in 0..rows {
+                lowstate_opt_step_row(
+                    &mut cpu_w[r * cols..(r + 1) * cols],
+                    &mut cpu_m[r * (cols / 2)..(r + 1) * (cols / 2)],
+                    &mut cpu_ms[r], &mut cpu_vr[r],
+                    &grad[r * cols..(r + 1) * cols],
+                    lr, inv_t, wd, b1, b2, max_w,
+                );
+            }
+
+            let mut d_w = drv.htod_copy(&w_q15)?;
+            let mut d_m = drv.htod_copy(&m_i4)?;
+            let mut d_ms = drv.htod_copy(&m_scale)?;
+            let mut d_vr = drv.htod_copy(&v_row)?;
+            let mut d_g = drv.htod_copy(&grad)?;
+            let (mut ri, mut ci, mut lri, mut iti, mut wdi, mut b1i, mut b2i, mut mwi) =
+                (rows as i32, cols as i32, lr, inv_t, wd, b1, b2, max_w);
+            let mut p = [
+                d_w.as_param(), d_m.as_param(), d_ms.as_param(), d_vr.as_param(), d_g.as_param(),
+                arg_ptr(&mut ri), arg_ptr(&mut ci), arg_ptr(&mut lri), arg_ptr(&mut iti), arg_ptr(&mut wdi),
+                arg_ptr(&mut b1i), arg_ptr(&mut b2i), arg_ptr(&mut mwi),
+            ];
+            unsafe {
+                drv.launch(pk.lowstate_adamw_row_update, (rows as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+            }
+            drv.synchronize()?;
+            let gpu_w = drv.dtoh_copy(&d_w)?;
+            let gpu_m = drv.dtoh_copy(&d_m)?;
+            let w_mism = gpu_w.iter().zip(&cpu_w).filter(|(a, b)| a != b).count();
+            let m_mism = gpu_m.iter().zip(&cpu_m).filter(|(a, b)| a != b).count();
+            assert_eq!(w_mism, 0, "lowstate_adamw_row_update {tag} w_q15 mismatch={w_mism}");
+            assert_eq!(m_mism, 0, "lowstate_adamw_row_update {tag} m_i4 mismatch={m_mism}");
+
+            // Also verify uor_addr4_quantize_expand_q15 == uor_addr4_quantize_expand when cols==512
+            if cols == 512 {
+                let rows4 = 64usize; // 64x512
+                let mut w4_q15 = vec![0i16; rows4 * 512];
+                for v in &mut w4_q15 { seed = splitmix64(seed); *v = ((seed % 20001) as i16) - 10000; }
+                let w4_f32: Vec<f32> = w4_q15.iter().map(|&q| (q as f32) / 32768.0).collect();
+                let mut ua4 = UorAddr4Tables::build(&drv, 32)?;
+                let mut d_wf = drv.htod_copy(&w4_f32)?;
+                let mut d_wq = drv.htod_copy(&w4_q15)?;
+                let mut ub4 = UorAddr4Block::alloc(&drv, 1, rows4, 512, 32, true)?;
+                let mut d_bad1 = drv.alloc_zeros::<i32>(1)?;
+                let mut d_bad2 = drv.alloc_zeros::<i32>(1)?;
+                let mut d_rec1 = drv.alloc_zeros::<f32>(2)?;
+                let mut d_rec2 = drv.alloc_zeros::<f32>(2)?;
+                let mut d_deq1 = drv.alloc_zeros::<f32>(rows4 * 512)?;
+                let mut d_deq2 = drv.alloc_zeros::<f32>(rows4 * 512)?;
+                let mut d_w8_1 = drv.alloc_zeros::<i8>(rows4 * 512)?;
+                let mut d_ps_1 = drv.alloc_zeros::<u32>((rows4 / 4) * (512 / 4))?;
+                let mut d_gp_1 = drv.alloc_zeros::<u16>((rows4 / 4) * (512 / 64))?;
+                unsafe {
+                    launch_uor_addr4_init_lowstate_matrix(
+                        &drv, &pk, &mut ua4, &mut d_wf, &mut d_wq,
+                        &mut ub4.up_cb_f32, &mut ub4.up_cb_i8, &mut ub4.up_cb_col_i32, &mut ub4.up_cb_inv_norm,
+                        &mut d_deq1, &mut d_w8_1, &mut d_ps_1, &mut d_gp_1, &mut d_bad1, &mut d_rec1, rows4, 512,
+                    )?;
+                }
+                let (mut n4i, mut k4i, mut kt4i) = (rows4 as i32, 512i32, 32i32);
+                let num_slots = (rows4 / 4) * (512 / 4);
+                let w4_re_f32: Vec<f32> = w4_q15.iter().map(|&q| (q as f32) / 32768.0).collect();
+                let mut d_wf_exact = drv.htod_copy(&w4_re_f32)?;
+                let mut qf_p = [
+                    d_wf_exact.as_param(), ub4.up_cb_i8.as_param(), ub4.up_cb_col_i32.as_param(),
+                    ub4.up_cb_inv_norm.as_param(), ua4.b4_perm.as_param(), d_deq2.as_param(),
+                    ub4.up_w8.as_param(), ub4.up_packed_slots.as_param(), ub4.up_g.as_param(),
+                    d_bad2.as_param(), d_rec2.as_param(), arg_ptr(&mut n4i), arg_ptr(&mut k4i), arg_ptr(&mut kt4i),
+                ];
+                let mut qq_p = [
+                    d_wq.as_param(), ub4.up_cb_i8.as_param(), ub4.up_cb_col_i32.as_param(),
+                    ub4.up_cb_inv_norm.as_param(), ua4.b4_perm.as_param(), d_deq1.as_param(),
+                    d_w8_1.as_param(), d_ps_1.as_param(), d_gp_1.as_param(),
+                    d_bad1.as_param(), d_rec1.as_param(), arg_ptr(&mut n4i), arg_ptr(&mut k4i), arg_ptr(&mut kt4i),
+                ];
+                drv.zero_buf(&mut d_rec1)?;
+                unsafe {
+                    drv.launch(pk.uor_addr4_quantize_expand_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qq_p)?;
+                    drv.launch(pk.uor_addr4_quantize_expand, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qf_p)?;
+                }
+                drv.synchronize()?;
+                assert_eq!(drv.dtoh_copy(&d_ps_1)?, drv.dtoh_copy(&ub4.up_packed_slots)?, "uor_addr4_q15 packed_slots mismatch");
+                assert_eq!(drv.dtoh_copy(&d_gp_1)?, drv.dtoh_copy(&ub4.up_g)?, "uor_addr4_q15 g_plane mismatch");
+                assert_eq!(drv.dtoh_copy(&d_w8_1)?, drv.dtoh_copy(&ub4.up_w8)?, "uor_addr4_q15 w8 mismatch");
+                assert_eq!(drv.dtoh_copy(&d_deq1)?, drv.dtoh_copy(&d_deq2)?, "uor_addr4_q15 deq mismatch");
+            }
+        }
+
+        // Verify hopf2i_ham_lowstate_adamw_update + hopf2i_ham_quantize_expand_q15 == CPU + FP32
+        {
+            let (rows, cols, r) = (16usize, 512usize, 2usize);
+            let n_rg = rows / 4;
+            let q_cols = cols * r; // 1024
+            let mut q_w15 = vec![0i16; n_rg * q_cols];
+            let mut q_mi4 = vec![0x77u8; n_rg * (q_cols / 2)];
+            let mut q_ms = vec![0.0f32; n_rg];
+            let mut q_vr = vec![0.0f32; n_rg];
+            let mut grad = vec![0.0f32; rows * cols];
+            for v in &mut q_w15 { seed = splitmix64(seed); *v = ((seed % 32001) as i16) - 16000; }
+            for v in &mut q_mi4 { seed = splitmix64(seed); *v = (((seed % 15) as u8) & 0x0F) | ((((seed >> 8) % 15) as u8) << 4); }
+            for v in &mut q_ms { seed = splitmix64(seed); *v = ((seed & 0xFFFF) as f32) / 65535.0 * 0.2; }
+            for v in &mut q_vr { seed = splitmix64(seed); *v = 0.001 + ((seed & 0xFFFF) as f32) / 65535.0 * 0.05; }
+            for v in &mut grad { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 400.0; }
+
+            let (lr, inv_t, wd, b1, b2, max_q) = (0.002f32, 1.0f32 / 128.0f32, 0.01f32, 1.0 / 0.9, 1.0 / 0.999, 0.75f32);
+            let mut cpu_w = q_w15.clone();
+            let mut cpu_m = q_mi4.clone();
+            let mut cpu_ms = q_ms.clone();
+            let mut cpu_vr = q_vr.clone();
+            let g_cols_4 = cols / 4;
+            for rg in 0..n_rg {
+                let mut dq_row = vec![0.0f32; q_cols];
+                let r0 = rg * 4;
+                for bg in 0..g_cols_4 {
+                    let c0 = bg * 4;
+                    let m00 = grad[r0 * cols + c0]; let m01 = grad[r0 * cols + c0 + 1]; let m02 = grad[r0 * cols + c0 + 2]; let m03 = grad[r0 * cols + c0 + 3];
+                    let m10 = grad[(r0 + 1) * cols + c0]; let m11 = grad[(r0 + 1) * cols + c0 + 1]; let m12 = grad[(r0 + 1) * cols + c0 + 2]; let m13 = grad[(r0 + 1) * cols + c0 + 3];
+                    let m20 = grad[(r0 + 2) * cols + c0]; let m21 = grad[(r0 + 2) * cols + c0 + 1]; let m22 = grad[(r0 + 2) * cols + c0 + 2]; let m23 = grad[(r0 + 2) * cols + c0 + 3];
+                    let m30 = grad[(r0 + 3) * cols + c0]; let m31 = grad[(r0 + 3) * cols + c0 + 1]; let m32 = grad[(r0 + 3) * cols + c0 + 2]; let m33 = grad[(r0 + 3) * cols + c0 + 3];
+                    let off = bg * r * 4;
+                    dq_row[off]     =  m00 + m11 + m22 + m33;
+                    dq_row[off + 1] = -m01 + m10 - m23 + m32;
+                    dq_row[off + 2] = -m02 + m13 + m20 - m31;
+                    dq_row[off + 3] = -m03 - m12 + m21 + m30;
+                    dq_row[off + 4] =  m00 + m11 - m22 - m33;
+                    dq_row[off + 5] = -m01 + m10 + m23 - m32;
+                    dq_row[off + 6] =  m02 - m13 + m20 - m31;
+                    dq_row[off + 7] =  m03 + m12 + m21 + m30;
+                }
+                lowstate_opt_step_row(
+                    &mut cpu_w[rg * q_cols..(rg + 1) * q_cols],
+                    &mut cpu_m[rg * (q_cols / 2)..(rg + 1) * (q_cols / 2)],
+                    &mut cpu_ms[rg], &mut cpu_vr[rg],
+                    &dq_row, lr, inv_t, wd, b1, b2, max_q,
+                );
+            }
+
+            let mut d_w = drv.htod_copy(&q_w15)?;
+            let mut d_m = drv.htod_copy(&q_mi4)?;
+            let mut d_ms = drv.htod_copy(&q_ms)?;
+            let mut d_vr = drv.htod_copy(&q_vr)?;
+            let mut d_g = drv.htod_copy(&grad)?;
+            let mut d_rgt = drv.alloc_zeros::<u8>(n_rg)?;
+            let (mut ni, mut ki, mut ri, mut lri, mut iti, mut wdi, mut b1i, mut b2i, mut mqi) =
+                (rows as i32, cols as i32, r as i32, lr, inv_t, wd, b1, b2, max_q);
+            let mut p = [
+                d_w.as_param(), d_m.as_param(), d_ms.as_param(), d_vr.as_param(), d_g.as_param(), d_rgt.as_param(),
+                arg_ptr(&mut ni), arg_ptr(&mut ki), arg_ptr(&mut ri), arg_ptr(&mut lri), arg_ptr(&mut iti),
+                arg_ptr(&mut wdi), arg_ptr(&mut b1i), arg_ptr(&mut b2i), arg_ptr(&mut mqi),
+            ];
+            unsafe {
+                drv.launch(pk.hopf2i_ham_lowstate_adamw_update, (n_rg as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+            }
+            drv.synchronize()?;
+            let gpu_w = drv.dtoh_copy(&d_w)?;
+            let gpu_m = drv.dtoh_copy(&d_m)?;
+            assert_eq!(gpu_w, cpu_w, "hopf2i_ham_lowstate w_q15 mismatch");
+            assert_eq!(gpu_m, cpu_m, "hopf2i_ham_lowstate m_i4 mismatch");
+
+            // Check hopf2i_ham_quantize_expand_q15 == hopf2i_ham_quantize_expand
+            let mut htbl = Hopf2IHamTables::build(&drv, 2, 0)?;
+            let mut d_deq1 = drv.alloc_zeros::<f32>(rows * cols)?;
+            let mut d_deq2 = drv.alloc_zeros::<f32>(rows * cols)?;
+            let mut d_wa1 = drv.alloc_zeros::<i8>(rows * cols)?;
+            let mut d_wa2 = drv.alloc_zeros::<i8>(rows * cols)?;
+            let mut d_wb1 = drv.alloc_zeros::<i8>(rows * cols)?;
+            let mut d_wb2 = drv.alloc_zeros::<i8>(rows * cols)?;
+            let mut d_gp1 = drv.alloc_zeros::<u16>(n_rg * (cols / 64))?;
+            let mut d_gp2 = drv.alloc_zeros::<u16>(n_rg * (cols / 64))?;
+            let mut d_ov1 = drv.alloc_zeros::<i32>(1)?;
+            let mut d_ov2 = drv.alloc_zeros::<i32>(1)?;
+            let mut d_bd1 = drv.alloc_zeros::<i32>(1)?;
+            let mut d_bd2 = drv.alloc_zeros::<i32>(1)?;
+            let q_f32: Vec<f32> = gpu_w.iter().map(|&x| (x as f32) / 32768.0).collect();
+            let mut d_qf = drv.htod_copy(&q_f32)?;
+            let null_ptr: CUdeviceptr = 0;
+            let (mut fm0, ng_groups) = (0i32, n_rg * (cols / 64));
+            let mut hq_p = [
+                d_w.as_param(), htbl.quats_f32.as_param(), htbl.coset_table.as_param(), htbl.z_phi_a.as_param(), htbl.z_phi_b.as_param(),
+                d_deq1.as_param(), d_wa1.as_param(), d_wb1.as_param(), d_gp1.as_param(),
+                null_param(&null_ptr), null_param(&null_ptr), d_ov1.as_param(), d_bd1.as_param(), null_param(&null_ptr),
+                d_rgt.as_param(), arg_ptr(&mut ni), arg_ptr(&mut ki), arg_ptr(&mut ri), arg_ptr(&mut fm0),
+            ];
+            let mut hf_p = [
+                d_qf.as_param(), htbl.quats_f32.as_param(), htbl.coset_table.as_param(), htbl.z_phi_a.as_param(), htbl.z_phi_b.as_param(),
+                d_deq2.as_param(), d_wa2.as_param(), d_wb2.as_param(), d_gp2.as_param(),
+                null_param(&null_ptr), null_param(&null_ptr), d_ov2.as_param(), d_bd2.as_param(), null_param(&null_ptr),
+                d_rgt.as_param(), arg_ptr(&mut ni), arg_ptr(&mut ki), arg_ptr(&mut ri), arg_ptr(&mut fm0),
+            ];
+            unsafe {
+                drv.launch(pk.hopf2i_ham_quantize_expand_q15, (ng_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut hq_p)?;
+                drv.launch(pk.hopf2i_ham_quantize_expand, (ng_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut hf_p)?;
+            }
+            drv.synchronize()?;
+            assert_eq!(drv.dtoh_copy(&d_wa1)?, drv.dtoh_copy(&d_wa2)?, "hopf2i_ham_q15 w8_a mismatch");
+            assert_eq!(drv.dtoh_copy(&d_wb1)?, drv.dtoh_copy(&d_wb2)?, "hopf2i_ham_q15 w8_b mismatch");
+            assert_eq!(drv.dtoh_copy(&d_gp1)?, drv.dtoh_copy(&d_gp2)?, "hopf2i_ham_q15 g_plane mismatch");
+            assert_eq!(drv.dtoh_copy(&d_deq1)?, drv.dtoh_copy(&d_deq2)?, "hopf2i_ham_q15 deq mismatch");
+            let _ = ng_groups;
+        }
+
+        let r_ham = lowstate_vram_ratio(120 * 192 / 4, 512 * 2);
+        let r_s3c_up = lowstate_vram_ratio(240 * 64, 512);
+        let r_s3c_dn = lowstate_vram_ratio((240 * 512 * 64) / 512, 512);
+        let s3c_ls = 12 * (lowstate_vram_bytes(240 * 64, 512) + lowstate_vram_bytes((240 * 512 * 64) / 512, 512));
+        let s3c_fp = 12usize * (240 * 64 * 512 * 2) * 12;
+        let s3c_ratio = (s3c_fp as f64) / (s3c_ls as f64);
+        assert!(r_ham >= 4.70 && r_s3c_up >= 4.70 && r_s3c_dn >= 4.70 && s3c_ratio >= 4.70);
+        println!(
+            "  [G-P2C-LOWSTATE-OPT] row_update + ham2_lowstate == CPU (0 i16/u8 mismatches) + q15 expand == FP32 (0 mismatches) | H2-S3P={r_ham:.2}x S3C-Full={s3c_ratio:.2}x ({:.1} vs {:.1} MiB) | PASS",
+            (s3c_ls as f64) / 1048576.0, (s3c_fp as f64) / 1048576.0
+        );
+    }
+
+    println!("\n[VERIFY-P2C] ALL CHECKS PASSED");
     Ok(())
 }
