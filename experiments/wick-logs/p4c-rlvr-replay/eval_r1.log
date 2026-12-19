@@ -1,0 +1,9 @@
+[P4C-EVAL] model=P4C-R1-kl025-lr8e5-neg030.uor-lut parity=0x8682e98585257039 pass@1=0/30 (0%) | collapse=3/5 | 11.24s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> " to be a \"b\" (a \"b\" (a \"b\" (a \"b\" (a \"b\" (a \"b\" (a \"b\" (a \"b\" (a \"b\" (a" (rep=1, bi=0.188)
+  [PROSE OK] "What is the capital of France?" -> " Let's verify.\n\n\n1.\n2.\n3.\n3.\n3.\n3.\n3.\n3.\n3.\n3.\n3.\n3.\n3.\n3." (rep=3, bi=0.357)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> "\n\n\n- **C-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1" (rep=3, bi=0.152)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> "\n\nNeed maybe \"The \"The \"The \"The \"The \"The \"The \"The \"The \"The \"The \"The \"The \"The \"The \"T" (rep=2, bi=0.118)
+  [PROSE OK] "In mathematics, a prime number is" -> " not a real-step.\n\nNeed answer in final.\n\nNeed maybe \"a-b-b-b-b-b-b-b-b-b-b-b-b-b-b-" (rep=2, bi=0.561)

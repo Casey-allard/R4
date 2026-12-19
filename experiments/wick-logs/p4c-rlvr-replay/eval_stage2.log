@@ -1,0 +1,9 @@
+[P4C-EVAL] model=P4C-RLVR-Replay-32K.uor-lut parity=0xb581e968b97b8142 pass@1=0/30 (0%) | collapse=5/5 | 7.4s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> ".\n" (rep=1, bi=0)
+  [PROSE COLLAPSE] "What is the capital of France?" -> " Actually if the first is the first is the first is the first is the first is the first is" (rep=2, bi=0.11)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> "append(x) for x in x in x in x in x in x in x in x in x in x in x in x in x in x in x in x" (rep=2, bi=0.151)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> "\n" (rep=1, bi=0)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " not a n-1.5, a n-1.5, a n-1.5, a n-1.5, a n-1.5, a n-1.5, a n-1." (rep=1, bi=0.19)

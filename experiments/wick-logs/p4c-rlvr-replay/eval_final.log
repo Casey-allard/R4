@@ -1,0 +1,9 @@
+[P4C-EVAL] model=P4C-RLVR-Replay-32K.uor-lut parity=0xea4a7de89e2582da pass@1=0/30 (0%) | collapse=5/5 | 7.88s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> ".\n\n**2. **2. **2. **2. **2. **2. **2. **2. **2. **2. **2. **2. **2. **2. **2." (rep=2, bi=0.105)
+  [PROSE COLLAPSE] "What is the capital of France?" -> " Actually if there is the \"the number of the number of the number of the number of the num" (rep=2, bi=0.132)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> "g.g., f/2.g., f/2.g., f/2.g., f/2.g., f/2.g., f/2.g., f/2.g., f/" (rep=1, bi=0.127)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> " The scene is a simple, a small, a small, a small, a small, a small, a small, a small, a s" (rep=2, bi=0.17)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " not a number of number of number of number of number of number of number of number of num" (rep=1, bi=0.064)

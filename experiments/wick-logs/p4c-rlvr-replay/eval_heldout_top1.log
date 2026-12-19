@@ -1,0 +1,3 @@
+P4B-Base                 heldout_ref_pass_top1= 12.57% (67/533) heldout_ref_fail_top1= 15.72% (50/318) delta_pp= -3.15
+P4C-RLVR-Replay-32K      heldout_ref_pass_top1= 25.52% (136/533) heldout_ref_fail_top1= 25.47% (81/318) delta_pp= 0.04
+P4C-Stage2-Ablation-32K  heldout_ref_pass_top1= 32.27% (172/533) heldout_ref_fail_top1= 34.91% (111/318) delta_pp= -2.64

@@ -1,0 +1,9 @@
+[P4C-EVAL] model=P4B-All5-32K-MTP4-CSR.uor-lut parity=0x49172b5d7c4c122a pass@1=0/30 (0%) | collapse=2/5 | 9.73s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE OK] "The quick brown fox" -> " to be a \"a\" or \"a\" or \"a\" or \"a\" or \"a\".\n\nNeed maybe mention \"a\" or \"a\" or \"a\" or \"a\".\n\nN" (rep=2, bi=0.308)
+  [PROSE COLLAPSE] "What is the capital of France?" -> " Actually \"The C is the C is the C is the C is the C is the C is the C is the C is the C i" (rep=2, bi=0.136)
+  [PROSE OK] "Explain the Hopf fibration." -> "\n\nNeed maybe mention \"the-up\" is a \"the-up\" in the first-up. \"The paragraph is a \"The para" (rep=2, bi=0.331)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> "\n\nNeed maybe mention \"the other\" is a \"the other\" is a \"the other\" is a \"the other\" is a \"" (rep=2, bi=0.225)
+  [PROSE OK] "In mathematics, a prime number is" -> " not a single-like.\n\nNeed maybe mention \"the other\" is not a real-like. Need maybe mention" (rep=2, bi=0.348)

@@ -647,6 +647,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut rlvr_steps: usize = 40;
     let mut rlvr_lr: f32 = 5e-4;
     let mut rlvr_kl_beta: f32 = 0.05;
+    let mut rlvr_replay_data: Option<String> = None;
+    let mut rlvr_replay_every: usize = 0;
+    let mut rlvr_neg_scale: f32 = 1.0;
 
     let mut i = 1;
     while i < args.len() {
@@ -1027,6 +1030,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 rlvr_kl_beta = args[i + 1].parse().expect("--rlvr-kl-beta takes a float >= 0");
                 i += 2;
             }
+            "--rlvr-replay-data" if i + 1 < args.len() => {
+                rlvr_replay_data = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--rlvr-replay-every" if i + 1 < args.len() => {
+                rlvr_replay_every = args[i + 1].parse().expect("--rlvr-replay-every takes a non-negative integer");
+                i += 2;
+            }
+            "--rlvr-neg-scale" if i + 1 < args.len() => {
+                rlvr_neg_scale = args[i + 1].parse().expect("--rlvr-neg-scale takes a finite float >= 0");
+                assert!(rlvr_neg_scale.is_finite() && rlvr_neg_scale >= 0.0, "--rlvr-neg-scale must be finite and >= 0");
+                i += 2;
+            }
             "--populate-uort" => {
                 populate_uort = true;
                 i += 1;
@@ -1250,6 +1266,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         clip_norm = 1e30;
         chunk_bwd_scan = true;
         opt_low_state = weight_code == 7 || weight_code == 5;
+        uor_addr4_cb_lr_mult = 1.0;
+        uor_addr4_cb_wd = 0.01;
         s3_primary = loaded.base.s3_primary.is_some();
         s3_harmonics_native = s3_primary;
         s3_bandlimit = loaded.base.s3_primary.as_ref().map_or(8, |p| p.l_max as usize);
@@ -1451,6 +1469,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             train_csr_centroids,
             rlvr_rollouts: if rlvr_update { rlvr_rollouts } else { None },
             rlvr_kl_beta,
+            rlvr_replay_data: if rlvr_update { rlvr_replay_data } else { None },
+            rlvr_replay_every: if rlvr_update { rlvr_replay_every } else { 0 },
+            rlvr_neg_scale: if rlvr_update { rlvr_neg_scale } else { 1.0 },
         };
         gate1::run_gate1(gcfg)
     } else {

@@ -187,6 +187,9 @@ pub struct Gate1Config {
     pub train_csr_centroids: bool,
     pub rlvr_rollouts: Option<String>,
     pub rlvr_kl_beta: f32,
+    pub rlvr_replay_data: Option<String>,
+    pub rlvr_replay_every: usize,
+    pub rlvr_neg_scale: f32,
 }
 
 pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
@@ -262,6 +265,9 @@ pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
         train_csr_centroids: false,
         rlvr_rollouts: None,
         rlvr_kl_beta: 0.05,
+        rlvr_replay_data: None,
+        rlvr_replay_every: 0,
+        rlvr_neg_scale: 1.0,
     }
 }
 
@@ -1403,6 +1409,37 @@ fn bitplane_to_shadow_f32(mat: &TernaryBitPlaneMatrix) -> Vec<f32> {
             let p = ((mat.pos_bits[base + w] >> bit) & 1) as i32;
             let ng = ((mat.neg_bits[base + w] >> bit) & 1) as i32;
             shadow[r * mat.cols + c] = ((p - ng) as f32) * sc;
+        }
+    }
+    shadow
+}
+
+fn bitplane_to_shadow_f32_resume(mat: &TernaryBitPlaneMatrix, max_row_scale: i32) -> Vec<f32> {
+    let mut shadow = vec![0.0f32; mat.rows * mat.cols];
+    let max_w = ((max_row_scale as f32) / 256.0).min(4.0);
+    for r in 0..mat.rows {
+        let base = r * mat.words_per_row;
+        let sc = (mat.row_scale_q15[r] as f32) / 512.0;
+        let mut nnz = 0usize;
+        for c in 0..mat.cols {
+            let w = c >> 6;
+            let bit = c & 63;
+            let p = (mat.pos_bits[base + w] >> bit) & 1;
+            let ng = (mat.neg_bits[base + w] >> bit) & 1;
+            if (p | ng) != 0 {
+                nnz += 1;
+            }
+        }
+        if nnz == 0 {
+            continue;
+        }
+        let nz_val = (sc * (mat.cols as f32) / (nnz as f32)).min(max_w);
+        for c in 0..mat.cols {
+            let w = c >> 6;
+            let bit = c & 63;
+            let p = ((mat.pos_bits[base + w] >> bit) & 1) as i32;
+            let ng = ((mat.neg_bits[base + w] >> bit) & 1) as i32;
+            shadow[r * mat.cols + c] = ((p - ng) as f32) * nz_val;
         }
     }
     shadow
@@ -3401,6 +3438,9 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         train_csr_centroids: false,
         rlvr_rollouts: None,
         rlvr_kl_beta: 0.05,
+        rlvr_replay_data: None,
+        rlvr_replay_every: 0,
+        rlvr_neg_scale: 1.0,
     };
     let tensor_rel_cos = |a: &[f32], b: &[f32]| -> (f64, f64, f64) {
         let mut num = 0.0f64;
@@ -3749,6 +3789,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         if gcfg.resume_path.is_none() {
             return Err("--rlvr-update requires --model <in.uor-lut>".into());
         }
+        if !gcfg.rlvr_neg_scale.is_finite() || gcfg.rlvr_neg_scale < 0.0 {
+            return Err(format!("--rlvr-neg-scale must be finite and >= 0 (got {})", gcfg.rlvr_neg_scale).into());
+        }
         let rows = parse_rlvr_rollouts_jsonl(rpath, cfg.vocab_size)?;
         let mut by_group: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
         for (idx, r) in rows.iter().enumerate() {
@@ -3759,14 +3802,20 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             let grews: Vec<f32> = idxs.iter().map(|&ix| rows[ix].reward).collect();
             let ga = grpo_group_advantages(&grews);
             for (&ix, &a) in idxs.iter().zip(ga.iter()) {
-                advs[ix] = a as f64;
+                let a_f64 = a as f64;
+                advs[ix] = if a_f64 < 0.0 {
+                    a_f64 * (gcfg.rlvr_neg_scale as f64)
+                } else {
+                    a_f64
+                };
             }
         }
         let plan = build_rlvr_batch_plan(&rows, &advs)?;
         println!(
-            "[RLVR] Loaded {} rollouts ({} pass, {} fail) from {} | seq_len={} mb_batch={} num_mb={} kl_beta={:.4} lr={:.6}",
+            "[RLVR] Loaded {} rollouts ({} pass, {} fail) from {} | seq_len={} mb_batch={} num_mb={} kl_beta={:.4} neg_scale={:.4} replay_data={} replay_every={} lr={:.6}",
             plan.num_rollouts, plan.pass_rollouts, plan.fail_rollouts, rpath,
-            plan.seq_len, plan.mb_batch, plan.num_mb, gcfg.rlvr_kl_beta, gcfg.lr
+            plan.seq_len, plan.mb_batch, plan.num_mb, gcfg.rlvr_kl_beta, gcfg.rlvr_neg_scale,
+            gcfg.rlvr_replay_data.as_deref().unwrap_or("none"), gcfg.rlvr_replay_every, gcfg.lr
         );
         for (idx, row) in rows.iter().take(4).enumerate() {
             println!(
@@ -3784,7 +3833,30 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let n_tok = gcfg.batch * gcfg.seq_len;
 
     let dataset = if rlvr_plan.is_some() {
-        build_synthetic_smoke_dataset(cfg.vocab_size, (n_tok * 4).max(4096))
+        if let Some(ref rdata) = gcfg.rlvr_replay_data {
+            let (tok_p, msk_p) = resolve_uort_paths(rdata, gcfg.mask_path.as_deref());
+            let t_load = Instant::now();
+            let ds = UortDataset::load(&tok_p, msk_p.as_deref(), gcfg.max_tokens)?;
+            let max_tok = ds.tokens.iter().copied().max().unwrap_or(0) as usize;
+            if max_tok >= cfg.vocab_size {
+                return Err(format!(
+                    "RLVR replay dataset {} has max token {} >= model vocab {}",
+                    tok_p, max_tok, cfg.vocab_size
+                ).into());
+            }
+            println!(
+                "[DATA] Loaded RLVR replay UORT v1 stream: {} tokens (header_vocab={}, max_tok={}, model_vocab={}) from {} in {:.2}s",
+                ds.tokens.len(),
+                ds.vocab_size,
+                max_tok,
+                cfg.vocab_size,
+                tok_p,
+                t_load.elapsed().as_secs_f64()
+            );
+            ds
+        } else {
+            build_synthetic_smoke_dataset(cfg.vocab_size, (n_tok * 4).max(4096))
+        }
     } else if gcfg.smoke_test && gcfg.tokens_path.is_none() {
         cfg.vocab_size = gcfg.vocab_size_override.map_or(4096, |v| v.div_ceil(E8_CELLS) * E8_CELLS);
         println!("[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab={})", cfg.vocab_size);
@@ -4330,10 +4402,18 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let mut d_embed_v = drv.alloc_zeros::<f32>(vocab * d)?;
     let mut d_grad_embed = drv.alloc_zeros::<f32>(vocab * d)?;
 
+    let is_resume_init = gcfg.resume_path.is_some();
+    let shadow_init = |mat: &TernaryBitPlaneMatrix, max_row_scale: i32| -> Vec<f32> {
+        if is_resume_init {
+            bitplane_to_shadow_f32_resume(mat, max_row_scale)
+        } else {
+            bitplane_to_shadow_f32(mat)
+        }
+    };
     let mut d_ro_pos = drv.htod_copy(&init_model.ro_proj.pos_bits)?;
     let mut d_ro_neg = drv.htod_copy(&init_model.ro_proj.neg_bits)?;
     let mut d_ro_scale = drv.htod_copy(&init_model.ro_proj.row_scale_q15)?;
-    let mut d_ro_shadow = drv.htod_copy(&bitplane_to_shadow_f32(&init_model.ro_proj))?;
+    let mut d_ro_shadow = drv.htod_copy(&shadow_init(&init_model.ro_proj, 256))?;
     let mut d_ro_m = drv.alloc_zeros::<f32>(ro_dim * d)?;
     let mut d_ro_v = drv.alloc_zeros::<f32>(ro_dim * d)?;
     let mut d_grad_ro = drv.alloc_zeros::<f32>(ro_dim * d)?;
@@ -4341,7 +4421,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let mut d_voc_pos = drv.htod_copy(&init_model.vocab_rows.pos_bits)?;
     let mut d_voc_neg = drv.htod_copy(&init_model.vocab_rows.neg_bits)?;
     let mut d_voc_scale = drv.htod_copy(&init_model.vocab_rows.row_scale_q15)?;
-    let mut d_voc_shadow = drv.htod_copy(&bitplane_to_shadow_f32(&init_model.vocab_rows))?;
+    let mut d_voc_shadow = drv.htod_copy(&shadow_init(&init_model.vocab_rows, 384))?;
     let mut d_voc_m = drv.alloc_zeros::<f32>(vocab * ro_dim)?;
     let mut d_voc_v = drv.alloc_zeros::<f32>(vocab * ro_dim)?;
     let mut d_grad_voc = drv.alloc_zeros::<f32>(vocab * ro_dim)?;
@@ -4489,42 +4569,42 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             wq_pos: drv.htod_copy(&zero_padded(&wq_src.pos_bits, qk_dim * wpr_d))?,
             wq_neg: drv.htod_copy(&zero_padded(&wq_src.neg_bits, qk_dim * wpr_d))?,
             wq_scale: drv.htod_copy(&zero_padded(&wq_src.row_scale_q15, qk_dim))?,
-            wq_shadow: if wq_src.rows == 0 { drv.alloc_zeros::<f32>(1)? } else { drv.htod_copy(&bitplane_to_shadow_f32(wq_src))? },
+            wq_shadow: if wq_src.rows == 0 { drv.alloc_zeros::<f32>(1)? } else { drv.htod_copy(&shadow_init(wq_src, 256))? },
             wq_m: drv.alloc_zeros::<f32>((wq_src.rows * d).max(1))?,
             wq_v: drv.alloc_zeros::<f32>((wq_src.rows * d).max(1))?,
 
             wk_pos: drv.htod_copy(&blk.w_attn_k.pos_bits)?,
             wk_neg: drv.htod_copy(&blk.w_attn_k.neg_bits)?,
             wk_scale: drv.htod_copy(&blk.w_attn_k.row_scale_q15)?,
-            wk_shadow: drv.htod_copy(&bitplane_to_shadow_f32(&blk.w_attn_k))?,
+            wk_shadow: drv.htod_copy(&shadow_init(&blk.w_attn_k, 256))?,
             wk_m: drv.alloc_zeros::<f32>(qk_dim * d)?,
             wk_v: drv.alloc_zeros::<f32>(qk_dim * d)?,
 
             wv_pos: drv.htod_copy(&blk.w_attn_v.pos_bits)?,
             wv_neg: drv.htod_copy(&blk.w_attn_v.neg_bits)?,
             wv_scale: drv.htod_copy(&blk.w_attn_v.row_scale_q15)?,
-            wv_shadow: drv.htod_copy(&bitplane_to_shadow_f32(&blk.w_attn_v))?,
+            wv_shadow: drv.htod_copy(&shadow_init(&blk.w_attn_v, 512))?,
             wv_m: drv.alloc_zeros::<f32>(d * d)?,
             wv_v: drv.alloc_zeros::<f32>(d * d)?,
 
             wgate_pos: drv.htod_copy(&blk.w_gate.pos_bits)?,
             wgate_neg: drv.htod_copy(&blk.w_gate.neg_bits)?,
             wgate_scale: drv.htod_copy(&blk.w_gate.row_scale_q15)?,
-            wgate_shadow: drv.htod_copy(&bitplane_to_shadow_f32(&blk.w_gate))?,
+            wgate_shadow: drv.htod_copy(&shadow_init(&blk.w_gate, 512))?,
             wgate_m: drv.alloc_zeros::<f32>(ne * d)?,
             wgate_v: drv.alloc_zeros::<f32>(ne * d)?,
 
             shared_up_pos: drv.htod_copy(&blk.shared_up.pos_bits)?,
             shared_up_neg: drv.htod_copy(&blk.shared_up.neg_bits)?,
             shared_up_scale: drv.htod_copy(&blk.shared_up.row_scale_q15)?,
-            shared_up_shadow: drv.htod_copy(&bitplane_to_shadow_f32(&blk.shared_up))?,
+            shared_up_shadow: drv.htod_copy(&shadow_init(&blk.shared_up, 256))?,
             shared_up_m: drv.alloc_zeros::<f32>(s_inter * d)?,
             shared_up_v: drv.alloc_zeros::<f32>(s_inter * d)?,
 
             shared_dn_pos: drv.htod_copy(&blk.shared_down.pos_bits)?,
             shared_dn_neg: drv.htod_copy(&blk.shared_down.neg_bits)?,
             shared_dn_scale: drv.htod_copy(&blk.shared_down.row_scale_q15)?,
-            shared_dn_shadow: drv.htod_copy(&bitplane_to_shadow_f32(&blk.shared_down))?,
+            shared_dn_shadow: drv.htod_copy(&shadow_init(&blk.shared_down, 192))?,
             shared_dn_m: drv.alloc_zeros::<f32>(d * s_inter)?,
             shared_dn_v: drv.alloc_zeros::<f32>(d * s_inter)?,
 
@@ -5140,11 +5220,16 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             } else {
                 TernaryBitPlaneMatrix::new_deterministic(ro_dim, d, 0x3C00_0000 + k_m as u64)
             };
+            let mtp_shadow = if resume_mtp.is_some() {
+                bitplane_to_shadow_f32_resume(&mat, 256)
+            } else {
+                bitplane_to_shadow_f32(&mat)
+            };
             heads.push(MtpTrainHead {
                 pos: drv.htod_copy(&mat.pos_bits)?,
                 neg: drv.htod_copy(&mat.neg_bits)?,
                 scale: drv.htod_copy(&mat.row_scale_q15)?,
-                shadow: drv.htod_copy(&bitplane_to_shadow_f32(&mat))?,
+                shadow: drv.htod_copy(&mtp_shadow)?,
                 m: drv.alloc_zeros::<f32>(ro_dim * d)?,
                 v: drv.alloc_zeros::<f32>(ro_dim * d)?,
                 grad: drv.alloc_zeros::<f32>(ro_dim * d)?,
@@ -5445,10 +5530,11 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     } else {
         (None, None)
     };
-    let val_init = if rlvr_plan.is_some() {
+    let mut rlvr_prose_val_before: Option<EvalMetrics> = None;
+    let val_init = if rlvr_plan.is_some() && gcfg.rlvr_replay_data.is_none() {
         EvalMetrics { nll: 0.0, bpt: 0.0, top1_tok_acc_pct: 0.0, count: 0.0 }
     } else {
-        run_eval_pass(
+        let ev = run_eval_pass(
             &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
             &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
             &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
@@ -5463,7 +5549,18 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             hopf_ev_init,
             s3c_ev_init,
             p13_kernels.as_ref(),
-        )?
+        )?;
+        if rlvr_plan.is_some() {
+            if !ev.nll.is_finite() {
+                return Err("NaN/Inf in RLVR prose val before".into());
+            }
+            println!(
+                "[RLVR-PROSE-VAL-BEFORE] NLL={:.4} | BPT={:.3} | Top1={:.2}% (n={:.0})",
+                ev.nll, ev.bpt, ev.top1_tok_acc_pct, ev.count
+            );
+            rlvr_prose_val_before = Some(ev);
+        }
+        ev
     };
     // P0: held-out turn-aligned val set (same filter as training rows); None when turn_aligned is off.
     let val_turn_starts: Option<Vec<u32>> = if gcfg.turn_aligned {
@@ -5679,6 +5776,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         log_wc_rms(&drv, &gpu_blocks, d, 0)?;
     }
     let rlvr_num_mb = rlvr_plan.as_ref().map_or(0usize, |rp| rp.num_mb);
+    let mut rlvr_mb_cursor = 0usize;
     let total_loop_iters = if rlvr_plan.is_some() {
         rlvr_num_mb + gcfg.steps + rlvr_num_mb
     } else {
@@ -5687,17 +5785,26 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let loop_start = if rlvr_plan.is_some() { 0usize } else { 1usize };
     let loop_end = if rlvr_plan.is_some() { total_loop_iters.saturating_sub(1) } else { gcfg.steps };
     for loop_iter in loop_start..=loop_end {
-        let (is_rlvr_pre, is_rlvr_post, step, rlvr_mb) = if rlvr_plan.is_some() {
+        let (is_rlvr_pre, is_rlvr_post, is_replay_step, step, rlvr_mb) = if rlvr_plan.is_some() {
             if loop_iter < rlvr_num_mb {
-                (true, false, 0usize, loop_iter)
+                (true, false, false, 0usize, loop_iter)
             } else if loop_iter < rlvr_num_mb + gcfg.steps {
                 let st = loop_iter - rlvr_num_mb + 1;
-                (false, false, st, (st - 1) % rlvr_num_mb)
+                let replay_now = gcfg.rlvr_replay_data.is_some()
+                    && gcfg.rlvr_replay_every > 0
+                    && st % gcfg.rlvr_replay_every == 0;
+                if replay_now {
+                    (false, false, true, st, 0usize)
+                } else {
+                    let mb = rlvr_mb_cursor % rlvr_num_mb;
+                    rlvr_mb_cursor += 1;
+                    (false, false, false, st, mb)
+                }
             } else {
-                (false, true, gcfg.steps + 1, loop_iter - rlvr_num_mb - gcfg.steps)
+                (false, true, false, gcfg.steps + 1, loop_iter - rlvr_num_mb - gcfg.steps)
             }
         } else {
-            (false, false, loop_iter, 0usize)
+            (false, false, false, loop_iter, 0usize)
         };
         if !is_rlvr_pre && !is_rlvr_post {
             GC_STEP.store(step, Ordering::Relaxed);
@@ -5741,7 +5848,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             drv.zero_buf(&mut d_p2_exp)?;
         }
         let record_rms = !is_rlvr_pre && !is_rlvr_post && (gcfg.norm_true_scale || diag_now);
-        if let Some(ref rp) = rlvr_plan {
+        if let (false, Some(ref rp)) = (is_replay_step, &rlvr_plan) {
             h_in.copy_from_slice(&rp.mb_in[rlvr_mb]);
             h_tgt.copy_from_slice(&rp.mb_tgt[rlvr_mb]);
             h_msk.copy_from_slice(&rp.mb_msk[rlvr_mb]);
@@ -6415,7 +6522,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             drv.launch(kernels.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
         }
 
-        if let (Some(ref rp), Some((ref mut d_adv, ref mut d_rlvr_ce, ref mut d_rlvr_loss, ref mut ref_mbs))) = (&rlvr_plan, &mut rlvr_gpu) {
+        if let (false, Some(ref rp), Some((ref mut d_adv, ref mut d_rlvr_ce, ref mut d_rlvr_loss, ref mut ref_mbs))) = (is_replay_step, &rlvr_plan, &mut rlvr_gpu) {
             let pk = p13_kernels.as_ref().ok_or("RLVR readout requires P13Kernels")?;
             let mut kl_f = gcfg.rlvr_kl_beta;
             if is_rlvr_pre && gcfg.rlvr_kl_beta > 0.0 {
@@ -6484,12 +6591,14 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                         post_fail, post_fail - rlvr_pre_fail_nll,
                         post_margin, rlvr_pre_margin, post_margin - rlvr_pre_margin
                     );
-                    last_val = EvalMetrics {
-                        nll: post_pass,
-                        bpt: post_pass / LN_2,
-                        top1_tok_acc_pct: 0.0,
-                        count: rlvr_post_pass_cnt as f64,
-                    };
+                    if rlvr_prose_val_before.is_none() {
+                        last_val = EvalMetrics {
+                            nll: post_pass,
+                            bpt: post_pass / LN_2,
+                            top1_tok_acc_pct: 0.0,
+                            count: rlvr_post_pass_cnt as f64,
+                        };
+                    }
                 }
                 continue;
             }
@@ -6548,7 +6657,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             }
         }
 
-        if gcfg.train_csr_centroids && gcfg.build_csr_topk.is_some() && step + 2 > last_step && csr_samp_tgts.len() < 4096 {
+        if gcfg.train_csr_centroids && gcfg.build_csr_topk.is_some() && (rlvr_plan.is_none() || is_replay_step) && step + gcfg.rlvr_replay_every.max(2) >= last_step && csr_samp_tgts.len() < 4096 {
             drv.synchronize()?;
             let ro_i8_h = drv.dtoh_copy(&d_ro_act_i8)?;
             let pred_h = drv.dtoh_copy(&d_pred_tok)?;
@@ -9099,7 +9208,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 last_log_time = Instant::now();
                 last_log_step = step;
                 let avg_alive = (total_alive as f64) / (nb as f64);
-                if let (Some(ref rp), Some((_, ref mut d_rlvr_ce, ref mut d_rlvr_loss, _))) = (&rlvr_plan, &mut rlvr_gpu) {
+                if let (false, Some(ref rp), Some((_, ref mut d_rlvr_ce, ref mut d_rlvr_loss, _))) = (is_replay_step, &rlvr_plan, &mut rlvr_gpu) {
                     let ce_h = drv.dtoh_copy(d_rlvr_ce)?;
                     let rl_h = drv.dtoh_copy(d_rlvr_loss)?;
                     let (mut ps, mut pc, mut fs, mut fc, mut rsum) = (0.0f64, 0usize, 0.0f64, 0usize, 0.0f64);
@@ -9216,7 +9325,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             }
         } else if step == 1 || step % log_every == 0 || step == gcfg.steps {
             drv.synchronize()?;
-            if let (Some(ref rp), Some((_, ref mut d_rlvr_ce, ref mut d_rlvr_loss, _))) = (&rlvr_plan, &mut rlvr_gpu) {
+            if let (false, Some(ref rp), Some((_, ref mut d_rlvr_ce, ref mut d_rlvr_loss, _))) = (is_replay_step, &rlvr_plan, &mut rlvr_gpu) {
                 let ce_h = drv.dtoh_copy(d_rlvr_ce)?;
                 let rl_h = drv.dtoh_copy(d_rlvr_loss)?;
                 let (mut ps, mut pc, mut fs, mut fc, mut rsum) = (0.0f64, 0usize, 0.0f64, 0usize, 0.0f64);
@@ -9536,6 +9645,57 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             println!("[STOP  step={:5}/{}] --stop-at-step reached (LR schedule kept for {} steps)", step, gcfg.steps, gcfg.steps);
             break;
         }
+    }
+
+    if let Some(ev_before) = rlvr_prose_val_before {
+        let (hopf_ev_post, s3c_ev_post) = if hopf2i_ham && !hopf_permuted && !moe_2i2i {
+            let h_ev = match (&p13_kernels, &mut hopf_state) {
+                (Some(pk), Some((_, ref mut h_blks, _))) => Some((pk, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8)),
+                _ => None,
+            };
+            (h_ev, None)
+        } else if uor_addr || uor_addr4 || moe_2i2i {
+            let s_ev = p13_kernels.as_ref().map(|pk| Stage3CEval {
+                pk,
+                uor4_blks: uor4_state.as_mut().map(|(_, ub4, _)| ub4.as_mut_slice()),
+                uor_blks: uor_state.as_mut().map(|(_, ub, _)| ub.as_mut_slice()),
+                hopf_blks: if moe_2i2i { hopf_state.as_mut().map(|(_, hb, _)| hb.as_mut_slice()) } else { None },
+                moe_state: moe_state.as_mut().map(|(mt, mb, ms)| (mt, mb.as_mut_slice(), ms)),
+                b1_b: &mut b1_bufs,
+                fi8_b: &mut fwd_i8,
+                moe_scales_q15: last_moe_scales_q15,
+            });
+            (None, s_ev)
+        } else {
+            (None, None)
+        };
+        let ev_after = run_eval_pass(
+            &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
+            &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+            &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
+            &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
+            &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+            None,
+            if s3a_active || s3b_active { Some(&mut s3_state) } else { None },
+            match (&p13_kernels, &mut s3_native_state) {
+                (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
+                _ => None,
+            },
+            hopf_ev_post,
+            s3c_ev_post,
+            p13_kernels.as_ref(),
+        )?;
+        if !ev_after.nll.is_finite() {
+            return Err("NaN/Inf in RLVR prose val after".into());
+        }
+        println!(
+            "[RLVR-PROSE-VAL-AFTER] NLL={:.4} (delta={:+.4}) | BPT={:.3} | Top1={:.2}% (delta={:+.2}pp, n={:.0})",
+            ev_after.nll, ev_after.nll - ev_before.nll,
+            ev_after.bpt,
+            ev_after.top1_tok_acc_pct, ev_after.top1_tok_acc_pct - ev_before.top1_tok_acc_pct,
+            ev_after.count
+        );
+        last_val = ev_after;
     }
 
     let total_secs = t_train_start.elapsed().as_secs_f64().max(1e-6);
@@ -11369,6 +11529,9 @@ pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         train_csr_centroids: false,
         rlvr_rollouts: None,
         rlvr_kl_beta: 0.05,
+        rlvr_replay_data: None,
+        rlvr_replay_every: 0,
+        rlvr_neg_scale: 1.0,
     };
     run_gate1(train_cfg.clone())?;
 

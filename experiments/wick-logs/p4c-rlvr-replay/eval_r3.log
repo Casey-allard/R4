@@ -1,0 +1,9 @@
+[P4C-EVAL] model=P4C-R3-kl020-lr1e4-neg075.uor-lut parity=0x9ed3a84e0a992962 pass@1=0/30 (0%) | collapse=3/5 | 10.76s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> ", a small, a small, a small, a small, a small, a small, a small, a small, a small, a small" (rep=2, bi=0.063)
+  [PROSE OK] "What is the capital of France?" -> " Actually if there is a single-like? Let's recall: \"The paragraph is a single-like, the fi" (rep=2, bi=0.436)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> "\n\n- **The user is a \"The user is a \"The paragraph is a \"The paragraph is a \"The paragraph " (rep=2, bi=0.164)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> " The man's a small, a small, a small, a small, a small, a small, a small, a small, a small" (rep=2, bi=0.119)
+  [PROSE OK] "In mathematics, a prime number is" -> " not a prime. If a=1, a=1, a=1, a=1, a=1, a=1, a=1, a=1, a=1, a=1, a=1" (rep=1, bi=0.279)

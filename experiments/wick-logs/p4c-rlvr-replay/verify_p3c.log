@@ -1,0 +1,9 @@
+  [G-P3C-MTP-EXACT] V=4096 nh=3 topk=8: GPU==CPU full mism=0, csr mism=0, spec==AR (16/16), planted_defect=8 | PASS
+  [G-P3C-MTP-EXACT] V=32768 nh=3 topk=4: GPU==CPU full mism=0, csr mism=0, spec==AR (16/16), planted_defect=8 | PASS
+  [G-P3C-PTX-ZERO-FP] ALL_24_SERVING_KERNELS_ZERO_FP (incl. mtp_draft_fwd_kernel): 0 FP ops in PTX | PASS
+  [G-P3C-RLVR-FD] V=4096 kl_beta=0.05: d_logits rel_l2=3.442e-8 cos=1.0000000 | FD rel_l2=1.723e-8 cos=1.0000000 | loss_diff=4.537e-7 | planted_defect_rel=2.757e-1 | PASS
+  [G-P3C-RLVR-FD] V=32768 kl_beta=0.05: d_logits rel_l2=5.651e-8 cos=1.0000000 | FD rel_l2=4.624e-8 cos=1.0000000 | loss_diff=9.762e-7 | planted_defect_rel=2.730e-1 | PASS
+  [G-P3C-RLVR-FD] V=4096 kl_beta=0: d_logits rel_l2=3.563e-8 cos=1.0000000 | FD rel_l2=1.513e-8 cos=1.0000000 | loss_diff=1.013e-6 | planted_defect_rel=2.755e-1 | PASS
+  [G-P3C-CSR-SUPERVISED] V=1024 topk=4 train_agree=0.0%->100.0% | val_agree=0.0%->100.0% | PASS
+
+[VERIFY-P3C] ALL CHECKS PASSED

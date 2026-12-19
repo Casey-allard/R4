@@ -1,0 +1,9 @@
+[P4C-EVAL] model=P4C-R2-kl025-lr1e4-neg025.uor-lut parity=0xe7708f822be96004 pass@1=0/30 (0%) | collapse=4/5 | 9.3s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> ", a small, a small, a small, a small, a small, a small, a small, a small, a small, a small" (rep=2, bi=0.063)
+  [PROSE COLLAPSE] "What is the capital of France?" -> " Actually \"The paragraph is the paragraph is the paragraph is the paragraph is the paragra" (rep=2, bi=0.101)
+  [PROSE OK] "Explain the Hopf fibration." -> "\n\nThe user wants a \"b\" in a \"b\" in a \"b\" in a \"b\" in a \"b\" in a \"b\" in a \"b\" in a \"b\" in a" (rep=2, bi=0.256)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> " The sky is a small, a small, a small, a small, a small, a small, a small, a small, a smal" (rep=2, bi=0.125)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " not a single-like-like-like-like-like-like-like-and-and-and-and-and-and-and-and-and-and-a" (rep=1, bi=0.187)
