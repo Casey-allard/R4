@@ -1,0 +1,32 @@
+=== 2026-12-19T03:40:53Z Stage 3C 3-Arm Bake-Off start | head=86fbd1d
+--- 2026-12-19T03:40:53Z Launching arm S3C-Tile-041 (--weight-code uor-addr --tc-trunk)
+  arm S3C-Tile-041 DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=4,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 434.9s (56511 train tok/s) | train NLL 8.4405 -> 3.0552 | val NLL 8.4401 -> 3.3745
+  [VAL   step=2000/20000] NLL=3.3745 | BPT=4.868 | est_BPB=2.621 (vs Uni=-2.088, Bi=-0.496) | Serve_Top1=36.03% (n=64926)
+  [STAGE3C] step=2000 overflow_groups=0 (cumulative since start)
+  [BAKEOFF-RECON] block 0 expert up: rel_sq_err=0.7947 (uor-addr K=1024)
+  [BAKEOFF-RECON] block 0 expert down: rel_sq_err=0.8081 (uor-addr K=1024)
+  [BAKEOFF-RECON] block 11 expert up: rel_sq_err=0.7947 (uor-addr K=1024)
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.8048 (uor-addr K=1024)
+  [STAGE3C] weight code 6 (uor-addr 0.41 bpw, K=1024 canonical -> 65536 rotated) | val NLL 8.4401 -> 3.3745 (best 3.3745) | Serve_Top1 36.03% | no .uor-lut export
+--- 2026-12-19T03:48:23Z Launching arm S3C-2I2I-14K (--weight-code hopf2i-ham2 --moe-2i2i --tc-trunk)
+  arm S3C-2I2I-14K DONE: NaN=0 fuses(dhmem=0,d_v=54,d_qk=125,d_carrier=11)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 674.7s (36424 train tok/s) | train NLL 8.4423 -> 3.0320 | val NLL 8.4405 -> 3.3163
+  [VAL   step=2000/20000] NLL=3.3163 | BPT=4.784 | est_BPB=2.576 (vs Uni=-2.133, Bi=-0.541) | Serve_Top1=36.72% (n=64926)
+  [STAGE3C] step=2000 overflow_groups=0 (cumulative since start)
+  [BAKEOFF-RECON] block 0 expert up: rel_sq_err=0.0566 (compact q_shadow)
+  [BAKEOFF-RECON] block 0 expert down: rel_sq_err=0.0567 (compact q_shadow)
+  [BAKEOFF-RECON] block 11 expert up: rel_sq_err=0.0566 (compact q_shadow)
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.0568 (compact q_shadow)
+  [STAGE3C] moe_2i2i=true (14,400 micro-experts, 11.32B addressable) | weight_code=5 (hopf2i-ham2 2.06 bpw) | val NLL 8.4405 -> 3.3163 (best 3.3163) | Serve_Top1 36.72% | no .uor-lut export
+--- 2026-12-19T03:59:53Z Launching arm S3C-Full (--weight-code uor-addr --moe-2i2i --s3-primary --s3-bandlimit 1 --tc-trunk)
+  arm S3C-Full DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 795.1s (30910 train tok/s) | train NLL 8.4406 -> 3.0623 | val NLL 8.4396 -> 3.3714
+  [VAL   step=2000/20000] NLL=3.3714 | BPT=4.864 | est_BPB=2.619 (vs Uni=-2.091, Bi=-0.498) | Serve_Top1=35.74% (n=64926)
+  [STAGE3C] step=2000 overflow_groups=0 (cumulative since start)
+  [BAKEOFF-RECON] block 0 expert up: rel_sq_err=0.7943 (uor-addr K=1024)
+  [BAKEOFF-RECON] block 0 expert down: rel_sq_err=0.8070 (uor-addr K=1024)
+  [BAKEOFF-RECON] block 11 expert up: rel_sq_err=0.7419 (uor-addr K=1024)
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.8063 (uor-addr K=1024)
+  [STAGE3C] moe_2i2i=true (14,400 micro-experts, 11.32B addressable) | weight_code=6 (uor-addr 0.41 bpw) | val NLL 8.4396 -> 3.3714 (best 3.3714) | Serve_Top1 35.74% | no .uor-lut export
+=== 2026-12-19T04:13:23Z STAGE3C_DONE ===
