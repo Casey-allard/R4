@@ -17,7 +17,9 @@ import {
   S3_PRIMARY_WINDOW,
   CSR_NUM_CELLS,
   CSR_READOUT_VERSION,
+  MTP_VERSION,
   UORL_V10_FLAG_CSR_READOUT,
+  UORL_V10_FLAG_MTP,
   UORL_V10_FLAG_MEM_MODE,
   UORL_V10_FLAG_S3_PRIMARY,
   UORL_V10_FLAG_STAGE3B,
@@ -31,6 +33,7 @@ import {
   UORL_V10_WEIGHT_CODE_HAM2_NAME,
   UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
   type UorlCsrReadoutConfig,
+  type UorlMtpConfig,
   type UorlS3PrimaryBlockConfig,
   type UorlS3PrimaryConfig,
   type UorlStage3BConfig,
@@ -44,6 +47,8 @@ import {
   createS3PrimaryBlockState,
   csrArgmaxVocabRowsInt4Ref,
   csrTrailerBytes,
+  mtpDraftTokensRef,
+  mtpTrailerBytes,
   e8MatvecDownAccumScalarI64,
   e8MatvecUpScalarI64,
   formatCanonicalV10ManifestJson,
@@ -1340,10 +1345,10 @@ test('S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 
     /gate_s3_q10/
   );
   expectReject(
-    'unknown flag bit 2',
+    'unknown flag bit 16',
     (c) => {
       const dv = new DataView(c.buffer);
-      dv.setUint32(80, dv.getUint32(80, true) | (1 << 2), true);
+      dv.setUint32(80, dv.getUint32(80, true) | (1 << 16), true);
     },
     /unknown flags/
   );
@@ -2316,5 +2321,240 @@ test('P3-B CSR Readout: trailer size formula, V=4096 & V=32768 tie-breaks/recall
       assert.equal(tokW, tokR, `All-5-Pillars+CSR mismatch at t=${t}: wasm=${tokW} ref=${tokR}`);
       assert.deepEqual(stW.carrier, stR.carrier, `Carrier mismatch at t=${t}`);
     }
+  }
+});
+
+// ============================================================================
+// PHASE 3 / P3-C: MTP DRAFT HEADS & BIT-EXACT SPECULATIVE VERIFIER
+// ============================================================================
+
+function buildSyntheticMtpConfig(
+  numHeads: number,
+  roDim: number,
+  dModel: number,
+  seed: number
+): UorlMtpConfig {
+  const rng = makeRng(seed);
+  const proj = Array.from({ length: numHeads }, () => makeBitPlaneMatrix(roDim, dModel, rng));
+  return { version: MTP_VERSION, numHeads, roDim, dModel, proj };
+}
+
+test('P3-C MTP: trailer formula, standalone + ALL 5 Pillars+CSR+MTP round-trip, WASM==BigInt draft parity, speculative==autoregressive 32-tok & tamper rejections', () => {
+  // Formula check: 16 + numHeads * (2 * roDim * (dModel / 64) * 8 + roDim * 2)
+  assert.equal(mtpTrailerBytes(1, 64, 64), 16 + 1 * (2 * 64 * 1 * 8 + 128));
+  assert.equal(mtpTrailerBytes(3, 512, 512), 16 + 3 * (2 * 512 * 8 * 8 + 1024));
+
+  // Standalone UORL v10 + MTP (full vocab readout, K=3 heads)
+  {
+    const base = buildSyntheticV10ModelBytes({ embedTokenizer: true });
+    const baseModel = parseUorlV2Model(base.bytes);
+    const { roDim, dModel, vocabSize } = baseModel.header;
+    baseModel.mtp = buildSyntheticMtpConfig(3, roDim, dModel, 0x33cc_11aa);
+    const mtpBytes = serializeUorlV10Model(baseModel);
+    const mWasm = parseUorlV2Model(mtpBytes);
+    const mRef = parseUorlV2Model(mtpBytes);
+    mRef.fullWasmEngine = undefined;
+    assert.ok(mWasm.fullWasmEngine);
+    assert.ok((mWasm.v10Ext!.flags & UORL_V10_FLAG_MTP) !== 0);
+    assert.equal(mWasm.mtp!.numHeads, 3);
+    assert.deepEqual(serializeUorlV10Model(mRef), mtpBytes);
+
+    // Compare MTP draft tokens WASM == scalar BigInt over 32 tokens
+    const stW = new UorlV2RuntimeState(mWasm.header);
+    const stR = new UorlV2RuntimeState(mRef.header);
+    let tok = 2 % vocabSize;
+    for (let t = 0; t < 32; t++) {
+      const pW = forwardStepExactUorlV2(mWasm, stW, tok, false);
+      const pR = forwardStepExactUorlV2(mRef, stR, tok, false);
+      assert.equal(pW, pR, `MTP primary mismatch at t=${t}`);
+      const dW = mWasm.fullWasmEngine!.draftMtpFromCurrentState();
+      const dR = mtpDraftTokensRef(mRef.mtp!, stR.actPos, stR.actNeg, mRef.vocabRows, mRef.vocabBiasQ8, mRef.csrReadout);
+      assert.deepEqual(dW, dR, `MTP drafts mismatch at t=${t}: wasm=${dW} ref=${dR}`);
+      tok = pW;
+    }
+
+    // Speculative decode MUST equal sequential autoregressive decode token-for-token
+    const stAr = new UorlV2RuntimeState(mWasm.header);
+    const arToks: number[] = [];
+    let cur = 3 % vocabSize;
+    for (let t = 0; t < 32; t++) {
+      cur = mWasm.fullWasmEngine!.forwardStep(stAr, cur);
+      arToks.push(cur);
+    }
+    const stSp = new UorlV2RuntimeState(mWasm.header);
+    const sp = mWasm.fullWasmEngine!.speculativeGenerateExact(stSp, 3 % vocabSize, 32);
+    assert.deepEqual(sp.tokens, arToks, 'Standalone speculative decode diverged from autoregressive!');
+
+    // Tamper rejections
+    const dv0 = new DataView(mtpBytes.buffer, mtpBytes.byteOffset, mtpBytes.byteLength);
+    const bodyEnd = dv0.getUint32(96, true) + dv0.getUint32(104, true);
+    const mtpStart = bodyEnd - mtpTrailerBytes(3, roDim, dModel);
+    const expectMtpReject = (label: string, mutate: (c: Uint8Array) => void, pat: RegExp) => {
+      const copy = new Uint8Array(mtpBytes);
+      mutate(copy);
+      assert.throws(() => parseUorlV2Model(copy), pat, `MTP defect "${label}" was not rejected!`);
+    };
+    expectMtpReject('bad version', (c) => new DataView(c.buffer).setUint32(mtpStart, 2, true), /unsupported version/);
+    expectMtpReject('numHeads=0', (c) => new DataView(c.buffer).setUint32(mtpStart + 4, 0, true), /num_heads/);
+    expectMtpReject('numHeads=5', (c) => new DataView(c.buffer).setUint32(mtpStart + 4, 5, true), /num_heads/);
+    expectMtpReject('bad roDim', (c) => new DataView(c.buffer).setUint32(mtpStart + 8, roDim + 64, true), /ro_dim/);
+    expectMtpReject('bad dModel', (c) => new DataView(c.buffer).setUint32(mtpStart + 12, dModel + 64, true), /d_model/);
+    expectMtpReject('overlapping pos/neg', (c) => {
+      const dv = new DataView(c.buffer);
+      const wpr = dModel / 64;
+      dv.setUint32(mtpStart + 16, 1, true);
+      dv.setUint32(mtpStart + 16 + roDim * wpr * 8, 1, true);
+    }, /overlapping/);
+    expectMtpReject('truncated trailer', (c) => new DataView(c.buffer).setUint32(104, dv0.getUint32(104, true) - 4, true), /truncated|mismatch|body-to-expert pad/);
+  }
+
+  // ALL 5 Pillars + CSR_READOUT + MTP joint round-trip, WASM==BigInt drafts & speculative==autoregressive
+  {
+    const rng = makeRng(0x7a7a_0003);
+    const dModel = 64, expertInter = 64, sharedInter = 0, numHeads = 4, numBlocks = 1;
+    const numExperts = 240, vocabSize = 4096, roDim = 64, kTiles = 4, shModes = 16;
+    const qkDim = numHeads * shModes;
+    const upCbI8 = [new Int8Array(kTiles * 16).map((_, i) => ((i * 29) % 121) - 60)];
+    const downCbI8 = [new Int8Array(kTiles * 16).map((_, i) => ((i * 19) % 121) - 60)];
+    const tile4Codebooks: UorlTile4CodebooksConfig = { version: 1, kTiles, upCbI8, downCbI8 };
+    const half = roDim / 2;
+    const moe2i2i: UorlMoE2I2IConfig = {
+      version: 1, roDim, microInter: expertInter, cBaseQ15: 32768, cDeltaQ15: 16384,
+      blocks: [{
+        roDim,
+        wR1Q12: makeI16(120 * half, 200, rng),
+        wR2Q12: makeI16(120 * half, 200, rng),
+        b1Q12: new Int32Array(120).map((_, i) => (i * 7) % 11 - 5),
+        b2Q12: new Int32Array(120).map((_, i) => (i * 5) % 11 - 5),
+      }],
+    };
+    const s3Primary: UorlS3PrimaryConfig = {
+      version: S3_PRIMARY_VERSION, window: S3_PRIMARY_WINDOW, lMax: 8, couplingKQ15: S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
+      blocks: [{
+        wRotorQ15: makeI16(numHeads * 3 * 16, 4096, rng),
+        omegaHeadQ15: makeI16(numHeads, 1024, rng),
+        classTableQ10: makeI16(numHeads * S3_PRIMARY_NUM_2I_CLASSES, 512, rng),
+        gateS3Q10: makeI16(numHeads, 512, rng),
+      }],
+    };
+    const csrCfg = buildSyntheticCsrConfig(vocabSize, roDim, 4, 0x5555_aaaa, false);
+    const mtpCfg = buildSyntheticMtpConfig(2, roDim, dModel, 0xdead_c0de);
+    const gpm = (expertInter * dModel) / UORL_V10_TILE4_GROUP_SIZE;
+    const tg = numBlocks * numExperts * 2 * gpm;
+    const planes = computeV10ExpertPlaneOffsets(0, tg, UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+    const planeI = new Uint8Array(tg * 32);
+    const planeQ = new Uint8Array(tg * 2);
+    const planeG = new Uint16Array(tg);
+    const idv = new DataView(planeI.buffer);
+    const qdv = new DataView(planeQ.buffer);
+    for (let g = 0; g < tg; g++) {
+      if ((g % 3) === 0) {
+        let qm = 0;
+        for (let s = 0; s < 16; s++) {
+          const qt = 1 + ((g + s) % 7);
+          const pk = packSlot4x4((g + s) % kTiles, (g * 3 + s) % 24, (g + s * 5) & 15, qt);
+          idv.setUint16(g * 32 + s * 2, pk & 0xffff, true);
+          qm |= ((qt >> 2) & 1) << s;
+        }
+        qdv.setUint16(g * 2, qm, true);
+        planeG[g] = 100 + (g % 500);
+      }
+    }
+    const tokJson = '{}';
+    const tokSha = sha256HexSyncV10(new TextEncoder().encode(tokJson));
+    const flags =
+      UORL_V10_FLAG_TOKENIZER_EMBEDDED |
+      UORL_V10_FLAG_MTP |
+      UORL_V10_FLAG_CSR_READOUT |
+      UORL_V10_FLAG_MOE_2I2I |
+      UORL_V10_FLAG_S3_PRIMARY |
+      UORL_V10_FLAG_MEM_MODE |
+      (10 << UORL_V10_MEM_MODE_SHIFT);
+    const manifestJson = formatCanonicalV10ManifestJson({
+      format: 'uorl', version: 10, trained: false, steps: 0, val_nll: 0, val_bpb: 0,
+      weight_code: UORL_V10_WEIGHT_CODE_TILE4_NAME, expert_bpw: 1.125, other_tensors: 'uorl-v8-hopf-lut',
+      trainer: 'test', trainer_commit: '0000000', run: 'p3c-all5-mtp', data: 'synth', tokenizer_sha256: tokSha, created_utc: '2026-12-19T00:00:00Z',
+    });
+    const fullBytes = serializeUorlV10Model({
+      header: {
+        version: UORL_V10_VERSION, numBlocks, dModel, expertInter, sharedInter, numExperts, topK: 2, numHeads,
+        vocabSize, csrTopCells: 0, roDim, shModes, trainSteps: 0, valBpb: 0, valBpbX1000: 0,
+        parityChecksum: 0n, parityChecksumHex: '0x0000000000000000',
+      },
+      fileBytes: 0,
+      memMode: 10,
+      embedQ8: makeI16(vocabSize * dModel, 240, rng),
+      blocks: [{
+        wConv: makeI16(4 * dModel, 180, rng),
+        wRotor: makeI16(4 * dModel, 180, rng),
+        wShK: makeI16(qkDim * 25, 160, rng),
+        wShQ: makeI16(qkDim * 25, 160, rng),
+        wShOut: makeI16(dModel, 160, rng),
+        routerBias: makeI16(numExperts, 120, rng),
+        wAttnQ: makeBitPlaneMatrix(qkDim, dModel, rng),
+        wAttnK: makeBitPlaneMatrix(qkDim, dModel, rng),
+        wAttnV: makeBitPlaneMatrix(dModel, dModel, rng),
+        wGate: makeBitPlaneMatrix(numExperts, dModel, rng),
+        sharedUp: makeBitPlaneMatrix(sharedInter, dModel, rng),
+        sharedDown: makeBitPlaneMatrix(dModel, sharedInter, rng),
+        expertsUp: [],
+        expertsDown: [],
+      }],
+      cellCentroids: { rows: 0, cols: dModel, wordsPerRow: 1, posU32: new Uint32Array(0), negU32: new Uint32Array(0), rowScaleQ15: new Int16Array(0) },
+      roProj: makeBitPlaneMatrix(roDim, dModel, rng),
+      vocabRows: makeBitPlaneMatrix(vocabSize, roDim, rng),
+      cellBiasQ8: new Int16Array(0),
+      vocabBiasQ8: makeI16(vocabSize, 120, rng),
+      v10Ext: {
+        extBytes: 64, weightCode: UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4, groupSize: UORL_V10_TILE4_GROUP_SIZE,
+        gscaleShift: 17, flags, trained: false, tokenizerEmbedded: true, mtp: true, csrReadout: true, moe2i2i: true,
+        s3Primary: true, stage3b: false, memMode: 10, valNllX10000: 0, manifestBytes: manifestJson.length,
+        tokenizerBytes: tokJson.length, bodyOffset: 4096, bodyBytes: 0, expertOffset: 0, expertBytes: planes.expertBytes,
+      },
+      v10Manifest: JSON.parse(manifestJson) as UorlV10Manifest,
+      v10ManifestJson: manifestJson,
+      v10EmbeddedTokenizerJson: tokJson,
+      v10Experts: {
+        weightCode: UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4, numBlocks, numExperts, dModel, expertInter,
+        groupsPerMatrix: gpm, totalGroups: tg, planeI, planeQ, planeG,
+        padItoQ: planes.padItoQ, padQtoG: planes.padQtoG, expertBytes: planes.expertBytes,
+      },
+      tile4Codebooks,
+      moe2i2i,
+      s3Primary,
+      csrReadout: csrCfg,
+      mtp: mtpCfg,
+    });
+
+    const mWasm = parseUorlV2Model(fullBytes);
+    const mRef = parseUorlV2Model(fullBytes);
+    mRef.fullWasmEngine = undefined;
+    assert.ok(mWasm.fullWasmEngine && mWasm.mtp && mWasm.csrReadout && mWasm.moe2i2i && mWasm.s3Primary);
+    assert.deepEqual(serializeUorlV10Model(mRef), fullBytes);
+
+    const stW = new UorlV2RuntimeState(mWasm.header);
+    const stR = new UorlV2RuntimeState(mRef.header);
+    let tok = 5;
+    for (let t = 0; t < 24; t++) {
+      const pW = forwardStepExactUorlV2(mWasm, stW, tok, false);
+      const pR = forwardStepExactUorlV2(mRef, stR, tok, false);
+      assert.equal(pW, pR, `All5+CSR+MTP primary mismatch at t=${t}`);
+      const dW = mWasm.fullWasmEngine!.draftMtpFromCurrentState();
+      const dR = mtpDraftTokensRef(mRef.mtp!, stR.actPos, stR.actNeg, mRef.vocabRows, mRef.vocabBiasQ8, mRef.csrReadout);
+      assert.deepEqual(dW, dR, `All5+CSR+MTP drafts mismatch at t=${t}: wasm=${dW} ref=${dR}`);
+      tok = pW;
+    }
+
+    // Speculative == autoregressive exact over 32 tokens with CSR+MTP
+    const stAr = new UorlV2RuntimeState(mWasm.header);
+    const arToks: number[] = [];
+    let cur = 7;
+    for (let t = 0; t < 32; t++) {
+      cur = mWasm.fullWasmEngine!.forwardStep(stAr, cur);
+      arToks.push(cur);
+    }
+    const stSp = new UorlV2RuntimeState(mWasm.header);
+    const sp = mWasm.fullWasmEngine!.speculativeGenerateExact(stSp, 7, 32);
+    assert.deepEqual(sp.tokens, arToks, 'All5+CSR+MTP speculative decode diverged from autoregressive!');
   }
 });

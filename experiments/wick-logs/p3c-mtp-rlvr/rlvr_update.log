@@ -1,0 +1,45 @@
+[RLVR] Loaded 48 rollouts (24 pass, 24 fail) from rlvr_rollouts.jsonl | seq_len=256 mb_batch=48 num_mb=1 kl_beta=0.0500 lr=0.000500
+[RLVR-SAMPLE 0] task=py_fib_c0 group=0 len=108 prompt=45 reward=1.0 adv=+1.0000
+[RLVR-SAMPLE 1] task=py_fib_c1 group=0 len=100 prompt=45 reward=1.0 adv=+1.0000
+[RLVR-SAMPLE 2] task=py_fib_c2 group=0 len=108 prompt=45 reward=0.0 adv=-1.0000
+[RLVR-SAMPLE 3] task=py_fib_c3 group=0 len=88 prompt=45 reward=0.0 adv=-1.0000
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=GATE 2E RESUME | Tier=rlvr | blocks=12 d=512 qk_dim=128 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=48 x Seq=256 (12288 tok/step) | Steps=40 | EvalEvery=100 | Peak AdamW LR=0.0005 | Out=P3C-RLVR-Coded.uor-lut
+============================================================================
+[SPLIT] Train=44237 tokens | Strictly Held-Out Val=4915 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=3996) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.695 BPB=2.709 | Bigram: NLL=0.415 BPB=0.240 Top1=79.88%
+[RESUME] Loaded UORL v10 P3C-All5-MTP4-CSR.uor-lut (mem_mode 10, weight_code tile4, moe_2i2i=true, run p3c-mtp4-csr, data clean_direct, prev_steps=2500, val_nll=3.5300, parity=0x5a6e5121d213dca3, start_cursor=0) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded Tile4 planes); AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps 40; router EMA starts fresh
+[RESUME] routed experts: the file's Tile4 B_4 v10 planes (packed_slots/g/codebooks) are the live planes; w8/deq expanded directly (no starting quantization)
+[P2C-OPT] --opt-low-state ON (uor-addr-tile4) | w_q15+m_i4+row_rms=452.8 MiB vs FP32 AdamW=2160.0 MiB (4.77x compression)
+[P2C-SCAN] --chunk-bwd-scan AUTO-FALLBACK(seq) | W=256 C=1 (2-pass exact V11-F parallel backward scan)
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=8 (grow=[0, 0, 0] sobolev=false) | null=none | grad_route=all | tc_trunk=true
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (11.32B addressable) | RESUMED q12 router + SO(2)=(23170,23170)
+[P2B] grow_steps=[0, 0, 0] sobolev=false | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=0 ramp=200 lr_mult=1.00 step0_q15=(23170,23170)
+[VAL step=   0] NLL=0.0000 (Uniform=8.318) | BPT=0.000 | est_BPB=0.000 | Serve_Top1=0.00%
+[XRAY  step=   0] embed_rms=144.2 | carrier_rms=0.0 | carrier_mean=+0.0
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=0 (0 = model default, commit bound 2048)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=10
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0531/0.0416/0.0384/0.0305 | b1 0.0483/0.0376/0.0326/0.0253 | b2 0.0430/0.0355/0.0301/0.0231 | b3 0.0359/0.0368/0.0284/0.0246 | b4 0.0338/0.0400/0.0278/0.0254 | b5 0.0341/0.0421/0.0304/0.0264 | b6 0.0391/0.0442/0.0308/0.0255 | b7 0.0433/0.0477/0.0322/0.0255 | b8 0.0504/0.0514/0.0355/0.0276 | b9 0.0554/0.0513/0.0359/0.0295 | b10 0.0611/0.0516/0.0385/0.0323 | b11 0.0669/0.0534/0.0451/0.0410
+[RLVR-BEFORE] pass_nll=3.3082 (n=2414) | fail_nll=3.3276 (n=1798) | fail_minus_pass=+0.0194
+[RLVR  step=   1/40] pass_nll=3.3082 fail_nll=3.3276 margin=+0.0194 | rlvr_obj=0.4756 | H4_alive=236.6/240 | lr=0.000100 | 21338 tok/s
+[S3-P13 step=   1] s3_primary=true L_max=8 null=none grad_route=all | grad_g=5.626e-3 grad_c=1.819e-3 grad_rotor=5.558e-2 (oh=1.947e-2 wrot=5.206e-2 om_blk0=4.291e-3) grad_gate=4.700e-3
+[P0    step=   1] route_entropy mean=0.7668 min_block_step=0.7533 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=3.3991 max=3.3991 clipped=0/1 steps
+[RLVR  step=  10/40] pass_nll=3.8515 fail_nll=3.9290 margin=+0.0776 | rlvr_obj=0.5529 | lr=0.000476
+[RLVR  step=  20/40] pass_nll=3.6918 fail_nll=3.8433 margin=+0.1516 | rlvr_obj=0.4938 | H4_alive=234.8/240 | lr=0.000311 | 26045 tok/s
+[S3-P13 step=  20] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.017e-3 grad_c=6.328e-4 grad_rotor=1.056e-2 (oh=4.798e-3 wrot=9.408e-3 om_blk0=8.809e-4) grad_gate=2.039e-3
+[P0    step=  20] route_entropy mean=0.7507 min_block_step=0.7368 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=2.3931 max=2.9653 clipped=0/19 steps
+[RLVR  step=  30/40] pass_nll=3.6495 fail_nll=3.8209 margin=+0.1714 | rlvr_obj=0.4783 | lr=0.000106
+[RLVR  step=  40/40] pass_nll=3.6271 fail_nll=3.8112 margin=+0.1841 | rlvr_obj=0.4692 | H4_alive=236.4/240 | lr=0.000015 | 26826 tok/s
+[S3-P13 step=  40] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.808e-3 grad_c=6.195e-4 grad_rotor=1.008e-2 (oh=2.817e-3 wrot=9.679e-3 om_blk0=9.195e-4) grad_gate=1.909e-3
+[P0    step=  40] route_entropy mean=0.7787 min_block_step=0.7651 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=1.9518 max=2.0666 clipped=0/20 steps
+[RLVR-AFTER]  pass_nll=3.6767 (delta=+0.3685) | fail_nll=3.8409 (delta=+0.5133) | fail_minus_pass=+0.1642 (before=+0.0194, delta=+0.1449) | 0 NaN/Inf
+[DONE TRAIN] 40 steps (0.49M tokens, next_cursor=0) in 18.8s (26168 train tok/s) | train NLL 3.3082 -> 3.6271 | val NLL 0.0000 -> 3.6767
+[P13-SPEED] steps=40 | 469.59 ms/step | 26168 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-PLANES] P3C-RLVR-Coded.uor-lut | groups: 737280 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] P3C-RLVR-Coded.uor-lut | 35741696 bytes | weight_code=tile4 | steps=2540 val_nll=3.6767 val_bpb=2.1217 | GPU==CPU parity=0x657104aa9dcb2481 | disk reload parity=0x657104aa9dcb2481 | overflow_groups=0 | trainer_commit=5c042278afe3cd233b3fabe87d56cf8546559d3f | mem_mode=10 (from the file) | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=8) | mtp(gamma=4)

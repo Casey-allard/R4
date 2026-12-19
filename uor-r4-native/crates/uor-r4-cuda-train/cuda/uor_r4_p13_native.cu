@@ -8522,3 +8522,503 @@ extern "C" __global__ __launch_bounds__(256, 2) void teacher_logprob_topk_kernel
     }
 }
 
+/// Pure-integer P3-C Multi-Token Prediction (MTP) draft kernel (ZERO floats, ZERO softmax, 0 spills).
+/// Bit-identical to `uor_r4_core::p3c_mtp_rlvr::mtp_draft_tokens_exact`.
+/// Supports BOTH full readout (`c_pos == nullptr || top_k_cells <= 0`) and 256-cell CSR readout.
+/// Launch: grid=(N, num_heads, 1), block=(256, 1, 1), d_model <= 512, ro_dim <= 512.
+extern "C" __global__ __launch_bounds__(256, 2) void mtp_draft_fwd_kernel(
+    const uint64_t* __restrict__ final_act_pos, // [N * 3 * wpr_d]
+    const uint64_t* __restrict__ final_act_neg, // [N * 3 * wpr_d]
+    const uint64_t* __restrict__ mtp_pos,       // [num_heads * ro_dim * wpr_d]
+    const uint64_t* __restrict__ mtp_neg,       // [num_heads * ro_dim * wpr_d]
+    const int16_t* __restrict__ mtp_scale,      // [num_heads * ro_dim]
+    const uint64_t* __restrict__ c_pos,         // nullable [256 * wpr_ro]
+    const uint64_t* __restrict__ c_neg,         // nullable [256 * wpr_ro]
+    const int16_t* __restrict__ c_scale,        // nullable [256]
+    const int16_t* __restrict__ cell_bias_q8,   // nullable [256]
+    const uint32_t* __restrict__ cell_offsets,  // nullable [257]
+    const uint32_t* __restrict__ cell_tokens,   // nullable [vocab_size]
+    const uint64_t* __restrict__ voc_pos,       // [vocab_size * wpr_ro]
+    const uint64_t* __restrict__ voc_neg,       // [vocab_size * wpr_ro]
+    const int16_t* __restrict__ voc_scale,      // [vocab_size]
+    const int16_t* __restrict__ voc_bias_q8,    // [vocab_size]
+    uint32_t* __restrict__ out_draft_toks,      // [N * num_heads]
+    int32_t N,
+    int32_t num_heads,
+    int32_t d_model,
+    int32_t ro_dim,
+    int32_t vocab_size,
+    int32_t top_k_cells
+) {
+    const int n = static_cast<int>(blockIdx.x);
+    const int k = static_cast<int>(blockIdx.y);
+    const int tid = static_cast<int>(threadIdx.x);
+    if (n >= N || k >= num_heads) return;
+
+    const int wpr_d = d_model >> 6;
+    const int wpr_ro = ro_dim >> 6;
+    __shared__ uint64_t s_fp[24];
+    __shared__ uint64_t s_fn[24];
+    __shared__ int32_t s_ro_vec[512];
+    __shared__ int64_t s_sum[256];
+    __shared__ int64_t s_sq[256];
+    __shared__ uint64_t s_ap[24];
+    __shared__ uint64_t s_an[24];
+    __shared__ int32_t s_cell_sc[256];
+    __shared__ uint8_t s_used[256];
+    __shared__ uint32_t s_topk[16];
+    __shared__ int32_t s_wsc[8];
+    __shared__ uint32_t s_wid[8];
+    __shared__ uint8_t s_wavail[8];
+    __shared__ int32_t s_max_l[256];
+    __shared__ uint32_t s_max_id[256];
+    __shared__ uint8_t s_found[256];
+
+    const int total_fp = 3 * wpr_d;
+    if (tid < total_fp) {
+        const size_t off = static_cast<size_t>(n) * total_fp + tid;
+        s_fp[tid] = final_act_pos[off];
+        s_fn[tid] = final_act_neg[off];
+    }
+    __syncthreads();
+
+    // 1. Project final_act -> tmp_ro_vec via mtp.proj[k]
+    const size_t proj_row_off = static_cast<size_t>(k) * ro_dim;
+    for (int r = tid; r < ro_dim; r += 256) {
+        const size_t row_base = (proj_row_off + r) * wpr_d;
+        const int32_t raw = p13_dot_int4_planes(mtp_pos + row_base, mtp_neg + row_base, s_fp, s_fn, wpr_d);
+        const int64_t sc = static_cast<int64_t>(mtp_scale[proj_row_off + r]);
+        s_ro_vec[r] = p13_clamp_i32((static_cast<int64_t>(raw) * sc) >> 8, -4096, 4096);
+    }
+    __syncthreads();
+
+    // 2. Centered integer rms_norm_q8 matching uor_r4_core::model::rms_norm_q8
+    int64_t loc_sum = 0;
+    int64_t loc_x2 = 0;
+    for (int i = tid; i < ro_dim; i += 256) {
+        const int64_t vi = static_cast<int64_t>(s_ro_vec[i]);
+        loc_sum += vi;
+        loc_x2 += vi * vi;
+    }
+    s_sum[tid] = loc_sum;
+    s_sq[tid] = loc_x2;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (tid < stride) {
+            s_sum[tid] += s_sum[tid + stride];
+            s_sq[tid] += s_sq[tid + stride];
+        }
+        __syncthreads();
+    }
+    const int64_t denom = (ro_dim > 0) ? static_cast<int64_t>(ro_dim) : 1;
+    const int64_t sum_all = s_sum[0];
+    const int64_t mean = sum_all / denom;
+    const int64_t sum_sq = s_sq[0] - 2LL * mean * sum_all + denom * mean * mean;
+    const int64_t mean_sq = (sum_sq / denom) + 64LL;
+    int64_t rms = static_cast<int64_t>(p13_isqrt_u64(static_cast<uint64_t>(mean_sq)));
+    if (rms < 1) rms = 1;
+    const int64_t inv_rms_q24 = (256LL << 16) / rms;
+
+    for (int i = tid; i < ro_dim; i += 256) {
+        const int64_t c = static_cast<int64_t>(s_ro_vec[i]) - mean;
+        s_ro_vec[i] = p13_clamp_i32((c * inv_rms_q24) >> 16, -2048, 2047);
+    }
+    __syncthreads();
+
+    // 3. encode_int4_bitplane
+    if (tid < wpr_ro) {
+        const int base = tid << 6;
+        const int end = (base + 64 < ro_dim) ? (base + 64) : ro_dim;
+        uint64_t p0 = 0ULL, p1 = 0ULL, p2 = 0ULL;
+        uint64_t n0 = 0ULL, n1 = 0ULL, n2 = 0ULL;
+        for (int idx = base; idx < end; ++idx) {
+            const int bit_idx = idx - base;
+            const int32_t v = s_ro_vec[idx];
+            const int32_t abs_v = (v < 0) ? -v : v;
+            int32_t mag_i = (abs_v * 3 + 128) >> 8;
+            if (mag_i > 7) mag_i = 7;
+            const uint64_t mag = static_cast<uint64_t>(mag_i);
+            const uint64_t mask = 1ULL << bit_idx;
+            if (v > 0) {
+                if (mag & 1ULL) p0 |= mask;
+                if (mag & 2ULL) p1 |= mask;
+                if (mag & 4ULL) p2 |= mask;
+            } else if (v < 0) {
+                if (mag & 1ULL) n0 |= mask;
+                if (mag & 2ULL) n1 |= mask;
+                if (mag & 4ULL) n2 |= mask;
+            }
+        }
+        s_ap[tid] = p0;
+        s_ap[wpr_ro + tid] = p1;
+        s_ap[2 * wpr_ro + tid] = p2;
+        s_an[tid] = n0;
+        s_an[wpr_ro + tid] = n1;
+        s_an[2 * wpr_ro + tid] = n2;
+    }
+    __syncthreads();
+
+    const int warp_id = tid >> 5;
+    const int lane = tid & 31;
+    const size_t out_idx = static_cast<size_t>(n) * num_heads + k;
+
+    // 4. Argmax via 256-cell CSR or Full Vocab
+    if (c_pos != nullptr && top_k_cells > 0) {
+        {
+            const size_t c_base = static_cast<size_t>(tid) * wpr_ro;
+            const int32_t raw = p13_dot_int4_planes(c_pos + c_base, c_neg + c_base, s_ap, s_an, wpr_ro);
+            const int32_t sc = static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(c_scale[tid])) >> 8)
+                             + static_cast<int32_t>(cell_bias_q8[tid]);
+            s_cell_sc[tid] = sc;
+            s_used[tid] = 0;
+        }
+        __syncthreads();
+
+        const int k_cells = (top_k_cells < 1) ? 1 : ((top_k_cells > 16) ? 16 : top_k_cells);
+        for (int sel = 0; sel < k_cells; ++sel) {
+            int32_t my_sc = s_cell_sc[tid];
+            uint32_t my_id = static_cast<uint32_t>(tid);
+            uint32_t my_av = (s_used[tid] == 0) ? 1U : 0U;
+            for (int off = 16; off > 0; off >>= 1) {
+                const int32_t osc = __shfl_down_sync(0xFFFFFFFFU, my_sc, off);
+                const uint32_t oid = __shfl_down_sync(0xFFFFFFFFU, my_id, off);
+                const uint32_t oav = __shfl_down_sync(0xFFFFFFFFU, my_av, off);
+                if (oav != 0U && (my_av == 0U || osc > my_sc || (osc == my_sc && oid < my_id))) {
+                    my_sc = osc;
+                    my_id = oid;
+                    my_av = 1U;
+                }
+            }
+            if (lane == 0) {
+                s_wsc[warp_id] = my_sc;
+                s_wid[warp_id] = my_id;
+                s_wavail[warp_id] = static_cast<uint8_t>(my_av);
+            }
+            __syncthreads();
+            if (tid == 0) {
+                int32_t b_sc = s_wsc[0];
+                uint32_t b_id = s_wid[0];
+                uint8_t b_av = s_wavail[0];
+                for (int w = 1; w < 8; ++w) {
+                    const uint8_t oav = s_wavail[w];
+                    const int32_t osc = s_wsc[w];
+                    const uint32_t oid = s_wid[w];
+                    if (oav != 0U && (b_av == 0U || osc > b_sc || (osc == b_sc && oid < b_id))) {
+                        b_sc = osc;
+                        b_id = oid;
+                        b_av = 1U;
+                    }
+                }
+                s_used[b_id] = 1;
+                s_topk[sel] = b_id;
+            }
+            __syncthreads();
+        }
+
+        int32_t loc_max = -2147483647 - 1;
+        uint32_t loc_id = 0;
+        uint8_t loc_found = 0;
+        for (int sel = 0; sel < k_cells; ++sel) {
+            const uint32_t cid = s_topk[sel];
+            const uint32_t start = cell_offsets[cid];
+            const uint32_t end = cell_offsets[cid + 1];
+            for (uint32_t idx = start + static_cast<uint32_t>(tid); idx < end; idx += 256U) {
+                const uint32_t tok = cell_tokens[idx];
+                const size_t v_base = static_cast<size_t>(tok) * wpr_ro;
+                const int32_t raw = p13_dot_int4_planes(voc_pos + v_base, voc_neg + v_base, s_ap, s_an, wpr_ro);
+                const int32_t lg = static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(voc_scale[tok])) >> 8)
+                                 + static_cast<int32_t>(voc_bias_q8[tok]);
+                if (loc_found == 0 || lg > loc_max || (lg == loc_max && tok < loc_id)) {
+                    loc_max = lg;
+                    loc_id = tok;
+                    loc_found = 1;
+                }
+            }
+        }
+        s_max_l[tid] = loc_max;
+        s_max_id[tid] = loc_id;
+        s_found[tid] = loc_found;
+        __syncthreads();
+
+        for (int stride = 128; stride > 0; stride >>= 1) {
+            if (tid < stride) {
+                const uint8_t of = s_found[tid + stride];
+                const int32_t ol = s_max_l[tid + stride];
+                const uint32_t oid = s_max_id[tid + stride];
+                if (of != 0 && (s_found[tid] == 0 || ol > s_max_l[tid] || (ol == s_max_l[tid] && oid < s_max_id[tid]))) {
+                    s_max_l[tid] = ol;
+                    s_max_id[tid] = oid;
+                    s_found[tid] = 1;
+                }
+            }
+            __syncthreads();
+        }
+        if (s_found[0] != 0) {
+            if (tid == 0) out_draft_toks[out_idx] = s_max_id[0];
+            return;
+        }
+    }
+
+    // Fallback or full-vocab exact argmax
+    int32_t loc_max = -2147483647 - 1;
+    uint32_t loc_id = 0;
+    for (int v = tid; v < vocab_size; v += 256) {
+        const size_t v_base = static_cast<size_t>(v) * wpr_ro;
+        const int32_t raw = p13_dot_int4_planes(voc_pos + v_base, voc_neg + v_base, s_ap, s_an, wpr_ro);
+        const int32_t lg = static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(voc_scale[v])) >> 8)
+                         + static_cast<int32_t>(voc_bias_q8[v]);
+        if (lg > loc_max || (lg == loc_max && static_cast<uint32_t>(v) < loc_id)) {
+            loc_max = lg;
+            loc_id = static_cast<uint32_t>(v);
+        }
+    }
+    s_max_l[tid] = loc_max;
+    s_max_id[tid] = loc_id;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (tid < stride) {
+            const int32_t ol = s_max_l[tid + stride];
+            const uint32_t oid = s_max_id[tid + stride];
+            if (ol > s_max_l[tid] || (ol == s_max_l[tid] && oid < s_max_id[tid])) {
+                s_max_l[tid] = ol;
+                s_max_id[tid] = oid;
+            }
+        }
+        __syncthreads();
+    }
+    if (tid == 0) {
+        out_draft_toks[out_idx] = s_max_id[0];
+    }
+}
+
+/// P3-D RLVR readout forward + GRPO advantage/KL gradient kernel (arbitrary vocab, 0 spills).
+/// Bit-exact mathematical mirror of `uor_r4_core::p3c_mtp_rlvr::rlvr_advantage_logit_grad_f64`.
+/// Launch: grid=(N, 1, 1), block=(256, 1, 1), ro_dim <= 512.
+extern "C" __global__ __launch_bounds__(256, 2) void rlvr_adv_readout_bwd_kernel(
+    const uint64_t* __restrict__ ro_act_pos,   // [N * 3 * wpr_ro]
+    const uint64_t* __restrict__ ro_act_neg,   // [N * 3 * wpr_ro]
+    const uint16_t* __restrict__ targets,      // [N]
+    const uint8_t* __restrict__ loss_mask,     // [N]
+    const float* __restrict__ advantages,      // [N] (GRPO advantage per token)
+    const uint64_t* __restrict__ voc_pos,      // [vocab_size * wpr_ro]
+    const uint64_t* __restrict__ voc_neg,      // [vocab_size * wpr_ro]
+    const int16_t* __restrict__ voc_scale,     // [vocab_size]
+    const int16_t* __restrict__ voc_bias_q8,   // [vocab_size]
+    const float* __restrict__ ref_logits,      // nullable [N * vocab_size]
+    float* __restrict__ d_logits_out,          // nullable [N * vocab_size] (also used as lg cache / save_logits_only output)
+    float* __restrict__ d_ro_act_out,          // nullable [N * ro_dim]
+    float* __restrict__ tok_ce_out,            // nullable [N] (unweighted CE NLL)
+    float* __restrict__ tok_rlvr_loss_out,     // nullable [N] (advantage * CE + kl_beta * KL)
+    int32_t N,
+    int32_t ro_dim,
+    int32_t vocab_size,
+    float kl_beta,
+    int32_t save_logits_only
+) {
+    const int n = static_cast<int>(blockIdx.x);
+    const int tid = static_cast<int>(threadIdx.x);
+    if (n >= N) return;
+
+    const int wpr_ro = ro_dim >> 6;
+    __shared__ uint64_t s_ap[24];
+    __shared__ uint64_t s_an[24];
+    __shared__ float s_red1[256];
+    __shared__ float s_red2[256];
+    __shared__ float s_gsc[256];
+    __shared__ float s_tgt_x;
+
+    const int total_ap = 3 * wpr_ro;
+    if (tid < total_ap) {
+        const size_t off = static_cast<size_t>(n) * total_ap + tid;
+        s_ap[tid] = ro_act_pos[off];
+        s_an[tid] = ro_act_neg[off];
+    }
+    if (tid == 0) s_tgt_x = 0.0f;
+    __syncthreads();
+
+    const bool active = (loss_mask[n] != 0);
+    const int target_tok = static_cast<int>(targets[n]) % vocab_size;
+    float* dl = (d_logits_out != nullptr) ? (d_logits_out + static_cast<size_t>(n) * vocab_size) : nullptr;
+    const float* rl = (ref_logits != nullptr) ? (ref_logits + static_cast<size_t>(n) * vocab_size) : nullptr;
+    const bool use_kl = (kl_beta > 0.0f && rl != nullptr);
+
+    // Pass 1A: score all vocab_size rows; find max_s (and max_r if use_kl).
+    float loc_max_s = -1e30f;
+    float loc_max_r = -1e30f;
+    for (int v = tid; v < vocab_size; v += 256) {
+        const size_t base = static_cast<size_t>(v) * wpr_ro;
+        const int32_t raw = p13_dot_int4_planes(voc_pos + base, voc_neg + base, s_ap, s_an, wpr_ro);
+        const int32_t lg = static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(voc_scale[v])) >> 8)
+                         + static_cast<int32_t>(voc_bias_q8[v]);
+        const float lg_f = static_cast<float>(lg) * (1.0f / 32.0f);
+        if (dl != nullptr) {
+            dl[v] = (save_logits_only != 0 || active) ? lg_f : 0.0f;
+        }
+        if (v == target_tok) s_tgt_x = lg_f;
+        if (lg_f > loc_max_s) loc_max_s = lg_f;
+        if (use_kl) {
+            const float r_f = rl[v];
+            if (r_f > loc_max_r) loc_max_r = r_f;
+        }
+    }
+    if (save_logits_only != 0) {
+        return;
+    }
+
+    if (!active) {
+        if (tid == 0) {
+            if (tok_ce_out != nullptr) tok_ce_out[n] = 0.0f;
+            if (tok_rlvr_loss_out != nullptr) tok_rlvr_loss_out[n] = 0.0f;
+        }
+        if (d_ro_act_out != nullptr) {
+            for (int j = tid; j < ro_dim; j += 256) {
+                d_ro_act_out[static_cast<size_t>(n) * ro_dim + j] = 0.0f;
+            }
+        }
+        return;
+    }
+
+    s_red1[tid] = loc_max_s;
+    s_red2[tid] = loc_max_r;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (tid < stride) {
+            s_red1[tid] = fmaxf(s_red1[tid], s_red1[tid + stride]);
+            if (use_kl) s_red2[tid] = fmaxf(s_red2[tid], s_red2[tid + stride]);
+        }
+        __syncthreads();
+    }
+    const float max_s = s_red1[0];
+    const float max_r = s_red2[0];
+
+    // Pass 1B: compute Z_s (and Z_r if use_kl)
+    float loc_zs = 0.0f;
+    float loc_zr = 0.0f;
+    if (dl != nullptr) {
+        for (int v = tid; v < vocab_size; v += 256) {
+            loc_zs += expf(dl[v] - max_s);
+            if (use_kl) loc_zr += expf(rl[v] - max_r);
+        }
+    } else {
+        for (int v = tid; v < vocab_size; v += 256) {
+            const size_t base = static_cast<size_t>(v) * wpr_ro;
+            const int32_t raw = p13_dot_int4_planes(voc_pos + base, voc_neg + base, s_ap, s_an, wpr_ro);
+            const int32_t lg = static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(voc_scale[v])) >> 8)
+                             + static_cast<int32_t>(voc_bias_q8[v]);
+            loc_zs += expf(static_cast<float>(lg) * (1.0f / 32.0f) - max_s);
+            if (use_kl) loc_zr += expf(rl[v] - max_r);
+        }
+    }
+    s_red1[tid] = loc_zs;
+    s_red2[tid] = loc_zr;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (tid < stride) {
+            s_red1[tid] += s_red1[tid + stride];
+            if (use_kl) s_red2[tid] += s_red2[tid + stride];
+        }
+        __syncthreads();
+    }
+    const float z_s = fmaxf(s_red1[0], 1e-8f);
+    const float z_r = fmaxf(s_red2[0], 1e-8f);
+    const float inv_zs = 1.0f / z_s;
+    const float inv_zr = 1.0f / z_r;
+    const float log_zs = logf(z_s);
+    const float log_zr = use_kl ? logf(z_r) : 0.0f;
+    const float adv = advantages[n];
+
+    // Optional KL sum for tok_rlvr_loss_out
+    float kl_sum = 0.0f;
+    if (use_kl && tok_rlvr_loss_out != nullptr) {
+        float loc_kl = 0.0f;
+        for (int v = tid; v < vocab_size; v += 256) {
+            float x_s = 0.0f;
+            if (dl != nullptr) {
+                x_s = dl[v];
+            } else {
+                const size_t base = static_cast<size_t>(v) * wpr_ro;
+                const int32_t raw = p13_dot_int4_planes(voc_pos + base, voc_neg + base, s_ap, s_an, wpr_ro);
+                const int32_t lg = static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(voc_scale[v])) >> 8)
+                                 + static_cast<int32_t>(voc_bias_q8[v]);
+                x_s = static_cast<float>(lg) * (1.0f / 32.0f);
+            }
+            const float r_f = rl[v];
+            const float p_r = expf(r_f - max_r) * inv_zr;
+            const float log_pr = (r_f - max_r) - log_zr;
+            const float log_ps = (x_s - max_s) - log_zs;
+            loc_kl += p_r * (log_pr - log_ps);
+        }
+        s_red1[tid] = loc_kl;
+        __syncthreads();
+        for (int stride = 128; stride > 0; stride >>= 1) {
+            if (tid < stride) s_red1[tid] += s_red1[tid + stride];
+            __syncthreads();
+        }
+        kl_sum = s_red1[0];
+    }
+
+    if (tid == 0) {
+        const float ce_loss = -(s_tgt_x - max_s - log_zs);
+        if (tok_ce_out != nullptr) tok_ce_out[n] = ce_loss;
+        if (tok_rlvr_loss_out != nullptr) tok_rlvr_loss_out[n] = adv * ce_loss + kl_beta * kl_sum;
+    }
+    __syncthreads();
+
+    if (dl == nullptr) return;
+
+    // Pass 2: tiled write of d_logits_out & ZERO-ATOMIC accumulation into d_ro_act_out (ro_dim <= 512).
+    float acc_ro0 = 0.0f;
+    float acc_ro1 = 0.0f;
+    const int j0 = tid;
+    const int j1 = tid + 256;
+    const int w0 = j0 >> 6, bit0 = j0 & 63;
+    const int w1 = j1 >> 6, bit1 = j1 & 63;
+    const bool has_ro = (d_ro_act_out != nullptr);
+    const bool use0 = has_ro && (j0 < ro_dim);
+    const bool use1 = has_ro && (j1 < ro_dim);
+
+    for (int v0 = 0; v0 < vocab_size; v0 += 256) {
+        const int v = v0 + tid;
+        float gsc = 0.0f;
+        if (v < vocab_size) {
+            const float x_s = dl[v];
+            const float p_s = expf(x_s - max_s) * inv_zs;
+            const float y_s = (v == target_tok) ? 1.0f : 0.0f;
+            float g = adv * (p_s - y_s);
+            if (use_kl) {
+                const float p_r = expf(rl[v] - max_r) * inv_zr;
+                g += kl_beta * (p_s - p_r);
+            }
+            dl[v] = g;
+            const float sc = static_cast<float>(voc_scale[v]) * (1.0f / 256.0f) * (1.0f / 32.0f) * 3.0f;
+            gsc = g * sc;
+        }
+        s_gsc[tid] = gsc;
+        __syncthreads();
+
+        if (has_ro) {
+            const int chunk_len = min(256, vocab_size - v0);
+            if (use0) {
+                for (int dv = 0; dv < chunk_len; ++dv) {
+                    const size_t base = static_cast<size_t>(v0 + dv) * wpr_ro + w0;
+                    const int wt = static_cast<int>((voc_pos[base] >> bit0) & 1ULL)
+                                 - static_cast<int>((voc_neg[base] >> bit0) & 1ULL);
+                    if (wt != 0) acc_ro0 += s_gsc[dv] * static_cast<float>(wt);
+                }
+            }
+            if (use1) {
+                for (int dv = 0; dv < chunk_len; ++dv) {
+                    const size_t base = static_cast<size_t>(v0 + dv) * wpr_ro + w1;
+                    const int wt = static_cast<int>((voc_pos[base] >> bit1) & 1ULL)
+                                 - static_cast<int>((voc_neg[base] >> bit1) & 1ULL);
+                    if (wt != 0) acc_ro1 += s_gsc[dv] * static_cast<float>(wt);
+                }
+            }
+        }
+        __syncthreads();
+    }
+    if (use0) d_ro_act_out[static_cast<size_t>(n) * ro_dim + j0] = fminf(fmaxf(acc_ro0, -4.0f), 4.0f);
+    if (use1) d_ro_act_out[static_cast<size_t>(n) * ro_dim + j1] = fminf(fmaxf(acc_ro1, -4.0f), 4.0f);
+}
+
+

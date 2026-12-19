@@ -1,0 +1,10 @@
+[CSR-SUPERVISED] Collected 4096 disjoint training samples across 8 batches (ro_act_i8 + full argmax) from synth:32768
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p3-csr-distill/P3B-32K-CSR.uor-lut V=32768 topk=4 cells=256 trailer=149524 B built in 1.046s
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p3-csr-distill/P3B-32K-CSR.uor-lut V=32768 topk=8 cells=256 trailer=149524 B built in 1.030s
+[CSR-EVAL BASE] model=/mnt/nvme2tb/claude/uor-native/runs/p3-csr-distill/P3B-32K-CSR.uor-lut V=32768 tokens=24576 active=19968 | full_val_NLL=4.1088 full_Top1=93.12% | full_readout_time=29.10ms (0.84M tok/s)
+[CSR-EVAL BEFORE topk= 4] argmax_agree_vs_full=79.46% | csr_Top1=76.16% (vs full 93.12%) | csr_time=0.81ms (30.28M tok/s) | readout_speedup=35.85x
+[CSR-EVAL BEFORE topk= 8] argmax_agree_vs_full=87.51% | csr_Top1=84.11% (vs full 93.12%) | csr_time=1.39ms (17.73M tok/s) | readout_speedup=21.00x
+[CSR-TRAIN topk= 4] refined 256 centroids (25 Adam steps on 4096 samples) in 2.56s | train_cell_recall=82.86% -> 100.00%
+[CSR-TRAIN topk= 8] refined 256 centroids (25 Adam steps on 4096 samples) in 2.57s | train_cell_recall=91.31% -> 100.00%
+[CSR-EVAL AFTER  topk= 4] argmax_agree_vs_full=100.00% (delta=+20.54%) | csr_Top1=93.12% (delta=+16.97%, vs full 93.12%) | csr_time=0.88ms (27.78M tok/s) | readout_speedup=32.89x
+[CSR-EVAL AFTER  topk= 8] argmax_agree_vs_full=100.00% (delta=+12.49%) | csr_Top1=93.12% (delta=+9.01%, vs full 93.12%) | csr_time=1.35ms (18.20M tok/s) | readout_speedup=21.55x

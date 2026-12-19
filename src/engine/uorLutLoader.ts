@@ -13,6 +13,7 @@ import {
   type S3PrimaryBlockState,
   UORL_V10_FLAG_CSR_READOUT,
   UORL_V10_FLAG_MOE_2I2I,
+  UORL_V10_FLAG_MTP,
   UORL_V10_FLAG_S3_PRIMARY,
   UORL_V10_FLAG_STAGE3B,
   UORL_V10_PARITY_SEED,
@@ -22,6 +23,7 @@ import {
   UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4,
   type UorlCsrReadoutConfig,
   type UorlMoE2I2IConfig,
+  type UorlMtpConfig,
   type UorlS3PrimaryConfig,
   type UorlStage3BConfig,
   type UorlTile4CodebooksConfig,
@@ -41,8 +43,11 @@ import {
   ham2MatvecUpScalarI64,
   moe2i2iStepRef,
   moe2i2iTrailerBytes,
+  mtpDraftTokensRef,
+  mtpTrailerBytes,
   parseCsrReadoutTrailer,
   parseMoE2I2ITrailer,
+  parseMtpTrailer,
   parseS3PrimaryTrailer,
   parseTile4CodebooksTrailer,
   parseUorlV10Sections,
@@ -50,10 +55,12 @@ import {
   resetS3PrimaryBlockState,
   s3PrimaryStepExact,
   s3PrimaryTrailerBytes,
+  speculativeVerifyStepRef,
   tile4CodebooksTrailerBytes,
   tile4MatvecDownAccumScalarI64,
   tile4MatvecUpScalarI64,
   writeCsrReadoutTrailer,
+  writeMtpTrailer,
   validateCanonicalTile4Planes,
   writeMoE2I2ITrailer,
   writeS3PrimaryTrailer,
@@ -211,6 +218,7 @@ export interface UorlV2Model {
   tile4Codebooks?: UorlTile4CodebooksConfig;
   moe2i2i?: UorlMoE2I2IConfig;
   csrReadout?: UorlCsrReadoutConfig;
+  mtp?: UorlMtpConfig;
   fullWasmEngine?: WasmSimd128FullUorlEngine;
 }
 
@@ -541,8 +549,12 @@ export function parseUorlV2Model(
   const hasTile4 = Boolean(v10 && v10.ext.weightCode === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4);
   const hasMoe2i2i = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_MOE_2I2I) !== 0);
   const hasCsr = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_CSR_READOUT) !== 0);
+  const hasMtp = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_MTP) !== 0);
   if (hasCsr && (roDim === 0 || roDim % 64 !== 0)) {
     throw new Error(`csr_readout requires ro_dim % 64 == 0, got ${roDim}`);
+  }
+  if (hasMtp && (roDim === 0 || roDim % 64 !== 0 || dModel === 0 || dModel % 64 !== 0)) {
+    throw new Error(`mtp requires ro_dim and d_model positive multiples of 64, got ${roDim}x${dModel}`);
   }
   const csrTrailerLen = hasCsr ? csrTrailerBytes(vocabSize, roDim) : 0;
   if (v10 && v10.ext.bodyBytes < fixedTrailerBytes + csrTrailerLen) {
@@ -564,12 +576,15 @@ export function parseUorlV2Model(
   }
 
   let parsedBody: ReturnType<typeof readBodyWithQRows> | null = null;
-  const bodyBeforeCsrEnd = v10 ? v10.ext.bodyOffset + v10.ext.bodyBytes - csrTrailerLen : 0;
+  const bodyEndFull = v10 ? v10.ext.bodyOffset + v10.ext.bodyBytes : 0;
+  let bodyBeforeCsrEnd = v10 ? bodyEndFull - csrTrailerLen : 0;
+  let csrParsedInBranch: UorlCsrReadoutConfig | undefined;
+  let mtpParsed: UorlMtpConfig | undefined;
   let coreBodyBytes = v10 ? v10.ext.bodyBytes - fixedTrailerBytes - csrTrailerLen : 0;
   let tile4Codebooks: UorlTile4CodebooksConfig | undefined;
   let moe2i2i: UorlMoE2I2IConfig | undefined;
 
-  if (v10 && (hasTile4 || hasMoe2i2i)) {
+  if (v10 && (hasTile4 || hasMoe2i2i || hasMtp)) {
     const candidates =
       header.version < UORL_V6_VERSION || shModes !== ASSOC_MODES_V11B
         ? [qkRows]
@@ -583,30 +598,49 @@ export function parseUorlV2Model(
       try {
         const attempt = readBodyWithQRows(qRows);
         let cur = v10.ext.bodyOffset + attempt.bodyReadBytes + fixedTrailerBytes;
-        if (cur > bodyBeforeCsrEnd) {
-          throw new Error(`UORL v10 body_bytes too small: need >= ${cur - v10.ext.bodyOffset + csrTrailerLen}, have ${v10.ext.bodyBytes}`);
+        if (cur > bodyEndFull) {
+          throw new Error(`UORL v10 body_bytes too small: need >= ${cur - v10.ext.bodyOffset}, have ${v10.ext.bodyBytes}`);
         }
         let parsedT4: UorlTile4CodebooksConfig | undefined;
         if (hasTile4) {
-          const r = parseTile4CodebooksTrailer(bytes, dv, cur, bodyBeforeCsrEnd, numBlocks);
+          const r = parseTile4CodebooksTrailer(bytes, dv, cur, bodyEndFull, numBlocks);
           parsedT4 = r.config;
           cur += r.byteLength;
         }
         let parsedM2: UorlMoE2I2IConfig | undefined;
         if (hasMoe2i2i) {
-          const r = parseMoE2I2ITrailer(dv, cur, bodyBeforeCsrEnd, numBlocks, expertInter, numExperts);
+          const r = parseMoE2I2ITrailer(dv, cur, bodyEndFull, numBlocks, expertInter, numExperts);
           parsedM2 = r.config;
           cur += r.byteLength;
         }
-        if (cur !== bodyBeforeCsrEnd) {
+        let parsedCsr: UorlCsrReadoutConfig | undefined;
+        const csrStartHere = cur;
+        if (hasCsr) {
+          if (cur + csrTrailerLen > bodyEndFull) {
+            throw new Error(`UORL v10 csr_readout truncated: need ${cur + csrTrailerLen - v10.ext.bodyOffset}, have ${v10.ext.bodyBytes}`);
+          }
+          const r = parseCsrReadoutTrailer(bytes, dv, cur, cur + csrTrailerLen, vocabSize, roDim);
+          parsedCsr = r.config;
+          cur += r.byteLength;
+        }
+        let parsedMtp: UorlMtpConfig | undefined;
+        if (hasMtp) {
+          const r = parseMtpTrailer(bytes, dv, cur, bodyEndFull, roDim, dModel);
+          parsedMtp = r.config;
+          cur += r.byteLength;
+        }
+        if (cur !== bodyEndFull) {
           throw new Error(
-            `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${cur - v10.ext.bodyOffset + csrTrailerLen}`
+            `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${cur - v10.ext.bodyOffset}`
           );
         }
         parsedBody = attempt;
         coreBodyBytes = attempt.bodyReadBytes;
         tile4Codebooks = parsedT4;
         moe2i2i = parsedM2;
+        bodyBeforeCsrEnd = csrStartHere;
+        csrParsedInBranch = parsedCsr;
+        mtpParsed = parsedMtp;
         break;
       } catch (err) {
         lastErr = err;
@@ -685,12 +719,13 @@ export function parseUorlV2Model(
     s3Primary = parseS3PrimaryTrailer(dv, tPos, s3pTrailerBytes, numBlocks, numHeads);
   }
 
-  let csrReadout: UorlCsrReadoutConfig | undefined;
-  if (v10 && hasCsr) {
+  let csrReadout: UorlCsrReadoutConfig | undefined = csrParsedInBranch;
+  if (v10 && hasCsr && !csrReadout) {
     const bodyEnd = v10.ext.bodyOffset + v10.ext.bodyBytes;
     const r = parseCsrReadoutTrailer(bytes, dv, bodyBeforeCsrEnd, bodyEnd, vocabSize, roDim);
     csrReadout = r.config;
   }
+  const mtp: UorlMtpConfig | undefined = mtpParsed;
 
   const {
     embedQ8,
@@ -769,6 +804,7 @@ export function parseUorlV2Model(
     ...(tile4Codebooks ? { tile4Codebooks } : {}),
     ...(moe2i2i ? { moe2i2i } : {}),
     ...(csrReadout ? { csrReadout } : {}),
+    ...(mtp ? { mtp } : {}),
   };
 
   if (canFullWasm) {
@@ -946,6 +982,9 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
   if (model.csrReadout) {
     bodyLen += csrTrailerBytes(h.vocabSize, h.roDim);
   }
+  if (model.mtp) {
+    bodyLen += mtpTrailerBytes(model.mtp.numHeads, h.roDim, h.dModel);
+  }
 
   const bodyBytes = new Uint8Array(bodyLen);
   const bdv = new DataView(bodyBytes.buffer);
@@ -1013,6 +1052,16 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
       h.roDim
     );
     extFlags = (extFlags | UORL_V10_FLAG_CSR_READOUT) >>> 0;
+  }
+  if (model.mtp) {
+    cursor.pos += writeMtpTrailer(
+      bdv,
+      cursor.pos,
+      model.mtp,
+      h.roDim,
+      h.dModel
+    );
+    extFlags = (extFlags | UORL_V10_FLAG_MTP) >>> 0;
   }
 
   return assembleUorlV10Bytes({
@@ -2051,6 +2100,43 @@ export function forwardStepExactUorlV2(
     }
   }
   return bestTok;
+}
+
+export function draftMtpTokensUorlV2(
+  model: UorlV2Model,
+  state: UorlV2RuntimeState,
+  forceScalar = false
+): number[] {
+  if (!model.mtp) return [];
+  if (!forceScalar && model.fullWasmEngine) {
+    return model.fullWasmEngine.draftMtpFromCurrentState();
+  }
+  return mtpDraftTokensRef(
+    model.mtp,
+    state.actPos,
+    state.actNeg,
+    model.vocabRows,
+    model.vocabBiasQ8,
+    model.csrReadout
+  );
+}
+
+/**
+ * Bit-exact speculative drafter + verifier step using either WASM SIMD128 or scalar BigInt.
+ * Guaranteed 100% token-for-token identical to sequential `forwardStepExactUorlV2`.
+ */
+export function speculativeVerifyStepUorlV2(
+  model: UorlV2Model,
+  state: UorlV2RuntimeState,
+  inputTok: number,
+  speakerIsAssistant = false,
+  forceScalar = false
+): { emitted: number[]; accepted: number } {
+  return speculativeVerifyStepRef(
+    (tok) => forwardStepExactUorlV2(model, state, tok, speakerIsAssistant, forceScalar),
+    () => draftMtpTokensUorlV2(model, state, forceScalar),
+    inputTok
+  );
 }
 
 /**

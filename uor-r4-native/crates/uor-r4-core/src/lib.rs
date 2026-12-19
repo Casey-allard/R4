@@ -11,6 +11,7 @@ pub mod p2b_growth;
 pub mod p2c_opt_scan;
 pub mod p2d_nvme_bank;
 pub mod p3_csr_distill;
+pub mod p3c_mtp_rlvr;
 pub mod s3_harmonics;
 pub mod stage2c;
 pub mod stage3;
@@ -450,6 +451,7 @@ impl Default for CliffordObjectSlot {
     }
 }
 
+#[derive(Clone, Debug)]
 pub struct ExactCliffordObjectStore {
     pub slots: Vec<CliffordObjectSlot>,
     pub cursor: usize,

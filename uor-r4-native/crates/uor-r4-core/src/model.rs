@@ -627,6 +627,8 @@ pub struct UorlV2Model {
     pub moe_2i2i: Option<crate::stage3c::MoE2I2IParams>,
     /// Optional Phase 3 / P3-B two-stage `256`-cell `E8/2I` CSR readout (`V10_FLAG_CSR_READOUT`).
     pub csr_readout: Option<crate::p3_csr_distill::CsrReadoutParams>,
+    /// Optional Phase 3 / P3-C Multi-Token Prediction heads (`V10_FLAG_MTP`, `γ = 1 + num_heads`).
+    pub mtp: Option<crate::p3c_mtp_rlvr::MtpParams>,
 }
 
 fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16) -> TernaryBitPlaneMatrix {
@@ -770,6 +772,7 @@ impl UorlV2Model {
             s3_primary: None,
             moe_2i2i: None,
             csr_readout: None,
+            mtp: None,
         }
     }
 
@@ -1005,6 +1008,7 @@ impl UorlV2Model {
             s3_primary: None,
             moe_2i2i: None,
             csr_readout: None,
+            mtp: None,
         })
     }
 
@@ -1088,6 +1092,7 @@ pub(crate) fn read_bitplane(
 }
 
 /// Persistent O(1) inference state (zero KV cache; constant RAM regardless of context length!).
+#[derive(Clone)]
 pub struct UorlV2State {
     pub s3_states: Vec<UnitS3Q30>,
     pub cl06_frames: Vec<u8>,
@@ -1766,7 +1771,7 @@ fn matvec_int4_relu_q6(
 
 /// Register-hoisted, bounds-check-free bit-exact 3-plane INT4 projection (Q8 scale, clamped [-4096, 4096]).
 #[inline]
-fn matvec_int4_q8_clamped(
+pub(crate) fn matvec_int4_q8_clamped(
     mat: &TernaryBitPlaneMatrix,
     act_pos: &[u64],
     act_neg: &[u64],
@@ -1970,7 +1975,7 @@ fn matvec_uint4_accum(
 
 /// 4-row unrolled, register-hoisted, bit-exact argmax over all `vocab_size` 3-plane INT4 rows.
 #[inline]
-fn argmax_vocab_rows_int4(
+pub(crate) fn argmax_vocab_rows_int4(
     mat: &TernaryBitPlaneMatrix,
     bias_q8: &[i16],
     ro_pos: &[u64],

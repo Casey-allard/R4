@@ -1,0 +1,472 @@
+ptxas info    : 0 bytes gmem
+ptxas info    : Compiling entry function 'rlvr_adv_readout_bwd_kernel' for 'sm_89'
+ptxas info    : Function properties for rlvr_adv_readout_bwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 82 registers, used 1 barriers, 3460 bytes smem, 484 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 43.128 ms
+ptxas info    : Compiling entry function 'mtp_draft_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for mtp_draft_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 84 registers, used 1 barriers, 10632 bytes smem, 504 bytes cmem[0]
+ptxas info    : Compile time = 70.746 ms
+ptxas info    : Compiling entry function 'teacher_logprob_topk_kernel' for 'sm_89'
+ptxas info    : Function properties for teacher_logprob_topk_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 68 registers, used 1 barriers, 17856 bytes smem, 440 bytes cmem[0]
+ptxas info    : Compile time = 18.724 ms
+ptxas info    : Compiling entry function 'readout_fwd_distill_kernel' for 'sm_89'
+ptxas info    : Function properties for readout_fwd_distill_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 80 registers, used 1 barriers, 7556 bytes smem, 496 bytes cmem[0]
+ptxas info    : Compile time = 56.228 ms
+ptxas info    : Compiling entry function 'csr_readout_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for csr_readout_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 82 registers, used 1 barriers, 4104 bytes smem, 480 bytes cmem[0]
+ptxas info    : Compile time = 33.279 ms
+ptxas info    : Compiling entry function 'uor_addr4_expand_planes_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr4_expand_planes_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 96 bytes smem, 436 bytes cmem[0]
+ptxas info    : Compile time = 6.838 ms
+ptxas info    : Compiling entry function 'moe_2i2i_route_q12_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_route_q12_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 69 registers, used 1 barriers, 32640 bytes smem, 440 bytes cmem[0]
+ptxas info    : Compile time = 52.795 ms
+ptxas info    : Compiling entry function 'hopf2i_ham_lowstate_adamw_update_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_lowstate_adamw_update_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 9216 bytes smem, 436 bytes cmem[0]
+ptxas info    : Compile time = 22.378 ms
+ptxas info    : Compiling entry function 'lowstate_adamw_row_update_kernel' for 'sm_89'
+ptxas info    : Function properties for lowstate_adamw_row_update_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 39 registers, used 1 barriers, 9216 bytes smem, 424 bytes cmem[0]
+ptxas info    : Compile time = 22.852 ms
+ptxas info    : Compiling entry function 'f32_to_q15_kernel' for 'sm_89'
+ptxas info    : Function properties for f32_to_q15_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 11 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.755 ms
+ptxas info    : Compiling entry function 'compact_win_u32_kernel' for 'sm_89'
+ptxas info    : Function properties for compact_win_u32_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 3.280 ms
+ptxas info    : Compiling entry function 'compact_win_i16_kernel' for 'sm_89'
+ptxas info    : Function properties for compact_win_i16_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 3.251 ms
+ptxas info    : Compiling entry function 'compact_win_u16_kernel' for 'sm_89'
+ptxas info    : Function properties for compact_win_u16_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 3.261 ms
+ptxas info    : Compiling entry function 'compact_win_i8_kernel' for 'sm_89'
+ptxas info    : Function properties for compact_win_i8_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 3.241 ms
+ptxas info    : Compiling entry function 'compact_win_i32_kernel' for 'sm_89'
+ptxas info    : Function properties for compact_win_i32_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 3.261 ms
+ptxas info    : Compiling entry function 'compact_win_f32_kernel' for 'sm_89'
+ptxas info    : Function properties for compact_win_f32_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 3.257 ms
+ptxas info    : Compiling entry function 'moe_2i2i_uor_addr4_up_raw_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_uor_addr4_up_raw_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 214 registers, used 1 barriers, 26752 bytes smem, 408 bytes cmem[0]
+ptxas info    : Compile time = 31.931 ms
+ptxas info    : Compiling entry function 'uor_addr4_fwd_i8_raw_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr4_fwd_i8_raw_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 214 registers, used 1 barriers, 26752 bytes smem, 408 bytes cmem[0]
+ptxas info    : Compile time = 28.492 ms
+ptxas info    : Compiling entry function 'uor_addr4_fwd_i8_down_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr4_fwd_i8_down_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 210 registers, used 1 barriers, 26752 bytes smem, 416 bytes cmem[0]
+ptxas info    : Compile time = 31.668 ms
+ptxas info    : Compiling entry function 'uor_addr4_fwd_i8_up_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr4_fwd_i8_up_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 242 registers, used 1 barriers, 26752 bytes smem, 416 bytes cmem[0]
+ptxas info    : Compile time = 54.221 ms
+ptxas info    : Compiling entry function 'uor_addr4_codebook_adamw_commit_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr4_codebook_adamw_commit_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 26 registers, used 1 barriers, 128 bytes smem, 436 bytes cmem[0]
+ptxas info    : Compile time = 2.626 ms
+ptxas info    : Compiling entry function 'uor_addr4_codebook_bwd_accum_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr4_codebook_bwd_accum_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 24 registers, used 1 barriers, 2144 bytes smem, 400 bytes cmem[0]
+ptxas info    : Compile time = 4.324 ms
+ptxas info    : Compiling entry function 'uor_addr4_quantize_expand_q15_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr4_quantize_expand_q15_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 736 bytes smem, 452 bytes cmem[0]
+ptxas info    : Compile time = 18.471 ms
+ptxas info    : Compiling entry function 'uor_addr4_quantize_expand_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr4_quantize_expand_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 736 bytes smem, 452 bytes cmem[0]
+ptxas info    : Compile time = 17.497 ms
+ptxas info    : Compiling entry function 'uor_addr4_init_codebook_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr4_init_codebook_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 1 barriers, 192 bytes smem, 404 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 5.378 ms
+ptxas info    : Compiling entry function 'moe_2i2i_router_grad_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_router_grad_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 28 registers, used 1 barriers, 2048 bytes smem, 408 bytes cmem[0]
+ptxas info    : Compile time = 4.400 ms
+ptxas info    : Compiling entry function 'moe_2i2i_grad_up_gemm_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_grad_up_gemm_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 1 barriers, 8192 bytes smem, 404 bytes cmem[0]
+ptxas info    : Compile time = 11.667 ms
+ptxas info    : Compiling entry function 'moe_2i2i_bwd_combine_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_bwd_combine_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 37 registers, used 1 barriers, 4096 bytes smem, 448 bytes cmem[0]
+ptxas info    : Compile time = 6.638 ms
+ptxas info    : Compiling entry function 'moe_2i2i_bwd_rot_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_bwd_rot_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers, 436 bytes cmem[0]
+ptxas info    : Compile time = 3.900 ms
+ptxas info    : Compiling entry function 'moe_2i2i_bwd_p1_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_bwd_p1_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 8704 bytes smem, 448 bytes cmem[0]
+ptxas info    : Compile time = 13.896 ms
+ptxas info    : Compiling entry function 'moe_2i2i_fwd_f32_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_fwd_f32_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 72 registers, used 1 barriers, 5120 bytes smem, 448 bytes cmem[0]
+ptxas info    : Compile time = 20.627 ms
+ptxas info    : Compiling entry function 'moe_2i2i_combine_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_combine_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 68 registers, used 1 barriers, 4672 bytes smem, 460 bytes cmem[0]
+ptxas info    : Compile time = 15.344 ms
+ptxas info    : Compiling entry function 'moe_2i2i_rot_up_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_rot_up_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 404 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 5.509 ms
+ptxas info    : Compiling entry function 'moe_2i2i_route_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_route_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 74 registers, used 1 barriers, 36096 bytes smem, 480 bytes cmem[0]
+ptxas info    : Compile time = 41.323 ms
+ptxas info    : Compiling entry function 'moe_2i2i_uor_addr_up_raw_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_uor_addr_up_raw_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 218 registers, used 1 barriers, 26688 bytes smem, 408 bytes cmem[0]
+ptxas info    : Compile time = 27.293 ms
+ptxas info    : Compiling entry function 'uor_addr_fwd_i8_raw_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr_fwd_i8_raw_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 218 registers, used 1 barriers, 26688 bytes smem, 408 bytes cmem[0]
+ptxas info    : Compile time = 27.299 ms
+ptxas info    : Compiling entry function 'uor_addr_fwd_i8_down_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr_fwd_i8_down_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 218 registers, used 1 barriers, 26688 bytes smem, 416 bytes cmem[0]
+ptxas info    : Compile time = 30.822 ms
+ptxas info    : Compiling entry function 'uor_addr_fwd_i8_up_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr_fwd_i8_up_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 246 registers, used 1 barriers, 26688 bytes smem, 416 bytes cmem[0]
+ptxas info    : Compile time = 52.842 ms
+ptxas info    : Compiling entry function 'uor_addr_codebook_adamw_commit_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr_codebook_adamw_commit_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 21 registers, used 1 barriers, 256 bytes smem, 420 bytes cmem[0]
+ptxas info    : Compile time = 2.251 ms
+ptxas info    : Compiling entry function 'uor_addr_codebook_bwd_accum_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr_codebook_bwd_accum_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 1024 bytes smem, 428 bytes cmem[0]
+ptxas info    : Compile time = 5.718 ms
+ptxas info    : Compiling entry function 'uor_addr_adamw_update_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr_adamw_update_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 412 bytes cmem[0]
+ptxas info    : Compile time = 1.345 ms
+ptxas info    : Compiling entry function 'uor_addr_quantize_expand_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr_quantize_expand_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 72 registers, used 1 barriers, 18560 bytes smem, 476 bytes cmem[0]
+ptxas info    : Compile time = 38.299 ms
+ptxas info    : Compiling entry function 'uor_addr_init_codebook_kernel' for 'sm_89'
+ptxas info    : Function properties for uor_addr_init_codebook_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 39 registers, used 1 barriers, 1604 bytes smem, 412 bytes cmem[0]
+ptxas info    : Compile time = 9.453 ms
+ptxas info    : Compiling entry function 'hopf2i_ham_resume_expand_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_resume_expand_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 2880 bytes smem, 448 bytes cmem[0]
+ptxas info    : Compile time = 9.217 ms
+ptxas info    : Compiling entry function 'moe_2i2i_ham2_up_raw_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_ham2_up_raw_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 236 registers, used 1 barriers, 45184 bytes smem, 416 bytes cmem[0]
+ptxas info    : Compile time = 29.279 ms
+ptxas info    : Compiling entry function 'hopf2i_ham_fwd_i8_raw_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_fwd_i8_raw_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 236 registers, used 1 barriers, 45184 bytes smem, 416 bytes cmem[0]
+ptxas info    : Compile time = 28.795 ms
+ptxas info    : Compiling entry function 'hopf2i_ham_fwd_i8_down_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_fwd_i8_down_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 238 registers, used 1 barriers, 45184 bytes smem, 424 bytes cmem[0]
+ptxas info    : Compile time = 34.925 ms
+ptxas info    : Compiling entry function 'hopf2i_ham_fwd_i8_up_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_fwd_i8_up_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 255 registers, used 1 barriers, 45184 bytes smem, 424 bytes cmem[0]
+ptxas info    : Compile time = 56.631 ms
+ptxas info    : Compiling entry function 'hopf2i_ham_quantize_expand_q15_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_quantize_expand_q15_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 61 registers, used 1 barriers, 3000 bytes smem, 488 bytes cmem[0]
+ptxas info    : Compile time = 26.353 ms
+ptxas info    : Compiling entry function 'hopf2i_ham_quantize_expand_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_quantize_expand_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 61 registers, used 1 barriers, 3000 bytes smem, 488 bytes cmem[0]
+ptxas info    : Compile time = 26.074 ms
+ptxas info    : Compiling entry function 'hopf2i_ham_adamw_update_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_adamw_update_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 1024 bytes smem, 428 bytes cmem[0]
+ptxas info    : Compile time = 5.281 ms
+ptxas info    : Compiling entry function 'hopf2i_ham_bwd_dq_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_bwd_dq_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers, 380 bytes cmem[0]
+ptxas info    : Compile time = 3.567 ms
+ptxas info    : Compiling entry function 'hopf2i_ham_init_q_shadow_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_init_q_shadow_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 31 registers, used 0 barriers, 380 bytes cmem[0]
+ptxas info    : Compile time = 3.691 ms
+ptxas info    : Compiling entry function 's3_primary_attn_fwd_i32_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_primary_attn_fwd_i32_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 16468 bytes smem, 440 bytes cmem[0]
+ptxas info    : Compile time = 14.427 ms
+ptxas info    : Compiling entry function 's3_primary_quantize_qk_2i_i32_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_primary_quantize_qk_2i_i32_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 60 registers, used 1 barriers, 1920 bytes smem, 420 bytes cmem[0]
+ptxas info    : Compile time = 135.585 ms
+ptxas info    : Compiling entry function 's3_rotor_chunk_fwd_p3_q30_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_chunk_fwd_p3_q30_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 42 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 12.199 ms
+ptxas info    : Compiling entry function 's3_rotor_omega_proj_fwd_q15_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_omega_proj_fwd_q15_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 2.383 ms
+ptxas info    : Compiling entry function 's3_ste_quantize_s3_primary_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_ste_quantize_s3_primary_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 31 registers, used 0 barriers, 456 bytes cmem[0]
+ptxas info    : Compile time = 3.226 ms
+ptxas info    : Compiling entry function 's3_primary_attn_bwd_win_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_primary_attn_bwd_win_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 102 registers, used 1 barriers, 18620 bytes smem, 548 bytes cmem[0]
+ptxas info    : Compile time = 49.166 ms
+ptxas info    : Compiling entry function 's3_primary_attn_bwd_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_primary_attn_bwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 96 registers, used 1 barriers, 18620 bytes smem, 532 bytes cmem[0]
+ptxas info    : Compile time = 45.094 ms
+ptxas info    : Compiling entry function 's3_primary_attn_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_primary_attn_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 54 registers, used 1 barriers, 16496 bytes smem, 464 bytes cmem[0]
+ptxas info    : Compile time = 10.430 ms
+ptxas info    : Compiling entry function 's3_primary_quantize_qk_2i_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_primary_quantize_qk_2i_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 1 barriers, 2160 bytes smem, 444 bytes cmem[0]
+ptxas info    : Compile time = 6.706 ms
+ptxas info    : Function properties for _Z28p13_quantize_nearest_2i_smemffffPA4_KfPA4_Kh
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Compiling entry function 's3_gains_adamw_sobolev_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_gains_adamw_sobolev_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 420 bytes cmem[0]
+ptxas info    : Compile time = 1.196 ms
+ptxas info    : Compiling entry function 'p13_adamw_f32_kernel' for 'sm_89'
+ptxas info    : Function properties for p13_adamw_f32_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 412 bytes cmem[0]
+ptxas info    : Compile time = 0.804 ms
+ptxas info    : Compiling entry function 'p13_add_f32_clamped_kernel' for 'sm_89'
+ptxas info    : Function properties for p13_add_f32_clamped_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.636 ms
+ptxas info    : Compiling entry function 's3_native_attn_bwd_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_native_attn_bwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 109 registers, used 1 barriers, 16572 bytes smem, 556 bytes cmem[0]
+ptxas info    : Compile time = 57.957 ms
+ptxas info    : Compiling entry function 's3_native_attn_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_native_attn_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 68 registers, used 1 barriers, 14704 bytes smem, 472 bytes cmem[0]
+ptxas info    : Compile time = 11.573 ms
+ptxas info    : Compiling entry function 's3_quantize_qk_2i_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_quantize_qk_2i_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 37 registers, used 1 barriers, 2160 bytes smem, 452 bytes cmem[0]
+ptxas info    : Compile time = 5.357 ms
+ptxas info    : Function properties for _Z28p13_quantize_nearest_2i_smemffffPA4_KfPA4_Kh
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Compiling entry function 's3_rotor_chunk_bwd_p3_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_chunk_bwd_p3_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 88 registers, used 0 barriers, 436 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 10.358 ms
+ptxas info    : Compiling entry function 's3_rotor_chunk_bwd_p2_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_chunk_bwd_p2_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 91 registers, used 0 barriers, 428 bytes cmem[0], 16 bytes cmem[2]
+ptxas info    : Compile time = 21.978 ms
+ptxas info    : Compiling entry function 's3_rotor_chunk_bwd_p1_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_chunk_bwd_p1_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 70 registers, used 0 barriers, 412 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 7.319 ms
+ptxas info    : Compiling entry function 's3_rotor_chunk_fwd_p3_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_chunk_fwd_p3_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers, 404 bytes cmem[0]
+ptxas info    : Compile time = 16.699 ms
+ptxas info    : Compiling entry function 's3_rotor_chunk_fwd_p2_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_chunk_fwd_p2_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 0 barriers, 412 bytes cmem[0]
+ptxas info    : Compile time = 32.538 ms
+ptxas info    : Compiling entry function 's3_rotor_chunk_fwd_p1_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_chunk_fwd_p1_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 0 barriers, 404 bytes cmem[0]
+ptxas info    : Compile time = 14.291 ms
+ptxas info    : Compiling entry function 's3_q30_to_f32_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_q30_to_f32_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.624 ms
+ptxas info    : Compiling entry function 's3_rotor_omega_proj_bwd_w_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_omega_proj_bwd_w_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 45 registers, used 1 barriers, 1024 bytes smem, 396 bytes cmem[0]
+ptxas info    : Compile time = 8.457 ms
+ptxas info    : Compiling entry function 's3_rotor_omega_proj_bwd_dcarrier_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_omega_proj_bwd_dcarrier_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 2.188 ms
+ptxas info    : Compiling entry function 's3_rotor_omega_proj_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_rotor_omega_proj_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 396 bytes cmem[0]
+ptxas info    : Compile time = 2.192 ms
+ptxas info    : Compiling entry function 's3_lie_rotor_kuramoto_bwd_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_lie_rotor_kuramoto_bwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 96 registers, used 0 barriers, 436 bytes cmem[0], 16 bytes cmem[2]
+ptxas info    : Compile time = 13.779 ms
+ptxas info    : Compiling entry function 's3_lie_rotor_kuramoto_diff_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_lie_rotor_kuramoto_diff_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 52 registers, used 0 barriers, 404 bytes cmem[0], 16 bytes cmem[2]
+ptxas info    : Compile time = 6.963 ms
+ptxas info    : Compiling entry function 's3_lie_rotor_kuramoto_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_lie_rotor_kuramoto_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 0 barriers, 428 bytes cmem[0]
+ptxas info    : Compile time = 30.728 ms
+ptxas info    : Compiling entry function 's3_harmonic_9class_bwd_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_harmonic_9class_bwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 1 barriers, 16632 bytes smem, 504 bytes cmem[0]
+ptxas info    : Compile time = 10.844 ms
+ptxas info    : Function properties for _Z28p13_quantize_nearest_2i_smemffffPA4_KfPA4_Kh
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Compiling entry function 's3_harmonic_9class_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for s3_harmonic_9class_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 14556 bytes smem, 432 bytes cmem[0]
+ptxas info    : Compile time = 11.335 ms
+ptxas info    : Compiling entry function 'tc_qk_bwd_add_dcarrier_i8_kernel' for 'sm_89'
+ptxas info    : Function properties for tc_qk_bwd_add_dcarrier_i8_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 92 registers, used 1 barriers, 16640 bytes smem, 436 bytes cmem[0]
+ptxas info    : Compile time = 18.482 ms
+ptxas info    : Compiling entry function 'tc_v_bwd_add_dcarrier_i8_kernel' for 'sm_89'
+ptxas info    : Function properties for tc_v_bwd_add_dcarrier_i8_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 96 registers, used 1 barriers, 16640 bytes smem, 400 bytes cmem[0]
+ptxas info    : Compile time = 17.388 ms
+ptxas info    : Compiling entry function 'tc_shared_bwd_din_i8_kernel' for 'sm_89'
+ptxas info    : Function properties for tc_shared_bwd_din_i8_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 96 registers, used 1 barriers, 16640 bytes smem, 404 bytes cmem[0]
+ptxas info    : Compile time = 16.609 ms
+ptxas info    : Compiling entry function 'tc_shared_bwd_dhid_i8_kernel' for 'sm_89'
+ptxas info    : Function properties for tc_shared_bwd_dhid_i8_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 96 registers, used 1 barriers, 16640 bytes smem, 412 bytes cmem[0]
+ptxas info    : Compile time = 17.358 ms
+ptxas info    : Compiling entry function 'tc_seqred_shared_down_grad_i8_kernel' for 'sm_89'
+ptxas info    : Function properties for tc_seqred_shared_down_grad_i8_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 90 registers, used 1 barriers, 16640 bytes smem, 388 bytes cmem[0]
+ptxas info    : Compile time = 17.496 ms
+ptxas info    : Compiling entry function 'tc_seqred_proj_grad_i8_kernel' for 'sm_89'
+ptxas info    : Function properties for tc_seqred_proj_grad_i8_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 90 registers, used 1 barriers, 16640 bytes smem, 392 bytes cmem[0]
+ptxas info    : Compile time = 16.481 ms
+ptxas info    : Compiling entry function 'z256_int8_bwd_kernel' for 'sm_89'
+ptxas info    : Function properties for z256_int8_bwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 110 registers, used 1 barriers, 20992 bytes smem, 392 bytes cmem[0]
+ptxas info    : Compile time = 27.534 ms
+ptxas info    : Compiling entry function 'z256_scalar_popcnt_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for z256_scalar_popcnt_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers, 396 bytes cmem[0]
+ptxas info    : Compile time = 4.288 ms
+ptxas info    : Compiling entry function 'z256_bmma_ternary_xor_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for z256_bmma_ternary_xor_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 82 registers, used 1 barriers, 5120 bytes smem, 404 bytes cmem[0]
+ptxas info    : Compile time = 15.084 ms
+ptxas info    : Compiling entry function 'z256_bmma_ternary_and_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for z256_bmma_ternary_and_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 80 registers, used 1 barriers, 5120 bytes smem, 396 bytes cmem[0]
+ptxas info    : Compile time = 13.194 ms

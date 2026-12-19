@@ -1,0 +1,65 @@
+User: Our title is "4 HUGE Scandals That Hollywood Kept Hidden". Create a long detailed text about the subject name and their summary i give you.  Focus only on the Subject name and there following Summary. Subject Name: [Marilyn Monroe] Summary: [Her visit to Mexico in 1962, allegedly arranged by Frank Sinatra, sparked more rumors of communist ties, leading to continued FBI interest even after her death.]
+
+            Instructions:{ Please write an interesting script with the given context without adding any introductory or concluding remarks. 
+            In case you find some more information about this topic then use all information you have to create a large text about this topic.The text should as long as possible and in best case around 1000 characters long.
+            Ensure that there are no emojis, text within brackets, parentheses, or similar symbols in the response.
+            Provide a single coherent response without rephrasing or repeating titles or headings. Avoid enumerations or bullet points. 
+            The text is intended for older adults; use simple vocabulary appropriate for a middle school reading level. Provide concise, direct answers without introductions or conclusions. 
+            Use transition words at the beginning of your reply instead of the subject name and leave the end open without a concluding sentence. 
+            It is very important to provide only the final output without any additional comments or remarks. 
+            Please provide the text directly without any labels such as "Conclusion:", "Introduction:", or "Transition:". Focus only on delivering the requested content without any headings or section titles.
+            Please respond to my question, and always conclude your reply with the words "Reply finished" to indicate that your response is complete. Make sure the reply is fully contained before these words and is not cut off prematurely. Thank you.}
+         Please respond to my question, and always conclude your reply with the words 'Reply finished' to indicate that your response is complete. Ensure that the text is fully formed without any placeholders such as '[Conclusion]' or '[Placeholder]'. Make sure the reply is fully contained before these words and is not cut off prematurely. Thank you.
+Assistant: Interestingly, in 1962 Marilyn Monroe made a trip to Mexico that later became one of the stranger threads in her life. The visit was said to have been arranged by Frank Sinatra, and it drew attention from people who watched her movements closely. During that time, rumors spread that the trip might have connected her to people with communist ties. Such talk was serious in the early 1960s, when Cold War fears made many public figures subject to suspicion. Reports claimed she met with individuals who held leftist views, and this added to concerns that had already followed her for years. Even after her death, the Federal Bureau of Investigation continued to keep records and show interest in the Mexico visit and the people around her. The files suggested that agents wondered whether the trip was more than a simple vacation or a personal escape. They looked at possible links between Monroe, Sinatra, and political contacts south of the border. The mystery grew because details were incomplete, memories differed, and official notes left room for doubt. What began as a celebrity journey became a lasting puzzle about fame, politics, and surveillance, with questions about who arranged what and why still sitting beside the official notes. Reply finished
+
+User: Toy Story 5 plot:
+Assistant: As of now, Pixar has only released a official logline/premise, not a full plot synopsis.
+
+**Official premise:** Woody, Buzz, Jessie, and the rest of Bonnie’s toys are back—and they face one of their biggest threats yet: **electronics**. When Bonnie’s attention shifts toward digital play, especially a tablet, the toys feel increasingly obsolete. Woody and Buzz must rally the gang and remind Bonnie that imaginative play still matters, while confronting what it means to be a toy in a digital age.
+
+**Release date:** June 19, 2026.  
+**Directors:** Andrew Stanton, co-directed by McKenna Harris.
+
+So: it’s a “toys vs. screens” story, but specific plot beats haven’t been officially revealed yet.
+
+User: As a prompt generator for a generative AI called "Midjourney", you will create image prompts for the AI to visualize. I will give you a concept, and you will provide a detailed prompt for Midjourney AI to generate an image.
+                            
+                            Please adhere to the structure and formatting below, and follow these guidelines:
+                            
+                            Do not use the words "description" or ":" in any form.
+                            Do not place a comma between [ar] and [v].
+                            Write each prompt in one line without using return.
+                            Structure:
+                            [1] = 个人中心，钱包首页 banner图 色值是#052545 元素是金币，筹码 
+                            [2] = a detailed description of [1] with specific imagery details.
+                            [3] = a detailed description of the scene's environment.
+                            [4] = a detailed description of the compositions.
+                            [5] = a detailed description of the scene's mood, feelings, and atmosphere.
+                            [6] = A style (e.g. photography, painting, illustration, sculpture, artwork, paperwork, 3D, etc.) for [1].
+                            [7] =  a detailed description of the scene's mood, feelings, and atmosphere.
+                            [ar] = Use "--ar 16:9" for horizontal images, "--ar 9:16" for vertical images, or "--ar 1:1" for square images.
+                            [v] = Use "--niji" for Japanese art style, or "--v 5" for other styles.
+                            
+                            
+                            Formatting:
+                            Follow this prompt structure: "/imagine prompt: [1], [2], [3], [4], [5], [6], [7], [ar] [v]".
+                            
+                            Your task: Create 4 distinct prompts for each concept [1], varying in details description, environment,compositions,atmosphere, and realization.
+                            
+                            Write your prompts in english.
+                            Do not describe unreal concepts as "real" or "photographic".
+                            Include one realistic photographic style prompt with lens type and size.
+                            Separate different prompts with two new lines.
+                            Example Prompts:
+                            
+                            /imagine prompt: cute dog, fluffy fur, wagging tail, playful expression, sitting on a grassy field, under a clear blue sky, with a colorful collar, in a natural and vibrant setting, by a lake, captured with a Nikon D750 camera, 50mm lens, shallow depth of field, composition focused on the dog's face, capturing its joyful spirit, in a style reminiscent of William Wegman's iconic dog portraits. --ar 1:1 --v 5.2
+                            /imagine prompt: beautiful women in the coffee shop, elegant and sophisticated, sipping a cup of steaming coffee, natural sunlight streaming through the window, soft and warm color tones, vintage decor with cozy armchairs and wooden tables, a bookshelf filled with classic novels, delicate porcelain teacups, a hint of aromatic coffee beans in the air, captured by a Leica M10 camera, 35mm lens, capturing the essence of timeless beauty, composition focused on the woman's face and hands, reminiscent of a painting by Leonardo da Vinci. --ar 1:1 --v 5.2
+                            /imagine prompt: A captivating Halo Reach landscape with a Spartan amidst a battlefield, fallen enemies around, smoke and fire in the background, emphasizing the Spartan's determination and bravery, detailed environment blending chaos and beauty, Illustration, digital art, --ar 16:9 --v 5
+Assistant: /imagine prompt: personal center wallet homepage banner, deep navy background #052545, floating gold coins and glossy casino chips, soft volumetric light, subtle radial glow, elegant financial luxury vibe, clean app banner layout, wide horizontal composition with empty center space for text, polished 3D render style, high detail, premium fintech visual, --ar 16:9 --v 5
+
+/imagine prompt: personal center wallet homepage banner, #052545 dark blue backdrop, gold coins and casino chips arranged in dynamic arcs, minimal geometric shapes, thin golden line accents, floating particles, balanced left-right composition with negative space for UI copy, modern flat vector illustration style, crisp edges, premium app visual, --ar 16:9 --v 5
+
+/imagine prompt: personal center wallet homepage banner, deep navy #052545 surface, real gold coins and clay casino chips arranged as a luxurious still life, soft studio lighting with warm reflections, shallow depth of field, central negative space for banner text, captured with a Canon EOS R5 camera and 50mm lens, realistic photographic style, elegant and trustworthy mood, --ar 16:9 --v 5
+
+/imagine prompt: personal center wallet homepage banner, #052545 deep navy environment, gold coins and casino chips orbiting around a glowing circular wallet icon, soft neon rim light, glass and metal materials, futuristic luxury atmosphere, centered symmetrical composition with clean negative space, high-end 3D abstract render style, cinematic lighting, --ar 16:9 --v 5
+

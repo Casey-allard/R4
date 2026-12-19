@@ -141,6 +141,7 @@ fn assert_same(a: &UorlV10Model, b: &UorlV10Model) {
     assert_eq!(a.tile4_down, b.tile4_down);
     assert_eq!(a.base.moe_2i2i, b.base.moe_2i2i);
     assert_eq!(a.base.csr_readout, b.base.csr_readout);
+    assert_eq!(a.base.mtp, b.base.mtp);
     let (mut ba, mut bb) = (Vec::new(), Vec::new());
     a.base.write_body(&mut ba, false);
     b.base.write_body(&mut bb, false);
@@ -401,7 +402,7 @@ fn v10_v7_rejects_bad_ext_fields() {
         (1usize, 2u32, "weight_code"),
         (2, 32, "group_size"),
         (3, 16, "gscale_shift"),
-        (4, 4, "flags"),
+        (4, 1 << 16, "flags"),
     ] {
         let mut b2 = b.clone();
         b2[64 + 4 * word..68 + 4 * word].copy_from_slice(&value.to_le_bytes());
@@ -1914,5 +1915,164 @@ fn v10_csr_readout_rejects_non_permutation_non_monotonic_and_bad_num_cells() {
     assert!(matches!(
         UorlV10Model::from_bytes(&b_tok),
         Err(V10Error::ShapeMismatch(_))
+    ));
+}
+
+fn fixture_mtp(ro_dim: usize, d_model: usize, num_heads: usize, seed: u64) -> crate::p3c_mtp_rlvr::MtpParams {
+    use crate::p3c_mtp_rlvr::{MtpParams, MTP_VERSION};
+    use crate::TernaryBitPlaneMatrix;
+    let proj = (0..num_heads)
+        .map(|k| TernaryBitPlaneMatrix::new_deterministic(ro_dim, d_model, seed + (k as u64) * 131))
+        .collect();
+    MtpParams {
+        version: MTP_VERSION,
+        num_heads: num_heads as u32,
+        ro_dim: ro_dim as u32,
+        d_model: d_model as u32,
+        proj,
+    }
+}
+
+#[test]
+fn v10_mtp_roundtrip_standalone_and_all_pillars_joint() {
+    use crate::model::{forward_step_exact_with, UorlV2State};
+    use crate::p3_csr_distill::build_csr_readout_from_vocab;
+    use crate::p3c_mtp_rlvr::{mtp_draft_tokens_exact, mtp_trailer_bytes};
+    use crate::SpeakerPhase;
+
+    // 1. Standalone E8 + V10_FLAG_MTP (also checks bit-2-OFF bytes stay untouched)
+    let m_off = mode_fixture(10);
+    let bytes_off = m_off.to_bytes().unwrap();
+    let mut m_mtp = m_off.clone();
+    let ro_dim = m_mtp.base.header.ro_dim as usize;
+    let d_model = m_mtp.base.header.d_model as usize;
+    let mtp = fixture_mtp(ro_dim, d_model, 3, 0x3C3C_0001);
+    let expected_mtp_len = mtp_trailer_bytes(3, ro_dim, d_model);
+    assert_eq!(mtp.trailer_bytes(), expected_mtp_len);
+    m_mtp.base.mtp = Some(mtp);
+
+    let bytes_on = m_mtp.to_bytes().unwrap();
+    let ext_off = UorlV10Ext::from_bytes(bytes_off[64..128].try_into().unwrap());
+    let ext_on = UorlV10Ext::from_bytes(bytes_on[64..128].try_into().unwrap());
+    assert_eq!(ext_off.flags & V10_FLAG_MTP, 0);
+    assert_ne!(ext_on.flags & V10_FLAG_MTP, 0);
+    assert_eq!(ext_on.body_bytes, ext_off.body_bytes + expected_mtp_len as u64);
+
+    let restored = UorlV10Model::from_bytes(&bytes_on).unwrap();
+    assert_same(&m_mtp, &restored);
+    assert_eq!(m_mtp.parity_probe(), restored.parity_probe());
+
+    // 2. Full ALL-pillar joint stack: Tile4 + MoE 2I×2I + S3Primary + Stage3B + CSR + MTP + mem_mode=10
+    let base_s3p = s3_primary_fixture(2, 0x533C_3C2D, true);
+    let mut m_joint = tile4_fixture(base_s3p, 16, true, 0x533C_3C02);
+    let csr_joint = build_csr_readout_from_vocab(
+        &m_joint.base.vocab_rows,
+        &m_joint.base.vocab_bias_q8,
+        4,
+        0xC5A0_3C02,
+    )
+    .unwrap();
+    m_joint.base.csr_readout = Some(csr_joint);
+    let mtp_joint = fixture_mtp(
+        m_joint.base.header.ro_dim as usize,
+        m_joint.base.header.d_model as usize,
+        3,
+        0x3C3C_9999,
+    );
+    m_joint.base.mtp = Some(mtp_joint);
+
+    let bytes_joint = m_joint.to_bytes().unwrap();
+    let ext_joint = UorlV10Ext::from_bytes(bytes_joint[64..128].try_into().unwrap());
+    assert_eq!(ext_joint.weight_code, V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+    assert_ne!(ext_joint.flags & V10_FLAG_MTP, 0);
+    assert_ne!(ext_joint.flags & V10_FLAG_CSR_READOUT, 0);
+    assert_ne!(ext_joint.flags & V10_FLAG_MOE_2I2I, 0);
+    assert_ne!(ext_joint.flags & V10_FLAG_S3_PRIMARY, 0);
+    assert_ne!(ext_joint.flags & V10_FLAG_STAGE3B, 0);
+    assert_ne!(ext_joint.flags & V10_FLAG_MEM_MODE, 0);
+
+    let restored_joint = UorlV10Model::from_bytes(&bytes_joint).unwrap();
+    assert_same(&m_joint, &restored_joint);
+    assert_eq!(m_joint.parity_probe(), restored_joint.parity_probe());
+
+    // Exact draft-token parity on restored joint model
+    let mut s_orig = UorlV2State::new(&m_joint.base.header);
+    let mut s_rest = UorlV2State::new(&restored_joint.base.header);
+    let _ = forward_step_exact_with(
+        &m_joint.base,
+        &V10RoutedExperts(&m_joint),
+        &mut s_orig,
+        3,
+        SpeakerPhase::User,
+        false,
+    );
+    let _ = forward_step_exact_with(
+        &restored_joint.base,
+        &V10RoutedExperts(&restored_joint),
+        &mut s_rest,
+        3,
+        SpeakerPhase::User,
+        false,
+    );
+    assert_eq!(
+        mtp_draft_tokens_exact(&m_joint.base, &s_orig),
+        mtp_draft_tokens_exact(&restored_joint.base, &s_rest)
+    );
+}
+
+#[test]
+fn v10_mtp_rejects_bad_headers_and_truncated_trailer() {
+    let mut m = mode_fixture(10);
+    let ro_dim = m.base.header.ro_dim as usize;
+    let d_model = m.base.header.d_model as usize;
+    let mtp = fixture_mtp(ro_dim, d_model, 3, 0xBAD0_3C00);
+    let mtp_len = mtp.trailer_bytes() as u64;
+    m.base.mtp = Some(mtp);
+    let bytes = m.to_bytes().unwrap();
+    let (_ext, lay) = layout_of(&bytes);
+    let mtp_start = (lay.body_offset + lay.body_bytes - mtp_len) as usize;
+
+    // 1. Corrupt mtp.version != 1
+    let mut b_ver = bytes.clone();
+    b_ver[mtp_start..mtp_start + 4].copy_from_slice(&2u32.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_ver),
+        Err(V10Error::BadExtField {
+            field: "mtp.version",
+            value: 2
+        })
+    ));
+
+    // 2. Corrupt mtp.num_heads = 5 (out of 1..=4)
+    let mut b_nh5 = bytes.clone();
+    b_nh5[mtp_start + 4..mtp_start + 8].copy_from_slice(&5u32.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_nh5),
+        Err(V10Error::BadExtField {
+            field: "mtp.num_heads",
+            value: 5
+        })
+    ));
+
+    // 3. Corrupt mtp.num_heads = 0
+    let mut b_nh0 = bytes.clone();
+    b_nh0[mtp_start + 4..mtp_start + 8].copy_from_slice(&0u32.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_nh0),
+        Err(V10Error::BadExtField {
+            field: "mtp.num_heads",
+            value: 0
+        })
+    ));
+
+    // 4. Corrupt mtp.ro_dim mismatch
+    let mut b_ro = bytes;
+    b_ro[mtp_start + 8..mtp_start + 12].copy_from_slice(&((ro_dim as u32) + 64).to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_ro),
+        Err(V10Error::BadExtField {
+            field: "mtp.ro_dim",
+            ..
+        })
     ));
 }

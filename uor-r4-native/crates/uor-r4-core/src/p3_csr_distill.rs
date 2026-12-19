@@ -368,33 +368,94 @@ pub fn build_csr_readout_from_vocab(
     let mut c_inv_norm = vec![1i64; CSR_NUM_CELLS];
     let mut c_active = vec![false; CSR_NUM_CELLS];
 
-    // Seed initial centroids from deterministic strided vocab rows.
-    for c in 0..CSR_NUM_CELLS {
-        let row_opt = if vocab >= CSR_NUM_CELLS {
-            let lo = (c * vocab) / CSR_NUM_CELLS;
-            let hi = ((c + 1) * vocab) / CSR_NUM_CELLS;
-            let span = (hi - lo).max(1);
-            let off = (splitmix64_mix(seed ^ ((c as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)))
-                as usize)
-                % span;
-            Some(lo + off)
-        } else if c < vocab {
-            Some(c)
-        } else {
-            None
-        };
-        if let Some(r) = row_opt {
+    // Scale-weighted deterministic pure-integer k-means++ initialization.
+    let mut v_nnz = vec![1u64; vocab];
+    let mut v_wt = vec![1u64; vocab];
+    for v in 0..vocab {
+        let src = v * wpr;
+        let mut nnz = 0u64;
+        for w in 0..wpr {
+            nnz += (vocab_rows.pos_bits[src + w] | vocab_rows.neg_bits[src + w]).count_ones() as u64;
+        }
+        v_nnz[v] = nnz.max(1);
+        v_wt[v] = (vocab_rows.row_scale_q15[v] as i64).unsigned_abs().max(1);
+    }
+
+    if vocab < CSR_NUM_CELLS {
+        for c in 0..vocab {
+            let src = c * wpr;
+            let dst = c * wpr;
+            c_pos[dst..dst + wpr].copy_from_slice(&vocab_rows.pos_bits[src..src + wpr]);
+            c_neg[dst..dst + wpr].copy_from_slice(&vocab_rows.neg_bits[src..src + wpr]);
+            c_inv_norm[c] = (isqrt_u64(v_nnz[c] << 12) as i64).max(1);
+            c_active[c] = true;
+        }
+    } else {
+        let mut c_nnz = vec![1u64; CSR_NUM_CELLS];
+        let mut best_w_dist = vec![u64::MAX; vocab];
+        let mut chosen = vec![false; vocab];
+        let mut r0 = (splitmix64_mix(seed) as usize) % vocab;
+        for c in 0..CSR_NUM_CELLS {
+            let r = if c == 0 {
+                r0
+            } else {
+                // Update minimum weighted squared cosine-proxy distance against centroid c - 1.
+                let prev = c - 1;
+                let p_off = prev * wpr;
+                let p_nnz = c_nnz[prev];
+                let mut total_w: u128 = 0;
+                for v in 0..vocab {
+                    if chosen[v] {
+                        best_w_dist[v] = 0;
+                        continue;
+                    }
+                    let v_off = v * wpr;
+                    let mut agree = 0i32;
+                    let mut disagree = 0i32;
+                    for w in 0..wpr {
+                        let vp = vocab_rows.pos_bits[v_off + w];
+                        let vn = vocab_rows.neg_bits[v_off + w];
+                        let cp = c_pos[p_off + w];
+                        let cn = c_neg[p_off + w];
+                        agree += (vp & cp).count_ones() as i32 + (vn & cn).count_ones() as i32;
+                        disagree += (vp & cn).count_ones() as i32 + (vn & cp).count_ones() as i32;
+                    }
+                    let dot = (agree - disagree) as i64;
+                    let denom = (isqrt_u64((v_nnz[v] * p_nnz) << 12) as i64).max(1);
+                    let cos_q10 = (dot << 16) / denom;
+                    let dist_q10 = (1024 - cos_q10).clamp(0, 2048) as u64;
+                    let w_d2 = dist_q10 * dist_q10 * v_wt[v];
+                    if w_d2 < best_w_dist[v] {
+                        best_w_dist[v] = w_d2;
+                    }
+                    total_w += best_w_dist[v] as u128;
+                }
+                if total_w == 0 {
+                    (0..vocab).find(|&i| !chosen[i]).unwrap_or(0)
+                } else {
+                    let target =
+                        (splitmix64_mix(seed ^ ((c as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))) as u128)
+                            % total_w;
+                    let mut run: u128 = 0;
+                    let mut pick = vocab - 1;
+                    for v in 0..vocab {
+                        run += best_w_dist[v] as u128;
+                        if run > target {
+                            pick = v;
+                            break;
+                        }
+                    }
+                    pick
+                }
+            };
+            r0 = r;
+            chosen[r] = true;
             let src = r * wpr;
             let dst = c * wpr;
-            let mut nnz = 0u64;
-            for w in 0..wpr {
-                let p = vocab_rows.pos_bits[src + w];
-                let n = vocab_rows.neg_bits[src + w];
-                c_pos[dst + w] = p;
-                c_neg[dst + w] = n;
-                nnz += (p | n).count_ones() as u64;
-            }
-            c_inv_norm[c] = (isqrt_u64(nnz.max(1) << 12) as i64).max(1);
+            c_pos[dst..dst + wpr].copy_from_slice(&vocab_rows.pos_bits[src..src + wpr]);
+            c_neg[dst..dst + wpr].copy_from_slice(&vocab_rows.neg_bits[src..src + wpr]);
+            c_nnz[c] = v_nnz[r];
+            c_inv_norm[c] = (isqrt_u64(v_nnz[r] << 12) as i64).max(1);
             c_active[c] = true;
         }
     }
@@ -402,7 +463,7 @@ pub fn build_csr_readout_from_vocab(
     let mut assign = vec![0usize; vocab];
     let mut coord_acc = vec![0i64; CSR_NUM_CELLS * ro_dim];
     let mut counts = [0usize; CSR_NUM_CELLS];
-    let n_iters = 3usize;
+    let n_iters = 12usize;
 
     for iter in 0..n_iters {
         for v in 0..vocab {
@@ -594,6 +655,313 @@ pub fn build_csr_readout_from_vocab(
     };
     out.validate(vocab, ro_dim)?;
     Ok(out)
+}
+
+#[inline]
+fn csr_eval_recall_i8(
+    csr: &CsrReadoutParams,
+    cell_of: &[u16],
+    ro_act_i8_samples: &[i8],
+    target_toks: &[u32],
+) -> f32 {
+    let ro_dim = csr.ro_dim as usize;
+    let wpr = ro_dim / 64;
+    let n = target_toks.len();
+    let k = (csr.top_k_cells as usize).clamp(CSR_MIN_TOPK, CSR_NUM_CELLS);
+
+    // Unpack ternary weights once for fast integer dot across evaluation samples.
+    let mut tern = vec![0i32; CSR_NUM_CELLS * ro_dim];
+    for c in 0..CSR_NUM_CELLS {
+        let off = c * wpr;
+        let dst = &mut tern[c * ro_dim..(c + 1) * ro_dim];
+        for w in 0..wpr {
+            let p = csr.centroids.pos_bits[off + w];
+            let ng = csr.centroids.neg_bits[off + w];
+            for bit in 0..64 {
+                if ((p >> bit) & 1) != 0 {
+                    dst[w * 64 + bit] = 1;
+                } else if ((ng >> bit) & 1) != 0 {
+                    dst[w * 64 + bit] = -1;
+                }
+            }
+        }
+    }
+
+    let mut hits = 0usize;
+    let mut scores = [(0usize, i32::MIN); CSR_NUM_CELLS];
+    for (i, &tgt) in target_toks.iter().enumerate() {
+        let sample = &ro_act_i8_samples[i * ro_dim..(i + 1) * ro_dim];
+        let tgt_cell = cell_of[tgt as usize] as usize;
+        for c in 0..CSR_NUM_CELLS {
+            let w_row = &tern[c * ro_dim..(c + 1) * ro_dim];
+            let mut dot = 0i64;
+            for j in 0..ro_dim {
+                dot += (w_row[j] as i64) * (sample[j] as i64);
+            }
+            let sc = ((dot * (csr.centroids.row_scale_q15[c] as i64)) >> 8) as i32
+                + (csr.cell_bias_q8[c] as i32);
+            scores[c] = (c, sc);
+        }
+        scores.select_nth_unstable_by(k - 1, |a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        if scores[..k].iter().any(|&(c, _)| c == tgt_cell) {
+            hits += 1;
+        }
+    }
+    hits as f32 / n as f32
+}
+
+/// Supervised cross-entropy refinement of the `256` CSR centroids + `cell_bias_q8` against
+/// target-token cell memberships, followed by ternary re-quantization preserving the exact
+/// `CsrReadoutParams` wire format. Returns `(recall_before, recall_after)`.
+pub fn refine_csr_centroids_supervised(
+    csr: &mut CsrReadoutParams,
+    ro_act_i8_samples: &[i8],
+    target_toks: &[u32],
+    steps: usize,
+    lr: f32,
+) -> Result<(f32, f32), String> {
+    let vocab = csr.cell_tokens.len();
+    let ro_dim = csr.ro_dim as usize;
+    csr.validate(vocab, ro_dim)?;
+    let n = target_toks.len();
+    if n == 0 {
+        return Err("refine_csr_centroids_supervised requires at least 1 sample".to_string());
+    }
+    if ro_act_i8_samples.len() != n * ro_dim {
+        return Err(format!(
+            "refine_csr_centroids_supervised samples len {} != {} ({n} * {ro_dim})",
+            ro_act_i8_samples.len(),
+            n * ro_dim
+        ));
+    }
+    if !(lr > 0.0 && lr.is_finite()) {
+        return Err(format!("refine_csr_centroids_supervised invalid lr={lr}"));
+    }
+    for (i, &tok) in target_toks.iter().enumerate() {
+        if (tok as usize) >= vocab {
+            return Err(format!(
+                "refine_csr_centroids_supervised target_toks[{i}]={tok} >= vocab {vocab}"
+            ));
+        }
+    }
+
+    let mut cell_of = vec![0u16; vocab];
+    let mut cell_active = [false; CSR_NUM_CELLS];
+    for c in 0..CSR_NUM_CELLS {
+        let st = csr.cell_offsets[c] as usize;
+        let en = csr.cell_offsets[c + 1] as usize;
+        if en > st {
+            cell_active[c] = true;
+            for &tok in &csr.cell_tokens[st..en] {
+                cell_of[tok as usize] = c as u16;
+            }
+        }
+    }
+
+    let recall_before = csr_eval_recall_i8(csr, &cell_of, ro_act_i8_samples, target_toks);
+    if steps == 0 {
+        return Ok((recall_before, recall_before));
+    }
+
+    // Compute sample normalization denominator so softmax operates in O(1) logit range.
+    let mut sum_l2 = 0.0f64;
+    for i in 0..n {
+        let s = &ro_act_i8_samples[i * ro_dim..(i + 1) * ro_dim];
+        let mut sq = 0.0f64;
+        for &v in s {
+            let vf = v as f64;
+            sq += vf * vf;
+        }
+        sum_l2 += sq.sqrt();
+    }
+    let denom = ((sum_l2 / n as f64) as f32).max(1.0);
+    let x_norm: Vec<f32> = ro_act_i8_samples.iter().map(|&v| v as f32 / denom).collect();
+
+    // Initialize continuous W[256][ro_dim] and B[256] from current ternary centroids.
+    let wpr = ro_dim / 64;
+    let mut w_f32 = vec![0.0f32; CSR_NUM_CELLS * ro_dim];
+    let mut b_f32 = vec![0.0f32; CSR_NUM_CELLS];
+    let mut active_scale_sum = 0.0f32;
+    let mut active_count = 0usize;
+    for c in 0..CSR_NUM_CELLS {
+        if cell_active[c] {
+            active_scale_sum += (csr.centroids.row_scale_q15[c] as f32).abs().max(1.0);
+            active_count += 1;
+        }
+    }
+    let mean_sc = (active_scale_sum / active_count.max(1) as f32).max(1.0);
+    let inv_norm_w = 1.0 / (ro_dim as f32).sqrt();
+
+    for c in 0..CSR_NUM_CELLS {
+        if !cell_active[c] {
+            continue;
+        }
+        let sc = (csr.centroids.row_scale_q15[c] as f32) / mean_sc * inv_norm_w;
+        let off = c * wpr;
+        let dst = &mut w_f32[c * ro_dim..(c + 1) * ro_dim];
+        for w in 0..wpr {
+            let p = csr.centroids.pos_bits[off + w];
+            let ng = csr.centroids.neg_bits[off + w];
+            for bit in 0..64 {
+                if ((p >> bit) & 1) != 0 {
+                    dst[w * 64 + bit] = sc;
+                } else if ((ng >> bit) & 1) != 0 {
+                    dst[w * 64 + bit] = -sc;
+                }
+            }
+        }
+        b_f32[c] = (csr.cell_bias_q8[c] as f32) / (mean_sc / 8.0 * denom).max(1.0);
+    }
+
+    // Adam updates on CE loss over populated CSR cells.
+    let mut m_w = vec![0.0f32; CSR_NUM_CELLS * ro_dim];
+    let mut v_w = vec![0.0f32; CSR_NUM_CELLS * ro_dim];
+    let mut m_b = vec![0.0f32; CSR_NUM_CELLS];
+    let mut v_b = vec![0.0f32; CSR_NUM_CELLS];
+    let mut g_w = vec![0.0f32; CSR_NUM_CELLS * ro_dim];
+    let mut g_b = vec![0.0f32; CSR_NUM_CELLS];
+    let mut logits = [0.0f32; CSR_NUM_CELLS];
+    let mut probs = [0.0f32; CSR_NUM_CELLS];
+    let inv_n = 1.0f32 / n as f32;
+    let beta1 = 0.9f32;
+    let beta2 = 0.999f32;
+    let eps = 1e-6f32;
+
+    for step in 1..=steps {
+        g_w.fill(0.0);
+        g_b.fill(0.0);
+        for (i, &tgt) in target_toks.iter().enumerate() {
+            let x = &x_norm[i * ro_dim..(i + 1) * ro_dim];
+            let tgt_cell = cell_of[tgt as usize] as usize;
+            let mut max_l = f32::NEG_INFINITY;
+            for c in 0..CSR_NUM_CELLS {
+                if !cell_active[c] {
+                    logits[c] = f32::NEG_INFINITY;
+                    continue;
+                }
+                let wr = &w_f32[c * ro_dim..(c + 1) * ro_dim];
+                let mut acc = b_f32[c];
+                for j in 0..ro_dim {
+                    acc += wr[j] * x[j];
+                }
+                logits[c] = acc;
+                if acc > max_l {
+                    max_l = acc;
+                }
+            }
+            let mut sum_e = 0.0f32;
+            for c in 0..CSR_NUM_CELLS {
+                if !cell_active[c] {
+                    probs[c] = 0.0;
+                    continue;
+                }
+                let e = (logits[c] - max_l).exp();
+                probs[c] = e;
+                sum_e += e;
+            }
+            let inv_sum = 1.0 / sum_e.max(1e-20);
+            for c in 0..CSR_NUM_CELLS {
+                if !cell_active[c] {
+                    continue;
+                }
+                let dl = (probs[c] * inv_sum - if c == tgt_cell { 1.0 } else { 0.0 }) * inv_n;
+                g_b[c] += dl;
+                let gw_row = &mut g_w[c * ro_dim..(c + 1) * ro_dim];
+                for j in 0..ro_dim {
+                    gw_row[j] += dl * x[j];
+                }
+            }
+        }
+
+        let bc1 = 1.0 - beta1.powi(step as i32);
+        let bc2 = 1.0 - beta2.powi(step as i32);
+        for c in 0..CSR_NUM_CELLS {
+            if !cell_active[c] {
+                continue;
+            }
+            m_b[c] = beta1 * m_b[c] + (1.0 - beta1) * g_b[c];
+            v_b[c] = beta2 * v_b[c] + (1.0 - beta2) * g_b[c] * g_b[c];
+            let mb_hat = m_b[c] / bc1;
+            let vb_hat = v_b[c] / bc2;
+            b_f32[c] -= lr * mb_hat / (vb_hat.sqrt() + eps);
+
+            let base = c * ro_dim;
+            for j in 0..ro_dim {
+                let idx = base + j;
+                let g = g_w[idx];
+                m_w[idx] = beta1 * m_w[idx] + (1.0 - beta1) * g;
+                v_w[idx] = beta2 * v_w[idx] + (1.0 - beta2) * g * g;
+                let mw_hat = m_w[idx] / bc1;
+                let vw_hat = v_w[idx] / bc2;
+                w_f32[idx] -= lr * mw_hat / (vw_hat.sqrt() + eps);
+            }
+        }
+    }
+
+    // Re-quantize refined continuous centroids back to ternary bit-planes + calibrated Q15/Q8 scales.
+    let mut alphas = vec![0.0f32; CSR_NUM_CELLS];
+    let mut max_alpha = 0.0f32;
+    let mut new_pos = vec![0u64; CSR_NUM_CELLS * wpr];
+    let mut new_neg = vec![0u64; CSR_NUM_CELLS * wpr];
+
+    for c in 0..CSR_NUM_CELLS {
+        if !cell_active[c] {
+            continue;
+        }
+        let wr = &w_f32[c * ro_dim..(c + 1) * ro_dim];
+        let mut max_abs = 0.0f32;
+        for &v in wr {
+            max_abs = max_abs.max(v.abs());
+        }
+        let thresh = 0.25 * max_abs;
+        let mut dot_wt = 0.0f32;
+        let mut nnz_t = 0.0f32;
+        for w in 0..wpr {
+            let mut pw = 0u64;
+            let mut nw = 0u64;
+            for bit in 0..64 {
+                let val = wr[w * 64 + bit];
+                if max_abs > 0.0 && val > thresh {
+                    pw |= 1u64 << bit;
+                    dot_wt += val;
+                    nnz_t += 1.0;
+                } else if max_abs > 0.0 && val < -thresh {
+                    nw |= 1u64 << bit;
+                    dot_wt -= val;
+                    nnz_t += 1.0;
+                }
+            }
+            new_pos[c * wpr + w] = pw;
+            new_neg[c * wpr + w] = nw;
+        }
+        let alpha = if nnz_t > 0.0 { dot_wt / nnz_t } else { 0.0 };
+        alphas[c] = alpha.max(0.0);
+        max_alpha = max_alpha.max(alphas[c]);
+    }
+
+    if max_alpha > 1e-8 {
+        let bias_factor = (8.0 * denom) / max_alpha;
+        for c in 0..CSR_NUM_CELLS {
+            if !cell_active[c] {
+                csr.centroids.pos_bits[c * wpr..(c + 1) * wpr].fill(0);
+                csr.centroids.neg_bits[c * wpr..(c + 1) * wpr].fill(0);
+                csr.centroids.row_scale_q15[c] = 0;
+                csr.cell_bias_q8[c] = -16_384;
+                continue;
+            }
+            csr.centroids.pos_bits[c * wpr..(c + 1) * wpr]
+                .copy_from_slice(&new_pos[c * wpr..(c + 1) * wpr]);
+            csr.centroids.neg_bits[c * wpr..(c + 1) * wpr]
+                .copy_from_slice(&new_neg[c * wpr..(c + 1) * wpr]);
+            csr.centroids.row_scale_q15[c] =
+                ((alphas[c] / max_alpha) * 2048.0).round().clamp(64.0, 32_767.0) as i16;
+            csr.cell_bias_q8[c] = (b_f32[c] * bias_factor).round().clamp(-16_000.0, 16_000.0) as i16;
+        }
+    }
+
+    csr.validate(vocab, ro_dim)?;
+    let recall_after = csr_eval_recall_i8(csr, &cell_of, ro_act_i8_samples, target_toks);
+    Ok((recall_before, recall_after))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1394,6 +1762,54 @@ mod tests {
         // Cell 0 ties with all other cells at score 0 -> lowest cell 0 wins -> lowest token inside cell 0 is 4.
         let (tok, logit) = csr_argmax_vocab_rows_int4(&csr, &vocab_rows, &vocab_bias_q8, &ro_pos, &ro_neg);
         assert_eq!((tok, logit), (4, 10));
+    }
+
+    #[test]
+    fn p3_csr_supervised_centroid_refinement_improves_recall() {
+        let vocab = 1024usize;
+        let ro_dim = 64usize;
+        let vocab_rows = TernaryBitPlaneMatrix::new_deterministic(vocab, ro_dim, 0xA5A5_0001);
+        let vocab_bias_q8 = vec![0i16; vocab];
+        let mut csr = build_csr_readout_from_vocab(&vocab_rows, &vocab_bias_q8, 4, 0xA5A5_0002).unwrap();
+
+        // Build clustered activation directions aligned with 8 populated target cells shifted
+        // differently from raw token embeddings so initial recall is poor and supervised CE wins.
+        let mut active_cells = Vec::new();
+        for c in 0..CSR_NUM_CELLS {
+            if csr.cell_offsets[c + 1] > csr.cell_offsets[c] {
+                active_cells.push(c);
+                if active_cells.len() == 8 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(active_cells.len(), 8);
+
+        let mut ro_samples = Vec::with_capacity(256 * ro_dim);
+        let mut target_toks = Vec::with_capacity(256);
+        for s in 0..256usize {
+            let group = s % 8;
+            let cell = active_cells[group];
+            let st = csr.cell_offsets[cell] as usize;
+            let en = csr.cell_offsets[cell + 1] as usize;
+            let tok = csr.cell_tokens[st + (s / 8) % (en - st)];
+            target_toks.push(tok);
+            // Distinct 8-dim orthogonal Walsh-like pattern per cell in INT4 range [-7, 7].
+            for j in 0..ro_dim {
+                let block = j / 8;
+                let base_sign = if block == group { 6i32 } else { -1i32 };
+                let jitter = (((s * 7 + j * 13) % 3) as i32) - 1;
+                ro_samples.push((base_sign + jitter).clamp(-7, 7) as i8);
+            }
+        }
+
+        let (before, after) =
+            refine_csr_centroids_supervised(&mut csr, &ro_samples, &target_toks, 40, 0.08).unwrap();
+        assert!(
+            after > before && after >= 0.90,
+            "supervised CSR centroid refinement did not improve recall enough: before={before}, after={after}"
+        );
+        csr.validate(vocab, ro_dim).unwrap();
     }
 
     #[test]

@@ -14,6 +14,9 @@ use crate::model::{
     ASSOC_MODES_V11B, HEADER_BYTES_V2, UORL_V6_VERSION,
 };
 use crate::p3_csr_distill::{csr_trailer_bytes, CsrReadoutParams};
+use crate::p3c_mtp_rlvr::{
+    mtp_trailer_bytes, MtpParams, MTP_MAX_HEADS, MTP_MIN_HEADS, MTP_VERSION,
+};
 use crate::s3_harmonics::{
     quats_q15_fnv1a32, S3PrimaryBlockParams, S3PrimaryParams, S3PrimaryTables, NUM_2I_CLASSES,
 };
@@ -45,6 +48,8 @@ pub const V10_G_MAX: u16 = 32_767;
 pub const V10_ZERO_INDEX: u8 = 240;
 pub const V10_FLAG_TRAINED: u32 = 1;
 pub const V10_FLAG_TOKENIZER_EMBEDDED: u32 = 2;
+/// The file appends the Phase 3 / P3-C Multi-Token Prediction heads trailer to the body.
+pub const V10_FLAG_MTP: u32 = 1 << 2;
 /// The file appends the Phase 3 / P3-B two-stage `256`-cell `E8/2I` CSR readout trailer to the body.
 pub const V10_FLAG_CSR_READOUT: u32 = 1 << 3;
 /// The file appends the Stage 3C Product-Key `2I × 2I` pure-integer router trailer to the body.
@@ -1536,6 +1541,11 @@ impl UorlV10Model {
                 .map_err(V10Error::ShapeMismatch)?;
             body.extend_from_slice(&csr.to_bytes());
         }
+        if let Some(ref mtp) = self.base.mtp {
+            mtp.validate(h.ro_dim as usize, d)
+                .map_err(V10Error::ShapeMismatch)?;
+            body.extend_from_slice(&mtp.to_bytes());
+        }
         let total = v10_total_groups_for(h, wc).ok_or(V10Error::UnsupportedShape {
             what: "routed-expert group count",
             value: u64::MAX,
@@ -1557,6 +1567,7 @@ impl UorlV10Model {
         );
         let flags = (man.trained as u32) * V10_FLAG_TRAINED
             + (self.tokenizer.is_some() as u32) * V10_FLAG_TOKENIZER_EMBEDDED
+            + (self.base.mtp.is_some() as u32) * V10_FLAG_MTP
             + (self.base.csr_readout.is_some() as u32) * V10_FLAG_CSR_READOUT
             + (self.base.moe_2i2i.is_some() as u32) * V10_FLAG_MOE_2I2I
             + (self.base.s3_primary.is_some() as u32) * V10_FLAG_S3_PRIMARY
@@ -1720,6 +1731,7 @@ impl UorlV10Model {
         }
         let known = V10_FLAG_TRAINED
             | V10_FLAG_TOKENIZER_EMBEDDED
+            | V10_FLAG_MTP
             | V10_FLAG_CSR_READOUT
             | V10_FLAG_MOE_2I2I
             | V10_FLAG_S3_PRIMARY
@@ -1747,10 +1759,22 @@ impl UorlV10Model {
         let has_tile4 = ext.weight_code == V10_WEIGHT_CODE_UOR_ADDR_TILE4;
         let has_moe_2i2i = ext.flags & V10_FLAG_MOE_2I2I != 0;
         let has_csr = ext.flags & V10_FLAG_CSR_READOUT != 0;
+        let has_mtp = ext.flags & V10_FLAG_MTP != 0;
         if has_csr && (header.ro_dim == 0 || header.ro_dim % 64 != 0) {
             return Err(V10Error::ShapeMismatch(format!(
                 "csr_readout requires ro_dim % 64 == 0, got {}",
                 header.ro_dim
+            )));
+        }
+        if has_mtp
+            && (header.ro_dim == 0
+                || header.ro_dim % 64 != 0
+                || header.d_model == 0
+                || header.d_model % 64 != 0)
+        {
+            return Err(V10Error::ShapeMismatch(format!(
+                "mtp requires ro_dim and d_model positive multiples of 64, got {}x{}",
+                header.ro_dim, header.d_model
             )));
         }
         let csr_trailer_bytes = if has_csr {
@@ -1835,172 +1859,240 @@ impl UorlV10Model {
         check_zero(bytes, lay.i_offset + lay.i_bytes, lay.q_offset)?;
         check_zero(bytes, lay.q_offset + lay.q_bytes, lay.g_offset)?;
 
-        let body_before_csr_end = body_end - csr_trailer_bytes;
-        let (core_body_end, tile4_start, moe_start) = if !has_tile4 && !has_moe_2i2i {
-            let core_end = body_before_csr_end - fixed_trailer_bytes;
-            (core_end, body_before_csr_end, body_before_csr_end)
-        } else {
-            let nb = header.num_blocks as usize;
-            let nh = header.num_heads as usize;
-            let shm = header.sh_modes as usize;
-            let is_v6 = header.version >= UORL_V6_VERSION;
-            let candidates: Vec<usize> = if !is_v6 || shm != ASSOC_MODES_V11B {
-                vec![nh * shm]
-            } else if has_s3p {
-                vec![nh * shm]
-            } else if mem_mode_recorded {
-                vec![if mem_mode == 6 { 0 } else { nh }]
+        let (core_body_end, tile4_start, moe_start, csr_start, mtp_start) =
+            if !has_tile4 && !has_moe_2i2i && !has_mtp {
+                let csr_off = body_end - csr_trailer_bytes;
+                let core_end = csr_off - fixed_trailer_bytes;
+                (core_end, csr_off, csr_off, csr_off, body_end)
             } else {
-                vec![nh, 0]
+                let nb = header.num_blocks as usize;
+                let nh = header.num_heads as usize;
+                let shm = header.sh_modes as usize;
+                let is_v6 = header.version >= UORL_V6_VERSION;
+                let candidates: Vec<usize> = if !is_v6 || shm != ASSOC_MODES_V11B {
+                    vec![nh * shm]
+                } else if has_s3p {
+                    vec![nh * shm]
+                } else if mem_mode_recorded {
+                    vec![if mem_mode == 6 { 0 } else { nh }]
+                } else {
+                    vec![nh, 0]
+                };
+                let r_u32_at = |off: u64| -> u32 {
+                    let p = off as usize;
+                    u32::from_le_bytes([bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]])
+                };
+                let mut resolved: Option<(u64, u64, u64, u64, u64)> = None;
+                let mut last_err: Option<V10Error> = None;
+                for gate_rows in candidates {
+                    let core_len =
+                        UorlV2Model::core_body_byte_len(&header, false, gate_rows) as u64;
+                    let core_end = lay.body_offset + core_len;
+                    let mut cur = core_end + fixed_trailer_bytes;
+                    if cur > body_end {
+                        last_err = Some(V10Error::BadExtField {
+                            field: "body_bytes",
+                            value: ext.body_bytes,
+                        });
+                        continue;
+                    }
+                    let t4_off = cur;
+                    if has_tile4 {
+                        if cur + 12 > body_end {
+                            last_err = Some(V10Error::Truncated {
+                                need: cur + 12,
+                                have: body_end,
+                            });
+                            continue;
+                        }
+                        let ver = r_u32_at(cur);
+                        let k_tiles = r_u32_at(cur + 4);
+                        let b4_fnv = r_u32_at(cur + 8);
+                        if ver != 1 {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "tile4.version",
+                                value: ver as u64,
+                            });
+                            continue;
+                        }
+                        if k_tiles == 0 || k_tiles as usize > DEFAULT_TILE4_CODEBOOK_K {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "tile4.k_tiles",
+                                value: k_tiles as u64,
+                            });
+                            continue;
+                        }
+                        if b4_fnv != B4_TABLES_FNV1A32 {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "tile4.b4_fnv1a32",
+                                value: b4_fnv as u64,
+                            });
+                            continue;
+                        }
+                        let tb = UorAddrTile4Codebooks::trailer_bytes(nb, k_tiles as usize);
+                        if cur + tb > body_end {
+                            last_err = Some(V10Error::Truncated {
+                                need: cur + tb,
+                                have: body_end,
+                            });
+                            continue;
+                        }
+                        cur += tb;
+                    }
+                    let m2_off = cur;
+                    if has_moe_2i2i {
+                        if cur + 24 > body_end {
+                            last_err = Some(V10Error::Truncated {
+                                need: cur + 24,
+                                have: body_end,
+                            });
+                            continue;
+                        }
+                        let ver = r_u32_at(cur);
+                        let ro_dim = r_u32_at(cur + 4);
+                        let micro_inter = r_u32_at(cur + 8);
+                        let cbq = r_u32_at(cur + 12);
+                        let cdq = r_u32_at(cur + 16);
+                        let qfnv = r_u32_at(cur + 20);
+                        if ver != 1 {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "moe_2i2i.version",
+                                value: ver as u64,
+                            });
+                            continue;
+                        }
+                        if ro_dim == 0 || ro_dim % 2 != 0 {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "moe_2i2i.ro_dim",
+                                value: ro_dim as u64,
+                            });
+                            continue;
+                        }
+                        if micro_inter != header.expert_inter || micro_inter % 4 != 0 {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "moe_2i2i.micro_inter",
+                                value: micro_inter as u64,
+                            });
+                            continue;
+                        }
+                        if cbq > 32_768 || cdq > 32_768 {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "moe_2i2i.c_q15",
+                                value: cbq.max(cdq) as u64,
+                            });
+                            continue;
+                        }
+                        if qfnv != MOE_QUATS_Q15_FNV1A32 {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "moe_2i2i.quats_fnv1a32",
+                                value: qfnv as u64,
+                            });
+                            continue;
+                        }
+                        if header.num_experts as usize != 2 * MOE_2I_SIZE {
+                            last_err = Some(V10Error::UnsupportedShape {
+                                what: "moe_2i2i requires num_experts == 240",
+                                value: header.num_experts as u64,
+                            });
+                            continue;
+                        }
+                        let mb = MoE2I2IParams::trailer_bytes(nb, ro_dim as usize);
+                        if cur + mb > body_end {
+                            last_err = Some(V10Error::Truncated {
+                                need: cur + mb,
+                                have: body_end,
+                            });
+                            continue;
+                        }
+                        cur += mb;
+                    }
+                    let csr_off = cur;
+                    if has_csr {
+                        if cur + csr_trailer_bytes > body_end {
+                            last_err = Some(V10Error::Truncated {
+                                need: cur + csr_trailer_bytes,
+                                have: body_end,
+                            });
+                            continue;
+                        }
+                        cur += csr_trailer_bytes;
+                    }
+                    let mtp_off = cur;
+                    if has_mtp {
+                        if cur + 16 > body_end {
+                            last_err = Some(V10Error::Truncated {
+                                need: cur + 16,
+                                have: body_end,
+                            });
+                            continue;
+                        }
+                        let ver = r_u32_at(cur);
+                        let mtp_heads = r_u32_at(cur + 4);
+                        let mtp_ro = r_u32_at(cur + 8);
+                        let mtp_d = r_u32_at(cur + 12);
+                        if ver != MTP_VERSION {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "mtp.version",
+                                value: ver as u64,
+                            });
+                            continue;
+                        }
+                        if !(MTP_MIN_HEADS..=MTP_MAX_HEADS).contains(&(mtp_heads as usize)) {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "mtp.num_heads",
+                                value: mtp_heads as u64,
+                            });
+                            continue;
+                        }
+                        if mtp_ro != header.ro_dim {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "mtp.ro_dim",
+                                value: mtp_ro as u64,
+                            });
+                            continue;
+                        }
+                        if mtp_d != header.d_model {
+                            last_err = Some(V10Error::BadExtField {
+                                field: "mtp.d_model",
+                                value: mtp_d as u64,
+                            });
+                            continue;
+                        }
+                        let mtp_b = mtp_trailer_bytes(
+                            mtp_heads as usize,
+                            header.ro_dim as usize,
+                            header.d_model as usize,
+                        ) as u64;
+                        if cur + mtp_b > body_end {
+                            last_err = Some(V10Error::Truncated {
+                                need: cur + mtp_b,
+                                have: body_end,
+                            });
+                            continue;
+                        }
+                        cur += mtp_b;
+                    }
+                    if cur != body_end {
+                        last_err = Some(V10Error::OffsetMismatch {
+                            what: "body_bytes",
+                            expected: cur - lay.body_offset,
+                            found: lay.body_bytes,
+                        });
+                        continue;
+                    }
+                    resolved = Some((core_end, t4_off, m2_off, csr_off, mtp_off));
+                    break;
+                }
+                match resolved {
+                    Some(r) => r,
+                    None => {
+                        return Err(last_err.unwrap_or(V10Error::BadExtField {
+                            field: "body_bytes",
+                            value: ext.body_bytes,
+                        }))
+                    }
+                }
             };
-            let r_u32_at = |off: u64| -> u32 {
-                let p = off as usize;
-                u32::from_le_bytes([bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]])
-            };
-            let mut resolved: Option<(u64, u64, u64)> = None;
-            let mut last_err: Option<V10Error> = None;
-            for gate_rows in candidates {
-                let core_len = UorlV2Model::core_body_byte_len(&header, false, gate_rows) as u64;
-                let core_end = lay.body_offset + core_len;
-                let mut cur = core_end + fixed_trailer_bytes;
-                if cur > body_before_csr_end {
-                    last_err = Some(V10Error::BadExtField {
-                        field: "body_bytes",
-                        value: ext.body_bytes,
-                    });
-                    continue;
-                }
-                let t4_off = cur;
-                if has_tile4 {
-                    if cur + 12 > body_before_csr_end {
-                        last_err = Some(V10Error::Truncated {
-                            need: cur + 12,
-                            have: body_before_csr_end,
-                        });
-                        continue;
-                    }
-                    let ver = r_u32_at(cur);
-                    let k_tiles = r_u32_at(cur + 4);
-                    let b4_fnv = r_u32_at(cur + 8);
-                    if ver != 1 {
-                        last_err = Some(V10Error::BadExtField {
-                            field: "tile4.version",
-                            value: ver as u64,
-                        });
-                        continue;
-                    }
-                    if k_tiles == 0 || k_tiles as usize > DEFAULT_TILE4_CODEBOOK_K {
-                        last_err = Some(V10Error::BadExtField {
-                            field: "tile4.k_tiles",
-                            value: k_tiles as u64,
-                        });
-                        continue;
-                    }
-                    if b4_fnv != B4_TABLES_FNV1A32 {
-                        last_err = Some(V10Error::BadExtField {
-                            field: "tile4.b4_fnv1a32",
-                            value: b4_fnv as u64,
-                        });
-                        continue;
-                    }
-                    let tb = UorAddrTile4Codebooks::trailer_bytes(nb, k_tiles as usize);
-                    if cur + tb > body_before_csr_end {
-                        last_err = Some(V10Error::Truncated {
-                            need: cur + tb,
-                            have: body_before_csr_end,
-                        });
-                        continue;
-                    }
-                    cur += tb;
-                }
-                let m2_off = cur;
-                if has_moe_2i2i {
-                    if cur + 24 > body_before_csr_end {
-                        last_err = Some(V10Error::Truncated {
-                            need: cur + 24,
-                            have: body_before_csr_end,
-                        });
-                        continue;
-                    }
-                    let ver = r_u32_at(cur);
-                    let ro_dim = r_u32_at(cur + 4);
-                    let micro_inter = r_u32_at(cur + 8);
-                    let cbq = r_u32_at(cur + 12);
-                    let cdq = r_u32_at(cur + 16);
-                    let qfnv = r_u32_at(cur + 20);
-                    if ver != 1 {
-                        last_err = Some(V10Error::BadExtField {
-                            field: "moe_2i2i.version",
-                            value: ver as u64,
-                        });
-                        continue;
-                    }
-                    if ro_dim == 0 || ro_dim % 2 != 0 {
-                        last_err = Some(V10Error::BadExtField {
-                            field: "moe_2i2i.ro_dim",
-                            value: ro_dim as u64,
-                        });
-                        continue;
-                    }
-                    if micro_inter != header.expert_inter || micro_inter % 4 != 0 {
-                        last_err = Some(V10Error::BadExtField {
-                            field: "moe_2i2i.micro_inter",
-                            value: micro_inter as u64,
-                        });
-                        continue;
-                    }
-                    if cbq > 32_768 || cdq > 32_768 {
-                        last_err = Some(V10Error::BadExtField {
-                            field: "moe_2i2i.c_q15",
-                            value: cbq.max(cdq) as u64,
-                        });
-                        continue;
-                    }
-                    if qfnv != MOE_QUATS_Q15_FNV1A32 {
-                        last_err = Some(V10Error::BadExtField {
-                            field: "moe_2i2i.quats_fnv1a32",
-                            value: qfnv as u64,
-                        });
-                        continue;
-                    }
-                    if header.num_experts as usize != 2 * MOE_2I_SIZE {
-                        last_err = Some(V10Error::UnsupportedShape {
-                            what: "moe_2i2i requires num_experts == 240",
-                            value: header.num_experts as u64,
-                        });
-                        continue;
-                    }
-                    let mb = MoE2I2IParams::trailer_bytes(nb, ro_dim as usize);
-                    if cur + mb > body_before_csr_end {
-                        last_err = Some(V10Error::Truncated {
-                            need: cur + mb,
-                            have: body_before_csr_end,
-                        });
-                        continue;
-                    }
-                    cur += mb;
-                }
-                if cur != body_before_csr_end {
-                    last_err = Some(V10Error::OffsetMismatch {
-                        what: "body_bytes",
-                        expected: (cur - lay.body_offset) + csr_trailer_bytes,
-                        found: lay.body_bytes,
-                    });
-                    continue;
-                }
-                resolved = Some((core_end, t4_off, m2_off));
-                break;
-            }
-            match resolved {
-                Some(r) => r,
-                None => {
-                    return Err(last_err.unwrap_or(V10Error::BadExtField {
-                        field: "body_bytes",
-                        value: ext.body_bytes,
-                    }))
-                }
-            }
-        };
         let s3b_end = core_body_end + s3b_trailer_bytes;
         let s3p_end = s3b_end + s3p_trailer_bytes;
         let total_trailer_bytes = body_end - core_body_end;
@@ -2117,7 +2209,7 @@ impl UorlV10Model {
             None
         };
         if has_moe_2i2i {
-            let t = &bytes[moe_start as usize..body_before_csr_end as usize];
+            let t = &bytes[moe_start as usize..csr_start as usize];
             let r_u32 = |off: usize| u32::from_le_bytes(t[off..off + 4].try_into().unwrap());
             let version = r_u32(0);
             let ro_dim = r_u32(4);
@@ -2173,12 +2265,30 @@ impl UorlV10Model {
         }
         if has_csr {
             let csr = CsrReadoutParams::from_bytes(
-                &bytes[body_before_csr_end as usize..body_end as usize],
+                &bytes[csr_start as usize..mtp_start as usize],
                 base.header.vocab_size as usize,
                 base.header.ro_dim as usize,
             )
             .map_err(V10Error::ShapeMismatch)?;
             base.csr_readout = Some(csr);
+        }
+        if has_mtp {
+            let ro_dim = base.header.ro_dim as usize;
+            let d_model = base.header.d_model as usize;
+            let (mtp, used) = MtpParams::from_bytes(
+                &bytes[mtp_start as usize..body_end as usize],
+                ro_dim,
+                d_model,
+            )
+            .map_err(V10Error::ShapeMismatch)?;
+            if mtp_start + (used as u64) != body_end {
+                return Err(V10Error::OffsetMismatch {
+                    what: "mtp.trailer_bytes",
+                    expected: used as u64,
+                    found: body_end - mtp_start,
+                });
+            }
+            base.mtp = Some(mtp);
         }
         if mem_mode_recorded {
             check_mem_mode(&base, mem_mode)?;

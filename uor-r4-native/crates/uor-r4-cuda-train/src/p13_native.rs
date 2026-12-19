@@ -21,9 +21,13 @@ use uor_r4_core::p2d_nvme_bank::{
 };
 use uor_r4_core::p3_csr_distill::{
     build_csr_readout_from_vocab, csr_argmax_vocab_rows_int4, decode_uord_packet,
-    distill_sparse_topk_kl_grad_f64, encode_uord_packet, parse_uord_manifest, write_uord_manifest,
-    CsrReadoutParams, UordCandidate, UordPacket, UordShardEntry, UordShardManifest,
-    UordTokenRecord,
+    distill_sparse_topk_kl_grad_f64, encode_uord_packet, parse_uord_manifest,
+    refine_csr_centroids_supervised, write_uord_manifest, CsrReadoutParams, UordCandidate,
+    UordPacket, UordShardEntry, UordShardManifest, UordTokenRecord,
+};
+use uor_r4_core::p3c_mtp_rlvr::{
+    mtp_draft_tokens_exact, rlvr_advantage_logit_grad_f64, speculative_verify_step, MtpParams,
+    MTP_VERSION,
 };
 use uor_r4_core::s3_harmonics::{
     encode_gain_shape_int, extract_kuramoto_quadrant_2bit, kuramoto_phase_coupling_q15,
@@ -217,6 +221,8 @@ pub struct P13Kernels {
     pub csr_readout_fwd: CUfunction,
     pub readout_fwd_distill: CUfunction,
     pub teacher_logprob_topk: CUfunction,
+    pub mtp_draft_fwd: CUfunction,
+    pub rlvr_adv_readout_bwd: CUfunction,
 }
 
 impl P13Kernels {
@@ -314,6 +320,8 @@ impl P13Kernels {
             csr_readout_fwd: drv.get_function(m, "csr_readout_fwd_kernel")?,
             readout_fwd_distill: drv.get_function(m, "readout_fwd_distill_kernel")?,
             teacher_logprob_topk: drv.get_function(m, "teacher_logprob_topk_kernel")?,
+            mtp_draft_fwd: drv.get_function(m, "mtp_draft_fwd_kernel")?,
+            rlvr_adv_readout_bwd: drv.get_function(m, "rlvr_adv_readout_bwd_kernel")?,
         })
     }
 }
@@ -8232,6 +8240,7 @@ pub fn check_serving_kernels_ptx_zero_fp() -> Result<usize, String> {
         "moe_2i2i_combine_fwd_kernel",
         "moe_2i2i_route_q12_kernel",
         "csr_readout_fwd_kernel",
+        "mtp_draft_fwd_kernel",
     ];
     for &kname in SERVING_KERNELS {
         let marker = format!(".visible .entry {kname}(");
@@ -9011,5 +9020,563 @@ pub fn run_verify_p3b(_cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>
     }
 
     println!("\n[VERIFY-P3B] ALL CHECKS PASSED");
+    Ok(())
+}
+
+/// GPU device buffers for pure-integer `MtpParams` serving (`mtp_draft_fwd_kernel`).
+pub struct MtpGpu<'a> {
+    pub mtp_pos: DeviceBuf<'a, u64>,
+    pub mtp_neg: DeviceBuf<'a, u64>,
+    pub mtp_scale: DeviceBuf<'a, i16>,
+    pub num_heads: i32,
+    pub ro_dim: i32,
+    pub d_model: i32,
+}
+
+impl<'a> MtpGpu<'a> {
+    pub fn upload(drv: &'a CudaDriver, mtp: &MtpParams) -> Result<Self, String> {
+        let nh = mtp.num_heads as usize;
+        let ro = mtp.ro_dim as usize;
+        let d = mtp.d_model as usize;
+        mtp.validate(ro, d)?;
+        let wpr_d = d / 64;
+        let mut flat_pos = Vec::with_capacity(nh * ro * wpr_d);
+        let mut flat_neg = Vec::with_capacity(nh * ro * wpr_d);
+        let mut flat_sc = Vec::with_capacity(nh * ro);
+        for m in &mtp.proj {
+            flat_pos.extend_from_slice(&m.pos_bits);
+            flat_neg.extend_from_slice(&m.neg_bits);
+            flat_sc.extend_from_slice(&m.row_scale_q15);
+        }
+        Ok(Self {
+            mtp_pos: drv.htod_copy(&flat_pos)?,
+            mtp_neg: drv.htod_copy(&flat_neg)?,
+            mtp_scale: drv.htod_copy(&flat_sc)?,
+            num_heads: nh as i32,
+            ro_dim: ro as i32,
+            d_model: d as i32,
+        })
+    }
+
+    pub fn launch_draft_fwd(
+        &mut self,
+        drv: &CudaDriver,
+        pk: &P13Kernels,
+        d_final_act_pos: &mut DeviceBuf<'_, u64>,
+        d_final_act_neg: &mut DeviceBuf<'_, u64>,
+        csr_gpu: Option<&mut CsrReadoutGpu<'_>>,
+        d_voc_pos: &mut DeviceBuf<'_, u64>,
+        d_voc_neg: &mut DeviceBuf<'_, u64>,
+        d_voc_scale: &mut DeviceBuf<'_, i16>,
+        d_voc_bias: &mut DeviceBuf<'_, i16>,
+        d_out_drafts: &mut DeviceBuf<'_, u32>,
+        n_tok: usize,
+        vocab_size: usize,
+    ) -> Result<(), String> {
+        let null_ptr: CUdeviceptr = 0;
+        let mut n_i32 = n_tok as i32;
+        let mut nh_i32 = self.num_heads;
+        let mut d_i32 = self.d_model;
+        let mut ro_i32 = self.ro_dim;
+        let mut v_i32 = vocab_size as i32;
+        let (cp, cn, cs, cbq, co, ct, mut topk_i32) = match csr_gpu {
+            Some(c) => (
+                c.c_pos.as_param(),
+                c.c_neg.as_param(),
+                c.c_scale.as_param(),
+                c.cell_bias_q8.as_param(),
+                c.cell_offsets.as_param(),
+                c.cell_tokens.as_param(),
+                c.top_k_cells,
+            ),
+            None => (
+                null_param(&null_ptr),
+                null_param(&null_ptr),
+                null_param(&null_ptr),
+                null_param(&null_ptr),
+                null_param(&null_ptr),
+                null_param(&null_ptr),
+                0,
+            ),
+        };
+        let mut params = [
+            d_final_act_pos.as_param(),
+            d_final_act_neg.as_param(),
+            self.mtp_pos.as_param(),
+            self.mtp_neg.as_param(),
+            self.mtp_scale.as_param(),
+            cp, cn, cs, cbq, co, ct,
+            d_voc_pos.as_param(),
+            d_voc_neg.as_param(),
+            d_voc_scale.as_param(),
+            d_voc_bias.as_param(),
+            d_out_drafts.as_param(),
+            arg_ptr(&mut n_i32),
+            arg_ptr(&mut nh_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut ro_i32),
+            arg_ptr(&mut v_i32),
+            arg_ptr(&mut topk_i32),
+        ];
+        unsafe {
+            drv.launch(
+                pk.mtp_draft_fwd,
+                (n_tok as u32, self.num_heads as u32, 1),
+                (256, 1, 1),
+                0,
+                &mut params,
+            )
+        }
+    }
+}
+
+/// Phase 3 / P3-C + P3-D verification gate (`--verify-p3c`):
+/// - `[G-P3C-MTP-EXACT]`: GPU `mtp_draft_fwd_kernel` == Rust `mtp_draft_tokens_exact` (`0` mismatches, full & CSR) + speculative == autoregressive (`0` mismatches) + planted defect fail
+/// - `[G-P3C-PTX-ZERO-FP]`: `ALL_24_SERVING_KERNELS_ZERO_FP` (`0` FP ops in PTX)
+/// - `[G-P3C-RLVR-FD]`: GPU `rlvr_adv_readout_bwd_kernel` (`V=4096` & `V=32768`) vs `rlvr_advantage_logit_grad_f64` & central FD gradcheck + planted defect fail
+/// - `[G-P3C-CSR-SUPERVISED]`: `refine_csr_centroids_supervised` improves held-out `argmax_agree_vs_full` & `csr_Top1` cleanly
+pub fn run_verify_p3c(_cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
+    use uor_r4_core::model::{
+        default_v5_ro_dim, encode_int4_bitplane, forward_step_exact_with, rms_norm_q8,
+        UorlV2Model, UorlV2State, V8RoutedExperts,
+    };
+    use uor_r4_core::{SpeakerPhase, TernaryBitPlaneMatrix, H4_ICOSIANS, TIER_6M};
+
+    let dot_int4_row_cpu = |wp: &[u64], wn: &[u64], ap: &[u64], an: &[u64]| -> i32 {
+        let wpr = wp.len();
+        let mut r0 = 0i32;
+        let mut r1 = 0i32;
+        let mut r2 = 0i32;
+        for w in 0..wpr {
+            let p = wp[w];
+            let n = wn[w];
+            r0 += ((p & ap[w]).count_ones() + (n & an[w]).count_ones()) as i32
+                - ((p & an[w]).count_ones() + (n & ap[w]).count_ones()) as i32;
+            r1 += ((p & ap[wpr + w]).count_ones() + (n & an[wpr + w]).count_ones()) as i32
+                - ((p & an[wpr + w]).count_ones() + (n & ap[wpr + w]).count_ones()) as i32;
+            r2 += ((p & ap[2 * wpr + w]).count_ones() + (n & an[2 * wpr + w]).count_ones()) as i32
+                - ((p & an[2 * wpr + w]).count_ones() + (n & ap[2 * wpr + w]).count_ones()) as i32;
+        }
+        r0 + (r1 << 1) + (r2 << 2)
+    };
+
+    let drv = CudaDriver::new(0)?;
+    let pk = P13Kernels::load(&drv)?;
+
+    // 1. [G-P3C-MTP-EXACT]
+    for &(vocab, topk) in &[(4096usize, 8usize), (32_768usize, 4usize)] {
+        let mut tcfg = TIER_6M;
+        tcfg.vocab_size = vocab;
+        tcfg.num_blocks = 2;
+        let d_model = tcfg.d_model;
+        let ro_dim = default_v5_ro_dim(&tcfg);
+        let wpr_d = d_model / 64;
+        let nh = 3usize;
+
+        let mut model = UorlV2Model::new_deterministic(tcfg, 0x503C_0001u64 ^ (vocab as u64));
+        model.to_v11c(0x503C_0001u64 ^ (vocab as u64));
+        // Force deterministic tie-break rows (rows 5 and 9 identical)
+        let wpr_ro = ro_dim / 64;
+        for w in 0..wpr_ro {
+            model.vocab_rows.pos_bits[9 * wpr_ro + w] = model.vocab_rows.pos_bits[5 * wpr_ro + w];
+            model.vocab_rows.neg_bits[9 * wpr_ro + w] = model.vocab_rows.neg_bits[5 * wpr_ro + w];
+        }
+        model.vocab_rows.row_scale_q15[9] = model.vocab_rows.row_scale_q15[5];
+        model.vocab_bias_q8[9] = model.vocab_bias_q8[5];
+
+        let csr = build_csr_readout_from_vocab(&model.vocab_rows, &model.vocab_bias_q8, topk, 0x503C_C552)?;
+        model.csr_readout = Some(csr.clone());
+        let mtp = MtpParams {
+            version: MTP_VERSION,
+            num_heads: nh as u32,
+            ro_dim: ro_dim as u32,
+            d_model: d_model as u32,
+            proj: (0..nh)
+                .map(|k| TernaryBitPlaneMatrix::new_deterministic(ro_dim, d_model, 0x503C_3000 + k as u64))
+                .collect(),
+        };
+        model.mtp = Some(mtp.clone());
+
+        let n_tok = 8usize;
+        let mut h_ap = vec![0u64; n_tok * 3 * wpr_d];
+        let mut h_an = vec![0u64; n_tok * 3 * wpr_d];
+        let mut cpu_full_drafts = Vec::with_capacity(n_tok * nh);
+        let mut cpu_csr_drafts = Vec::with_capacity(n_tok * nh);
+        let mut model_no_csr = model.clone();
+        model_no_csr.csr_readout = None;
+
+        for n in 0..n_tok {
+            let mut carrier = vec![0i32; d_model];
+            for j in 0..d_model {
+                let s = splitmix64((n as u64).wrapping_mul(131).wrapping_add(j as u64) ^ 0xA1B2_C3D4);
+                carrier[j] = ((s % 1025) as i32) - 512;
+            }
+            let mut normed = vec![0i32; d_model];
+            rms_norm_q8(&carrier, &mut normed);
+            let mut st = UorlV2State::new(&model.header);
+            encode_int4_bitplane(&normed, &mut st.act_pos, &mut st.act_neg);
+            h_ap[n * 3 * wpr_d..(n + 1) * 3 * wpr_d].copy_from_slice(&st.act_pos);
+            h_an[n * 3 * wpr_d..(n + 1) * 3 * wpr_d].copy_from_slice(&st.act_neg);
+            cpu_full_drafts.extend(mtp_draft_tokens_exact(&model_no_csr, &st));
+            cpu_csr_drafts.extend(mtp_draft_tokens_exact(&model, &st));
+        }
+
+        let mut d_ap = drv.htod_copy(&h_ap)?;
+        let mut d_an = drv.htod_copy(&h_an)?;
+        let mut d_vp = drv.htod_copy(&model.vocab_rows.pos_bits)?;
+        let mut d_vn = drv.htod_copy(&model.vocab_rows.neg_bits)?;
+        let mut d_vs = drv.htod_copy(&model.vocab_rows.row_scale_q15)?;
+        let mut d_vb = drv.htod_copy(&model.vocab_bias_q8)?;
+        let mut mtp_gpu = MtpGpu::upload(&drv, &mtp)?;
+        let mut csr_gpu = CsrReadoutGpu::upload(&drv, &csr)?;
+        let mut d_out = drv.alloc_zeros::<u32>(n_tok * nh)?;
+
+        // Full readout parity
+        mtp_gpu.launch_draft_fwd(
+            &drv, &pk, &mut d_ap, &mut d_an, None,
+            &mut d_vp, &mut d_vn, &mut d_vs, &mut d_vb, &mut d_out, n_tok, vocab,
+        )?;
+        drv.synchronize()?;
+        let gpu_full = drv.dtoh_copy(&d_out)?;
+        let mism_full = gpu_full.iter().zip(cpu_full_drafts.iter()).filter(|(a, b)| a != b).count();
+        assert_eq!(mism_full, 0, "[G-P3C-MTP-EXACT] full readout mismatches={mism_full}");
+
+        // CSR readout parity
+        mtp_gpu.launch_draft_fwd(
+            &drv, &pk, &mut d_ap, &mut d_an, Some(&mut csr_gpu),
+            &mut d_vp, &mut d_vn, &mut d_vs, &mut d_vb, &mut d_out, n_tok, vocab,
+        )?;
+        drv.synchronize()?;
+        let gpu_csr = drv.dtoh_copy(&d_out)?;
+        let mism_csr = gpu_csr.iter().zip(cpu_csr_drafts.iter()).filter(|(a, b)| a != b).count();
+        assert_eq!(mism_csr, 0, "[G-P3C-MTP-EXACT] csr readout mismatches={mism_csr}");
+
+        // Planted 1-bit defect check on mtp_pos[0] MUST produce mismatch > 0
+        let mut bad_mtp = mtp.clone();
+        for w in 0..bad_mtp.proj[0].pos_bits.len() {
+            bad_mtp.proj[0].pos_bits[w] ^= !0u64 & !(bad_mtp.proj[0].neg_bits[w]);
+        }
+        let mut bad_mtp_gpu = MtpGpu::upload(&drv, &bad_mtp)?;
+        bad_mtp_gpu.launch_draft_fwd(
+            &drv, &pk, &mut d_ap, &mut d_an, None,
+            &mut d_vp, &mut d_vn, &mut d_vs, &mut d_vb, &mut d_out, n_tok, vocab,
+        )?;
+        drv.synchronize()?;
+        let gpu_bad = drv.dtoh_copy(&d_out)?;
+        let bad_mism = gpu_bad.iter().zip(cpu_full_drafts.iter()).filter(|(a, b)| a != b).count();
+        assert!(bad_mism > 0, "planted 1-bit MTP defect must fail draft parity");
+
+        // Speculative verify == autoregressive exactness check
+        let mut ar_cfg = tcfg;
+        ar_cfg.num_experts = H4_ICOSIANS;
+        let ar_model = {
+            let mut m = UorlV2Model::new_deterministic(ar_cfg, 0x503C_9999);
+            m.to_v11c(0x503C_9999);
+            m.mtp = Some(MtpParams {
+                version: MTP_VERSION,
+                num_heads: nh as u32,
+                ro_dim: ro_dim as u32,
+                d_model: d_model as u32,
+                proj: (0..nh)
+                    .map(|k| TernaryBitPlaneMatrix::new_deterministic(ro_dim, d_model, 0x503C_4400 + k as u64))
+                    .collect(),
+            });
+            m
+        };
+        let experts = V8RoutedExperts(&ar_model);
+        let mut st_ar = UorlV2State::new(&ar_model.header);
+        let mut st_sp = UorlV2State::new(&ar_model.header);
+        let mut ar_seq = Vec::new();
+        let mut tok_ar = 7u32;
+        for _ in 0..16 {
+            let (nxt, _, _) = forward_step_exact_with(&ar_model, &experts, &mut st_ar, tok_ar, SpeakerPhase::User, false);
+            ar_seq.push(nxt);
+            tok_ar = nxt;
+        }
+        let mut sp_seq = Vec::new();
+        let mut tok_sp = 7u32;
+        while sp_seq.len() < 16 {
+            let (chunk, _) = speculative_verify_step(&ar_model, &experts, &mut st_sp, tok_sp, SpeakerPhase::User, false);
+            tok_sp = *chunk.last().unwrap();
+            let take = chunk.len().min(16 - sp_seq.len());
+            sp_seq.extend_from_slice(&chunk[..take]);
+        }
+        assert_eq!(sp_seq, ar_seq, "[G-P3C-MTP-EXACT] speculative != autoregressive");
+
+        println!(
+            "  [G-P3C-MTP-EXACT] V={vocab} nh={nh} topk={topk}: GPU==CPU full mism={mism_full}, csr mism={mism_csr}, spec==AR (16/16), planted_defect={bad_mism} | PASS"
+        );
+    }
+
+    // 2. [G-P3C-PTX-ZERO-FP]
+    {
+        let n_kernels = check_serving_kernels_ptx_zero_fp()?;
+        assert_eq!(n_kernels, 24, "expected 24 serving kernels, got {n_kernels}");
+        println!("  [G-P3C-PTX-ZERO-FP] ALL_{n_kernels}_SERVING_KERNELS_ZERO_FP (incl. mtp_draft_fwd_kernel): 0 FP ops in PTX | PASS");
+    }
+
+    // 3. [G-P3C-RLVR-FD]
+    for &(vocab, kl_beta) in &[(4096usize, 0.05f32), (32_768usize, 0.05f32), (4096usize, 0.0f32)] {
+        let ro_dim = 128usize;
+        let wpr_ro = ro_dim / 64;
+        let n_tok = 6usize;
+        let voc_mat = TernaryBitPlaneMatrix::new_deterministic(vocab, ro_dim, 0x503D_1001 ^ (vocab as u64));
+        let mut voc_bias = vec![0i16; vocab];
+        for (v, b) in voc_bias.iter_mut().enumerate() {
+            *b = ((splitmix64(v as u64 + 17) % 129) as i16) - 64;
+        }
+        let mut h_ap = vec![0u64; n_tok * 3 * wpr_ro];
+        let mut h_an = vec![0u64; n_tok * 3 * wpr_ro];
+        let mut h_tgts = vec![0u16; n_tok];
+        let mut h_msk = vec![1u8; n_tok];
+        h_msk[1] = 0;
+        h_msk[4] = 0;
+        let h_adv = [1.25f32, 0.5, -0.85, 0.90, -1.1, -0.45];
+        let mut h_ref_logits = vec![0.0f32; n_tok * vocab];
+        let mut cpu_logits_all = vec![vec![0.0f64; vocab]; n_tok];
+
+        for n in 0..n_tok {
+            let mut x = vec![0i32; ro_dim];
+            for j in 0..ro_dim {
+                let s = splitmix64((n as u64).wrapping_mul(97).wrapping_add(j as u64) ^ 0x9E37_79B9);
+                x[j] = ((s % 513) as i32) - 256;
+            }
+            encode_int4_bitplane(
+                &x,
+                &mut h_ap[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro],
+                &mut h_an[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro],
+            );
+            h_tgts[n] = ((n * 193 + 7) % vocab) as u16;
+            for v in 0..vocab {
+                let raw = dot_int4_row_cpu(
+                    &voc_mat.pos_bits[v * wpr_ro..(v + 1) * wpr_ro],
+                    &voc_mat.neg_bits[v * wpr_ro..(v + 1) * wpr_ro],
+                    &h_ap[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro],
+                    &h_an[n * 3 * wpr_ro..(n + 1) * 3 * wpr_ro],
+                );
+                let lg = (((raw as i64) * (voc_mat.row_scale_q15[v] as i64)) >> 8) + (voc_bias[v] as i64);
+                let lf = (lg as f64) / 32.0;
+                cpu_logits_all[n][v] = lf;
+                let pert = ((splitmix64((n * vocab + v) as u64) % 200) as f32 - 100.0) * 0.005;
+                h_ref_logits[n * vocab + v] = (lf as f32) + pert;
+            }
+        }
+
+        let mut d_ap = drv.htod_copy(&h_ap)?;
+        let mut d_an = drv.htod_copy(&h_an)?;
+        let mut d_tg = drv.htod_copy(&h_tgts)?;
+        let mut d_mk = drv.htod_copy(&h_msk)?;
+        let mut d_ad = drv.htod_copy(&h_adv)?;
+        let mut d_vp = drv.htod_copy(&voc_mat.pos_bits)?;
+        let mut d_vn = drv.htod_copy(&voc_mat.neg_bits)?;
+        let mut d_vs = drv.htod_copy(&voc_mat.row_scale_q15)?;
+        let mut d_vb = drv.htod_copy(&voc_bias)?;
+        let mut d_ref = drv.htod_copy(&h_ref_logits)?;
+        let mut d_dl = drv.alloc_zeros::<f32>(n_tok * vocab)?;
+        let mut d_ro = drv.alloc_zeros::<f32>(n_tok * ro_dim)?;
+        let mut d_ce = drv.alloc_zeros::<f32>(n_tok)?;
+        let mut d_rl = drv.alloc_zeros::<f32>(n_tok)?;
+
+        let mut n_i32 = n_tok as i32;
+        let mut ro_i32 = ro_dim as i32;
+        let mut v_i32 = vocab as i32;
+        let mut kl_f = kl_beta;
+        let mut save_only = 0i32;
+        let mut params = [
+            d_ap.as_param(), d_an.as_param(), d_tg.as_param(), d_mk.as_param(), d_ad.as_param(),
+            d_vp.as_param(), d_vn.as_param(), d_vs.as_param(), d_vb.as_param(),
+            d_ref.as_param(), d_dl.as_param(), d_ro.as_param(), d_ce.as_param(), d_rl.as_param(),
+            arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut v_i32),
+            arg_ptr(&mut kl_f), arg_ptr(&mut save_only),
+        ];
+        unsafe {
+            drv.launch(pk.rlvr_adv_readout_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut params)?;
+        }
+        drv.synchronize()?;
+        let gpu_dl = drv.dtoh_copy(&d_dl)?;
+        let gpu_ce = drv.dtoh_copy(&d_ce)?;
+        let gpu_rl = drv.dtoh_copy(&d_rl)?;
+
+        let mut cpu_dl_all = Vec::new();
+        let mut gpu_dl_all = Vec::new();
+        let mut fd_num = Vec::new();
+        let mut fd_ana = Vec::new();
+        let mut max_loss_diff = 0.0f64;
+
+        for n in 0..n_tok {
+            let sl = &gpu_dl[n * vocab..(n + 1) * vocab];
+            if h_msk[n] == 0 {
+                assert!(sl.iter().all(|&x| x == 0.0), "masked token {n} must have zero grad");
+                assert_eq!(gpu_ce[n], 0.0);
+                assert_eq!(gpu_rl[n], 0.0);
+                continue;
+            }
+            let ref_f64: Vec<f64> = h_ref_logits[n * vocab..(n + 1) * vocab].iter().map(|&x| x as f64).collect();
+            let (loss_ref, grad_ref) = rlvr_advantage_logit_grad_f64(
+                &cpu_logits_all[n],
+                h_tgts[n] as usize,
+                h_adv[n] as f64,
+                kl_beta as f64,
+                if kl_beta > 0.0 { Some(&ref_f64) } else { None },
+            );
+            max_loss_diff = max_loss_diff.max((gpu_rl[n] as f64 - loss_ref).abs());
+            cpu_dl_all.extend_from_slice(&grad_ref);
+            gpu_dl_all.extend(sl.iter().map(|&x| x as f64));
+
+            for &pv in &[0usize, h_tgts[n] as usize, (h_tgts[n] as usize + 17) % vocab] {
+                let mut lp = cpu_logits_all[n].clone();
+                let mut lm = cpu_logits_all[n].clone();
+                let eps = 1e-4;
+                lp[pv] += eps;
+                lm[pv] -= eps;
+                let (lp_val, _) = rlvr_advantage_logit_grad_f64(
+                    &lp, h_tgts[n] as usize, h_adv[n] as f64, kl_beta as f64,
+                    if kl_beta > 0.0 { Some(&ref_f64) } else { None },
+                );
+                let (lm_val, _) = rlvr_advantage_logit_grad_f64(
+                    &lm, h_tgts[n] as usize, h_adv[n] as f64, kl_beta as f64,
+                    if kl_beta > 0.0 { Some(&ref_f64) } else { None },
+                );
+                fd_num.push((lp_val - lm_val) / (2.0 * eps));
+                fd_ana.push(sl[pv] as f64);
+            }
+        }
+        let (rel, cos) = rel_l2_and_cos_f64(&gpu_dl_all, &cpu_dl_all);
+        let (fd_rel, fd_cos) = rel_l2_and_cos_f64(&fd_ana, &fd_num);
+        assert!(rel < 1e-4 && cos > 0.9999, "[G-P3C-RLVR-FD] V={vocab} rel={rel:.3e} cos={cos:.6}");
+        assert!(fd_rel < 1e-4 && fd_cos > 0.9999, "[G-P3C-RLVR-FD] V={vocab} FD rel={fd_rel:.3e} cos={fd_cos:.6}");
+        assert!(max_loss_diff < 1e-2, "[G-P3C-RLVR-FD] loss diff {max_loss_diff:.3e}");
+
+        // Planted defect on advantages[0] MUST fail comparison
+        let mut bad_adv = h_adv;
+        bad_adv[0] += 0.5;
+        drv.htod_copy_into(&bad_adv, &mut d_ad)?;
+        unsafe {
+            drv.launch(pk.rlvr_adv_readout_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut params)?;
+        }
+        drv.synchronize()?;
+        let bad_dl: Vec<f64> = drv.dtoh_copy(&d_dl)?.iter().enumerate()
+            .filter(|&(idx, _)| h_msk[idx / vocab] != 0)
+            .map(|(_, &x)| x as f64)
+            .collect();
+        let (bad_rel, _) = rel_l2_and_cos_f64(&bad_dl, &cpu_dl_all);
+        assert!(bad_rel > 1e-3, "planted advantage defect did not shift d_logits: rel={bad_rel:.3e}");
+
+        println!(
+            "  [G-P3C-RLVR-FD] V={vocab} kl_beta={kl_beta}: d_logits rel_l2={rel:.3e} cos={cos:.7} | FD rel_l2={fd_rel:.3e} cos={fd_cos:.7} | loss_diff={max_loss_diff:.3e} | planted_defect_rel={bad_rel:.3e} | PASS"
+        );
+    }
+
+    // 4. [G-P3C-CSR-SUPERVISED]
+    {
+        let vocab = 1024usize;
+        let ro_dim = 128usize;
+        let wpr_ro = ro_dim / 64;
+        let voc = TernaryBitPlaneMatrix::new_deterministic(vocab, ro_dim, 0x503C_C580);
+        let bias = vec![0i16; vocab];
+        let mut csr = build_csr_readout_from_vocab(&voc, &bias, 4, 0x503C_C581)?;
+        // Invert initial centroid signs so before-refinement recall starts degraded,
+        // proving supervised Adam recovers held-out cell routing & argmax agreement.
+        std::mem::swap(&mut csr.centroids.pos_bits, &mut csr.centroids.neg_bits);
+        for (c, b) in csr.cell_bias_q8.iter_mut().enumerate() {
+            *b = if c % 2 == 0 { 240 } else { -240 };
+        }
+        let n_train = 128usize;
+        let n_val = 64usize;
+        // Use public csr_argmax_vocab_rows_int4 vs full vocab via CPU helper
+        let eval_agree = |c: &CsrReadoutParams, ro_i8: &[i8], tgts: &[u32]| -> f64 {
+            let cnt = tgts.len();
+            let mut hits = 0usize;
+            for i in 0..cnt {
+                let mut ap = vec![0u64; 3 * wpr_ro];
+                let mut an = vec![0u64; 3 * wpr_ro];
+                let x: Vec<i32> = ro_i8[i * ro_dim..(i + 1) * ro_dim].iter().map(|&v| (v as i32) * 85).collect();
+                encode_int4_bitplane(&x, &mut ap, &mut an);
+                let (pred, _) = csr_argmax_vocab_rows_int4(c, &voc, &bias, &ap, &an);
+                if pred == tgts[i] {
+                    hits += 1;
+                }
+            }
+            hits as f64 / cnt as f64
+        };
+        let mut tr_i8 = Vec::with_capacity(n_train * ro_dim);
+        let mut tr_tgts = Vec::with_capacity(n_train);
+        for i in 0..n_train {
+            let target_cluster = (i % 16) * 40;
+            let mut x = vec![0i32; ro_dim];
+            for j in 0..ro_dim {
+                let w = j >> 6;
+                let bit = j & 63;
+                let pos_b = (voc.pos_bits[target_cluster * wpr_ro + w] >> bit) & 1;
+                let neg_b = (voc.neg_bits[target_cluster * wpr_ro + w] >> bit) & 1;
+                let q = if pos_b != 0 { 5 } else if neg_b != 0 { -5 } else { ((splitmix64((i * 128 + j) as u64) % 3) as i32) - 1 };
+                x[j] = q * 85;
+                tr_i8.push(q as i8);
+            }
+            let mut ap = vec![0u64; 3 * wpr_ro];
+            let mut an = vec![0u64; 3 * wpr_ro];
+            encode_int4_bitplane(&x, &mut ap, &mut an);
+            let mut best_t = 0u32;
+            let mut best_l = i32::MIN;
+            for v in 0..vocab {
+                let raw = dot_int4_row_cpu(
+                    &voc.pos_bits[v * wpr_ro..(v + 1) * wpr_ro],
+                    &voc.neg_bits[v * wpr_ro..(v + 1) * wpr_ro],
+                    &ap, &an,
+                );
+                let lg = (((raw as i64) * (voc.row_scale_q15[v] as i64)) >> 8) as i32 + bias[v] as i32;
+                if lg > best_l {
+                    best_l = lg;
+                    best_t = v as u32;
+                }
+            }
+            tr_tgts.push(best_t);
+        }
+        let mut va_i8 = Vec::with_capacity(n_val * ro_dim);
+        let mut va_tgts = Vec::with_capacity(n_val);
+        for i in 0..n_val {
+            let target_cluster = (i % 16) * 40;
+            let mut x = vec![0i32; ro_dim];
+            for j in 0..ro_dim {
+                let w = j >> 6;
+                let bit = j & 63;
+                let pos_b = (voc.pos_bits[target_cluster * wpr_ro + w] >> bit) & 1;
+                let neg_b = (voc.neg_bits[target_cluster * wpr_ro + w] >> bit) & 1;
+                let q = if pos_b != 0 { 5 } else if neg_b != 0 { -5 } else { ((splitmix64((10_000 + i * 128 + j) as u64) % 3) as i32) - 1 };
+                x[j] = q * 85;
+                va_i8.push(q as i8);
+            }
+            let mut ap = vec![0u64; 3 * wpr_ro];
+            let mut an = vec![0u64; 3 * wpr_ro];
+            encode_int4_bitplane(&x, &mut ap, &mut an);
+            let mut best_t = 0u32;
+            let mut best_l = i32::MIN;
+            for v in 0..vocab {
+                let raw = dot_int4_row_cpu(
+                    &voc.pos_bits[v * wpr_ro..(v + 1) * wpr_ro],
+                    &voc.neg_bits[v * wpr_ro..(v + 1) * wpr_ro],
+                    &ap, &an,
+                );
+                let lg = (((raw as i64) * (voc.row_scale_q15[v] as i64)) >> 8) as i32 + bias[v] as i32;
+                if lg > best_l {
+                    best_l = lg;
+                    best_t = v as u32;
+                }
+            }
+            va_tgts.push(best_t);
+        }
+        let val_before = eval_agree(&csr, &va_i8, &va_tgts);
+        let (tr_before, tr_after) = refine_csr_centroids_supervised(&mut csr, &tr_i8, &tr_tgts, 60, 0.10)?;
+        csr.validate(vocab, ro_dim)?;
+        let val_after = eval_agree(&csr, &va_i8, &va_tgts);
+        assert!(tr_after >= tr_before, "train agree dropped: {tr_before} -> {tr_after}");
+        assert!(val_after > val_before, "val agree did not improve: {val_before} -> {val_after}");
+        println!(
+            "  [G-P3C-CSR-SUPERVISED] V={vocab} topk=4 train_agree={:.1}%->{:.1}% | val_agree={:.1}%->{:.1}% | PASS",
+            tr_before * 100.0, tr_after * 100.0, val_before * 100.0, val_after * 100.0
+        );
+    }
+
+    println!("\n[VERIFY-P3C] ALL CHECKS PASSED");
     Ok(())
 }

@@ -1,0 +1,4 @@
+[RLVR-BENCH] Graded 48 rollouts across 12 tasks (G=4): passed=24 failed=24 | max_tokens=235 | out=rlvr_rollouts.jsonl
+  lang=node  : 8/16 passed, 8/16 failed
+  lang=python: 8/16 passed, 8/16 failed
+  lang=rustc : 8/16 passed, 8/16 failed

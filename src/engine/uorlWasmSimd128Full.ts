@@ -28,6 +28,7 @@ import {
   UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
   UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4,
   type UorlCsrReadoutConfig,
+  type UorlMtpConfig,
   type UorlV10ExpertSection,
   B4_PERM_FLAT_U8,
   align4096,
@@ -146,6 +147,7 @@ export interface WasmFullModelLike {
   tile4Codebooks?: WasmTile4CodebooksLike;
   moe2i2i?: WasmMoE2I2IConfigLike;
   csrReadout?: UorlCsrReadoutConfig;
+  mtp?: UorlMtpConfig;
 }
 
 export interface WasmRuntimeStateLike {
@@ -406,6 +408,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   const FN_MOE_2I2I_STEP = 19;      // (modelDescPtr, blkDescPtr, stateDescPtr, blockIdx) -> ()
   const FN_TILE4_MATVEC_SIMD = 20;  // (b4LutPtr, cbScaledPtr, kTiles, iPtr, qPtr, gPtr, actI16Ptr, outPtr, rows, gCols, mode, wQ15) -> ()
   const FN_CSR_ARGMAX_VOCAB = 21;   // (modelDescPtr, stateDescPtr, vPos, vNeg, vScale, vBias, roPos, roNeg, vocab, roBytes) -> i32
+  const FN_MTP_DRAFT_STEP = 22;     // (modelDescPtr, stateDescPtr, outDraftPtr) -> i32
 
   const mkType = (params: number[], results: number[]) => [
     0x60,
@@ -438,6 +441,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     mkType([I32, I32, I32, I32], []),                                                // 19: moe_2i2i_step
     mkType([I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32], []),        // 20: tile4_matvec_simd
     mkType([I32, I32, I32, I32, I32, I32, I32, I32, I32, I32], [I32]),               // 21: csr_argmax_vocab
+    mkType([I32, I32, I32], [I32]),                                                  // 22: mtp_draft_step
   ];
   const typeSection = wasmSection(1, [types.length, ...types.flat()]);
 
@@ -451,11 +455,11 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   ]);
 
   const funcSection = wasmSection(3, [
-    22, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+    23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
   ]);
 
   const exportSection = wasmSection(7, [
-    9,
+    10,
     ...encStr('forward_step_full'),
     0x00,
     FN_FORWARD_STEP,
@@ -483,6 +487,9 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ...encStr('tile4_matvec_simd_wasm'),
     0x00,
     FN_TILE4_MATVEC_SIMD,
+    ...encStr('mtp_draft_step_wasm'),
+    0x00,
+    FN_MTP_DRAFT_STEP,
   ]);
 
   const wrapBody = (code: number[]) => [...uleb(code.length), ...code];
@@ -4111,8 +4118,83 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ]);
   })();
 
+  // --------------------------------------------------------------------------
+  // FN 22: mtp_draft_step(mDesc, sDesc, outDraftPtr) -> numHeads
+  // Pure-integer MTP draft projections from post-backbone state.actPos/actNeg.
+  // Reuses FN_MATVEC_INT4, FN_RMSNORM, FN_ENCODE_INT4, and FN_CSR_ARGMAX_VOCAB / FN_VOCAB_ARGMAX_INT4.
+  // --------------------------------------------------------------------------
+  const fnMtpDraftStep = (() => {
+    // Params: 0=mDesc, 1=sDesc, 2=outDraftPtr
+    // i32 locals (3..15 -> 13 locals):
+    const L_nh = 3, L_tbl = 4, L_k = 5, L_entry = 6;
+    const L_roDim = 7, L_dBytes = 8, L_roBytes = 9, L_vocab = 10;
+    const L_roVec = 11, L_roNormed = 12, L_actPos = 13, L_actNeg = 14, L_tok = 15;
+    return wrapBody([
+      1, 13, I32,
+      // Return 0 immediately if mtpActive == 0
+      ...localGet(0), ...i32Load(236), 0x45,
+      0x04, 0x40,
+        ...i32Const(0), 0x0f,
+      0x0b,
+      ...localGet(0), ...i32Load(240), ...localSet(L_nh),
+      ...localGet(0), ...i32Load(244), ...localSet(L_tbl),
+      ...localGet(0), ...i32Load(32), ...localSet(L_roDim),
+      ...localGet(0), ...i32Load(100), ...localSet(L_dBytes),
+      ...localGet(0), ...i32Load(112), ...localSet(L_roBytes),
+      ...localGet(0), ...i32Load(28), ...localSet(L_vocab),
+      ...localGet(1), ...i32Load(36), ...localSet(L_roVec),
+      ...localGet(1), ...i32Load(40), ...localSet(L_roNormed),
+      ...localGet(1), ...i32Load(44), ...localSet(L_actPos),
+      ...localGet(1), ...i32Load(48), ...localSet(L_actNeg),
+      ...i32Const(0), ...localSet(L_k),
+      0x02, 0x40,
+        0x03, 0x40,
+          ...localGet(L_k), ...localGet(L_nh), 0x4e, 0x0d, 1,
+          ...localGet(L_tbl), ...localGet(L_k), ...i32Const(12), 0x6c, 0x6a, ...localSet(L_entry),
+          // matvec_int4_q8_clamped(proj[k], actPos, actNeg -> roVec, shift=8, mode=0)
+          ...localGet(L_entry), ...i32Load(0),
+          ...localGet(L_entry), ...i32Load(4),
+          ...localGet(L_entry), ...i32Load(8),
+          ...i32Const(0),
+          ...localGet(L_actPos), ...localGet(L_actNeg),
+          ...localGet(L_roVec), ...localGet(L_roDim), ...localGet(L_dBytes),
+          ...i32Const(8), ...i32Const(0),
+          ...callFn(FN_MATVEC_INT4),
+          // rmsNormQ8(roVec -> roNormed) + encodeInt4(roNormed -> roPos/roNeg)
+          ...localGet(L_roVec), ...localGet(L_roNormed), ...localGet(L_roDim), ...callFn(FN_RMSNORM),
+          ...localGet(L_roNormed), ...localGet(L_roDim),
+          ...localGet(1), ...i32Load(60), ...localGet(1), ...i32Load(64),
+          ...i32Const(0), ...localGet(L_roBytes),
+          ...callFn(FN_ENCODE_INT4),
+          // CSR argmax if csrActive==1, else full-vocab argmax
+          ...localGet(0), ...i32Load(204),
+          0x04, I32,
+            ...localGet(0), ...localGet(1),
+            ...localGet(0), ...i32Load(64), ...localGet(0), ...i32Load(68),
+            ...localGet(0), ...i32Load(72), ...localGet(0), ...i32Load(76),
+            ...localGet(1), ...i32Load(60), ...localGet(1), ...i32Load(64),
+            ...localGet(L_vocab), ...localGet(L_roBytes),
+            ...callFn(FN_CSR_ARGMAX_VOCAB),
+          0x05,
+            ...localGet(0), ...i32Load(64), ...localGet(0), ...i32Load(68),
+            ...localGet(0), ...i32Load(72), ...localGet(0), ...i32Load(76),
+            ...localGet(1), ...i32Load(60), ...localGet(1), ...i32Load(64),
+            ...i32Const(0), ...localGet(L_vocab), ...localGet(L_roBytes),
+            ...callFn(FN_VOCAB_ARGMAX_INT4),
+          0x0b,
+          ...localSet(L_tok),
+          ...localGet(2), ...localGet(L_k), ...i32Const(2), 0x74, 0x6a, ...localGet(L_tok), ...i32Store(0),
+          ...localGet(L_k), ...i32Const(1), 0x6a, ...localSet(L_k),
+          0x0c, 0,
+        0x0b,
+      0x0b,
+      ...localGet(L_nh),
+      0x0b,
+    ]);
+  })();
+
   const codeSection = wasmSection(10, [
-    22,
+    23,
     ...fnIsqrt64,
     ...fnRmsNorm,
     ...fnEncodeInt4,
@@ -4135,6 +4217,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ...fnMoE2I2IStep,
     ...fnTile4MatvecSimd,
     ...fnCsrArgmaxVocab,
+    ...fnMtpDraftStep,
   ]);
 
   return new Uint8Array([
@@ -4246,6 +4329,11 @@ interface FullUorlWasmExports {
     mode: number,
     wQ15: number
   ): void;
+  mtp_draft_step_wasm(
+    modelDescPtr: number,
+    stateDescPtr: number,
+    outDraftPtr: number
+  ): number;
 }
 
 const HEAD_DECAY_Q8_V6 = [128, 176, 208, 224, 236, 244, 250, 254];
@@ -4296,6 +4384,9 @@ export class WasmSimd128FullUorlEngine {
   private readonly s3pHistKIdxView: Uint8Array;
   private readonly s3pHistKGainView: Int32Array;
   private readonly s3pHistVQ8View: Int16Array;
+  private readonly mtpActive: boolean;
+  private readonly mtpDraftOutPtr: number;
+  private readonly mtpDraftOutView: Int32Array;
 
   private activeState: WasmRuntimeStateLike | null = null;
 
@@ -4342,8 +4433,8 @@ export class WasmSimd128FullUorlEngine {
     };
 
     // Descriptors + constants
-    alloc(240, 16); // modelDesc (extended to 240 bytes for Stage 3B + S3Primary + Ham2 + Tile4 + MoE 2I2I + CSR)
-    alloc(240, 16); // stateDesc (extended to 240 bytes for mem_mode 6..10 + Stage 3B + S3Primary + Tile4/MoE + CSR)
+    alloc(288, 16); // modelDesc (extended to 288 bytes for Stage 3B + S3Primary + Ham2 + Tile4 + MoE 2I2I + CSR + MTP)
+    alloc(256, 16); // stateDesc (extended to 256 bytes for mem_mode 6..10 + Stage 3B + S3Primary + Tile4/MoE + CSR + MTP)
     alloc(64, 16);  // headDecays ([0..31]=Q8, [32..63]=Q10)
     alloc(h.numBlocks * 160, 16); // blockDescs (extended to 160 bytes for S3P + Tile4 CB + MoE router)
 
@@ -4426,6 +4517,14 @@ export class WasmSimd128FullUorlEngine {
       alloc(model.csrReadout.cellOffsets.byteLength, 16);
       alloc(model.csrReadout.cellTokens.byteLength, 16);
     }
+    const hasMtp = model.mtp !== undefined;
+    this.mtpActive = hasMtp;
+    if (hasMtp && model.mtp) {
+      alloc(model.mtp.numHeads * 12, 16); // mtpProjTable
+      for (let k = 0; k < model.mtp.numHeads; k++) {
+        measureMat(model.mtp.proj[k]);
+      }
+    }
 
     // E8 root table or Ham2 Z[phi] tables & 4096-aligned packed planes (v10)
     if (isV10 && model.v10Experts) {
@@ -4507,6 +4606,9 @@ export class WasmSimd128FullUorlEngine {
       alloc(16 * 4, 16); // csrTopC
       alloc(16 * 4, 16); // csrTopS
     }
+    if (hasMtp) {
+      alloc(16, 16); // mtpDraftOut (up to 4 i32)
+    }
 
     const totalBytes = align4096(cursor);
     const pages = Math.max(1, Math.ceil(totalBytes / 65536));
@@ -4544,8 +4646,8 @@ export class WasmSimd128FullUorlEngine {
       return [p.ptr, n.ptr, s.ptr];
     };
 
-    this.modelDescPtr = alloc(240, 16);
-    this.stateDescPtr = alloc(240, 16);
+    this.modelDescPtr = alloc(288, 16);
+    this.stateDescPtr = alloc(256, 16);
     const headDecaysPtr = alloc(64, 16);
     for (let i = 0; i < 8; i++) {
       i32[(headDecaysPtr >>> 2) + i] = HEAD_DECAY_Q8_V6[i];
@@ -4681,6 +4783,17 @@ export class WasmSimd128FullUorlEngine {
       const tokP = placeU32(model.csrReadout.cellTokens);
       model.csrReadout.cellTokens = tokP.view;
       csrTokPtr = tokP.ptr;
+    }
+    let mtpProjTblPtr = 0;
+    if (hasMtp && model.mtp) {
+      mtpProjTblPtr = alloc(model.mtp.numHeads * 12, 16);
+      for (let k = 0; k < model.mtp.numHeads; k++) {
+        const [mp, mn, ms] = placeMat(model.mtp.proj[k]);
+        const mOff = (mtpProjTblPtr + k * 12) >>> 2;
+        i32[mOff + 0] = mp;
+        i32[mOff + 1] = mn;
+        i32[mOff + 2] = ms;
+      }
     }
 
     let e8RootPtr = 0;
@@ -4822,6 +4935,15 @@ export class WasmSimd128FullUorlEngine {
       i32[md + 57] = 0;
       i32[md + 58] = 0;
     }
+    if (hasMtp && model.mtp) {
+      i32[md + 59] = 1;
+      i32[md + 60] = model.mtp.numHeads;
+      i32[md + 61] = mtpProjTblPtr;
+    } else {
+      i32[md + 59] = 0;
+      i32[md + 60] = 0;
+      i32[md + 61] = 0;
+    }
 
     // Allocate Runtime State Arena & write State Descriptor
     const s3Ptr = alloc(h.numBlocks * 4 * 4, 16);
@@ -4941,6 +5063,14 @@ export class WasmSimd128FullUorlEngine {
     if (hasCsr) {
       i32[sd + 55] = alloc(16 * 4, 16);                // csrTopC
       i32[sd + 56] = alloc(16 * 4, 16);                // csrTopS
+    }
+    if (hasMtp) {
+      this.mtpDraftOutPtr = alloc(16, 16);
+      i32[sd + 57] = this.mtpDraftOutPtr;
+      this.mtpDraftOutView = new Int32Array(buf, this.mtpDraftOutPtr, 4);
+    } else {
+      this.mtpDraftOutPtr = 0;
+      this.mtpDraftOutView = new Int32Array(0);
     }
 
     this.s3View = new Int32Array(buf, s3Ptr, h.numBlocks * 4);
@@ -5195,6 +5325,68 @@ export class WasmSimd128FullUorlEngine {
     state.carrier.set(this.carrierView);
     this.syncTelemetryOut(state);
     return pred;
+  }
+
+  /**
+   * Projects pure-integer MTP draft tokens from the current post-backbone
+   * `actPos`/`actNeg` state (zero floats, zero softmax, bit-exact with Rust).
+   */
+  draftMtpFromCurrentState(): number[] {
+    if (!this.mtpActive) return [];
+    const n = this.exports.mtp_draft_step_wasm(
+      this.modelDescPtr,
+      this.stateDescPtr,
+      this.mtpDraftOutPtr
+    );
+    const out: number[] = [];
+    for (let k = 0; k < n; k++) out.push(this.mtpDraftOutView[k]);
+    return out;
+  }
+
+  /**
+   * Runs one exact forward step and returns both the exact greedy prediction
+   * and up to `numHeads` pure-integer MTP draft tokens.
+   */
+  forwardStepWithMtpDraft(
+    state: WasmRuntimeStateLike,
+    tokenId: number
+  ): { predToken: number; draftTokens: number[] } {
+    const predToken = this.forwardStep(state, tokenId);
+    const draftTokens = this.draftMtpFromCurrentState();
+    return { predToken, draftTokens };
+  }
+
+  /**
+   * Bit-exact speculative decoding loop using `forwardStepWithMtpDraft`.
+   * Guaranteed 100% token-for-token identical to sequential `forwardStep`.
+   */
+  speculativeGenerateExact(
+    state: WasmRuntimeStateLike,
+    initialToken: number,
+    maxNewTokens: number
+  ): { tokens: number[]; accepted: number; totalDrafted: number } {
+    const tokens: number[] = [];
+    let curTok = initialToken;
+    let accepted = 0;
+    let totalDrafted = 0;
+    while (tokens.length < maxNewTokens) {
+      const { predToken, draftTokens } = this.forwardStepWithMtpDraft(state, curTok);
+      tokens.push(predToken);
+      curTok = predToken;
+      if (tokens.length >= maxNewTokens || draftTokens.length === 0) continue;
+      for (let i = 0; i < draftTokens.length && tokens.length < maxNewTokens; i++) {
+        totalDrafted++;
+        const nextPred = this.forwardStep(state, curTok);
+        tokens.push(nextPred);
+        curTok = nextPred;
+        if (nextPred === draftTokens[i]) {
+          accepted++;
+        } else {
+          break;
+        }
+      }
+    }
+    return { tokens, accepted, totalDrafted };
   }
 
   /**

@@ -638,6 +638,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut uord_tokens_per_shard: usize = 1_228_800;
     let mut csr_topk_list: Vec<usize> = vec![4, 8];
     let mut csr_eval_batches: usize = 8;
+    let mut verify_p3c = false;
+    let mut train_csr_centroids = false;
+    let mut mtp_heads: usize = 0;
+    let mut eval_mtp = false;
+    let mut rlvr_update = false;
+    let mut rlvr_rollouts: Option<String> = None;
+    let mut rlvr_steps: usize = 40;
+    let mut rlvr_lr: f32 = 5e-4;
+    let mut rlvr_kl_beta: f32 = 0.05;
 
     let mut i = 1;
     while i < args.len() {
@@ -982,6 +991,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 csr_eval_batches = args[i + 1].parse().expect("--eval-batches takes a positive integer");
                 i += 2;
             }
+            "--verify-p3c" => {
+                verify_p3c = true;
+                i += 1;
+            }
+            "--train-csr-centroids" => {
+                train_csr_centroids = true;
+                i += 1;
+            }
+            "--mtp-heads" if i + 1 < args.len() => {
+                mtp_heads = args[i + 1].parse().expect("--mtp-heads takes an integer in 1..=4");
+                i += 2;
+            }
+            "--eval-mtp" => {
+                eval_mtp = true;
+                i += 1;
+            }
+            "--rlvr-update" => {
+                rlvr_update = true;
+                i += 1;
+            }
+            "--rlvr-rollouts" if i + 1 < args.len() => {
+                rlvr_rollouts = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--rlvr-steps" if i + 1 < args.len() => {
+                rlvr_steps = args[i + 1].parse().expect("--rlvr-steps takes a positive integer");
+                i += 2;
+            }
+            "--rlvr-lr" if i + 1 < args.len() => {
+                rlvr_lr = args[i + 1].parse().expect("--rlvr-lr takes a float > 0");
+                i += 2;
+            }
+            "--rlvr-kl-beta" if i + 1 < args.len() => {
+                rlvr_kl_beta = args[i + 1].parse().expect("--rlvr-kl-beta takes a float >= 0");
+                i += 2;
+            }
             "--populate-uort" => {
                 populate_uort = true;
                 i += 1;
@@ -1131,7 +1176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let cfg = match tier.as_str() {
+    let mut cfg = match tier.as_str() {
         "6m" | "tier3" => TIER_6M,
         "1.5m" | "tier2" => TIER_1_5M,
         _ => TIER_256K,
@@ -1161,6 +1206,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if verify_p3b {
         return p13_native::run_verify_p3b(cfg);
     }
+    if verify_p3c {
+        return p13_native::run_verify_p3c(cfg);
+    }
+    if eval_mtp {
+        let mpath = pop_model_path.as_deref().ok_or("--eval-mtp requires --model <model.uor-lut>")?;
+        let dpath = uord_data_path.as_deref().or(tokens_path.as_deref()).ok_or("--eval-mtp requires --data <clean_direct>")?;
+        let eb = batch.unwrap_or(8);
+        let es = seq_len;
+        return gate1::run_eval_mtp(mpath, dpath, mask_path.as_deref(), csr_eval_batches, eb, es);
+    }
+    if rlvr_update {
+        let mpath = pop_model_path.as_deref().ok_or("--rlvr-update requires --model <in.uor-lut>")?;
+        let rpath = rlvr_rollouts.clone().ok_or("--rlvr-update requires --rlvr-rollouts <path.jsonl>")?;
+        let loaded = UorlV10Model::load_file(mpath)?;
+        let h = &loaded.base.header;
+        cfg = TierConfig {
+            name: "rlvr",
+            num_blocks: h.num_blocks as usize,
+            d_model: h.d_model as usize,
+            expert_inter: h.expert_inter as usize,
+            num_experts: if loaded.base.moe_2i2i.is_some() { 120 } else { h.num_experts as usize },
+            top_k: h.top_k as usize,
+            num_heads: h.num_heads as usize,
+            radial_shells: 4,
+            vocab_size: h.vocab_size as usize,
+            csr_top_cells: loaded.base.csr_readout.as_ref().map_or(8, |c| c.top_k_cells as usize),
+            clifford_slots: 2048,
+        };
+        weight_code = if loaded.tile4_up.is_some() {
+            7
+        } else if loaded.ham2_up.is_some() {
+            5
+        } else {
+            3
+        };
+        mem_mode = loaded.base.mem_mode;
+        carrier_exact_bwd = true;
+        norm_true_scale = true;
+        tc_trunk = true;
+        mid_norm_penalty = 4.0;
+        conv_gain_max = 1.20;
+        clip_norm = 1e30;
+        chunk_bwd_scan = true;
+        opt_low_state = weight_code == 7 || weight_code == 5;
+        s3_primary = loaded.base.s3_primary.is_some();
+        s3_harmonics_native = s3_primary;
+        s3_bandlimit = loaded.base.s3_primary.as_ref().map_or(8, |p| p.l_max as usize);
+        moe_2i2i = loaded.base.moe_2i2i.is_some();
+        if let Some(ref sb) = loaded.base.stage3b {
+            stage3b_layout = Some((sb.n_low, sb.n_up, sb.n_post));
+            stage3b_stride = sb.stride;
+        }
+        if build_csr_topk.is_none() {
+            build_csr_topk = loaded.base.csr_readout.as_ref().map(|c| c.top_k_cells as usize);
+        }
+        resume_path = Some(mpath.to_string());
+        steps = Some(rlvr_steps);
+        lr = rlvr_lr;
+        rlvr_rollouts = Some(rpath);
+        if log_every == 0 {
+            log_every = 10;
+        }
+        is_gate1 = true;
+    }
     if export_uord {
         let mpath = pop_model_path.as_deref().ok_or("--export-uord requires --model <teacher.uor-lut>")?;
         let dpath = uord_data_path.as_deref().or(tokens_path.as_deref()).ok_or("--export-uord requires --data <clean_direct>")?;
@@ -1184,7 +1293,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let dpath = uord_data_path.as_deref().or(tokens_path.as_deref()).ok_or("--eval-csr-recall requires --data <clean_direct>")?;
         let eb = batch.unwrap_or(6);
         let es = seq_len;
-        return gate1::run_eval_csr_recall(mpath, dpath, mask_path.as_deref(), &csr_topk_list, csr_eval_batches, eb, es);
+        return gate1::run_eval_csr_recall(mpath, dpath, mask_path.as_deref(), &csr_topk_list, csr_eval_batches, eb, es, train_csr_centroids, out_path.as_deref());
     }
     if populate_uort {
         return run_populate_uort(
@@ -1338,6 +1447,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             distill_uord,
             distill_alpha,
             distill_temp,
+            mtp_heads,
+            train_csr_centroids,
+            rlvr_rollouts: if rlvr_update { rlvr_rollouts } else { None },
+            rlvr_kl_beta,
         };
         gate1::run_gate1(gcfg)
     } else {

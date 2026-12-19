@@ -22,8 +22,9 @@ use crate::p13_native::{
     launch_uor_addr4_init_matrix, launch_uor_addr4_resume_expand, launch_uor_addr_commit_matrix,
     launch_uor_addr_init_matrix, pack_slots_from_tile4_mats, split_tile4_planes_from_gpu,
     tile4_cb_aux_tables, CsrReadoutGpu, Hopf2IHamBlock, Hopf2IHamTables, MoE2I2IBlock,
-    MoE2I2IScratch, MoE2I2ITables, P13Kernels, S3GradRoute, S3NativeBlock, S3NativeScratch,
-    S3NativeTables, S3NullMode, UorAddr4Block, UorAddr4Tables, UorAddrBlock, UorAddrTables,
+    MoE2I2IScratch, MoE2I2ITables, MtpGpu, P13Kernels, S3GradRoute, S3NativeBlock,
+    S3NativeScratch, S3NativeTables, S3NullMode, UorAddr4Block, UorAddr4Tables, UorAddrBlock,
+    UorAddrTables,
 };
 use std::path::Path;
 use std::f64::consts::LN_2;
@@ -45,8 +46,12 @@ use uor_r4_core::p2b_growth::{HarmonicGrowthSchedule, MoE2I2IGrowthSchedule};
 use uor_r4_core::p2c_opt_scan::lowstate_vram_bytes;
 use uor_r4_core::p3_csr_distill::{
     build_csr_readout_from_vocab, decode_uord_packet, encode_uord_packet, parse_uord_manifest,
-    write_uord_manifest, CsrReadoutParams, UordCandidate, UordPacket, UordShardEntry,
-    UordShardManifest, UordTokenRecord,
+    refine_csr_centroids_supervised, write_uord_manifest, CsrReadoutParams, UordCandidate,
+    UordPacket, UordShardEntry, UordShardManifest, UordTokenRecord,
+};
+use uor_r4_core::p3c_mtp_rlvr::{
+    grpo_group_advantages, mtp_draft_tokens_exact, speculative_verify_step, MtpParams,
+    MTP_MAX_HEADS, MTP_VERSION,
 };
 use uor_r4_core::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams};
 use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3BParams};
@@ -57,8 +62,8 @@ use uor_r4_core::stage3c::{
 use uor_r4_core::tilebank::{B4_PERM, DEFAULT_TILE4_CODEBOOK_K, TILE4_ELEMS};
 use uor_r4_core::v10::{
     sha256_hex, E8ExpertMatrix, Hopf2IHam2ExpertMatrix, UorAddrTile4Codebooks,
-    UorAddrTile4ExpertMatrix, UorlV10Model, V10Manifest, V10_GROUP_SIZE, V10_HAM_GROUP_SIZE,
-    V10_PARITY_SEED,
+    UorAddrTile4ExpertMatrix, UorlV10Model, V10Manifest, V10RoutedExperts, V10_GROUP_SIZE,
+    V10_HAM_GROUP_SIZE, V10_PARITY_SEED,
 };
 use uor_r4_core::weight_codes::Hopf2ICodebook;
 use uor_r4_core::{SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, E8_CELLS, SPHERICAL_HARMONICS_L4};
@@ -177,6 +182,11 @@ pub struct Gate1Config {
     pub distill_uord: Option<String>,
     pub distill_alpha: f32,
     pub distill_temp: f32,
+    /// Phase 3 / P3-C + P3-D: Multi-Token Prediction (`1..=4`), supervised CSR centroids, and GRPO RLVR.
+    pub mtp_heads: usize,
+    pub train_csr_centroids: bool,
+    pub rlvr_rollouts: Option<String>,
+    pub rlvr_kl_beta: f32,
 }
 
 pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
@@ -248,6 +258,10 @@ pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
         distill_uord: None,
         distill_alpha: 0.0,
         distill_temp: 1.0,
+        mtp_heads: 0,
+        train_csr_centroids: false,
+        rlvr_rollouts: None,
+        rlvr_kl_beta: 0.05,
     }
 }
 
@@ -2104,6 +2118,7 @@ fn download_model_from_gpu(
         s3_primary: None,
         moe_2i2i: None,
         csr_readout: None,
+        mtp: None,
     })
 }
 
@@ -2734,7 +2749,8 @@ fn verify_full_model_gpu_cpu_parity(
     mut hopf_gpu: Option<(&P13Kernels, &mut [Hopf2IHamBlock<'_>], &mut B1Bufs<'_>, &mut FwdI8Bufs<'_>)>,
     mut s3c_gpu: Option<S3CParityGpu<'_, '_>>,
     p13_readout: Option<&P13Kernels>,
-    csr_gpu: Option<&mut CsrReadoutGpu<'_>>,
+    mut csr_gpu: Option<&mut CsrReadoutGpu<'_>>,
+    mut mtp_gpu: Option<&mut MtpGpu<'_>>,
 ) -> Result<u64, String> {
     let t_len = 32usize;
     let d = cfg.d_model;
@@ -3162,7 +3178,7 @@ fn verify_full_model_gpu_cpu_parity(
         drv.launch(k.pack_rms_int4, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
     }
 
-    if let Some(csr) = csr_gpu {
+    if let Some(csr) = csr_gpu.as_deref_mut() {
         let pk = p13_readout.ok_or("csr_readout parity requires P13Kernels")?;
         let mut k_cells_i32 = csr.top_k_cells;
         let mut csr_params = [
@@ -3244,6 +3260,21 @@ fn verify_full_model_gpu_cpu_parity(
     }
     drv.synchronize()?;
 
+    let gpu_mtp_drafts: Option<(usize, Vec<u32>)> = if let Some(mgpu) = mtp_gpu.as_deref_mut() {
+        let pk = p13_readout.ok_or("mtp parity requires P13Kernels")?;
+        let nh_m = mgpu.num_heads as usize;
+        let mut d_mtp_out = drv.alloc_zeros::<u32>(t_len * nh_m)?;
+        mgpu.launch_draft_fwd(
+            drv, pk, &mut d_ap, &mut d_an, csr_gpu,
+            d_voc_pos, d_voc_neg, d_voc_scale, d_voc_bias,
+            &mut d_mtp_out, t_len, cfg.vocab_size,
+        )?;
+        drv.synchronize()?;
+        Some((nh_m, drv.dtoh_copy(&d_mtp_out)?))
+    } else {
+        None
+    };
+
     let gpu_preds = drv.dtoh_copy(&d_pred)?;
     let gpu_carriers = drv.dtoh_copy(&d_carriers)?;
 
@@ -3271,6 +3302,23 @@ fn verify_full_model_gpu_cpu_parity(
                 "FULL-MODEL PARITY FAILURE at step t={t}: CPU pred={} vs GPU pred={}",
                 cpu_pred, gpu_preds[t]
             ));
+        }
+        if let Some((nh_m, ref g_drafts)) = gpu_mtp_drafts {
+            let cpu_drafts = mtp_draft_tokens_exact(reloaded_cpu_model, &cpu_state);
+            if cpu_drafts.len() != nh_m {
+                return Err(format!(
+                    "MTP PARITY FAILURE: cpu drafts len {} != gpu num_heads {nh_m}",
+                    cpu_drafts.len()
+                ));
+            }
+            for k_m in 0..nh_m {
+                let gd = g_drafts[t * nh_m + k_m];
+                if cpu_drafts[k_m] != gd {
+                    return Err(format!(
+                        "MTP DRAFT PARITY FAILURE at step t={t}, head k={k_m}: CPU draft={cpu_drafts:?} vs GPU draft={gd}"
+                    ));
+                }
+            }
         }
         checksum = checksum
             .wrapping_mul(6364136223846793005)
@@ -3349,6 +3397,10 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         distill_uord: None,
         distill_alpha: 0.0,
         distill_temp: 1.0,
+        mtp_heads: 0,
+        train_csr_centroids: false,
+        rlvr_rollouts: None,
+        rlvr_kl_beta: 0.05,
     };
     let tensor_rel_cos = |a: &[f32], b: &[f32]| -> (f64, f64, f64) {
         let mut num = 0.0f64;
@@ -3451,11 +3503,230 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+struct MtpTrainHead<'a> {
+    pos: DeviceBuf<'a, u64>,
+    neg: DeviceBuf<'a, u64>,
+    scale: DeviceBuf<'a, i16>,
+    shadow: DeviceBuf<'a, f32>,
+    m: DeviceBuf<'a, f32>,
+    v: DeviceBuf<'a, f32>,
+    grad: DeviceBuf<'a, f32>,
+}
+
+struct MtpTrainScratch<'a> {
+    d_tgt: DeviceBuf<'a, u16>,
+    d_msk: DeviceBuf<'a, u8>,
+    d_ro_vec: DeviceBuf<'a, i32>,
+    d_ro_pos: DeviceBuf<'a, u64>,
+    d_ro_neg: DeviceBuf<'a, u64>,
+    d_ro_i8: DeviceBuf<'a, i8>,
+    d_ro_dact: DeviceBuf<'a, f32>,
+    d_accum: DeviceBuf<'a, f32>,
+    h_tgt: Vec<u16>,
+    h_msk: Vec<u8>,
+}
+
+fn build_mtp_params_from_train(
+    drv: &CudaDriver,
+    heads: &[MtpTrainHead<'_>],
+    ro_dim: usize,
+    d_model: usize,
+) -> Result<MtpParams, String> {
+    let wpr_d = d_model / 64;
+    let mut proj = Vec::with_capacity(heads.len());
+    for h in heads {
+        proj.push(TernaryBitPlaneMatrix {
+            rows: ro_dim,
+            cols: d_model,
+            words_per_row: wpr_d,
+            pos_bits: drv.dtoh_copy(&h.pos)?,
+            neg_bits: drv.dtoh_copy(&h.neg)?,
+            row_scale_q15: drv.dtoh_copy(&h.scale)?,
+        });
+    }
+    let mtp = MtpParams {
+        version: MTP_VERSION,
+        num_heads: heads.len() as u32,
+        ro_dim: ro_dim as u32,
+        d_model: d_model as u32,
+        proj,
+    };
+    mtp.validate(ro_dim, d_model)?;
+    Ok(mtp)
+}
+
+struct RlvrRolloutRow {
+    task_id: String,
+    tokens: Vec<u16>,
+    prompt_len: usize,
+    reward: f32,
+    group_id: u32,
+}
+
+fn json_extract_str(line: &str, key: &str) -> Result<String, String> {
+    let pat = format!("\"{key}\"");
+    let idx = line.find(&pat).ok_or_else(|| format!("missing key `{key}` in `{line}`"))?;
+    let rest = line[idx + pat.len()..].trim_start();
+    let rest = rest.strip_prefix(':').ok_or_else(|| format!("expected `:` after `{key}`"))?.trim_start();
+    let rest = rest.strip_prefix('"').ok_or_else(|| format!("expected string for `{key}`"))?;
+    let end = rest.find('"').ok_or_else(|| format!("unterminated string for `{key}`"))?;
+    Ok(rest[..end].to_string())
+}
+
+fn json_extract_num_str<'a>(line: &'a str, key: &str) -> Result<&'a str, String> {
+    let pat = format!("\"{key}\"");
+    let idx = line.find(&pat).ok_or_else(|| format!("missing key `{key}` in `{line}`"))?;
+    let rest = line[idx + pat.len()..].trim_start();
+    let rest = rest.strip_prefix(':').ok_or_else(|| format!("expected `:` after `{key}`"))?.trim_start();
+    let end = rest
+        .find(|c: char| c == ',' || c == '}' || c.is_whitespace())
+        .unwrap_or(rest.len());
+    Ok(&rest[..end])
+}
+
+fn parse_rlvr_rollouts_jsonl(path: &str, vocab: usize) -> Result<Vec<RlvrRolloutRow>, String> {
+    let txt = std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
+    let mut rows = Vec::new();
+    for (li, raw_line) in txt.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let task_id = json_extract_str(line, "task_id").unwrap_or_else(|_| format!("task-{li}"));
+        let prompt_len: usize = json_extract_num_str(line, "prompt_len")?
+            .parse()
+            .map_err(|e| format!("line {li} prompt_len: {e}"))?;
+        let reward: f32 = json_extract_num_str(line, "reward")?
+            .parse()
+            .map_err(|e| format!("line {li} reward: {e}"))?;
+        let group_id: u32 = json_extract_num_str(line, "group_id")?
+            .parse()
+            .map_err(|e| format!("line {li} group_id: {e}"))?;
+        let tpat = "\"tokens\"";
+        let tidx = line.find(tpat).ok_or_else(|| format!("line {li}: missing `tokens`"))?;
+        let after_k = &line[tidx + tpat.len()..];
+        let lbr = after_k.find('[').ok_or_else(|| format!("line {li}: missing `[` for tokens"))?;
+        let rbr = after_k[lbr + 1..].find(']').ok_or_else(|| format!("line {li}: missing `]` for tokens"))?;
+        let arr_str = &after_k[lbr + 1..lbr + 1 + rbr];
+        let mut tokens = Vec::new();
+        for tok_s in arr_str.split(',') {
+            let ts = tok_s.trim();
+            if ts.is_empty() {
+                continue;
+            }
+            let tid: usize = ts.parse().map_err(|e| format!("line {li} token `{ts}`: {e}"))?;
+            if tid >= vocab {
+                return Err(format!("line {li}: token id {tid} >= vocab {vocab}"));
+            }
+            tokens.push(tid as u16);
+        }
+        if tokens.len() < 2 {
+            return Err(format!("line {li}: rollout has < 2 tokens"));
+        }
+        rows.push(RlvrRolloutRow {
+            task_id,
+            tokens,
+            prompt_len,
+            reward,
+            group_id,
+        });
+    }
+    if rows.is_empty() {
+        return Err(format!("no rollouts found in {path}"));
+    }
+    Ok(rows)
+}
+
+struct RlvrBatchPlan {
+    seq_len: usize,
+    mb_batch: usize,
+    num_mb: usize,
+    mb_in: Vec<Vec<u16>>,
+    mb_tgt: Vec<Vec<u16>>,
+    mb_msk: Vec<Vec<u8>>,
+    mb_spk: Vec<Vec<u8>>,
+    mb_adv: Vec<Vec<f32>>,
+    mb_pass_msk: Vec<Vec<u8>>,
+    num_rollouts: usize,
+    pass_rollouts: usize,
+    fail_rollouts: usize,
+}
+
+fn build_rlvr_batch_plan(rows: &[RlvrRolloutRow], advs: &[f64]) -> Result<RlvrBatchPlan, String> {
+    let max_len = rows.iter().map(|r| r.tokens.len()).max().unwrap_or(64);
+    let seq_len = max_len.min(512).next_multiple_of(64).max(64);
+    let mb_batch = (12_288 / seq_len).clamp(1, rows.len());
+    let num_mb = rows.len().div_ceil(mb_batch);
+    let n_tok = mb_batch * seq_len;
+
+    let mut mb_in = Vec::with_capacity(num_mb);
+    let mut mb_tgt = Vec::with_capacity(num_mb);
+    let mut mb_msk = Vec::with_capacity(num_mb);
+    let mut mb_spk = Vec::with_capacity(num_mb);
+    let mut mb_adv = Vec::with_capacity(num_mb);
+    let mut mb_pass_msk = Vec::with_capacity(num_mb);
+
+    for mb in 0..num_mb {
+        let mut v_in = vec![0u16; n_tok];
+        let mut v_tgt = vec![0u16; n_tok];
+        let mut v_msk = vec![0u8; n_tok];
+        let mut v_spk = vec![0u8; n_tok];
+        let mut v_adv = vec![0.0f32; n_tok];
+        let mut v_pm = vec![0u8; n_tok];
+
+        for b in 0..mb_batch {
+            let ri = mb * mb_batch + b;
+            if ri >= rows.len() {
+                continue;
+            }
+            let r = &rows[ri];
+            let adv_f = advs[ri] as f32;
+            let is_pass = r.reward > 0.5;
+            let usable = r.tokens.len().saturating_sub(1).min(seq_len);
+            let dst = b * seq_len;
+            for t in 0..usable {
+                v_in[dst + t] = r.tokens[t];
+                v_tgt[dst + t] = r.tokens[t + 1];
+                let tgt_pos = t + 1;
+                v_spk[dst + t] = if t >= r.prompt_len { 1 } else { 0 };
+                if tgt_pos >= r.prompt_len {
+                    v_msk[dst + t] = 1;
+                    v_adv[dst + t] = adv_f;
+                    v_pm[dst + t] = if is_pass { 1 } else { 2 };
+                }
+            }
+        }
+        mb_in.push(v_in);
+        mb_tgt.push(v_tgt);
+        mb_msk.push(v_msk);
+        mb_spk.push(v_spk);
+        mb_adv.push(v_adv);
+        mb_pass_msk.push(v_pm);
+    }
+
+    let pass_rollouts = rows.iter().filter(|r| r.reward > 0.5).count();
+    let fail_rollouts = rows.len() - pass_rollouts;
+    Ok(RlvrBatchPlan {
+        seq_len,
+        mb_batch,
+        num_mb,
+        mb_in,
+        mb_tgt,
+        mb_msk,
+        mb_spk,
+        mb_adv,
+        mb_pass_msk,
+        num_rollouts: rows.len(),
+        pass_rollouts,
+        fail_rollouts,
+    })
+}
+
 pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     run_gate1_inner(gcfg, None)
 }
 
-fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Vec<f32>)>>) -> Result<(), Box<dyn std::error::Error>> {
+fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Vec<f32>)>>) -> Result<(), Box<dyn std::error::Error>> {
     let mut cfg = gcfg.tier;
     cfg.expert_inter = default_v5_expert_inter(&cfg);
     if let Some(nb_ovr) = gcfg.num_blocks_override {
@@ -3473,9 +3744,48 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     let nb = cfg.num_blocks;
     let wpr_d = d / 64;
     let wpr_ro = ro_dim / 64;
+
+    let rlvr_plan: Option<RlvrBatchPlan> = if let Some(ref rpath) = gcfg.rlvr_rollouts {
+        if gcfg.resume_path.is_none() {
+            return Err("--rlvr-update requires --model <in.uor-lut>".into());
+        }
+        let rows = parse_rlvr_rollouts_jsonl(rpath, cfg.vocab_size)?;
+        let mut by_group: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+        for (idx, r) in rows.iter().enumerate() {
+            by_group.entry(r.group_id).or_default().push(idx);
+        }
+        let mut advs = vec![0.0f64; rows.len()];
+        for (_gid, idxs) in by_group {
+            let grews: Vec<f32> = idxs.iter().map(|&ix| rows[ix].reward).collect();
+            let ga = grpo_group_advantages(&grews);
+            for (&ix, &a) in idxs.iter().zip(ga.iter()) {
+                advs[ix] = a as f64;
+            }
+        }
+        let plan = build_rlvr_batch_plan(&rows, &advs)?;
+        println!(
+            "[RLVR] Loaded {} rollouts ({} pass, {} fail) from {} | seq_len={} mb_batch={} num_mb={} kl_beta={:.4} lr={:.6}",
+            plan.num_rollouts, plan.pass_rollouts, plan.fail_rollouts, rpath,
+            plan.seq_len, plan.mb_batch, plan.num_mb, gcfg.rlvr_kl_beta, gcfg.lr
+        );
+        for (idx, row) in rows.iter().take(4).enumerate() {
+            println!(
+                "[RLVR-SAMPLE {idx}] task={} group={} len={} prompt={} reward={:.1} adv={:+.4}",
+                row.task_id, row.group_id, row.tokens.len(), row.prompt_len, row.reward, advs[idx]
+            );
+        }
+        gcfg.batch = plan.mb_batch;
+        gcfg.seq_len = plan.seq_len;
+        Some(plan)
+    } else {
+        None
+    };
+
     let n_tok = gcfg.batch * gcfg.seq_len;
 
-    let dataset = if gcfg.smoke_test && gcfg.tokens_path.is_none() {
+    let dataset = if rlvr_plan.is_some() {
+        build_synthetic_smoke_dataset(cfg.vocab_size, (n_tok * 4).max(4096))
+    } else if gcfg.smoke_test && gcfg.tokens_path.is_none() {
         cfg.vocab_size = gcfg.vocab_size_override.map_or(4096, |v| v.div_ceil(E8_CELLS) * E8_CELLS);
         println!("[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab={})", cfg.vocab_size);
         build_synthetic_smoke_dataset(cfg.vocab_size, (n_tok * 16).max(32_768))
@@ -3779,6 +4089,8 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     let mut resume_w_up_inj: Option<Vec<i16>> = None;
     let mut resume_s3_primary: Option<S3PrimaryParams> = None;
     let mut resume_csr: Option<CsrReadoutParams> = None;
+    let mut resume_mtp: Option<MtpParams> = None;
+    let mut resume_manifest: Option<V10Manifest> = None;
     let (mut init_model, prev_steps) = if v10_resume {
         let rpath = gcfg.resume_path.as_deref().unwrap();
         let loaded = UorlV10Model::load_file(rpath)?;
@@ -3866,13 +4178,16 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             }
             (None, false) => {}
         }
-        let tok_path = gcfg.tokenizer_path.as_deref().ok_or("--resume of a v10 file needs --tokenizer")?;
-        let tok_sha = sha256_hex(&std::fs::read(tok_path)?);
-        if tok_sha != loaded.manifest.tokenizer_sha256 {
-            return Err(format!(
-                "RESUME: {rpath} was trained with tokenizer sha256 {}, but --tokenizer {tok_path} is {tok_sha}",
-                loaded.manifest.tokenizer_sha256
-            ).into());
+        if let Some(tok_path) = gcfg.tokenizer_path.as_deref() {
+            let tok_sha = sha256_hex(&std::fs::read(tok_path)?);
+            if tok_sha != loaded.manifest.tokenizer_sha256 {
+                return Err(format!(
+                    "RESUME: {rpath} was trained with tokenizer sha256 {}, but --tokenizer {tok_path} is {tok_sha}",
+                    loaded.manifest.tokenizer_sha256
+                ).into());
+            }
+        } else if rlvr_plan.is_none() {
+            return Err("--resume of a v10 file needs --tokenizer".into());
         }
         // The fresh init of the same mode is the shape reference; its expert bitplanes size the GPU buffers
         // (weight code 3 trains the experts through the E8 planes and never reads them).
@@ -3909,7 +4224,20 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             }
         }
         let UorlV10Model { mut base, manifest, e8_up, e8_down, ham2_up, ham2_down, tile4_codebooks, tile4_up, tile4_down, .. } = loaded;
+        resume_manifest = Some(manifest.clone());
         resume_csr = base.csr_readout.clone();
+        resume_mtp = base.mtp.take();
+        if gcfg.mtp_heads > MTP_MAX_HEADS {
+            return Err(format!("--mtp-heads {} exceeds MTP_MAX_HEADS={MTP_MAX_HEADS}", gcfg.mtp_heads).into());
+        }
+        if let Some(ref pm) = resume_mtp {
+            if gcfg.mtp_heads > 0 && pm.num_heads as usize != gcfg.mtp_heads {
+                return Err(format!(
+                    "RESUME: {rpath} has mtp num_heads={}, CLI requested --mtp-heads {}",
+                    pm.num_heads, gcfg.mtp_heads
+                ).into());
+            }
+        }
         if let Some(diff) = v10_resume_shape_diff(
             &skeleton, &base, &e8_up, &e8_down, ham2_up.as_deref(), ham2_down.as_deref(),
             tile4_codebooks.as_ref(), tile4_up.as_deref(), tile4_down.as_deref(),
@@ -4078,7 +4406,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     let mut h_cand_ids = vec![0u32; if distill_active { n_tok * distill_top_k } else { 0 }];
     let mut h_cand_q88 = vec![0i16; if distill_active { n_tok * distill_top_k } else { 0 }];
 
-    let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native || hopf2i_ham || uor_addr || uor_addr4 || moe_2i2i || surprise_compacted || vocab > 4096 || distill_active || gcfg.build_csr_topk.is_some() || resume_csr.is_some() {
+    let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native || hopf2i_ham || uor_addr || uor_addr4 || moe_2i2i || surprise_compacted || vocab > 4096 || distill_active || gcfg.build_csr_topk.is_some() || resume_csr.is_some() || gcfg.mtp_heads > 0 || gcfg.train_csr_centroids || rlvr_plan.is_some() {
         Some(P13Kernels::load(&drv)?)
     } else {
         None
@@ -4801,6 +5129,76 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     let mut d_pred_tok = drv.alloc_zeros::<u32>(n_tok)?;
     let mut d_accum_loss = drv.alloc_zeros::<f32>(3)?;
 
+    let mut mtp_train: Option<(Vec<MtpTrainHead<'_>>, MtpTrainScratch<'_>)> = if gcfg.mtp_heads > 0 {
+        if gcfg.mtp_heads > MTP_MAX_HEADS {
+            return Err(format!("--mtp-heads {} must be in 1..={MTP_MAX_HEADS}", gcfg.mtp_heads).into());
+        }
+        let mut heads = Vec::with_capacity(gcfg.mtp_heads);
+        for k_m in 0..gcfg.mtp_heads {
+            let mat = if let Some(ref pm) = resume_mtp {
+                pm.proj[k_m].clone()
+            } else {
+                TernaryBitPlaneMatrix::new_deterministic(ro_dim, d, 0x3C00_0000 + k_m as u64)
+            };
+            heads.push(MtpTrainHead {
+                pos: drv.htod_copy(&mat.pos_bits)?,
+                neg: drv.htod_copy(&mat.neg_bits)?,
+                scale: drv.htod_copy(&mat.row_scale_q15)?,
+                shadow: drv.htod_copy(&bitplane_to_shadow_f32(&mat))?,
+                m: drv.alloc_zeros::<f32>(ro_dim * d)?,
+                v: drv.alloc_zeros::<f32>(ro_dim * d)?,
+                grad: drv.alloc_zeros::<f32>(ro_dim * d)?,
+            });
+        }
+        let sc = MtpTrainScratch {
+            d_tgt: drv.alloc_zeros::<u16>(n_tok)?,
+            d_msk: drv.alloc_zeros::<u8>(n_tok)?,
+            d_ro_vec: drv.alloc_zeros::<i32>(n_tok * ro_dim)?,
+            d_ro_pos: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?,
+            d_ro_neg: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?,
+            d_ro_i8: drv.alloc_zeros::<i8>(n_tok * ro_dim)?,
+            d_ro_dact: drv.alloc_zeros::<f32>(n_tok * ro_dim)?,
+            d_accum: drv.alloc_zeros::<f32>(3)?,
+            h_tgt: vec![0u16; n_tok],
+            h_msk: vec![0u8; n_tok],
+        };
+        println!(
+            "[MTP] Multi-Token Prediction training ON: num_heads={} (gamma={}) | ro_dim={} d_model={}",
+            gcfg.mtp_heads, 1 + gcfg.mtp_heads, ro_dim, d
+        );
+        Some((heads, sc))
+    } else {
+        None
+    };
+
+    let mut rlvr_gpu = if let Some(ref rp) = rlvr_plan {
+        let mut ref_mbs = Vec::with_capacity(rp.num_mb);
+        for _ in 0..rp.num_mb {
+            ref_mbs.push(drv.alloc_zeros::<f32>(if gcfg.rlvr_kl_beta > 0.0 { n_tok * vocab } else { 1 })?);
+        }
+        Some((
+            drv.alloc_zeros::<f32>(n_tok)?,
+            drv.alloc_zeros::<f32>(n_tok)?,
+            drv.alloc_zeros::<f32>(n_tok)?,
+            ref_mbs,
+        ))
+    } else {
+        None
+    };
+    let mut rlvr_pre_pass_sum = 0.0f64;
+    let mut rlvr_pre_pass_cnt = 0usize;
+    let mut rlvr_pre_fail_sum = 0.0f64;
+    let mut rlvr_pre_fail_cnt = 0usize;
+    let mut rlvr_post_pass_sum = 0.0f64;
+    let mut rlvr_post_pass_cnt = 0usize;
+    let mut rlvr_post_fail_sum = 0.0f64;
+    let mut rlvr_post_fail_cnt = 0usize;
+    let mut rlvr_pre_margin = 0.0f64;
+    let mut rlvr_pre_pass_nll = 0.0f64;
+    let mut rlvr_pre_fail_nll = 0.0f64;
+    let mut csr_samp_i8: Vec<i8> = Vec::new();
+    let mut csr_samp_tgts: Vec<u32> = Vec::new();
+
     // P0: one gradient set per block, so every gradient exists before any commit (global clip).
     let mut blk_grads: Vec<BlockGrads<'_>> = Vec::with_capacity(nb);
     for _ in 0..nb {
@@ -5047,22 +5445,26 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     } else {
         (None, None)
     };
-    let val_init = run_eval_pass(
-        &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
-        &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
-        &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
-        &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
-        &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-        None,
-        if s3a_active || s3b_active { Some(&mut s3_state) } else { None },
-        match (&p13_kernels, &mut s3_native_state) {
-            (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
-            _ => None,
-        },
-        hopf_ev_init,
-        s3c_ev_init,
-        p13_kernels.as_ref(),
-    )?;
+    let val_init = if rlvr_plan.is_some() {
+        EvalMetrics { nll: 0.0, bpt: 0.0, top1_tok_acc_pct: 0.0, count: 0.0 }
+    } else {
+        run_eval_pass(
+            &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
+            &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+            &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
+            &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
+            &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+            None,
+            if s3a_active || s3b_active { Some(&mut s3_state) } else { None },
+            match (&p13_kernels, &mut s3_native_state) {
+                (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
+                _ => None,
+            },
+            hopf_ev_init,
+            s3c_ev_init,
+            p13_kernels.as_ref(),
+        )?
+    };
     // P0: held-out turn-aligned val set (same filter as training rows); None when turn_aligned is off.
     let val_turn_starts: Option<Vec<u32>> = if gcfg.turn_aligned {
         let all = find_turn_starts(val_mask, gcfg.seq_len);
@@ -5276,23 +5678,45 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     if gcfg.mem_mode != 0 {
         log_wc_rms(&drv, &gpu_blocks, d, 0)?;
     }
-    for step in 1..=gcfg.steps {
-        GC_STEP.store(step, Ordering::Relaxed);
-        if s3_grow_sched.is_enabled() {
-            if let Some((ref mut tbl, _, _)) = s3_native_state {
-                let new_lmax = s3_grow_sched.active_l_max(step, gcfg.s3_bandlimit);
-                if new_lmax != tbl.l_max {
-                    println!(
-                        "[P2B-GROW step={:4}] S^3 L_max: {} -> {} (sobolev={})",
-                        step, tbl.l_max, new_lmax, gcfg.s3_sobolev
-                    );
-                    tbl.l_max = new_lmax;
+    let rlvr_num_mb = rlvr_plan.as_ref().map_or(0usize, |rp| rp.num_mb);
+    let total_loop_iters = if rlvr_plan.is_some() {
+        rlvr_num_mb + gcfg.steps + rlvr_num_mb
+    } else {
+        gcfg.steps
+    };
+    let loop_start = if rlvr_plan.is_some() { 0usize } else { 1usize };
+    let loop_end = if rlvr_plan.is_some() { total_loop_iters.saturating_sub(1) } else { gcfg.steps };
+    for loop_iter in loop_start..=loop_end {
+        let (is_rlvr_pre, is_rlvr_post, step, rlvr_mb) = if rlvr_plan.is_some() {
+            if loop_iter < rlvr_num_mb {
+                (true, false, 0usize, loop_iter)
+            } else if loop_iter < rlvr_num_mb + gcfg.steps {
+                let st = loop_iter - rlvr_num_mb + 1;
+                (false, false, st, (st - 1) % rlvr_num_mb)
+            } else {
+                (false, true, gcfg.steps + 1, loop_iter - rlvr_num_mb - gcfg.steps)
+            }
+        } else {
+            (false, false, loop_iter, 0usize)
+        };
+        if !is_rlvr_pre && !is_rlvr_post {
+            GC_STEP.store(step, Ordering::Relaxed);
+            if s3_grow_sched.is_enabled() {
+                if let Some((ref mut tbl, _, _)) = s3_native_state {
+                    let new_lmax = s3_grow_sched.active_l_max(step, gcfg.s3_bandlimit);
+                    if new_lmax != tbl.l_max {
+                        println!(
+                            "[P2B-GROW step={:4}] S^3 L_max: {} -> {} (sobolev={})",
+                            step, tbl.l_max, new_lmax, gcfg.s3_sobolev
+                        );
+                        tbl.l_max = new_lmax;
+                    }
                 }
             }
         }
-        let (moe_cb_f32, moe_cd_f32, moe_cb_q15, moe_cd_q15) = gcfg.moe_2i2i_grow_sched.scales_for_step(step);
+        let (moe_cb_f32, moe_cd_f32, moe_cb_q15, moe_cd_q15) = gcfg.moe_2i2i_grow_sched.scales_for_step(step.max(1));
         last_moe_scales_q15 = (moe_cb_q15, moe_cd_q15);
-        if moe_2i2i && gcfg.moe_2i2i_grow_sched.delta_start > 0 {
+        if !is_rlvr_pre && !is_rlvr_post && moe_2i2i && gcfg.moe_2i2i_grow_sched.delta_start > 0 {
             if step == gcfg.moe_2i2i_grow_sched.delta_start + 1 {
                 println!(
                     "[P2B-SO2  step={:4}] 2I x 2I delta ramp start: base_only -> SO(2) (c_base={:.4}, c_delta={:.4}, q15=({},{}))",
@@ -5305,7 +5729,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 );
             }
         }
-        let diag_now = gcfg.diag_every > 0 && step % gcfg.diag_every == 0;
+        let diag_now = !is_rlvr_pre && !is_rlvr_post && gcfg.diag_every > 0 && step % gcfg.diag_every == 0;
         if diag_now {
             for rs in d_router_stats.iter_mut() {
                 drv.zero_buf(rs)?;
@@ -5316,8 +5740,16 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             drv.zero_buf(&mut d_p2_mix)?;
             drv.zero_buf(&mut d_p2_exp)?;
         }
-        let record_rms = gcfg.norm_true_scale || diag_now;
-        if gcfg.turn_aligned {
+        let record_rms = !is_rlvr_pre && !is_rlvr_post && (gcfg.norm_true_scale || diag_now);
+        if let Some(ref rp) = rlvr_plan {
+            h_in.copy_from_slice(&rp.mb_in[rlvr_mb]);
+            h_tgt.copy_from_slice(&rp.mb_tgt[rlvr_mb]);
+            h_msk.copy_from_slice(&rp.mb_msk[rlvr_mb]);
+            h_spk.copy_from_slice(&rp.mb_spk[rlvr_mb]);
+            if let Some((ref mut d_adv, _, _, _)) = rlvr_gpu {
+                drv.htod_copy_into(&rp.mb_adv[rlvr_mb], d_adv)?;
+            }
+        } else if gcfg.turn_aligned {
             fill_batch_turn_aligned(
                 train_tokens, train_mask, &mut turn_order, &mut turn_pos, &mut turn_rng,
                 gcfg.batch, gcfg.seq_len, &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk,
@@ -5983,7 +6415,85 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             drv.launch(kernels.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
         }
 
-        if vocab > 4096 || distill_active {
+        if let (Some(ref rp), Some((ref mut d_adv, ref mut d_rlvr_ce, ref mut d_rlvr_loss, ref mut ref_mbs))) = (&rlvr_plan, &mut rlvr_gpu) {
+            let pk = p13_kernels.as_ref().ok_or("RLVR readout requires P13Kernels")?;
+            let mut kl_f = gcfg.rlvr_kl_beta;
+            if is_rlvr_pre && gcfg.rlvr_kl_beta > 0.0 {
+                let mut save_yes = 1i32;
+                let mut rp_save = [
+                    d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_targets.as_param(), d_mask.as_param(),
+                    d_adv.as_param(), d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                    null_param(&null_ptr), ref_mbs[rlvr_mb].as_param(), null_param(&null_ptr),
+                    null_param(&null_ptr), null_param(&null_ptr),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                    arg_ptr(&mut kl_f), arg_ptr(&mut save_yes),
+                ];
+                unsafe {
+                    drv.launch(pk.rlvr_adv_readout_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp_save)?;
+                }
+            }
+            let mut save_no = 0i32;
+            let mut rp_bwd = [
+                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_targets.as_param(), d_mask.as_param(),
+                d_adv.as_param(), d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                if gcfg.rlvr_kl_beta > 0.0 { ref_mbs[rlvr_mb].as_param() } else { null_param(&null_ptr) },
+                d_logits.as_param(), d_ro_dact.as_param(), d_rlvr_ce.as_param(), d_rlvr_loss.as_param(),
+                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut kl_f), arg_ptr(&mut save_no),
+            ];
+            unsafe {
+                drv.launch(pk.rlvr_adv_readout_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp_bwd)?;
+            }
+            if is_rlvr_pre || is_rlvr_post {
+                drv.synchronize()?;
+                let ce_h = drv.dtoh_copy(d_rlvr_ce)?;
+                let rl_h = drv.dtoh_copy(d_rlvr_loss)?;
+                for (i, &pm) in rp.mb_pass_msk[rlvr_mb].iter().enumerate() {
+                    if pm == 0 {
+                        continue;
+                    }
+                    let c = ce_h[i] as f64;
+                    let r = rl_h[i] as f64;
+                    if !c.is_finite() || !r.is_finite() {
+                        return Err(format!("NaN/Inf in RLVR eval (token {i})").into());
+                    }
+                    if is_rlvr_pre {
+                        if pm == 1 { rlvr_pre_pass_sum += c; rlvr_pre_pass_cnt += 1; }
+                        else { rlvr_pre_fail_sum += c; rlvr_pre_fail_cnt += 1; }
+                    } else if pm == 1 {
+                        rlvr_post_pass_sum += c; rlvr_post_pass_cnt += 1;
+                    } else {
+                        rlvr_post_fail_sum += c; rlvr_post_fail_cnt += 1;
+                    }
+                }
+                if is_rlvr_pre && rlvr_mb + 1 == rp.num_mb {
+                    rlvr_pre_pass_nll = rlvr_pre_pass_sum / rlvr_pre_pass_cnt.max(1) as f64;
+                    rlvr_pre_fail_nll = rlvr_pre_fail_sum / rlvr_pre_fail_cnt.max(1) as f64;
+                    rlvr_pre_margin = rlvr_pre_fail_nll - rlvr_pre_pass_nll;
+                    println!(
+                        "[RLVR-BEFORE] pass_nll={:.4} (n={}) | fail_nll={:.4} (n={}) | fail_minus_pass={:+.4}",
+                        rlvr_pre_pass_nll, rlvr_pre_pass_cnt, rlvr_pre_fail_nll, rlvr_pre_fail_cnt, rlvr_pre_margin
+                    );
+                } else if is_rlvr_post && rlvr_mb + 1 == rp.num_mb {
+                    let post_pass = rlvr_post_pass_sum / rlvr_post_pass_cnt.max(1) as f64;
+                    let post_fail = rlvr_post_fail_sum / rlvr_post_fail_cnt.max(1) as f64;
+                    let post_margin = post_fail - post_pass;
+                    println!(
+                        "[RLVR-AFTER]  pass_nll={:.4} (delta={:+.4}) | fail_nll={:.4} (delta={:+.4}) | fail_minus_pass={:+.4} (before={:+.4}, delta={:+.4}) | 0 NaN/Inf",
+                        post_pass, post_pass - rlvr_pre_pass_nll,
+                        post_fail, post_fail - rlvr_pre_fail_nll,
+                        post_margin, rlvr_pre_margin, post_margin - rlvr_pre_margin
+                    );
+                    last_val = EvalMetrics {
+                        nll: post_pass,
+                        bpt: post_pass / LN_2,
+                        top1_tok_acc_pct: 0.0,
+                        count: rlvr_post_pass_cnt as f64,
+                    };
+                }
+                continue;
+            }
+        } else if vocab > 4096 || distill_active {
             let pk = p13_kernels.as_ref().ok_or("readout_fwd_distill requires P13Kernels")?;
             let mut k_dist_i32 = distill_top_k as i32;
             let mut alpha_f32 = if distill_active { gcfg.distill_alpha } else { 0.0f32 };
@@ -6035,6 +6545,18 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             ];
             unsafe {
                 drv.launch(kernels.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_params)?;
+            }
+        }
+
+        if gcfg.train_csr_centroids && gcfg.build_csr_topk.is_some() && step + 2 > last_step && csr_samp_tgts.len() < 4096 {
+            drv.synchronize()?;
+            let ro_i8_h = drv.dtoh_copy(&d_ro_act_i8)?;
+            let pred_h = drv.dtoh_copy(&d_pred_tok)?;
+            for i in 0..n_tok {
+                if h_msk[i] != 0 && csr_samp_tgts.len() < 4096 {
+                    csr_samp_i8.extend_from_slice(&ro_i8_h[i * ro_dim..(i + 1) * ro_dim]);
+                    csr_samp_tgts.push(pred_h[i]);
+                }
             }
         }
 
@@ -6222,6 +6744,109 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         let mut max_scale_ro = 256i32;
         let mut max_scale_up = 256i32;
         let mut max_scale_down = 192i32;
+
+        if let Some((ref mut heads, ref mut msc)) = mtp_train {
+            let log_mtp = step == 1 || diag_now || (gcfg.eval_every > 0 && step % gcfg.eval_every == 0) || step == last_step;
+            let mut head_logs = Vec::with_capacity(heads.len());
+            for (k_m, mh) in heads.iter_mut().enumerate() {
+                let shift = k_m + 1;
+                msc.h_tgt.fill(0);
+                msc.h_msk.fill(0);
+                let mut m_active = 0usize;
+                for b in 0..gcfg.batch {
+                    let base = b * gcfg.seq_len;
+                    for t in 0..gcfg.seq_len {
+                        if t + shift < gcfg.seq_len {
+                            msc.h_tgt[base + t] = h_tgt[base + t + shift];
+                            let mk = h_msk[base + t + shift];
+                            msc.h_msk[base + t] = mk;
+                            if mk != 0 {
+                                m_active += 1;
+                            }
+                        }
+                    }
+                }
+                drv.htod_copy_into(&msc.h_tgt, &mut msc.d_tgt)?;
+                drv.htod_copy_into(&msc.h_msk, &mut msc.d_msk)?;
+                let mut rop_m = [
+                    d_final_act_pos.as_param(), d_final_act_neg.as_param(),
+                    mh.pos.as_param(), mh.neg.as_param(), mh.scale.as_param(),
+                    msc.d_ro_vec.as_param(),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut d_i32), arg_ptr(&mut ro_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop_m)?;
+                }
+                let mut rpack_m = [
+                    msc.d_ro_vec.as_param(), msc.d_ro_pos.as_param(), msc.d_ro_neg.as_param(),
+                    msc.d_ro_i8.as_param(), null_param(&null_ptr), arg_ptr(&mut ov_no),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack_m)?;
+                }
+                if log_mtp {
+                    drv.zero_buf(&mut msc.d_accum)?;
+                }
+                if vocab > 4096 {
+                    let pk = p13_kernels.as_ref().ok_or("MTP V>4096 requires P13Kernels")?;
+                    let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
+                    let mut rp_m = [
+                        msc.d_ro_pos.as_param(), msc.d_ro_neg.as_param(), msc.d_tgt.as_param(), msc.d_msk.as_param(),
+                        d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                        null_param(&null_ptr), null_param(&null_ptr),
+                        d_logits.as_param(), msc.d_ro_dact.as_param(), null_param(&null_ptr),
+                        if log_mtp { msc.d_accum.as_param() } else { null_param(&null_ptr) },
+                        null_param(&null_ptr),
+                        arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                        arg_ptr(&mut k0), arg_ptr(&mut a0), arg_ptr(&mut t1),
+                    ];
+                    unsafe {
+                        drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp_m)?;
+                    }
+                } else {
+                    let mut rp_m = [
+                        msc.d_ro_pos.as_param(), msc.d_ro_neg.as_param(), msc.d_tgt.as_param(), msc.d_msk.as_param(),
+                        d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                        d_logits.as_param(), msc.d_ro_dact.as_param(), null_param(&null_ptr),
+                        if log_mtp { msc.d_accum.as_param() } else { null_param(&null_ptr) },
+                        null_param(&null_ptr),
+                        arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                    ];
+                    unsafe {
+                        drv.launch(kernels.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp_m)?;
+                    }
+                }
+                let mut rnb_m = [
+                    msc.d_ro_vec.as_param(), msc.d_ro_dact.as_param(),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rnb_m)?;
+                    launch_seqred_proj(&drv, &kernels, p13_tc, msc.d_ro_dact.as_param(), d_final_act_i8.as_param(), &mut mh.grad, n_tok, d, ro_dim, ro_dim)?;
+                }
+                let mut inv_mtp_tok = 1.0f32 / (m_active.max(1) as f32);
+                let mut mtp_ste = [
+                    mh.shadow.as_param(), mh.m.as_param(), mh.v.as_param(), mh.grad.as_param(),
+                    mh.pos.as_param(), mh.neg.as_param(), mh.scale.as_param(),
+                    arg_ptr(&mut ro_i32), arg_ptr(&mut d_i32),
+                    arg_ptr(&mut lr_arg), arg_ptr(&mut inv_mtp_tok), arg_ptr(&mut wd_arg),
+                    arg_ptr(&mut bc1_inv), arg_ptr(&mut bc2_inv), arg_ptr(&mut max_scale_ro),
+                ];
+                unsafe {
+                    drv.launch(kernels.adamw_ste_2bit, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut mtp_ste)?;
+                }
+                if log_mtp {
+                    drv.synchronize()?;
+                    let ah = drv.dtoh_copy(&msc.d_accum)?;
+                    let c = (ah[1] as f64).max(1.0);
+                    head_logs.push(format!("k{}:nll={:.3}/top1={:.2}%", k_m + 1, (ah[0] as f64) / c, (ah[2] as f64) * 100.0 / c));
+                }
+            }
+            if log_mtp {
+                println!("[MTP   step={:4}/{}] {}", step, gcfg.steps, head_logs.join(" | "));
+            }
+        }
 
 
         // --- REVERSE BACKPROP THROUGH GEOMETRIC BLOCKS (gradients only; commits are deferred) ---
@@ -8468,24 +9093,48 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             }
 
             if step == 1 || step % log_every == 0 || step == gcfg.steps {
-                let acc = drv.dtoh_copy(&d_accum_loss)?;
-                let cnt = (acc[1] as f64).max(1.0);
-                let nll = (acc[0] as f64) / cnt;
-                if !nll.is_finite() {
-                    return Err(format!("NaN/Inf loss detected at step {step}!").into());
-                }
-                if first_train_nll.is_none() { first_train_nll = Some(nll); }
-                last_train_nll = nll;
                 let dt = last_log_time.elapsed().as_secs_f64().max(1e-6);
                 let toks_since = (step - last_log_step).max(1) * n_tok;
                 let tps = (toks_since as f64) / dt;
                 last_log_time = Instant::now();
                 last_log_step = step;
                 let avg_alive = (total_alive as f64) / (nb as f64);
-                println!(
-                    "[TRAIN step={:4}/{}] NLL={:.4} | BPT={:.3} | Top1={:.2}% | H4_alive={:.1}/{} | lr={:.5} | {:.0} tok/s",
-                    step, gcfg.steps, nll, nll / LN_2, (acc[2] as f64) * 100.0 / cnt, avg_alive, eff_ne, lr_step, tps
-                );
+                if let (Some(ref rp), Some((_, ref mut d_rlvr_ce, ref mut d_rlvr_loss, _))) = (&rlvr_plan, &mut rlvr_gpu) {
+                    let ce_h = drv.dtoh_copy(d_rlvr_ce)?;
+                    let rl_h = drv.dtoh_copy(d_rlvr_loss)?;
+                    let (mut ps, mut pc, mut fs, mut fc, mut rsum) = (0.0f64, 0usize, 0.0f64, 0usize, 0.0f64);
+                    for (i, &pm) in rp.mb_pass_msk[rlvr_mb].iter().enumerate() {
+                        if pm == 0 { continue; }
+                        let c = ce_h[i] as f64;
+                        let r = rl_h[i] as f64;
+                        if !c.is_finite() || !r.is_finite() {
+                            return Err(format!("NaN/Inf RLVR loss at step {step}!").into());
+                        }
+                        rsum += r;
+                        if pm == 1 { ps += c; pc += 1; } else { fs += c; fc += 1; }
+                    }
+                    let pn = ps / pc.max(1) as f64;
+                    let fn_ = fs / fc.max(1) as f64;
+                    if first_train_nll.is_none() { first_train_nll = Some(pn); }
+                    last_train_nll = pn;
+                    println!(
+                        "[RLVR  step={:4}/{}] pass_nll={:.4} fail_nll={:.4} margin={:+.4} | rlvr_obj={:.4} | H4_alive={:.1}/{} | lr={:.6} | {:.0} tok/s",
+                        step, gcfg.steps, pn, fn_, fn_ - pn, rsum / (pc + fc).max(1) as f64, avg_alive, eff_ne, lr_step, tps
+                    );
+                } else {
+                    let acc = drv.dtoh_copy(&d_accum_loss)?;
+                    let cnt = (acc[1] as f64).max(1.0);
+                    let nll = (acc[0] as f64) / cnt;
+                    if !nll.is_finite() {
+                        return Err(format!("NaN/Inf loss detected at step {step}!").into());
+                    }
+                    if first_train_nll.is_none() { first_train_nll = Some(nll); }
+                    last_train_nll = nll;
+                    println!(
+                        "[TRAIN step={:4}/{}] NLL={:.4} | BPT={:.3} | Top1={:.2}% | H4_alive={:.1}/{} | lr={:.5} | {:.0} tok/s",
+                        step, gcfg.steps, nll, nll / LN_2, (acc[2] as f64) * 100.0 / cnt, avg_alive, eff_ne, lr_step, tps
+                    );
+                }
                 if s3a_active {
                     let frac = (s3_state.s3a_total_active as f64) / (n_tok.max(1) as f64);
                     println!(
@@ -8567,26 +9216,50 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             }
         } else if step == 1 || step % log_every == 0 || step == gcfg.steps {
             drv.synchronize()?;
-            let acc = drv.dtoh_copy(&d_accum_loss)?;
-            let cnt = (acc[1] as f64).max(1.0);
-            let nll = (acc[0] as f64) / cnt;
-            if !nll.is_finite() {
-                return Err(format!("NaN/Inf loss detected at step {step}!").into());
+            if let (Some(ref rp), Some((_, ref mut d_rlvr_ce, ref mut d_rlvr_loss, _))) = (&rlvr_plan, &mut rlvr_gpu) {
+                let ce_h = drv.dtoh_copy(d_rlvr_ce)?;
+                let rl_h = drv.dtoh_copy(d_rlvr_loss)?;
+                let (mut ps, mut pc, mut fs, mut fc, mut rsum) = (0.0f64, 0usize, 0.0f64, 0usize, 0.0f64);
+                for (i, &pm) in rp.mb_pass_msk[rlvr_mb].iter().enumerate() {
+                    if pm == 0 { continue; }
+                    let c = ce_h[i] as f64;
+                    let r = rl_h[i] as f64;
+                    if !c.is_finite() || !r.is_finite() {
+                        return Err(format!("NaN/Inf RLVR loss at step {step}!").into());
+                    }
+                    rsum += r;
+                    if pm == 1 { ps += c; pc += 1; } else { fs += c; fc += 1; }
+                }
+                let pn = ps / pc.max(1) as f64;
+                let fn_ = fs / fc.max(1) as f64;
+                if first_train_nll.is_none() { first_train_nll = Some(pn); }
+                last_train_nll = pn;
+                println!(
+                    "[RLVR  step={:4}/{}] pass_nll={:.4} fail_nll={:.4} margin={:+.4} | rlvr_obj={:.4} | lr={:.6}",
+                    step, gcfg.steps, pn, fn_, fn_ - pn, rsum / (pc + fc).max(1) as f64, lr_step
+                );
+            } else {
+                let acc = drv.dtoh_copy(&d_accum_loss)?;
+                let cnt = (acc[1] as f64).max(1.0);
+                let nll = (acc[0] as f64) / cnt;
+                if !nll.is_finite() {
+                    return Err(format!("NaN/Inf loss detected at step {step}!").into());
+                }
+                if first_train_nll.is_none() { first_train_nll = Some(nll); }
+                last_train_nll = nll;
+                let dt = last_log_time.elapsed().as_secs_f64().max(1e-6);
+                let toks_since = (step - last_log_step).max(1) * n_tok;
+                let tps = (toks_since as f64) / dt;
+                last_log_time = Instant::now();
+                last_log_step = step;
+                println!(
+                    "[TRAIN step={:4}/{}] NLL={:.4} | BPT={:.3} | Top1={:.2}% | lr={:.5} | {:.0} tok/s",
+                    step, gcfg.steps, nll, nll / LN_2, (acc[2] as f64) * 100.0 / cnt, lr_step, tps
+                );
             }
-            if first_train_nll.is_none() { first_train_nll = Some(nll); }
-            last_train_nll = nll;
-            let dt = last_log_time.elapsed().as_secs_f64().max(1e-6);
-            let toks_since = (step - last_log_step).max(1) * n_tok;
-            let tps = (toks_since as f64) / dt;
-            last_log_time = Instant::now();
-            last_log_step = step;
-            println!(
-                "[TRAIN step={:4}/{}] NLL={:.4} | BPT={:.3} | Top1={:.2}% | lr={:.5} | {:.0} tok/s",
-                step, gcfg.steps, nll, nll / LN_2, (acc[2] as f64) * 100.0 / cnt, lr_step, tps
-            );
         }
 
-        if step % gcfg.eval_every == 0 || step == gcfg.steps {
+        if rlvr_plan.is_none() && (step % gcfg.eval_every == 0 || step == gcfg.steps) {
             s3_state.s3a_eval_active_sum = 0;
             s3_state.s3a_eval_tok_sum = 0;
             let (hopf_ev_val, s3c_ev_val) = if hopf2i_ham && !hopf_permuted && !moe_2i2i {
@@ -8791,7 +9464,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 let cand_chk = verify_full_model_gpu_cpu_parity(
                     &drv, &kernels, cfg, s_inter, ro_dim, &cand, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                    None, None, None, None, None, p13_kernels.as_ref(), None,
+                    None, None, None, None, None, p13_kernels.as_ref(), None, None,
                 )?;
                 cand.header.parity_checksum = cand_chk;
                 println!(
@@ -8832,6 +9505,11 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             } else {
                 None
             };
+            let mtp_save_opt = if let Some((ref heads, _)) = mtp_train {
+                Some(build_mtp_params_from_train(&drv, heads, ro_dim, d)?)
+            } else {
+                resume_mtp.clone()
+            };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &sp, (prev_steps + step) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), resume_ham2.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
@@ -8845,6 +9523,10 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 p13_kernels.as_ref(),
                 csr_exp,
                 resume_csr.as_ref().filter(|_| step == 0),
+                mtp_save_opt,
+                false,
+                None,
+                resume_manifest.as_ref(),
             )?;
         }
         if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
@@ -8899,6 +9581,11 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 .as_mut()
                 .filter(|_| exportable_tile4)
                 .map(|(m_tbl, m_blks, ms)| (m_tbl, m_blks.as_mut_slice(), ms, last_moe_scales_q15));
+            let mtp_final_opt = if let Some((ref heads, _)) = mtp_train {
+                Some(build_mtp_params_from_train(&drv, heads, ro_dim, d)?)
+            } else {
+                resume_mtp.clone()
+            };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &gcfg.out_path, (prev_steps + steps_done) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), resume_ham2.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
@@ -8911,8 +9598,17 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 moe_exp,
                 p13_kernels.as_ref(),
                 gcfg.build_csr_topk,
-                resume_csr.as_ref().filter(|_| steps_done == 0),
+                resume_csr.as_ref().filter(|_| steps_done == 0 && rlvr_plan.is_none()),
+                mtp_final_opt,
+                gcfg.train_csr_centroids,
+                if csr_samp_tgts.is_empty() { None } else { Some((&csr_samp_i8, &csr_samp_tgts)) },
+                resume_manifest.as_ref(),
             )?;
+            if mtp_train.is_some() && !gcfg.smoke_test {
+                if let Some(ref dpath) = gcfg.tokens_path {
+                    run_eval_mtp(&gcfg.out_path, dpath, gcfg.mask_path.as_deref(), 8, gcfg.batch.min(4), gcfg.seq_len.min(512))?;
+                }
+            }
         }
         return Ok(());
     }
@@ -9183,7 +9879,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             let parity_checksum = verify_full_model_gpu_cpu_parity(
                 &drv, &kernels, cfg, s_inter, ro_dim, &reloaded, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                None, None, None, None, None, p13_kernels.as_ref(), None,
+                None, None, None, None, None, p13_kernels.as_ref(), None, None,
             )?;
             exported.header.parity_checksum = parity_checksum;
             let final_bytes = exported.save_file(&gcfg.out_path)?;
@@ -9445,6 +10141,10 @@ fn export_v10<'a>(
     p13_readout: Option<&P13Kernels>,
     build_csr_topk: Option<usize>,
     preserve_csr: Option<&CsrReadoutParams>,
+    mtp_export: Option<MtpParams>,
+    train_csr_centroids: bool,
+    csr_samples: Option<(&[i8], &[u32])>,
+    preserve_manifest: Option<&V10Manifest>,
 ) -> Result<u64, Box<dyn std::error::Error>> {
     let (d, inter, ne, nb) = (cfg.d_model, cfg.expert_inter, cfg.num_experts, gpu_blocks.len());
     let has_moe = moe_export.is_some();
@@ -9846,17 +10546,31 @@ fn export_v10<'a>(
         blk.experts_down.clear();
     }
     if let Some(topk) = build_csr_topk {
-        let csr = build_csr_readout_from_vocab(
+        let mut csr = build_csr_readout_from_vocab(
             &base.vocab_rows,
             &base.vocab_bias_q8,
             topk,
             0x503B_4352u64 ^ (train_steps as u64),
         )?;
+        if train_csr_centroids {
+            if let Some((s_i8, s_tgts)) = csr_samples {
+                let (b_rec, a_rec) = refine_csr_centroids_supervised(&mut csr, s_i8, s_tgts, 30, 0.05)?;
+                println!(
+                    "[CSR-SUPERVISED] V={} topk={} samples={} | cell_recall={:.2}% -> {:.2}% (delta={:+.2}%)",
+                    cfg.vocab_size, topk, s_tgts.len(),
+                    b_rec * 100.0, a_rec * 100.0, (a_rec - b_rec) * 100.0
+                );
+            }
+        }
         csr.validate(cfg.vocab_size, ro_dim)?;
         base.csr_readout = Some(csr);
     } else if let Some(prev_c) = preserve_csr {
         prev_c.validate(cfg.vocab_size, ro_dim)?;
         base.csr_readout = Some(prev_c.clone());
+    }
+    if let Some(ref mtp) = mtp_export {
+        mtp.validate(ro_dim, d)?;
+        base.mtp = Some(mtp.clone());
     }
 
     let nb_last = nb - 1;
@@ -9885,18 +10599,29 @@ fn export_v10<'a>(
         return Err(format!("V10-V2 FAILED: {v2_mismatch} weight mismatches, {v2_noncanon} non-canonical groups").into());
     }
 
-    let tok_path = gcfg.tokenizer_path.as_deref()
-        .ok_or("v10 export needs --tokenizer (tokenizer_sha256 is required for trained files)")?;
-    let tok_bytes = std::fs::read(tok_path)?;
+    let tok_sha = if let Some(tok_path) = gcfg.tokenizer_path.as_deref() {
+        let tok_bytes = std::fs::read(tok_path)?;
+        sha256_hex(&tok_bytes)
+    } else if let Some(pm) = preserve_manifest {
+        pm.tokenizer_sha256.clone()
+    } else {
+        return Err("v10 export needs --tokenizer (tokenizer_sha256 is required for trained files)".into());
+    };
+    let run_name = gcfg.v10_run.clone()
+        .or_else(|| preserve_manifest.map(|pm| pm.run.clone()))
+        .ok_or("v10 export needs --v10-run NAME")?;
+    let data_name = gcfg.v10_data.clone()
+        .or_else(|| preserve_manifest.map(|pm| pm.data.clone()))
+        .ok_or("v10 export needs --v10-data NAME")?;
     let manifest = V10Manifest {
         trained: true,
         steps: train_steps,
         val_nll_x10000,
         val_bpb_x10000,
         trainer_commit: git_head_commit()?,
-        run: gcfg.v10_run.clone().ok_or("v10 export needs --v10-run NAME")?,
-        data: gcfg.v10_data.clone().ok_or("v10 export needs --v10-data NAME")?,
-        tokenizer_sha256: sha256_hex(&tok_bytes),
+        run: run_name,
+        data: data_name,
+        tokenizer_sha256: tok_sha,
         created_utc: utc_now_iso8601(),
     };
     let wc_tag = if tile4_up_opt.is_some() { "tile4" } else if ham2_up_opt.is_some() { "ham2" } else { "e8" };
@@ -9935,6 +10660,10 @@ fn export_v10<'a>(
         Some(csr) => Some(CsrReadoutGpu::upload(drv, csr)?),
         None => None,
     };
+    let mut mtp_gpu_opt = match &model.base.mtp {
+        Some(m) => Some(MtpGpu::upload(drv, m)?),
+        None => None,
+    };
     let chk = verify_full_model_gpu_cpu_parity(
         drv, kernels, cfg, s_inter, ro_dim, &model.base, d_embed_q8, gpu_blocks,
         d_ro_pos, d_ro_neg, d_ro_scale, d_voc_pos, d_voc_neg, d_voc_scale, d_voc_bias,
@@ -9945,6 +10674,7 @@ fn export_v10<'a>(
         s3c_parity_ref,
         p13_readout,
         csr_gpu_opt.as_mut(),
+        mtp_gpu_opt.as_mut(),
     )?;
     model.base.header.parity_checksum = chk;
     let bytes = model.save_file(out_path)?;
@@ -9964,6 +10694,9 @@ fn export_v10<'a>(
     }
     if reloaded.base.csr_readout != model.base.csr_readout {
         return Err("V10 EXPORT: reloaded CsrReadout config does not match exported model".into());
+    }
+    if reloaded.base.mtp != model.base.mtp {
+        return Err("V10 EXPORT: reloaded MTP config does not match exported model".into());
     }
     let disk_chk = reloaded.parity_probe();
     if disk_chk != chk {
@@ -9985,10 +10718,14 @@ fn export_v10<'a>(
         Some(c) => format!(" | csr_readout(cells={},topk={})", c.num_cells, c.top_k_cells),
         None => String::new(),
     };
+    let mtp_tag = match &reloaded.base.mtp {
+        Some(m) => format!(" | mtp(gamma={})", 1 + m.num_heads),
+        None => String::new(),
+    };
     println!(
-        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}{}",
+        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}{}{}",
         out_path, bytes, wc_tag, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
-        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag, moe_tag, csr_tag
+        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag, moe_tag, csr_tag, mtp_tag
     );
     Ok(chk)
 }
@@ -10628,6 +11365,10 @@ pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         distill_uord: None,
         distill_alpha: 0.0,
         distill_temp: 1.0,
+        mtp_heads: 0,
+        train_csr_centroids: false,
+        rlvr_rollouts: None,
+        rlvr_kl_beta: 0.05,
     };
     run_gate1(train_cfg.clone())?;
 
@@ -11257,6 +11998,7 @@ fn run_v10_backbone_forward<'a>(
     d_moe_hid: &mut DeviceBuf<'_, i32>,
     d_moe_hq8: &mut DeviceBuf<'_, i8>,
     d_moe_sh_hid: &mut DeviceBuf<'_, i32>,
+    mut d_ro_act_i8_opt: Option<&mut DeviceBuf<'_, i8>>,
 ) -> Result<(), String> {
     let n_tok = b_size * seq_len;
     let d = cfg.d_model;
@@ -11504,7 +12246,11 @@ fn run_v10_backbone_forward<'a>(
     }
     let mut rpack = [
         d_ro_vec.as_param(), d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
-        null_param(&null_ptr), null_param(&null_ptr), arg_ptr(&mut ov_no),
+        match d_ro_act_i8_opt {
+            Some(ref mut buf) => buf.as_param(),
+            None => null_param(&null_ptr),
+        },
+        null_param(&null_ptr), arg_ptr(&mut ov_no),
         arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32),
     ];
     unsafe {
@@ -11665,6 +12411,7 @@ pub fn run_export_uord(
             &mut s3b_gpu, &mut s3p_gpu, &mut hopf_gpu, &mut s3c_gpu,
             &mut d_moe_pi1, &mut d_moe_pi2, &mut d_moe_wq, &mut d_moe_e240,
             &mut d_moe_wq240, &mut d_moe_hid, &mut d_moe_hq8, &mut d_moe_sh_hid,
+            None,
         )?;
         let mut tp = [
             d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
@@ -11743,8 +12490,10 @@ pub fn run_eval_csr_recall(
     eval_batches: usize,
     batch: usize,
     seq_len: usize,
+    train_csr_centroids: bool,
+    v10_out: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let loaded = UorlV10Model::load_file(model_path)?;
+    let mut loaded = UorlV10Model::load_file(model_path)?;
     let (ds, val_len) = if let Some(v_str) = data_path.strip_prefix("synth:") {
         let v: usize = v_str.parse().map_err(|_| format!("invalid synth vocab '{v_str}'"))?;
         let n_tot = (batch * seq_len * 4).max(32_768);
@@ -11757,6 +12506,383 @@ pub fn run_eval_csr_recall(
         let vl = 2_000_000usize.min(ds.tokens.len() / 10);
         (ds, vl)
     };
+    let train_len = ds.tokens.len().saturating_sub(val_len);
+    let train_tokens = &ds.tokens[..train_len];
+    let train_mask = &ds.mask[..train_len];
+    let val_tokens = &ds.tokens[train_len..];
+    let val_mask = &ds.mask[train_len..];
+    let n_tok = batch * seq_len;
+    let drv = CudaDriver::new(0)?;
+    let (
+        k, cfg, s_inter, ro_dim, shm, pk, mut d_embed_q8, mut gpu_blocks,
+        mut d_ro_pos, mut d_ro_neg, mut d_ro_scale, mut d_voc_pos, mut d_voc_neg, mut d_voc_scale, mut d_voc_bias,
+        mut s3p_gpu, mut hopf_gpu, mut s3c_gpu, mut s3b_gpu,
+    ) = build_v10_forward_kernels(&drv, &loaded, n_tok)?;
+
+    let d = cfg.d_model;
+    let wpr_d = d / 64;
+    let wpr_ro = ro_dim / 64;
+    let qk_dim = cfg.num_heads * shm;
+    let has_moe = loaded.base.moe_2i2i.is_some();
+    let moe_slots = n_tok * MOE_2I2I_ACTIVE_K;
+    let mut d_toks = drv.alloc_zeros::<u16>(n_tok)?;
+    let mut d_tgts = drv.alloc_zeros::<u16>(n_tok)?;
+    let mut d_msk = drv.alloc_zeros::<u8>(n_tok)?;
+    let mut d_carriers = drv.alloc_zeros::<i32>(n_tok * d)?;
+    let mut d_q_proj = drv.alloc_zeros::<i32>(n_tok * qk_dim)?;
+    let mut d_k_proj = drv.alloc_zeros::<i32>(n_tok * qk_dim)?;
+    let mut d_final_act_pos = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?;
+    let mut d_final_act_neg = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?;
+    let mut d_ro_vec = drv.alloc_zeros::<i32>(n_tok * ro_dim)?;
+    let mut d_ro_act_pos = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
+    let mut d_ro_act_neg = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
+    let mut d_ro_act_i8 = drv.alloc_zeros::<i8>(n_tok * ro_dim)?;
+    let s3b_up_n = s3b_gpu.as_ref().map_or(1, |(s, _)| (n_tok / s.stride).max(1));
+    let mut d_s3b_lower = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { n_tok * d } else { 1 })?;
+    let mut d_s3b_up = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { s3b_up_n * d } else { 1 })?;
+    let mut d_moe_pi1 = drv.alloc_zeros::<u32>(if has_moe { moe_slots } else { 1 })?;
+    let mut d_moe_pi2 = drv.alloc_zeros::<u32>(if has_moe { moe_slots } else { 1 })?;
+    let mut d_moe_wq = drv.alloc_zeros::<i32>(if has_moe { moe_slots } else { 1 })?;
+    let mut d_moe_e240 = drv.alloc_zeros::<u32>(if has_moe { moe_slots * 2 } else { 1 })?;
+    let mut d_moe_wq240 = drv.alloc_zeros::<i32>(if has_moe { moe_slots * 2 } else { 1 })?;
+    let mut d_moe_hid = drv.alloc_zeros::<i32>(if has_moe { moe_slots * MOE_2I2I_MICRO_INTER } else { 1 })?;
+    let mut d_moe_hq8 = drv.alloc_zeros::<i8>(if has_moe { moe_slots * 2 * MOE_2I2I_MICRO_INTER } else { 1 })?;
+    let mut d_moe_sh_hid = drv.alloc_zeros::<i32>(if has_moe { n_tok * s_inter } else { 1 })?;
+
+    let mut d_pred_full = drv.alloc_zeros::<u32>(n_tok)?;
+    let mut d_pred_csr = drv.alloc_zeros::<u32>(n_tok)?;
+    let mut d_acc = drv.alloc_zeros::<f32>(3)?;
+
+    let mut h_in = vec![0u16; n_tok];
+    let mut h_tgt = vec![0u16; n_tok];
+    let mut h_msk = vec![0u8; n_tok];
+    let mut h_spk = vec![0u8; n_tok];
+    let mut n_i32 = n_tok as i32;
+    let mut ro_i32 = ro_dim as i32;
+    let mut vocab_i32 = cfg.vocab_size as i32;
+    let null_ptr: CUdeviceptr = 0;
+
+    let mut tr_samp_i8: Vec<i8> = Vec::new();
+    let mut tr_samp_full: Vec<u32> = Vec::new();
+    if train_csr_centroids {
+        let tr_batches = 8usize;
+        let per_batch_cap = (4096usize / tr_batches).max(1);
+        let tr_stride = train_tokens.len().saturating_sub(seq_len + 2) / tr_batches.max(1);
+        for tb in 0..tr_batches {
+            fill_batch_from_slice(train_tokens, train_mask, tb * tr_stride, batch, seq_len, &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk);
+            drv.htod_copy_into(&h_in, &mut d_toks)?;
+            drv.htod_copy_into(&h_tgt, &mut d_tgts)?;
+            drv.htod_copy_into(&h_msk, &mut d_msk)?;
+            run_v10_backbone_forward(
+                &drv, &k, &pk, cfg, s_inter, ro_dim, batch, seq_len,
+                &mut d_toks, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+                &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec,
+                &mut d_ro_act_pos, &mut d_ro_act_neg, &mut d_embed_q8, &mut gpu_blocks,
+                &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_s3b_lower, &mut d_s3b_up,
+                &mut s3b_gpu, &mut s3p_gpu, &mut hopf_gpu, &mut s3c_gpu,
+                &mut d_moe_pi1, &mut d_moe_pi2, &mut d_moe_wq, &mut d_moe_e240,
+                &mut d_moe_wq240, &mut d_moe_hid, &mut d_moe_hq8, &mut d_moe_sh_hid,
+                Some(&mut d_ro_act_i8),
+            )?;
+            if cfg.vocab_size > 4096 {
+                let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
+                let mut rp = [
+                    d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
+                    d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                    null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                    d_pred_full.as_param(), null_param(&null_ptr), null_param(&null_ptr),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                    arg_ptr(&mut k0), arg_ptr(&mut a0), arg_ptr(&mut t1),
+                ];
+                unsafe { drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?; }
+            } else {
+                let mut rp = [
+                    d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
+                    d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                    null_param(&null_ptr), null_param(&null_ptr), d_pred_full.as_param(),
+                    null_param(&null_ptr), null_param(&null_ptr),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                ];
+                unsafe { drv.launch(k.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?; }
+            }
+            drv.synchronize()?;
+            let ro_h = drv.dtoh_copy(&d_ro_act_i8)?;
+            let fp_h = drv.dtoh_copy(&d_pred_full)?;
+            let mut taken = 0usize;
+            let pick_step = (n_tok / per_batch_cap).max(1);
+            for i in (0..n_tok).step_by(pick_step) {
+                if h_msk[i] != 0 && taken < per_batch_cap && tr_samp_full.len() < 4096 {
+                    tr_samp_i8.extend_from_slice(&ro_h[i * ro_dim..(i + 1) * ro_dim]);
+                    tr_samp_full.push(fp_h[i]);
+                    taken += 1;
+                }
+            }
+            if taken < per_batch_cap {
+                for i in 0..n_tok {
+                    if h_msk[i] != 0 && taken < per_batch_cap && tr_samp_full.len() < 4096 {
+                        tr_samp_i8.extend_from_slice(&ro_h[i * ro_dim..(i + 1) * ro_dim]);
+                        tr_samp_full.push(fp_h[i]);
+                        taken += 1;
+                    }
+                }
+            }
+        }
+        println!(
+            "[CSR-SUPERVISED] Collected {} disjoint training samples across {} batches (ro_act_i8 + full argmax) from {}",
+            tr_samp_full.len(), tr_batches, data_path
+        );
+    }
+
+    let mut csr_entries: Vec<(usize, CsrReadoutParams, CsrReadoutGpu<'_>)> = Vec::with_capacity(topk_list.len());
+    for &tk in topk_list {
+        let tb = Instant::now();
+        let csr = build_csr_readout_from_vocab(&loaded.base.vocab_rows, &loaded.base.vocab_bias_q8, tk, 0x503B_C552)?;
+        let dt_b = tb.elapsed().as_secs_f64();
+        println!(
+            "[CSR-BUILD] model={} V={} topk={} cells=256 trailer={} B built in {:.3}s",
+            model_path, cfg.vocab_size, tk, csr.trailer_bytes(), dt_b
+        );
+        let cg = CsrReadoutGpu::upload(&drv, &csr)?;
+        csr_entries.push((tk, csr, cg));
+    }
+
+    let mut full_time_s = 0.0f64;
+    let mut full_agree_before = vec![0usize; topk_list.len()];
+    let mut csr_top1_before = vec![0usize; topk_list.len()];
+    let mut csr_time_before = vec![0.0f64; topk_list.len()];
+    let mut active_cnt = 0usize;
+    let mut full_top1_hits = 0usize;
+    let stride = val_tokens.len().saturating_sub(seq_len + 2) / eval_batches.max(1);
+    drv.zero_buf(&mut d_acc)?;
+
+    for eb in 0..eval_batches {
+        fill_batch_from_slice(val_tokens, val_mask, eb * stride, batch, seq_len, &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk);
+        drv.htod_copy_into(&h_in, &mut d_toks)?;
+        drv.htod_copy_into(&h_tgt, &mut d_tgts)?;
+        drv.htod_copy_into(&h_msk, &mut d_msk)?;
+        run_v10_backbone_forward(
+            &drv, &k, &pk, cfg, s_inter, ro_dim, batch, seq_len,
+            &mut d_toks, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+            &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec,
+            &mut d_ro_act_pos, &mut d_ro_act_neg, &mut d_embed_q8, &mut gpu_blocks,
+            &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_s3b_lower, &mut d_s3b_up,
+            &mut s3b_gpu, &mut s3p_gpu, &mut hopf_gpu, &mut s3c_gpu,
+            &mut d_moe_pi1, &mut d_moe_pi2, &mut d_moe_wq, &mut d_moe_e240,
+            &mut d_moe_wq240, &mut d_moe_hid, &mut d_moe_hq8, &mut d_moe_sh_hid,
+            None,
+        )?;
+        drv.synchronize()?;
+
+        let tf = Instant::now();
+        if cfg.vocab_size > 4096 {
+            let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
+            let mut rp = [
+                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
+                d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                d_pred_full.as_param(), d_acc.as_param(), null_param(&null_ptr),
+                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut k0), arg_ptr(&mut a0), arg_ptr(&mut t1),
+            ];
+            unsafe { drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?; }
+        } else {
+            let mut rp = [
+                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
+                d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                null_param(&null_ptr), null_param(&null_ptr), d_pred_full.as_param(),
+                d_acc.as_param(), null_param(&null_ptr),
+                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+            ];
+            unsafe { drv.launch(k.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?; }
+        }
+        drv.synchronize()?;
+        full_time_s += tf.elapsed().as_secs_f64();
+        let fp = drv.dtoh_copy(&d_pred_full)?;
+
+        for i in 0..n_tok {
+            if h_msk[i] != 0 {
+                active_cnt += 1;
+                if fp[i] == h_tgt[i] as u32 {
+                    full_top1_hits += 1;
+                }
+            }
+        }
+
+        for (ci, &mut (_tk, _, ref mut cg)) in csr_entries.iter_mut().enumerate() {
+            let mut kc = cg.top_k_cells;
+            let tc = Instant::now();
+            let mut cp = [
+                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
+                cg.c_pos.as_param(), cg.c_neg.as_param(), cg.c_scale.as_param(),
+                cg.cell_bias_q8.as_param(), cg.cell_offsets.as_param(), cg.cell_tokens.as_param(),
+                d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                d_pred_csr.as_param(), null_param(&null_ptr),
+                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32), arg_ptr(&mut kc),
+            ];
+            unsafe { drv.launch(pk.csr_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut cp)?; }
+            drv.synchronize()?;
+            csr_time_before[ci] += tc.elapsed().as_secs_f64();
+            let cpred = drv.dtoh_copy(&d_pred_csr)?;
+            for i in 0..n_tok {
+                if h_msk[i] != 0 {
+                    if cpred[i] == fp[i] {
+                        full_agree_before[ci] += 1;
+                    }
+                    if cpred[i] == h_tgt[i] as u32 {
+                        csr_top1_before[ci] += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let acc = drv.dtoh_copy(&d_acc)?;
+    let full_nll = (acc[0] as f64) / (acc[1] as f64).max(1.0);
+    let full_top1_pct = 100.0 * (full_top1_hits as f64) / (active_cnt.max(1) as f64);
+    let tot_eval_toks = (eval_batches * n_tok) as f64;
+    let full_ms = full_time_s * 1000.0;
+    println!(
+        "[CSR-EVAL BASE] model={} V={} tokens={} active={} | full_val_NLL={:.4} full_Top1={:.2}% | full_readout_time={:.2}ms ({:.2}M tok/s)",
+        model_path, cfg.vocab_size, eval_batches * n_tok, active_cnt, full_nll, full_top1_pct, full_ms,
+        tot_eval_toks / full_time_s.max(1e-9) / 1e6
+    );
+    let tag_b = if train_csr_centroids { "BEFORE" } else { "EVAL" };
+    for (ci, &(tk, _, _)) in csr_entries.iter().enumerate() {
+        let agree_pct = 100.0 * (full_agree_before[ci] as f64) / (active_cnt.max(1) as f64);
+        let csr_top1_pct = 100.0 * (csr_top1_before[ci] as f64) / (active_cnt.max(1) as f64);
+        let csr_ms = csr_time_before[ci] * 1000.0;
+        let speedup = full_time_s / csr_time_before[ci].max(1e-9);
+        println!(
+            "[CSR-EVAL {tag_b} topk={:2}] argmax_agree_vs_full={:.2}% | csr_Top1={:.2}% (vs full {:.2}%) | csr_time={:.2}ms ({:.2}M tok/s) | readout_speedup={:.2}x",
+            tk, agree_pct, csr_top1_pct, full_top1_pct, csr_ms, tot_eval_toks / csr_time_before[ci].max(1e-9) / 1e6, speedup
+        );
+    }
+
+    if train_csr_centroids {
+        for (_ci, (tk, ref mut csr, ref mut cg)) in csr_entries.iter_mut().enumerate() {
+            let tr_t = Instant::now();
+            let (tr_rec_b, tr_rec_a) = refine_csr_centroids_supervised(csr, &tr_samp_i8, &tr_samp_full, 25, 0.05)?;
+            csr.validate(cfg.vocab_size, ro_dim)?;
+            println!(
+                "[CSR-TRAIN topk={:2}] refined 256 centroids (25 Adam steps on {} samples) in {:.2}s | train_cell_recall={:.2}% -> {:.2}%",
+                tk, tr_samp_full.len(), tr_t.elapsed().as_secs_f64(), tr_rec_b * 100.0, tr_rec_a * 100.0
+            );
+            *cg = CsrReadoutGpu::upload(&drv, csr)?;
+        }
+
+        let mut full_agree_after = vec![0usize; topk_list.len()];
+        let mut csr_top1_after = vec![0usize; topk_list.len()];
+        let mut csr_time_after = vec![0.0f64; topk_list.len()];
+        for eb in 0..eval_batches {
+            fill_batch_from_slice(val_tokens, val_mask, eb * stride, batch, seq_len, &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk);
+            drv.htod_copy_into(&h_in, &mut d_toks)?;
+            drv.htod_copy_into(&h_tgt, &mut d_tgts)?;
+            drv.htod_copy_into(&h_msk, &mut d_msk)?;
+            run_v10_backbone_forward(
+                &drv, &k, &pk, cfg, s_inter, ro_dim, batch, seq_len,
+                &mut d_toks, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+                &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec,
+                &mut d_ro_act_pos, &mut d_ro_act_neg, &mut d_embed_q8, &mut gpu_blocks,
+                &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_s3b_lower, &mut d_s3b_up,
+                &mut s3b_gpu, &mut s3p_gpu, &mut hopf_gpu, &mut s3c_gpu,
+                &mut d_moe_pi1, &mut d_moe_pi2, &mut d_moe_wq, &mut d_moe_e240,
+                &mut d_moe_wq240, &mut d_moe_hid, &mut d_moe_hq8, &mut d_moe_sh_hid,
+                None,
+            )?;
+            if cfg.vocab_size > 4096 {
+                let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
+                let mut rp = [
+                    d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
+                    d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                    null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                    d_pred_full.as_param(), null_param(&null_ptr), null_param(&null_ptr),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                    arg_ptr(&mut k0), arg_ptr(&mut a0), arg_ptr(&mut t1),
+                ];
+                unsafe { drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?; }
+            } else {
+                let mut rp = [
+                    d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
+                    d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                    null_param(&null_ptr), null_param(&null_ptr), d_pred_full.as_param(),
+                    null_param(&null_ptr), null_param(&null_ptr),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                ];
+                unsafe { drv.launch(k.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?; }
+            }
+            drv.synchronize()?;
+            let fp = drv.dtoh_copy(&d_pred_full)?;
+
+            for (ci, &mut (_tk, _, ref mut cg)) in csr_entries.iter_mut().enumerate() {
+                let mut kc = cg.top_k_cells;
+                let tc = Instant::now();
+                let mut cp = [
+                    d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
+                    cg.c_pos.as_param(), cg.c_neg.as_param(), cg.c_scale.as_param(),
+                    cg.cell_bias_q8.as_param(), cg.cell_offsets.as_param(), cg.cell_tokens.as_param(),
+                    d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                    d_pred_csr.as_param(), null_param(&null_ptr),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32), arg_ptr(&mut kc),
+                ];
+                unsafe { drv.launch(pk.csr_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut cp)?; }
+                drv.synchronize()?;
+                csr_time_after[ci] += tc.elapsed().as_secs_f64();
+                let cpred = drv.dtoh_copy(&d_pred_csr)?;
+                for i in 0..n_tok {
+                    if h_msk[i] != 0 {
+                        if cpred[i] == fp[i] {
+                            full_agree_after[ci] += 1;
+                        }
+                        if cpred[i] == h_tgt[i] as u32 {
+                            csr_top1_after[ci] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        for (ci, &(tk, _, _)) in csr_entries.iter().enumerate() {
+            let b_agree = 100.0 * (full_agree_before[ci] as f64) / (active_cnt.max(1) as f64);
+            let a_agree = 100.0 * (full_agree_after[ci] as f64) / (active_cnt.max(1) as f64);
+            let b_top1 = 100.0 * (csr_top1_before[ci] as f64) / (active_cnt.max(1) as f64);
+            let a_top1 = 100.0 * (csr_top1_after[ci] as f64) / (active_cnt.max(1) as f64);
+            let csr_ms = csr_time_after[ci] * 1000.0;
+            let speedup = full_time_s / csr_time_after[ci].max(1e-9);
+            println!(
+                "[CSR-EVAL AFTER  topk={:2}] argmax_agree_vs_full={:.2}% (delta={:+.2}%) | csr_Top1={:.2}% (delta={:+.2}%, vs full {:.2}%) | csr_time={:.2}ms ({:.2}M tok/s) | readout_speedup={:.2}x",
+                tk, a_agree, a_agree - b_agree, a_top1, a_top1 - b_top1, full_top1_pct, csr_ms, tot_eval_toks / csr_time_after[ci].max(1e-9) / 1e6, speedup
+            );
+        }
+        if let Some(out_p) = v10_out {
+            if let Some((_tk, best_csr, _)) = csr_entries.pop() {
+                loaded.base.csr_readout = Some(best_csr);
+                let chk = loaded.parity_probe();
+                loaded.base.header.parity_checksum = chk;
+                let bytes = loaded.save_file(out_p)?;
+                let reloaded = UorlV10Model::load_file(out_p)?;
+                assert_eq!(reloaded.parity_probe(), chk, "reloaded CSR parity mismatch");
+                println!("[CSR-SAVE] Wrote upgraded CSR checkpoint {} ({} bytes, parity=0x{:016x})", out_p, bytes, chk);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Evaluates held-out Multi-Token Prediction (MTP) per-head draft accuracy, teacher-forced
+/// acceptance, and exact autoregressive `speculative_verify_step` acceptance (`0` mismatches).
+pub fn run_eval_mtp(
+    model_path: &str,
+    data_path: &str,
+    mask_path: Option<&str>,
+    eval_batches: usize,
+    batch: usize,
+    seq_len: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded = UorlV10Model::load_file(model_path)?;
+    let mtp = loaded.base.mtp.as_ref().ok_or("model has no V10_FLAG_MTP trailer")?;
+    let nh = mtp.num_heads as usize;
+    let (tok_p, msk_p) = resolve_uort_paths(data_path, mask_path);
+    let ds = UortDataset::load(&tok_p, msk_p.as_deref(), None)?;
+    let val_len = 2_000_000usize.min(ds.tokens.len() / 10);
     let train_len = ds.tokens.len().saturating_sub(val_len);
     let val_tokens = &ds.tokens[train_len..];
     let val_mask = &ds.mask[train_len..];
@@ -11797,21 +12923,13 @@ pub fn run_eval_csr_recall(
     let mut d_moe_hq8 = drv.alloc_zeros::<i8>(if has_moe { moe_slots * 2 * MOE_2I2I_MICRO_INTER } else { 1 })?;
     let mut d_moe_sh_hid = drv.alloc_zeros::<i32>(if has_moe { n_tok * s_inter } else { 1 })?;
 
-    let mut d_pred_full = drv.alloc_zeros::<u32>(n_tok)?;
-    let mut d_pred_csr = drv.alloc_zeros::<u32>(n_tok)?;
-    let mut d_acc = drv.alloc_zeros::<f32>(3)?;
-
-    let mut csr_gpus = Vec::with_capacity(topk_list.len());
-    for &tk in topk_list {
-        let tb = Instant::now();
-        let csr = build_csr_readout_from_vocab(&loaded.base.vocab_rows, &loaded.base.vocab_bias_q8, tk, 0x503B_C552)?;
-        let dt_b = tb.elapsed().as_secs_f64();
-        println!(
-            "[CSR-BUILD] model={} V={} topk={} cells=256 trailer={} B built in {:.3}s",
-            model_path, cfg.vocab_size, tk, csr.trailer_bytes(), dt_b
-        );
-        csr_gpus.push((tk, CsrReadoutGpu::upload(&drv, &csr)?));
-    }
+    let mut d_pred0 = drv.alloc_zeros::<u32>(n_tok)?;
+    let mut d_drafts = drv.alloc_zeros::<u32>(n_tok * nh)?;
+    let mut mtp_gpu = MtpGpu::upload(&drv, mtp)?;
+    let mut csr_gpu_opt = match &loaded.base.csr_readout {
+        Some(c) => Some(CsrReadoutGpu::upload(&drv, c)?),
+        None => None,
+    };
 
     let mut h_in = vec![0u16; n_tok];
     let mut h_tgt = vec![0u16; n_tok];
@@ -11822,14 +12940,13 @@ pub fn run_eval_csr_recall(
     let mut vocab_i32 = cfg.vocab_size as i32;
     let null_ptr: CUdeviceptr = 0;
 
-    let mut full_time_s = 0.0f64;
-    let mut full_agree_cnt = vec![0usize; topk_list.len()];
-    let mut csr_top1_hits = vec![0usize; topk_list.len()];
-    let mut csr_time_s = vec![0.0f64; topk_list.len()];
-    let mut active_cnt = 0usize;
-    let mut full_top1_hits = 0usize;
+    let mut p0_hits = 0usize;
+    let mut p0_cnt = 0usize;
+    let mut head_hits = vec![0usize; nh];
+    let mut head_cnts = vec![0usize; nh];
+    let mut chain_accept_sum = 0usize;
+    let mut chain_cnt = 0usize;
     let stride = val_tokens.len().saturating_sub(seq_len + 2) / eval_batches.max(1);
-    drv.zero_buf(&mut d_acc)?;
 
     for eb in 0..eval_batches {
         fill_batch_from_slice(val_tokens, val_mask, eb * stride, batch, seq_len, &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk);
@@ -11845,97 +12962,133 @@ pub fn run_eval_csr_recall(
             &mut s3b_gpu, &mut s3p_gpu, &mut hopf_gpu, &mut s3c_gpu,
             &mut d_moe_pi1, &mut d_moe_pi2, &mut d_moe_wq, &mut d_moe_e240,
             &mut d_moe_wq240, &mut d_moe_hid, &mut d_moe_hq8, &mut d_moe_sh_hid,
+            None,
         )?;
-        drv.synchronize()?;
-
-        let tf = Instant::now();
-        if cfg.vocab_size > 4096 {
-            let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
-            let mut rp = [
-                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
-                d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
-                null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
-                d_pred_full.as_param(), d_acc.as_param(), null_param(&null_ptr),
-                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
-                arg_ptr(&mut k0), arg_ptr(&mut a0), arg_ptr(&mut t1),
-            ];
-            unsafe {
-                drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?;
-            }
-        } else {
-            let mut rp = [
-                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
-                d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
-                null_param(&null_ptr), null_param(&null_ptr), d_pred_full.as_param(),
-                d_acc.as_param(), null_param(&null_ptr),
-                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
-            ];
-            unsafe {
-                drv.launch(k.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?;
-            }
-        }
-        drv.synchronize()?;
-        full_time_s += tf.elapsed().as_secs_f64();
-        let fp = drv.dtoh_copy(&d_pred_full)?;
-
-        for i in 0..n_tok {
-            if h_msk[i] != 0 {
-                active_cnt += 1;
-                if fp[i] == h_tgt[i] as u32 {
-                    full_top1_hits += 1;
-                }
-            }
-        }
-
-        for (ci, &mut (_tk, ref mut cg)) in csr_gpus.iter_mut().enumerate() {
+        if let Some(ref mut cg) = csr_gpu_opt {
             let mut kc = cg.top_k_cells;
-            let tc = Instant::now();
             let mut cp = [
                 d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
                 cg.c_pos.as_param(), cg.c_neg.as_param(), cg.c_scale.as_param(),
                 cg.cell_bias_q8.as_param(), cg.cell_offsets.as_param(), cg.cell_tokens.as_param(),
                 d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
-                d_pred_csr.as_param(), null_param(&null_ptr),
+                d_pred0.as_param(), null_param(&null_ptr),
                 arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32), arg_ptr(&mut kc),
             ];
-            unsafe {
-                drv.launch(pk.csr_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut cp)?;
-            }
-            drv.synchronize()?;
-            csr_time_s[ci] += tc.elapsed().as_secs_f64();
-            let cpred = drv.dtoh_copy(&d_pred_csr)?;
-            for i in 0..n_tok {
-                if h_msk[i] != 0 {
-                    if cpred[i] == fp[i] {
-                        full_agree_cnt[ci] += 1;
+            unsafe { drv.launch(pk.csr_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut cp)?; }
+        } else {
+            let mut rp = [
+                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
+                d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                null_param(&null_ptr), null_param(&null_ptr), d_pred0.as_param(),
+                null_param(&null_ptr), null_param(&null_ptr),
+                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+            ];
+            unsafe { drv.launch(k.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?; }
+        }
+        mtp_gpu.launch_draft_fwd(
+            &drv, &pk, &mut d_final_act_pos, &mut d_final_act_neg, csr_gpu_opt.as_mut(),
+            &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+            &mut d_drafts, n_tok, cfg.vocab_size,
+        )?;
+        drv.synchronize()?;
+        let p0 = drv.dtoh_copy(&d_pred0)?;
+        let dr = drv.dtoh_copy(&d_drafts)?;
+        for b in 0..batch {
+            let base = b * seq_len;
+            for t in 0..seq_len {
+                let idx = base + t;
+                if h_msk[idx] != 0 {
+                    p0_cnt += 1;
+                    if p0[idx] == h_tgt[idx] as u32 {
+                        p0_hits += 1;
                     }
-                    if cpred[i] == h_tgt[i] as u32 {
-                        csr_top1_hits[ci] += 1;
+                }
+                if t + nh < seq_len {
+                    let mut all_valid = h_msk[idx] != 0;
+                    for km in 0..nh {
+                        if h_msk[idx + km + 1] == 0 {
+                            all_valid = false;
+                        }
+                    }
+                    if all_valid {
+                        chain_cnt += 1;
+                        let mut acc_len = 0usize;
+                        for km in 0..nh {
+                            if dr[idx * nh + km] == h_tgt[idx + km + 1] as u32 {
+                                acc_len += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        chain_accept_sum += acc_len;
+                    }
+                }
+                for km in 0..nh {
+                    let shift = km + 1;
+                    if t + shift < seq_len && h_msk[idx + shift] != 0 {
+                        head_cnts[km] += 1;
+                        if dr[idx * nh + km] == h_tgt[idx + shift] as u32 {
+                            head_hits[km] += 1;
+                        }
                     }
                 }
             }
         }
     }
 
-    let acc = drv.dtoh_copy(&d_acc)?;
-    let full_nll = (acc[0] as f64) / (acc[1] as f64).max(1.0);
-    let full_top1_pct = 100.0 * (full_top1_hits as f64) / (active_cnt.max(1) as f64);
-    let tot_eval_toks = (eval_batches * n_tok) as f64;
-    let full_ms = full_time_s * 1000.0;
+    let p0_pct = 100.0 * p0_hits as f64 / p0_cnt.max(1) as f64;
+    let tf_mean_acc = chain_accept_sum as f64 / chain_cnt.max(1) as f64;
+    let head_strs: Vec<String> = (0..nh)
+        .map(|km| format!("k{}={:.2}%", km + 1, 100.0 * head_hits[km] as f64 / head_cnts[km].max(1) as f64))
+        .collect();
     println!(
-        "[CSR-EVAL BASE] model={} V={} tokens={} active={} | full_val_NLL={:.4} full_Top1={:.2}% | full_readout_time={:.2}ms ({:.2}M tok/s)",
-        model_path, cfg.vocab_size, eval_batches * n_tok, active_cnt, full_nll, full_top1_pct, full_ms,
-        tot_eval_toks / full_time_s.max(1e-9) / 1e6
+        "[MTP-EVAL TF] model={} gamma={} held_out_tokens={} | primary_Top1={:.2}% | {} | tf_mean_accept={:.3} (mean_tok_per_cycle={:.3})",
+        model_path, 1 + nh, p0_cnt, p0_pct, head_strs.join(" "), tf_mean_acc, 1.0 + tf_mean_acc
     );
-    for (ci, &(tk, _)) in csr_gpus.iter().enumerate() {
-        let agree_pct = 100.0 * (full_agree_cnt[ci] as f64) / (active_cnt.max(1) as f64);
-        let csr_top1_pct = 100.0 * (csr_top1_hits[ci] as f64) / (active_cnt.max(1) as f64);
-        let csr_ms = csr_time_s[ci] * 1000.0;
-        let speedup = full_time_s / csr_time_s[ci].max(1e-9);
-        println!(
-            "[CSR-EVAL topk={:2}] argmax_agree_vs_full={:.2}% | csr_Top1={:.2}% (vs full {:.2}%) | csr_time={:.2}ms ({:.2}M tok/s) | readout_speedup={:.2}x",
-            tk, agree_pct, csr_top1_pct, full_top1_pct, csr_ms, tot_eval_toks / csr_time_s[ci].max(1e-9) / 1e6, speedup
-        );
+
+    let experts = V10RoutedExperts(&loaded);
+    let n_prompts = 8usize;
+    let gen_steps = 24usize;
+    let mut ar_accept_sum = 0usize;
+    let mut ar_cycles = 0usize;
+    let mut ar_tokens_checked = 0usize;
+    let p_stride = (val_tokens.len().saturating_sub(64 + gen_steps)).max(1) / n_prompts;
+    for pi in 0..n_prompts {
+        let start = pi * p_stride;
+        let prompt_len = 32.min(val_tokens.len().saturating_sub(start + 2));
+        let mut st_ar = loaded.new_state();
+        let mut st_sp = loaded.new_state();
+        let mut last_tok = 0u32;
+        for &pt in &val_tokens[start..start + prompt_len] {
+            let (pred_a, _, _) = uor_r4_core::model::forward_step_exact_with(&loaded.base, &experts, &mut st_ar, pt as u32, SpeakerPhase::User, false);
+            let (pred_s, _, _) = uor_r4_core::model::forward_step_exact_with(&loaded.base, &experts, &mut st_sp, pt as u32, SpeakerPhase::User, false);
+            assert_eq!(pred_a, pred_s);
+            last_tok = pred_a;
+        }
+        let mut ar_out = Vec::with_capacity(gen_steps);
+        let mut tok_a = last_tok;
+        for _ in 0..gen_steps {
+            let (nxt, _, _) = uor_r4_core::model::forward_step_exact_with(&loaded.base, &experts, &mut st_ar, tok_a, SpeakerPhase::Assistant, false);
+            ar_out.push(nxt);
+            tok_a = nxt;
+        }
+        let mut sp_out = Vec::with_capacity(gen_steps);
+        let mut tok_s = last_tok;
+        while sp_out.len() < gen_steps {
+            let (chunk, acc) = speculative_verify_step(&loaded.base, &experts, &mut st_sp, tok_s, SpeakerPhase::Assistant, false);
+            ar_accept_sum += acc;
+            ar_cycles += 1;
+            tok_s = *chunk.last().unwrap();
+            let take = chunk.len().min(gen_steps - sp_out.len());
+            sp_out.extend_from_slice(&chunk[..take]);
+        }
+        assert_eq!(sp_out, ar_out, "speculative_verify_step != autoregressive exact output on prompt {pi}");
+        ar_tokens_checked += gen_steps;
     }
+    let ar_mean_acc = ar_accept_sum as f64 / ar_cycles.max(1) as f64;
+    println!(
+        "[MTP-EVAL AR] spec==AR {}/{} exact tokens (0 mismatches, {} cycles) | ar_mean_accept={:.3} (mean_tok_per_cycle={:.3})",
+        ar_tokens_checked, ar_tokens_checked, ar_cycles, ar_mean_acc, 1.0 + ar_mean_acc
+    );
     Ok(())
 }

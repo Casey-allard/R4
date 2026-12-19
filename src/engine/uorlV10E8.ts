@@ -35,6 +35,8 @@ export const HOPF2I_ZPHI_TABLES_FNV1A32 = 0xfb58_7cdd;
 
 export const UORL_V10_FLAG_TRAINED = 1 << 0;
 export const UORL_V10_FLAG_TOKENIZER_EMBEDDED = 1 << 1;
+/** Flags bit 2: the file appends a Phase 3 / P3-C MTP draft-head trailer after csr_readout (if present). */
+export const UORL_V10_FLAG_MTP = 1 << 2;
 /** Flags bit 3: the file appends a Phase 3 / P3-B 256-cell CSR readout trailer after moe_2i2i (if present). */
 export const UORL_V10_FLAG_CSR_READOUT = 1 << 3;
 /** Flags bit 4: the file appends a Stage 3C Product-Key `2I x 2I` router trailer (requiring `num_experts == 240`). */
@@ -52,6 +54,7 @@ export const UORL_V10_MEM_MODE_MAX = 10;
 export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_TRAINED |
   UORL_V10_FLAG_TOKENIZER_EMBEDDED |
+  UORL_V10_FLAG_MTP |
   UORL_V10_FLAG_CSR_READOUT |
   UORL_V10_FLAG_MOE_2I2I |
   UORL_V10_FLAG_S3_PRIMARY |
@@ -420,6 +423,7 @@ export interface UorlV10ExtHeader {
   readonly flags: number;
   readonly trained: boolean;
   readonly tokenizerEmbedded: boolean;
+  readonly mtp?: boolean;
   readonly csrReadout?: boolean;
   readonly moe2i2i?: boolean;
   readonly s3Primary: boolean;
@@ -819,6 +823,7 @@ export function parseUorlV10Sections(
     flags,
     trained,
     tokenizerEmbedded,
+    mtp: (flags & UORL_V10_FLAG_MTP) !== 0,
     csrReadout: (flags & UORL_V10_FLAG_CSR_READOUT) !== 0,
     moe2i2i: (flags & UORL_V10_FLAG_MOE_2I2I) !== 0,
     s3Primary: (flags & UORL_V10_FLAG_S3_PRIMARY) !== 0,
@@ -4105,4 +4110,313 @@ export function csrArgmaxVocabRowsInt4Ref(
   }
 
   return { bestTok, bestLogit };
+}
+
+// ============================================================================
+// PHASE 3 / P3-C: MULTI-TOKEN PREDICTION HEADS (UORL_V10_FLAG_MTP)
+// ============================================================================
+
+export const MTP_VERSION = 1;
+export const MTP_MIN_HEADS = 1;
+export const MTP_MAX_HEADS = 4;
+
+export interface UorlMtpConfig {
+  readonly version: number;
+  readonly numHeads: number;
+  readonly roDim: number;
+  readonly dModel: number;
+  proj: UorlCsrBitPlaneMatrix[];
+}
+
+/** Exact serialized byte length of an `MtpParams` trailer (`16`-byte header + `numHeads` bitplanes). */
+export function mtpTrailerBytes(numHeads: number, roDim: number, dModel: number): number {
+  const wpr = Math.ceil(dModel / 64);
+  return 16 + numHeads * (2 * roDim * wpr * 8 + roDim * 2);
+}
+
+export function validateMtpConfig(
+  cfg: UorlMtpConfig,
+  roDim: number,
+  dModel: number
+): void {
+  if (cfg.version !== MTP_VERSION) {
+    throw new Error(`mtp unsupported version ${cfg.version} (expected ${MTP_VERSION})`);
+  }
+  if (!Number.isInteger(cfg.numHeads) || cfg.numHeads < MTP_MIN_HEADS || cfg.numHeads > MTP_MAX_HEADS) {
+    throw new Error(`mtp num_heads=${cfg.numHeads} out of [${MTP_MIN_HEADS}..=${MTP_MAX_HEADS}]`);
+  }
+  if (roDim <= 0 || roDim % 64 !== 0) {
+    throw new Error(`mtp ro_dim=${roDim} must be a positive multiple of 64`);
+  }
+  if (dModel <= 0 || dModel % 64 !== 0) {
+    throw new Error(`mtp d_model=${dModel} must be a positive multiple of 64`);
+  }
+  if (cfg.roDim !== roDim) {
+    throw new Error(`mtp ro_dim=${cfg.roDim} != expected ${roDim}`);
+  }
+  if (cfg.dModel !== dModel) {
+    throw new Error(`mtp d_model=${cfg.dModel} != expected ${dModel}`);
+  }
+  if (cfg.proj.length !== cfg.numHeads) {
+    throw new Error(`mtp proj len ${cfg.proj.length} != num_heads ${cfg.numHeads}`);
+  }
+  const wpr = dModel / 64;
+  const expectedU32 = roDim * wpr * 2;
+  for (let k = 0; k < cfg.numHeads; k++) {
+    const m = cfg.proj[k];
+    if (
+      m.rows !== roDim ||
+      m.cols !== dModel ||
+      m.wordsPerRow !== wpr ||
+      m.posU32.length !== expectedU32 ||
+      m.negU32.length !== expectedU32 ||
+      m.rowScaleQ15.length !== roDim
+    ) {
+      throw new Error(
+        `mtp proj[${k}] shape mismatch: ${m.rows}x${m.cols} (wpr=${m.wordsPerRow}) vs ${roDim}x${dModel}`
+      );
+    }
+    for (let i = 0; i < expectedU32; i++) {
+      if ((m.posU32[i] & m.negU32[i]) !== 0) {
+        throw new Error(`mtp proj[${k}] word ${i >>> 1} has overlapping pos/neg bitplane bits`);
+      }
+    }
+  }
+}
+
+export function parseMtpTrailer(
+  bytes: Uint8Array,
+  dv: DataView,
+  start: number,
+  end: number,
+  roDim: number,
+  dModel: number
+): { config: UorlMtpConfig; byteLength: number } {
+  const avail = end - start;
+  if (avail < 16) {
+    throw new Error(`mtp header truncated: got ${avail} bytes, need >= 16`);
+  }
+  const version = dv.getUint32(start + 0, true);
+  const numHeads = dv.getUint32(start + 4, true);
+  const roDimHdr = dv.getUint32(start + 8, true);
+  const dHdr = dv.getUint32(start + 12, true);
+  if (version !== MTP_VERSION) {
+    throw new Error(`mtp unsupported version ${version}`);
+  }
+  if (numHeads < MTP_MIN_HEADS || numHeads > MTP_MAX_HEADS) {
+    throw new Error(`mtp num_heads=${numHeads} out of [${MTP_MIN_HEADS}..=${MTP_MAX_HEADS}]`);
+  }
+  if (roDim <= 0 || roDim % 64 !== 0 || roDimHdr !== roDim) {
+    throw new Error(`mtp ro_dim=${roDimHdr} mismatch (expected positive multiple of 64 == ${roDim})`);
+  }
+  if (dModel <= 0 || dModel % 64 !== 0 || dHdr !== dModel) {
+    throw new Error(`mtp d_model=${dHdr} mismatch (expected positive multiple of 64 == ${dModel})`);
+  }
+  const need = mtpTrailerBytes(numHeads, roDim, dModel);
+  if (avail !== need) {
+    throw new Error(`mtp trailer length mismatch: got ${avail}, expected ${need}`);
+  }
+  const wpr = dModel / 64;
+  const totalU32 = roDim * wpr * 2;
+  let pos = start + 16;
+  const proj: UorlCsrBitPlaneMatrix[] = [];
+  for (let k = 0; k < numHeads; k++) {
+    const posU32 = new Uint32Array(totalU32);
+    for (let i = 0; i < totalU32; i++) {
+      posU32[i] = dv.getUint32(pos, true);
+      pos += 4;
+    }
+    const negU32 = new Uint32Array(totalU32);
+    for (let i = 0; i < totalU32; i++) {
+      negU32[i] = dv.getUint32(pos, true);
+      pos += 4;
+    }
+    const rowScaleQ15 = new Int16Array(roDim);
+    for (let i = 0; i < roDim; i++) {
+      rowScaleQ15[i] = dv.getInt16(pos, true);
+      pos += 2;
+    }
+    proj.push({ rows: roDim, cols: dModel, wordsPerRow: wpr, posU32, negU32, rowScaleQ15 });
+  }
+  if (pos !== start + need || pos > bytes.byteLength) {
+    throw new Error(`mtp internal cursor mismatch: ${pos} != ${start + need}`);
+  }
+  const config: UorlMtpConfig = { version, numHeads, roDim: roDimHdr, dModel: dHdr, proj };
+  validateMtpConfig(config, roDim, dModel);
+  return { config, byteLength: need };
+}
+
+export function writeMtpTrailer(
+  dv: DataView,
+  start: number,
+  cfg: UorlMtpConfig,
+  roDim: number,
+  dModel: number
+): number {
+  validateMtpConfig(cfg, roDim, dModel);
+  const need = mtpTrailerBytes(cfg.numHeads, roDim, dModel);
+  let pos = start;
+  dv.setUint32(pos + 0, cfg.version >>> 0, true);
+  dv.setUint32(pos + 4, cfg.numHeads >>> 0, true);
+  dv.setUint32(pos + 8, cfg.roDim >>> 0, true);
+  dv.setUint32(pos + 12, cfg.dModel >>> 0, true);
+  pos += 16;
+  for (let k = 0; k < cfg.numHeads; k++) {
+    const m = cfg.proj[k];
+    for (let i = 0; i < m.posU32.length; i++) {
+      dv.setUint32(pos, m.posU32[i] >>> 0, true);
+      pos += 4;
+    }
+    for (let i = 0; i < m.negU32.length; i++) {
+      dv.setUint32(pos, m.negU32[i] >>> 0, true);
+      pos += 4;
+    }
+    for (let i = 0; i < roDim; i++) {
+      dv.setInt16(pos, m.rowScaleQ15[i], true);
+      pos += 2;
+    }
+  }
+  if (pos !== start + need) {
+    throw new Error(`mtp write cursor mismatch: ${pos} != ${start + need}`);
+  }
+  return need;
+}
+
+function isqrtBigIntMtp(n: bigint): bigint {
+  if (n <= 0n) return 0n;
+  let x = 1n << BigInt((n.toString(2).length + 1) >>> 1);
+  while (true) {
+    const nx = (x + n / x) >> 1n;
+    if (nx >= x) return x;
+    x = nx;
+  }
+}
+
+function rmsNormQ8Mtp(x: Int32Array, out: Int32Array): void {
+  const n = x.length;
+  const denomN = BigInt(Math.max(1, n));
+  let sum = 0n;
+  for (let i = 0; i < n; i++) sum += BigInt(x[i]);
+  const mean = sum / denomN;
+  let sumSq = 0n;
+  for (let i = 0; i < n; i++) {
+    const c = BigInt(x[i]) - mean;
+    sumSq += c * c;
+  }
+  const meanSq = sumSq / denomN + 64n;
+  let rms = isqrtBigIntMtp(meanSq);
+  if (rms < 1n) rms = 1n;
+  const invRmsQ24 = (256n << 16n) / rms;
+  for (let i = 0; i < n; i++) {
+    const c = BigInt(x[i]) - mean;
+    let v = (c * invRmsQ24) >> 16n;
+    if (v > 2047n) v = 2047n;
+    else if (v < -2048n) v = -2048n;
+    out[i] = Number(v);
+  }
+}
+
+function encodeInt4BitPlaneMtp(x: Int32Array, posOut: Uint32Array, negOut: Uint32Array): void {
+  posOut.fill(0);
+  negOut.fill(0);
+  const n = x.length;
+  const u32PerRow = Math.ceil(n / 64) * 2;
+  for (let i = 0; i < n; i++) {
+    const v = x[i];
+    if (v === 0) continue;
+    const isNeg = v < 0;
+    const mag = isNeg ? -v : v;
+    let q = (mag * 3 + 128) >> 8;
+    if (q > 7) q = 7;
+    if (q === 0) continue;
+    const w = i >>> 5;
+    const bit = 1 << (i & 31);
+    const dst = isNeg ? negOut : posOut;
+    if ((q & 1) !== 0) dst[w] = (dst[w] | bit) >>> 0;
+    if ((q & 2) !== 0) dst[u32PerRow + w] = (dst[u32PerRow + w] | bit) >>> 0;
+    if ((q & 4) !== 0) dst[2 * u32PerRow + w] = (dst[2 * u32PerRow + w] | bit) >>> 0;
+  }
+}
+
+/**
+ * Pure-integer multi-token draft projections from final post-backbone `actPos`/`actNeg`
+ * (zero floats, zero softmax). Bit-exact mirror of `uor_r4_core::p3c_mtp_rlvr::mtp_draft_tokens_exact`.
+ */
+export function mtpDraftTokensRef(
+  mtp: UorlMtpConfig,
+  actPos: Uint32Array,
+  actNeg: Uint32Array,
+  vocabRows: UorlCsrBitPlaneMatrix,
+  vocabBiasQ8: Int16Array,
+  csrReadout?: UorlCsrReadoutConfig | null
+): number[] {
+  const roDim = mtp.roDim;
+  const vocab = vocabRows.rows;
+  const u32PerRo = Math.ceil(roDim / 64) * 2;
+  const tmpRoVec = new Int32Array(roDim);
+  const tmpRoNormed = new Int32Array(roDim);
+  const tmpRoPos = new Uint32Array(3 * u32PerRo);
+  const tmpRoNeg = new Uint32Array(3 * u32PerRo);
+  const drafts: number[] = [];
+  for (let k = 0; k < mtp.numHeads; k++) {
+    const mat = mtp.proj[k];
+    for (let r = 0; r < roDim; r++) {
+      const raw = dotCsrInt4RowU32(mat, r, actPos, actNeg);
+      let v = (BigInt(raw) * BigInt(mat.rowScaleQ15[r])) >> 8n;
+      if (v > 4096n) v = 4096n;
+      else if (v < -4096n) v = -4096n;
+      tmpRoVec[r] = Number(v);
+    }
+    rmsNormQ8Mtp(tmpRoVec, tmpRoNormed);
+    encodeInt4BitPlaneMtp(tmpRoNormed, tmpRoPos, tmpRoNeg);
+    if (csrReadout) {
+      drafts.push(
+        csrArgmaxVocabRowsInt4Ref(csrReadout, vocabRows, vocabBiasQ8, tmpRoPos, tmpRoNeg, null).bestTok
+      );
+    } else {
+      let bestTok = 0;
+      let bestLogit = -2147483648;
+      for (let row = 0; row < vocab; row++) {
+        const raw = dotCsrInt4RowU32(vocabRows, row, tmpRoPos, tmpRoNeg);
+        const logit =
+          (Number((BigInt(raw) * BigInt(vocabRows.rowScaleQ15[row])) >> 8n) + vocabBiasQ8[row]) | 0;
+        if (logit > bestLogit) {
+          bestLogit = logit;
+          bestTok = row;
+        }
+      }
+      drafts.push(bestTok);
+    }
+  }
+  return drafts;
+}
+
+/**
+ * Bit-exact pure-integer speculative drafter + verifier step.
+ * Mirrors `uor_r4_core::p3c_mtp_rlvr::speculative_verify_step`: emits `pred0` plus verified
+ * speculative continuation tokens up to the first draft mismatch (inclusive of the exact
+ * replacement token), guaranteed identical to sequential autoregressive decode.
+ */
+export function speculativeVerifyStepRef(
+  forwardOne: (tok: number) => number,
+  draftFromCurrentState: () => number[],
+  inputTok: number
+): { emitted: number[]; accepted: number } {
+  const pred0 = forwardOne(inputTok);
+  const emitted = [pred0];
+  const drafts = draftFromCurrentState();
+  let curTok = pred0;
+  let accepted = 0;
+  for (let i = 0; i < drafts.length; i++) {
+    const d = drafts[i];
+    const nextPred = forwardOne(curTok);
+    emitted.push(nextPred);
+    if (nextPred === d) {
+      accepted++;
+      curTok = d;
+    } else {
+      break;
+    }
+  }
+  return { emitted, accepted };
 }
