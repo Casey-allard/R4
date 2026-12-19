@@ -9,6 +9,7 @@ pub mod model;
 pub mod s3_harmonics;
 pub mod stage2c;
 pub mod stage3;
+pub mod stage3c;
 pub mod tilebank;
 pub mod v10;
 pub mod v9;
