@@ -19,8 +19,8 @@ import {
 } from './agentToolHarness.ts';
 import { OPEN_WEIGHTS_PRESETS } from './safetensorsConverter.ts';
 
-test('AGENT_TOOL_REGISTRY exposes all 22 non-Google Antigravity & GitHub tools', () => {
-  assert.equal(AGENT_TOOL_REGISTRY.length, 22);
+test('AGENT_TOOL_REGISTRY exposes all 25 non-Google Antigravity & GitHub tools', () => {
+  assert.equal(AGENT_TOOL_REGISTRY.length, 25);
   const names = new Set<string>(AGENT_TOOL_REGISTRY.map((t) => t.name));
   for (const required of [
     'workspace_list',
@@ -33,6 +33,9 @@ test('AGENT_TOOL_REGISTRY exposes all 22 non-Google Antigravity & GitHub tools',
     'python_exec',
     'task_plan',
     'spawn_subagent',
+    'update_focus',
+    'ask_question',
+    'schedule_task',
     'artifact_write',
     'web_search',
     'github_fetch',

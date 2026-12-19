@@ -1,0 +1,72 @@
+ 18:29:04 up 3 days, 22:13,  8 users,  load average: 0.70, 2.06, 6.04
+--- MODEL: P4A-15k-4k ---
+OLD_1W: { tps: 459.45, min: 456.27, max: 461.78 }
+NEW_1W: {
+  greedy_exact_median_tps: 522.06,
+  min: 521.29,
+  max: 522.36,
+  exact_vs_old: true,
+  spec_default_median_tps: 520.57,
+  spec_exact_vs_old: true,
+  spec_acc: '45/46'
+}
+POOL_W4: {
+  workers_used: 4,
+  mode: 'node-worker-threads',
+  total_tokens: 512,
+  ms: 287.84,
+  tok_s: 1778.78,
+  exact_match: true
+}
+POOL_W8: {
+  workers_used: 8,
+  mode: 'node-worker-threads',
+  total_tokens: 512,
+  ms: 152.24,
+  tok_s: 3363.09,
+  exact_match: true
+}
+POOL_W16: {
+  workers_used: 16,
+  mode: 'node-worker-threads',
+  total_tokens: 512,
+  ms: 125.28,
+  tok_s: 4086.86,
+  exact_match: true
+}
+--- MODEL: P4C-RLVR-32k ---
+OLD_1W: { tps: 439.85, min: 434.2, max: 440.82 }
+NEW_1W: {
+  greedy_exact_median_tps: 518.03,
+  min: 517.08,
+  max: 518.27,
+  exact_vs_old: true,
+  spec_default_median_tps: 510.5,
+  spec_exact_vs_old: true,
+  spec_acc: '1/32'
+}
+POOL_W4: {
+  workers_used: 4,
+  mode: 'node-worker-threads',
+  total_tokens: 512,
+  ms: 295.55,
+  tok_s: 1732.38,
+  exact_match: true
+}
+POOL_W8: {
+  workers_used: 8,
+  mode: 'node-worker-threads',
+  total_tokens: 512,
+  ms: 175.07,
+  tok_s: 2924.6,
+  exact_match: true
+}
+POOL_W16: {
+  workers_used: 16,
+  mode: 'node-worker-threads',
+  total_tokens: 512,
+  ms: 119.46,
+  tok_s: 4285.94,
+  exact_match: true
+}
+ 18:29:16 up 3 days, 22:13,  7 users,  load average: 0.90, 2.06, 6.00

@@ -4031,7 +4031,9 @@ export function csrArgmaxVocabRowsInt4Ref(
   vocabBiasQ8: Int16Array,
   roPos: Uint32Array,
   roNeg: Uint32Array,
-  recalledNext: number | null = null
+  recalledNext: number | null = null,
+  penaltyOcc?: ReadonlyMap<number, number> | null,
+  penaltyQ8 = 0
 ): { bestTok: number; bestLogit: number } {
   const vocab = vocabRows.rows;
   const k = Math.max(CSR_MIN_TOPK, Math.min(CSR_NUM_CELLS, csr.topKCells));
@@ -4070,10 +4072,14 @@ export function csrArgmaxVocabRowsInt4Ref(
     for (let pos = start; pos < end; pos++) {
       const tok = csr.cellTokens[pos];
       const raw = dotCsrInt4RowU32(vocabRows, tok, roPos, roNeg);
-      const logit =
+      let logit =
         (Number((BigInt(raw) * BigInt(vocabRows.rowScaleQ15[tok])) >> 8n) +
           vocabBiasQ8[tok]) |
         0;
+      if (penaltyOcc && penaltyQ8 > 0) {
+        const occ = penaltyOcc.get(tok) ?? 0;
+        if (occ > 0) logit = (logit - occ * penaltyQ8) | 0;
+      }
       if (!found || logit > bestLogit || (logit === bestLogit && tok < bestTok)) {
         bestLogit = logit;
         bestTok = tok;
@@ -4085,10 +4091,14 @@ export function csrArgmaxVocabRowsInt4Ref(
   if (!found && vocab > 0) {
     for (let row = 0; row < vocab; row++) {
       const raw = dotCsrInt4RowU32(vocabRows, row, roPos, roNeg);
-      const logit =
+      let logit =
         (Number((BigInt(raw) * BigInt(vocabRows.rowScaleQ15[row])) >> 8n) +
           vocabBiasQ8[row]) |
         0;
+      if (penaltyOcc && penaltyQ8 > 0) {
+        const occ = penaltyOcc.get(row) ?? 0;
+        if (occ > 0) logit = (logit - occ * penaltyQ8) | 0;
+      }
       if (!found || logit > bestLogit || (logit === bestLogit && row < bestTok)) {
         bestLogit = logit;
         bestTok = row;

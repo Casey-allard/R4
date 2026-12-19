@@ -558,7 +558,11 @@ export function ModelsView({
     setUorlError(null);
     setOpfsStatusMsg(`Reading ${pkg.filename} (${pkg.uniqueChunkCount} UOR-ADDR chunks) in Worker…`);
     try {
-      if (pkg.packageKind === 'uor-tile-bank' || pkg.filename.toLowerCase().endsWith('.uort')) {
+      if (
+        pkg.packageKind === 'uor-tile-bank' ||
+        pkg.packageKind === 'uor-tile-bank-v2' ||
+        pkg.filename.toLowerCase().endsWith('.uort')
+      ) {
         const res = await loadTileBankFromOpfsWithWorker(pkg.id);
         await refreshOpfsCatalog();
         setOpfsStatusMsg(
@@ -648,14 +652,15 @@ export function ModelsView({
     setIsDragging(false);
     const files = Array.from(e.dataTransfer.files ?? []);
     for (const file of files) {
-      if (file.name.toLowerCase().endsWith('.uor-lut')) {
+      const lowerName = file.name.toLowerCase();
+      if (lowerName.endsWith('.uor-lut') || lowerName.endsWith('.uort')) {
         void file
           .arrayBuffer()
           .then((buf) => loadUorlBytes(buf, file.name))
           .catch((err) => {
             setUorlError(err instanceof Error ? err.message : String(err));
           });
-      } else if (file.name.toLowerCase().endsWith('.json')) {
+      } else if (lowerName.endsWith('.json')) {
         onImportD11DraftFile(file);
       } else {
         onImportBinaryFile(file);
@@ -1010,6 +1015,21 @@ export function ModelsView({
                             : 'Bit-Exact Integer'}
                         {latestNativeSession?.workerClient ? ' · Worker' : ''}
                       </span>
+                      {uorlReport.header.vocabSize >= 1024 && (
+                        <span className="rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--studio-text-secondary)]">
+                          {Math.round(uorlReport.header.vocabSize / 1024)}k vocab
+                        </span>
+                      )}
+                      {latestNativeSession?.v2Model?.csrReadout && (
+                        <span className="rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--studio-accent-ink)]">
+                          CSR top-{latestNativeSession.v2Model.csrReadout.topKCells}
+                        </span>
+                      )}
+                      {latestNativeSession?.v2Model?.mtp && (
+                        <span className="rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--studio-accent-ink)]">
+                          MTP γ={1 + latestNativeSession.v2Model.mtp.numHeads}
+                        </span>
+                      )}
                     </div>
                     <span
                       className={`font-mono text-[11px] ${
@@ -1481,6 +1501,58 @@ export function ModelsView({
                       </div>
                     </div>
 
+                    {/* Multi-Domain UORT v2, P4 Serving Metadata & Parallel WASM Pool */}
+                    {(() => {
+                      const v2m = opfsTelemetry.uortV2Manifest ?? null;
+                      const p4m = opfsTelemetry.p4ServingMeta ?? null;
+                      const pool = opfsTelemetry.parallelPool ?? null;
+                      const formatParams = (p: number) =>
+                        p >= 1e9 ? `${(p / 1e9).toFixed(1)}B` : p >= 1e6 ? `${(p / 1e6).toFixed(1)}M` : `${p}`;
+                      const formatGb = (bytes: number) => `${(bytes / (1024 ** 3)).toFixed(2)} GB`;
+                      return (
+                        <div
+                          data-testid="opfs-uort-v2-panel"
+                          className="grid grid-cols-1 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-3"
+                        >
+                          <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                            <div className="text-[10px] text-[var(--studio-text-muted)]">UORT v2 Domains</div>
+                            <div className="font-semibold text-[var(--studio-text-primary)]">
+                              {v2m ? `${v2m.domainsLoaded} / ${v2m.totalDomains} domains` : 'Standby'}
+                            </div>
+                            <div className="text-[10px] text-[var(--studio-text-muted)]">
+                              {v2m
+                                ? `${formatParams(v2m.addressableParams)} addr · ${formatGb(v2m.totalPackageBytes)} / ${formatGb(v2m.hotCoreBytes)} hot · ${v2m.effectiveBitsPerWeight.toFixed(2)} bpw`
+                                : 'No v2 manifest loaded'}
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                            <div className="text-[10px] text-[var(--studio-text-muted)]">P4 Readout / MTP</div>
+                            <div className="font-semibold text-[var(--studio-text-primary)]">
+                              {p4m
+                                ? `${p4m.vocabSize >= 1024 ? `${Math.round(p4m.vocabSize / 1024)}k` : p4m.vocabSize} · ${p4m.csrActive ? `CSR top-${p4m.csrTopK}` : 'Full vocab'}`
+                                : 'Standby'}
+                            </div>
+                            <div className="text-[10px] text-[var(--studio-text-muted)]">
+                              {p4m && p4m.mtpHeads > 0
+                                ? `MTP γ=${1 + p4m.mtpHeads}${p4m.mtpAcceptRate !== null ? ` · ${(p4m.mtpAcceptRate * 100).toFixed(0)}% acc` : ''}${p4m.mtpTokPerCycle !== null ? ` · ${p4m.mtpTokPerCycle.toFixed(2)} tok/cyc` : ''}`
+                                : 'No MTP heads active'}
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                            <div className="text-[10px] text-[var(--studio-text-muted)]">WASM Worker Pool</div>
+                            <div className="font-semibold text-[var(--studio-text-primary)]">
+                              {pool && pool.workersUsed > 0 ? `W=${pool.workersUsed} · ${pool.mode}` : 'Standby'}
+                            </div>
+                            <div className="text-[10px] text-[var(--studio-text-muted)]">
+                              {pool && pool.aggregateTokensPerSec !== null
+                                ? `${Math.round(pool.aggregateTokensPerSec).toLocaleString()} tok/s agg`
+                                : 'No pool measurement yet'}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
                       <span>
                         {isOpfsSupported()
@@ -1517,9 +1589,17 @@ export function ModelsView({
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5 truncate font-mono text-[11px] font-medium text-[var(--studio-text-primary)]">
                                   <span className="truncate">{pkg.filename}</span>
-                                  {pkg.packageKind === 'uor-tile-bank' && (
+                                  {(pkg.packageKind === 'uor-tile-bank' ||
+                                    pkg.packageKind === 'uor-tile-bank-v2') && (
                                     <span className="shrink-0 rounded border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1 py-0.2 text-[9px] text-[var(--studio-accent-ink)]">
-                                      UOR-ADDR 8×8
+                                      {pkg.packageKind === 'uor-tile-bank-v2'
+                                        ? 'UORT v2'
+                                        : 'UOR-ADDR 8×8'}
+                                    </span>
+                                  )}
+                                  {pkg.packageKind === 'uor-manifest-v2' && (
+                                    <span className="shrink-0 rounded border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1 py-0.2 text-[9px] text-[var(--studio-accent-ink)]">
+                                      MANIFEST v2
                                     </span>
                                   )}
                                 </div>
@@ -1531,6 +1611,9 @@ export function ModelsView({
                                   · {formatCompactBytes(pkg.totalBytes)} · {pkg.uniqueChunkCount} chunk(s)
                                   {pkg.tileBankStats
                                     ? ` · ${pkg.tileBankStats.dedupRatio.toFixed(1)}× dedup`
+                                    : ''}
+                                  {pkg.v2DomainMeta
+                                    ? ` · ${pkg.v2DomainMeta.domainName} (${pkg.v2DomainMeta.totalDomains} dom)`
                                     : ''}
                                 </div>
                               </div>

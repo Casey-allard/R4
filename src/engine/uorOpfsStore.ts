@@ -20,7 +20,20 @@ export const UOR_OPFS_MANIFEST_FILE = 'manifest.json';
 export const DEFAULT_UOR_OPFS_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB
 export const DEFAULT_HOT_CACHE_BUDGET_BYTES = 512 * 1024 * 1024; // 512 MiB
 
-export type OpfsPackageKind = 'uor-lut' | 'uor-tile-bank';
+export type OpfsPackageKind =
+  | 'uor-lut'
+  | 'uor-tile-bank'
+  | 'uor-tile-bank-v2'
+  | 'uor-manifest-v2';
+
+export interface OpfsV2DomainMeta {
+  readonly domainName: string;
+  readonly domainIndex?: number;
+  readonly totalDomains: number;
+  readonly effectiveParams?: number;
+  readonly hotCoreBytes?: number;
+  readonly effectiveBitsPerWeight?: number;
+}
 
 export interface OpfsTileBankStats {
   readonly uniqueTiles: number;
@@ -42,6 +55,7 @@ export interface OpfsPackageMeta {
   readonly hotCoreBytes?: number;
   readonly chunkSizeBytes?: number;
   readonly tileBankStats?: OpfsTileBankStats;
+  readonly v2DomainMeta?: OpfsV2DomainMeta;
 }
 
 export interface OpfsStoredPackage {
@@ -60,6 +74,7 @@ export interface OpfsStoredPackage {
   readonly dedupSavedBytes: number;
   readonly packageSha256: string;
   readonly tileBankStats?: OpfsTileBankStats;
+  readonly v2DomainMeta?: OpfsV2DomainMeta;
   readonly savedAtIso: string;
   readonly lastUsedIso: string;
 }
@@ -396,6 +411,7 @@ export async function savePackageToOpfs(
     dedupSavedBytes,
     packageSha256,
     ...(meta.tileBankStats ? { tileBankStats: meta.tileBankStats } : {}),
+    ...(meta.v2DomainMeta ? { v2DomainMeta: meta.v2DomainMeta } : {}),
     savedAtIso: nowIso,
     lastUsedIso: nowIso,
   };
@@ -740,6 +756,31 @@ export class OpfsChunkPager {
   }
 }
 
+export interface OpfsUortV2ManifestTelemetry {
+  readonly totalDomains: number;
+  readonly domainsLoaded: number;
+  readonly addressableParams: number;
+  readonly totalPackageBytes: number;
+  readonly hotCoreBytes: number;
+  readonly effectiveBitsPerWeight: number;
+  readonly activeDomainNames?: readonly string[];
+}
+
+export interface OpfsP4ServingMeta {
+  readonly vocabSize: number;
+  readonly csrActive: boolean;
+  readonly csrTopK: number;
+  readonly mtpHeads: number;
+  readonly mtpAcceptRate: number | null;
+  readonly mtpTokPerCycle: number | null;
+}
+
+export interface OpfsParallelPoolTelemetry {
+  readonly workersUsed: number;
+  readonly mode: 'shared-sab' | 'worker-pool' | 'single-worker' | 'idle';
+  readonly aggregateTokensPerSec: number | null;
+}
+
 export interface OpfsRuntimeTelemetrySnapshot {
   readonly pager: OpfsChunkPagerStats;
   readonly activeTileBank: {
@@ -751,6 +792,9 @@ export interface OpfsRuntimeTelemetrySnapshot {
     readonly matrixCount: number;
     readonly compression: OpfsTileBankStats;
   } | null;
+  readonly uortV2Manifest?: OpfsUortV2ManifestTelemetry | null;
+  readonly p4ServingMeta?: OpfsP4ServingMeta | null;
+  readonly parallelPool?: OpfsParallelPoolTelemetry | null;
   readonly decodeBatchSize: number;
   readonly totalBatchedTokens: number;
   readonly totalDecodeBatches: number;
@@ -773,6 +817,9 @@ function createInitialOpfsRuntimeTelemetry(): OpfsRuntimeTelemetrySnapshot {
       hitRate: 0,
     },
     activeTileBank: null,
+    uortV2Manifest: null,
+    p4ServingMeta: null,
+    parallelPool: null,
     decodeBatchSize: 6,
     totalBatchedTokens: 0,
     totalDecodeBatches: 0,

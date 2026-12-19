@@ -5,9 +5,13 @@ import {
   createMemoryOpfsBackend,
   deleteOpfsPackage,
   formatUorAddr,
+  getLatestOpfsRuntimeTelemetry,
   getOpfsStorageStats,
   loadPackageBytesFromOpfs,
+  publishOpfsRuntimeTelemetry,
+  resetOpfsRuntimeTelemetryForTests,
   savePackageToOpfs,
+  subscribeOpfsRuntimeTelemetry,
 } from './uorOpfsStore.ts';
 
 function makeDeterministicBytes(len: number, seed: number): Uint8Array {
@@ -145,4 +149,90 @@ test('loadPackageBytesFromOpfs streams through shared OpfsChunkPager and hits ho
   assert.equal(warm.pagerStats?.hits, 3);
   assert.equal(warm.pagerStats?.bytesReadFromCache, 6144);
   assert.equal(warm.pagerStats?.hitRate, 0.5);
+});
+
+test('UORT v2 multi-domain package kinds and P4/pool telemetry publish/subscribe cleanly', async () => {
+  const backend = createMemoryOpfsBackend();
+  const raw = makeDeterministicBytes(4096, 2026);
+  const savedV2 = await savePackageToOpfs(
+    raw,
+    {
+      filename: 'math-domain.uort',
+      version: 2,
+      packageKind: 'uor-tile-bank-v2',
+      v2DomainMeta: {
+        domainName: 'math',
+        domainIndex: 0,
+        totalDomains: 45,
+        effectiveParams: 509_600_000_000,
+        hotCoreBytes: 812 * 1024 * 1024,
+        effectiveBitsPerWeight: 0.11,
+      },
+    },
+    { backend }
+  );
+  assert.equal(savedV2.packageKind, 'uor-tile-bank-v2');
+  assert.equal(savedV2.v2DomainMeta?.domainName, 'math');
+  assert.equal(savedV2.v2DomainMeta?.totalDomains, 45);
+
+  const savedManifest = await savePackageToOpfs(
+    new TextEncoder().encode('{"schema":"uort-v2","domains":45}'),
+    {
+      filename: 'manifest-v2.json',
+      version: 2,
+      packageKind: 'uor-manifest-v2',
+    },
+    { backend }
+  );
+  assert.equal(savedManifest.packageKind, 'uor-manifest-v2');
+
+  resetOpfsRuntimeTelemetryForTests();
+  const initial = getLatestOpfsRuntimeTelemetry();
+  assert.equal(initial.uortV2Manifest, null);
+  assert.equal(initial.p4ServingMeta, null);
+  assert.equal(initial.parallelPool, null);
+
+  const seen: number[] = [];
+  const unsub = subscribeOpfsRuntimeTelemetry((snap) => {
+    seen.push(snap.uortV2Manifest?.domainsLoaded ?? -1);
+  });
+
+  publishOpfsRuntimeTelemetry({
+    uortV2Manifest: {
+      totalDomains: 45,
+      domainsLoaded: 3,
+      addressableParams: 509_600_000_000,
+      totalPackageBytes: 4_800_000_000,
+      hotCoreBytes: 850_000_000,
+      effectiveBitsPerWeight: 0.11,
+      activeDomainNames: ['math', 'code', 'science'],
+    },
+    p4ServingMeta: {
+      vocabSize: 32768,
+      csrActive: true,
+      csrTopK: 8,
+      mtpHeads: 3,
+      mtpAcceptRate: 0.72,
+      mtpTokPerCycle: 2.88,
+    },
+    parallelPool: {
+      workersUsed: 4,
+      mode: 'shared-sab',
+      aggregateTokensPerSec: 1840.5,
+    },
+  });
+
+  unsub();
+  assert.deepEqual(seen, [3]);
+  const latest = getLatestOpfsRuntimeTelemetry();
+  assert.equal(latest.uortV2Manifest?.totalDomains, 45);
+  assert.equal(latest.p4ServingMeta?.vocabSize, 32768);
+  assert.equal(latest.p4ServingMeta?.csrTopK, 8);
+  assert.equal(latest.p4ServingMeta?.mtpHeads, 3);
+  assert.equal(latest.parallelPool?.workersUsed, 4);
+  assert.equal(latest.parallelPool?.mode, 'shared-sab');
+  assert.equal(latest.parallelPool?.aggregateTokensPerSec, 1840.5);
+
+  resetOpfsRuntimeTelemetryForTests();
+  assert.equal(getLatestOpfsRuntimeTelemetry().uortV2Manifest, null);
 });

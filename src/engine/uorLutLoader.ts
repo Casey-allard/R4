@@ -2234,6 +2234,19 @@ export function forwardStepWithRepPenaltyUorlV2(
     occMap.set(t, (occMap.get(t) ?? 0) + 1);
   }
 
+  if (model.csrReadout) {
+    return csrArgmaxVocabRowsInt4Ref(
+      model.csrReadout,
+      model.vocabRows,
+      model.vocabBiasQ8,
+      state.roPos,
+      state.roNeg,
+      null,
+      occMap,
+      penaltyQ8
+    ).bestTok;
+  }
+
   let bestTok = 0;
   let bestLogit = -2147483648;
   for (let row = 0; row < vocab; row++) {

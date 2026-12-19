@@ -2558,3 +2558,201 @@ test('P3-C MTP: trailer formula, standalone + ALL 5 Pillars+CSR+MTP round-trip, 
     assert.deepEqual(sp.tokens, arToks, 'All5+CSR+MTP speculative decode diverged from autoregressive!');
   }
 });
+
+test('P4-D WASM SIMD128: penalized CSR fast path, in-WASM greedyDecodeExact, and B=4 S3Primary wraparound rollback', () => {
+  // 1. All 5 Pillars + CSR + MTP across t=0..80 (crosses S^3 Primary W=64 ring wraparound!)
+  //    Checks:
+  //    - greedyDecodeExact == forwardStep == scalar BigInt (token-for-token + final carrier)
+  //    - speculativeGenerateExact (with speculativeBatch4Active == true!) == forwardStep
+  //      token-for-token + final carrier + s3States + s3PrimaryStates ring buffer!
+  //    - forwardStepWithRepPenaltyUorlV2 with CSR active == scalar BigInt CSR rep penalty!
+  const rng = makeRng(0x9b9b_1234);
+  const dModel = 64, expertInter = 64, sharedInter = 64, numHeads = 4, numBlocks = 2;
+  const numExperts = 240, vocabSize = 512, roDim = 64, kTiles = 4, shModes = 16;
+  const qkDim = numHeads * shModes;
+  const upCbI8 = Array.from({ length: numBlocks }, (_, b) =>
+    new Int8Array(kTiles * 16).map((_, i) => (((i * 29 + b * 17) % 121) - 60))
+  );
+  const downCbI8 = Array.from({ length: numBlocks }, (_, b) =>
+    new Int8Array(kTiles * 16).map((_, i) => (((i * 19 + b * 13) % 121) - 60))
+  );
+  const tile4Codebooks: UorlTile4CodebooksConfig = { version: 1, kTiles, upCbI8, downCbI8 };
+  const half = roDim / 2;
+  const moe2i2i: UorlMoE2I2IConfig = {
+    version: 1, roDim, microInter: expertInter, cBaseQ15: 32768, cDeltaQ15: 16384,
+    blocks: Array.from({ length: numBlocks }, () => ({
+      roDim,
+      wR1Q12: makeI16(120 * half, 200, rng),
+      wR2Q12: makeI16(120 * half, 200, rng),
+      b1Q12: new Int32Array(120).map((_, i) => ((i * 7) % 11) - 5),
+      b2Q12: new Int32Array(120).map((_, i) => ((i * 5) % 11) - 5),
+    })),
+  };
+  const s3Primary: UorlS3PrimaryConfig = {
+    version: S3_PRIMARY_VERSION, window: S3_PRIMARY_WINDOW, lMax: 8, couplingKQ15: S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
+    blocks: Array.from({ length: numBlocks }, () => ({
+      wRotorQ15: makeI16(numHeads * 3 * 16, 4096, rng),
+      omegaHeadQ15: makeI16(numHeads, 1024, rng),
+      classTableQ10: makeI16(numHeads * S3_PRIMARY_NUM_2I_CLASSES, 512, rng),
+      gateS3Q10: makeI16(numHeads, 512, rng),
+    })),
+  };
+  const csrCfg = buildSyntheticCsrConfig(vocabSize, roDim, 4, 0x4242_abcd, false);
+  const mtpCfg = buildSyntheticMtpConfig(3, roDim, dModel, 0xcafe_babe);
+  const gpm = (expertInter * dModel) / UORL_V10_TILE4_GROUP_SIZE;
+  const tg = numBlocks * numExperts * 2 * gpm;
+  const planes = computeV10ExpertPlaneOffsets(0, tg, UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+  const planeI = new Uint8Array(tg * 32);
+  const planeQ = new Uint8Array(tg * 2);
+  const planeG = new Uint16Array(tg);
+  const idv = new DataView(planeI.buffer);
+  const qdv = new DataView(planeQ.buffer);
+  for (let g = 0; g < tg; g++) {
+    if ((g % 3) === 0) {
+      let qm = 0;
+      for (let s = 0; s < 16; s++) {
+        const qt = 1 + ((g + s) % 7);
+        const pk = packSlot4x4((g + s) % kTiles, (g * 3 + s) % 24, (g + s * 5) & 15, qt);
+        idv.setUint16(g * 32 + s * 2, pk & 0xffff, true);
+        qm |= ((qt >> 2) & 1) << s;
+      }
+      qdv.setUint16(g * 2, qm, true);
+      planeG[g] = 100 + (g % 500);
+    }
+  }
+  const tokJson = '{}';
+  const tokSha = sha256HexSyncV10(new TextEncoder().encode(tokJson));
+  const flags =
+    UORL_V10_FLAG_TOKENIZER_EMBEDDED |
+    UORL_V10_FLAG_MTP |
+    UORL_V10_FLAG_CSR_READOUT |
+    UORL_V10_FLAG_MOE_2I2I |
+    UORL_V10_FLAG_S3_PRIMARY |
+    UORL_V10_FLAG_MEM_MODE |
+    (10 << UORL_V10_MEM_MODE_SHIFT);
+  const manifestJson = formatCanonicalV10ManifestJson({
+    format: 'uorl', version: 10, trained: false, steps: 0, val_nll: 0, val_bpb: 0,
+    weight_code: UORL_V10_WEIGHT_CODE_TILE4_NAME, expert_bpw: 1.125, other_tensors: 'uorl-v8-hopf-lut',
+    trainer: 'test', trainer_commit: '0000000', run: 'p4d-simd-b4', data: 'synth', tokenizer_sha256: tokSha, created_utc: '2026-12-19T00:00:00Z',
+  });
+  const fullBytes = serializeUorlV10Model({
+    header: {
+      version: UORL_V10_VERSION, numBlocks, dModel, expertInter, sharedInter, numExperts, topK: 2, numHeads,
+      vocabSize, csrTopCells: 0, roDim, shModes, trainSteps: 0, valBpb: 0, valBpbX1000: 0,
+      parityChecksum: 0n, parityChecksumHex: '0x0000000000000000',
+    },
+    fileBytes: 0,
+    memMode: 10,
+    embedQ8: makeI16(vocabSize * dModel, 240, rng),
+    blocks: Array.from({ length: numBlocks }, () => ({
+      wConv: makeI16(4 * dModel, 180, rng),
+      wRotor: makeI16(4 * dModel, 180, rng),
+      wShK: makeI16(qkDim * 25, 160, rng),
+      wShQ: makeI16(qkDim * 25, 160, rng),
+      wShOut: makeI16(dModel, 160, rng),
+      routerBias: makeI16(numExperts, 120, rng),
+      wAttnQ: makeBitPlaneMatrix(qkDim, dModel, rng),
+      wAttnK: makeBitPlaneMatrix(qkDim, dModel, rng),
+      wAttnV: makeBitPlaneMatrix(dModel, dModel, rng),
+      wGate: makeBitPlaneMatrix(numExperts, dModel, rng),
+      sharedUp: makeBitPlaneMatrix(sharedInter, dModel, rng),
+      sharedDown: makeBitPlaneMatrix(dModel, sharedInter, rng),
+      expertsUp: [],
+      expertsDown: [],
+    })),
+    cellCentroids: { rows: 0, cols: dModel, wordsPerRow: 1, posU32: new Uint32Array(0), negU32: new Uint32Array(0), rowScaleQ15: new Int16Array(0) },
+    roProj: makeBitPlaneMatrix(roDim, dModel, rng),
+    vocabRows: makeBitPlaneMatrix(vocabSize, roDim, rng),
+    cellBiasQ8: new Int16Array(0),
+    vocabBiasQ8: makeI16(vocabSize, 120, rng),
+    v10Ext: {
+      extBytes: 64, weightCode: UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4, groupSize: UORL_V10_TILE4_GROUP_SIZE,
+      gscaleShift: 17, flags, trained: false, tokenizerEmbedded: true, mtp: true, csrReadout: true, moe2i2i: true,
+      s3Primary: true, stage3b: false, memMode: 10, valNllX10000: 0, manifestBytes: manifestJson.length,
+      tokenizerBytes: tokJson.length, bodyOffset: 4096, bodyBytes: 0, expertOffset: 0, expertBytes: planes.expertBytes,
+    },
+    v10Manifest: JSON.parse(manifestJson) as UorlV10Manifest,
+    v10ManifestJson: manifestJson,
+    v10EmbeddedTokenizerJson: tokJson,
+    v10Experts: {
+      weightCode: UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4, numBlocks, numExperts, dModel, expertInter,
+      groupsPerMatrix: gpm, totalGroups: tg, planeI, planeQ, planeG,
+      padItoQ: planes.padItoQ, padQtoG: planes.padQtoG, expertBytes: planes.expertBytes,
+    },
+    tile4Codebooks,
+    moe2i2i,
+    s3Primary,
+    csrReadout: csrCfg,
+    mtp: mtpCfg,
+  });
+
+  const mWasm = parseUorlV2Model(fullBytes);
+  const mRef = parseUorlV2Model(fullBytes);
+  mRef.fullWasmEngine = undefined;
+  const eng = mWasm.fullWasmEngine!;
+  assert.ok(eng.speculativeBatch4Active, 'B=4 batch verification must be enabled for All5+CSR+MTP!');
+
+  const dHead = dModel / numHeads;
+  const attachS3pStates = (st: UorlV2RuntimeState) => {
+    st.s3PrimaryStates = Array.from({ length: numBlocks }, () => createS3PrimaryBlockState(numHeads, dHead));
+    return st;
+  };
+
+  // 1a. greedyDecodeExact == sequential forwardStep == scalar BigInt over 80 tokens (crosses W=64 wrap!)
+  const stSeq = attachS3pStates(new UorlV2RuntimeState(mWasm.header));
+  const seqToks: number[] = [];
+  let cur = 11;
+  for (let t = 0; t < 80; t++) {
+    cur = eng.forwardStep(stSeq, cur);
+    seqToks.push(cur);
+  }
+  eng.flushState(stSeq);
+
+  const stGrd = attachS3pStates(new UorlV2RuntimeState(mWasm.header));
+  const grdToks = eng.greedyDecodeExact(stGrd, 11, 80);
+  eng.flushState(stGrd);
+  assert.deepEqual(grdToks, seqToks, 'greedyDecodeExact diverged from forwardStep!');
+  assert.deepEqual(stGrd.carrier, stSeq.carrier);
+
+  // 1b. Default fast in-WASM sequential speculativeGenerateExact == sequential forwardStep
+  const stSpSeq = attachS3pStates(new UorlV2RuntimeState(mWasm.header));
+  const spSeq = eng.speculativeGenerateExact(stSpSeq, 11, 80);
+  eng.flushState(stSpSeq);
+  assert.deepEqual(spSeq.tokens, seqToks, 'default sequential speculativeGenerateExact diverged across W=64 wraparound!');
+  assert.deepEqual(stSpSeq.carrier, stSeq.carrier, 'carrier mismatch after default speculativeGenerateExact!');
+
+  // 1c. Opt-in B=4 weight-reuse speculativeGenerateExact ({ preferBatch4: true }) + O(1) S3Primary ring rollback
+  const stSp = attachS3pStates(new UorlV2RuntimeState(mWasm.header));
+  const sp = eng.speculativeGenerateExact(stSp, 11, 80, { preferBatch4: true });
+  eng.flushState(stSp);
+  assert.deepEqual(sp.tokens, seqToks, 'B=4 speculativeGenerateExact diverged across W=64 wraparound!');
+  assert.deepEqual(sp.accepted, spSeq.accepted);
+  assert.deepEqual(sp.totalDrafted, spSeq.totalDrafted);
+  assert.deepEqual(stSp.carrier, stSeq.carrier, 'carrier mismatch after B=4 rollback!');
+  for (let b = 0; b < numBlocks; b++) {
+    assert.deepEqual(stSp.s3States[b], stSeq.s3States[b], `s3States[${b}] mismatch after B=4 rollback!`);
+    assert.deepEqual(stSp.s3PrimaryStates![b].chunkPrefix, stSeq.s3PrimaryStates![b].chunkPrefix);
+    assert.deepEqual(stSp.s3PrimaryStates![b].qLocal, stSeq.s3PrimaryStates![b].qLocal);
+    assert.deepEqual(stSp.s3PrimaryStates![b].histKIdx, stSeq.s3PrimaryStates![b].histKIdx);
+    assert.deepEqual(stSp.s3PrimaryStates![b].histKGain, stSeq.s3PrimaryStates![b].histKGain);
+    assert.deepEqual(stSp.s3PrimaryStates![b].histVQ8, stSeq.s3PrimaryStates![b].histVQ8);
+    assert.equal(stSp.s3PrimaryStates![b].tokPos, 80);
+    assert.equal(stSeq.s3PrimaryStates![b].tokPos, 80);
+  }
+
+  // 1d. Penalized CSR fast path: WASM == scalar BigInt over 32 tokens with repetition penalty!
+  const stPW = new UorlV2RuntimeState(mWasm.header);
+  const stPR = new UorlV2RuntimeState(mRef.header);
+  const winW: number[] = [];
+  const winR: number[] = [];
+  let pW = 5, pR = 5;
+  for (let t = 0; t < 32; t++) {
+    pW = forwardStepWithRepPenaltyUorlV2(mWasm, stPW, pW, true, winW, 96, false);
+    pR = forwardStepWithRepPenaltyUorlV2(mRef, stPR, pR, true, winR, 96, true);
+    assert.equal(pW, pR, `Penalized CSR WASM != scalar at t=${t}`);
+    winW.push(pW);
+    winR.push(pR);
+    if (winW.length > 16) winW.shift();
+    if (winR.length > 16) winR.shift();
+  }
+});

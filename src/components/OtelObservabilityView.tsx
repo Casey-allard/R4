@@ -691,6 +691,7 @@ export function OtelObservabilityView({
         : isV9Wasm
           ? 'WASM SIMD128 · v9'
           : 'Bit-Exact Integer CPU';
+      const v2Model = activeNativeUorl.v2Model;
       return {
         isTrainedWeights: true,
         label: activeNativeUorl.filename,
@@ -700,6 +701,9 @@ export function OtelObservabilityView({
         parityHex: hdr?.parityChecksumHex ?? null,
         trainSteps: hdr?.trainSteps ?? null,
         valBpb: hdr && hdr.valBpb > 0 ? hdr.valBpb : null,
+        p4Vocab: hdr?.vocabSize ?? null,
+        csrTopK: v2Model?.csrReadout?.topKCells ?? null,
+        mtpHeads: v2Model?.mtp?.numHeads ?? null,
       };
     }
     return {
@@ -711,6 +715,9 @@ export function OtelObservabilityView({
       parityHex: null,
       trainSteps: null,
       valBpb: null,
+      p4Vocab: null,
+      csrTopK: null,
+      mtpHeads: null,
     };
   }, [activeNativeUorl, activeModelLabel]);
 
@@ -880,6 +887,43 @@ export function OtelObservabilityView({
                   <>
                     <span className="text-[var(--studio-text-subtle)]">·</span>
                     <span>WASM Arena {wasmArenaMb.toFixed(1)} MiB</span>
+                  </>
+                )}
+                {engineVerification.p4Vocab !== null && engineVerification.p4Vocab >= 1024 && (
+                  <>
+                    <span className="text-[var(--studio-text-subtle)]">·</span>
+                    <span>{Math.round(engineVerification.p4Vocab / 1024)}k vocab</span>
+                  </>
+                )}
+                {engineVerification.csrTopK !== null && (
+                  <>
+                    <span className="text-[var(--studio-text-subtle)]">·</span>
+                    <span className="text-[var(--studio-accent-ink)]">CSR top-{engineVerification.csrTopK}</span>
+                  </>
+                )}
+                {engineVerification.mtpHeads !== null && engineVerification.mtpHeads > 0 && (
+                  <>
+                    <span className="text-[var(--studio-text-subtle)]">·</span>
+                    <span className="text-[var(--studio-accent-ink)]">MTP γ={1 + engineVerification.mtpHeads}</span>
+                  </>
+                )}
+                {opfsTelemetry.uortV2Manifest && (
+                  <>
+                    <span className="text-[var(--studio-text-subtle)]">·</span>
+                    <span>
+                      UORT v2 {opfsTelemetry.uortV2Manifest.domainsLoaded}/{opfsTelemetry.uortV2Manifest.totalDomains} dom
+                    </span>
+                  </>
+                )}
+                {opfsTelemetry.parallelPool && opfsTelemetry.parallelPool.workersUsed > 0 && (
+                  <>
+                    <span className="text-[var(--studio-text-subtle)]">·</span>
+                    <span>
+                      Pool W={opfsTelemetry.parallelPool.workersUsed}
+                      {opfsTelemetry.parallelPool.aggregateTokensPerSec !== null
+                        ? ` (${Math.round(opfsTelemetry.parallelPool.aggregateTokensPerSec).toLocaleString()} tok/s)`
+                        : ''}
+                    </span>
                   </>
                 )}
               </div>
@@ -1454,6 +1498,25 @@ export function OtelObservabilityView({
                       {
                         k: 'Worker Decode Batch',
                         v: `${opfsTelemetry.decodeBatchSize} tok/batch · ${opfsTelemetry.totalBatchedTokens} tok (${opfsTelemetry.totalDecodeBatches})`,
+                      },
+                      {
+                        k: 'UORT v2 Multi-Domain',
+                        v: opfsTelemetry.uortV2Manifest
+                          ? `${opfsTelemetry.uortV2Manifest.domainsLoaded}/${opfsTelemetry.uortV2Manifest.totalDomains} dom · ${(opfsTelemetry.uortV2Manifest.addressableParams / 1e9).toFixed(1)}B · ${(opfsTelemetry.uortV2Manifest.totalPackageBytes / (1024 ** 3)).toFixed(2)}/${(opfsTelemetry.uortV2Manifest.hotCoreBytes / (1024 ** 3)).toFixed(2)} GB · ${opfsTelemetry.uortV2Manifest.effectiveBitsPerWeight.toFixed(2)} bpw`
+                          : 'No v2 manifest loaded',
+                      },
+                      {
+                        k: 'P4 Readout / MTP',
+                        v: opfsTelemetry.p4ServingMeta
+                          ? `${opfsTelemetry.p4ServingMeta.vocabSize >= 1024 ? `${Math.round(opfsTelemetry.p4ServingMeta.vocabSize / 1024)}k` : opfsTelemetry.p4ServingMeta.vocabSize} · ${opfsTelemetry.p4ServingMeta.csrActive ? `CSR top-${opfsTelemetry.p4ServingMeta.csrTopK}` : 'Full'}${opfsTelemetry.p4ServingMeta.mtpHeads > 0 ? ` · MTP γ=${1 + opfsTelemetry.p4ServingMeta.mtpHeads}` : ''}${opfsTelemetry.p4ServingMeta.mtpAcceptRate !== null ? ` · ${(opfsTelemetry.p4ServingMeta.mtpAcceptRate * 100).toFixed(0)}%` : ''}`
+                          : 'Standby',
+                      },
+                      {
+                        k: 'WASM Pool (W=4/W=8)',
+                        v:
+                          opfsTelemetry.parallelPool && opfsTelemetry.parallelPool.workersUsed > 0
+                            ? `W=${opfsTelemetry.parallelPool.workersUsed} · ${opfsTelemetry.parallelPool.mode}${opfsTelemetry.parallelPool.aggregateTokensPerSec !== null ? ` · ${Math.round(opfsTelemetry.parallelPool.aggregateTokensPerSec).toLocaleString()} tok/s` : ''}`
+                            : 'Standby',
                       },
                     ].map((row) => (
                       <div

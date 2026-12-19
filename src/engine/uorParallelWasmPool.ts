@@ -87,10 +87,17 @@ function runSingleRequestLocal(model: UorlV2Model, req: ParallelDecodeRequest): 
     pred = forwardStepExactUorlV2(model, state, req.promptTokens[i], speaker);
   }
   const out: number[] = [pred];
-  let cur = pred;
-  for (let t = 1; t < req.maxNewTokens; t++) {
-    cur = forwardStepExactUorlV2(model, state, cur, speaker);
-    out.push(cur);
+  if (req.maxNewTokens > 1) {
+    if (model.fullWasmEngine) {
+      const rest = model.fullWasmEngine.greedyDecodeExact(state, pred, req.maxNewTokens - 1);
+      for (let i = 0; i < rest.length; i++) out.push(rest[i]);
+    } else {
+      let cur = pred;
+      for (let t = 1; t < req.maxNewTokens; t++) {
+        cur = forwardStepExactUorlV2(model, state, cur, speaker);
+        out.push(cur);
+      }
+    }
   }
   return out;
 }
@@ -138,10 +145,17 @@ parentPort.on('message', (msg) => {
       pred = loader.forwardStepExactUorlV2(model, state, promptTokens[i], speaker);
     }
     const out = [pred];
-    let cur = pred;
-    for (let t = 1; t < maxNewTokens; t++) {
-      cur = loader.forwardStepExactUorlV2(model, state, cur, speaker);
-      out.push(cur);
+    if (maxNewTokens > 1) {
+      if (model.fullWasmEngine) {
+        const rest = model.fullWasmEngine.greedyDecodeExact(state, pred, maxNewTokens - 1);
+        for (let i = 0; i < rest.length; i++) out.push(rest[i]);
+      } else {
+        let cur = pred;
+        for (let t = 1; t < maxNewTokens; t++) {
+          cur = loader.forwardStepExactUorlV2(model, state, cur, speaker);
+          out.push(cur);
+        }
+      }
     }
     parentPort.postMessage({ type: 'done', jobId, tokens: out });
   } catch (err) {

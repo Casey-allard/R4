@@ -1,0 +1,4 @@
+MANIFEST: domains=45 total_disk_bytes=1194949800 (1139.59 MiB / 1.11 GiB) eff_bpw=0.018759 addressable=509607936000
+SAMPLE_ENTRY_0: {"domain_id":0,"filename":"domain_000.uort","disk_bytes":26554440,"sha256":"32bcaeb2d9ad4d05904fca31d99a59e456165d873abc89ea21dca7d65befa4c9"}
+UORT_V2_TS_VERIFY: 45/45 shards PASS | sum_bytes=1194949800 (match_manifest=true)
+TAMPER_REJECTED: UORT v2 shard SHA-256 mismatch (expected 32bcaeb2d9ad4d05904fca31d99a59e456165d873abc89ea21dca7d65befa4c9, got 32bcaeb2d9ad4d05904fca31d99a59e456165d873abc89ea21dca7d65befa4c8)
