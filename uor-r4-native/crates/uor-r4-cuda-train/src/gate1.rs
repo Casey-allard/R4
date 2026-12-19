@@ -36,11 +36,12 @@ use uor_r4_core::model::{
     UorlV2State, UortDataset, ACT_PLANES, ASSOC_MODES_V11B, ASSOC_MODES_V6, CONV_TAPS, UORL_V8_VERSION,
 };
 use uor_r4_core::p2a_surprise::{select_surprise_windows, SurpriseSelectMode};
+use uor_r4_core::p2b_growth::{HarmonicGrowthSchedule, MoE2I2IGrowthSchedule};
 use uor_r4_core::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams};
 use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3BParams};
 use uor_r4_core::stage3c::{
-    addressable_params as s3c_addressable_params, INV_SQRT2_F32, MOE_2I2I_ACTIVE_K,
-    MOE_2I2I_MICRO_INTER, MOE_2I_SIZE, MOE_ROUTER_BIAS_CLAMP,
+    addressable_params as s3c_addressable_params, MOE_2I2I_ACTIVE_K, MOE_2I2I_MICRO_INTER,
+    MOE_2I_SIZE, MOE_ROUTER_BIAS_CLAMP,
 };
 use uor_r4_core::tilebank::DEFAULT_TILE4_CODEBOOK_K;
 use uor_r4_core::v10::{
@@ -140,10 +141,16 @@ pub struct Gate1Config {
     pub s3_bandlimit: usize,
     pub s3_null: S3NullMode,
     pub s3_grad_route: S3GradRoute,
+    pub s3_grow_sched: HarmonicGrowthSchedule,
+    pub s3_sobolev: bool,
     pub hopf_fibre_mode: i32,
     /// Stage 3C: UOR-ADDR `8x8` tile codebook size (`K in 16..=65536`, default `1024`) + `2I x 2I` ultra-sparse MoE.
     pub uor_addr_tiles: usize,
+    pub uor_addr4_cb_lr_mult: f32,
+    pub uor_addr4_cb_wd: f32,
     pub moe_2i2i: bool,
+    pub moe_2i2i_grow_sched: MoE2I2IGrowthSchedule,
+    pub moe_2i2i_lr_mult: f32,
     /// Phase 2 / P2-A: Surprise-gated window-compacted backward (`1.0` = OFF).
     pub surprise_bwd_keep: f32,
     pub surprise_bwd_win: usize,
@@ -620,9 +627,14 @@ unsafe fn launch_moe_2i2i_fwd(
     d: usize,
     s_inter: usize,
     count_hits: bool,
+    c_base_q15: i32,
+    c_delta_q15: i32,
 ) -> Result<(), String> {
     let null_ptr: CUdeviceptr = 0;
     let (mut n_i, mut d_i, mut s_i) = (n_tok as i32, d as i32, s_inter as i32);
+    let (mut cbq_i, mut cdq_i) = (c_base_q15, c_delta_q15);
+    let base_only = c_delta_q15 == 0;
+    let grid_e: u32 = if base_only { 120 } else { 240 };
     let mut rp = [
         null_param(&null_ptr),
         gb.saved_act_i8.as_param(),
@@ -642,7 +654,7 @@ unsafe fn launch_moe_2i2i_fwd(
         arg_ptr(&mut n_i),
         arg_ptr(&mut d_i),
     ];
-    drv.launch(pk.moe_2i2i_route, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?;
+    drv.launch(pk.moe_2i2i_route, (n_tok.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut rp)?;
     launch_route_buckets_r(drv, k, mb.expert_ids240.as_param(), bb, 12 * n_tok, 240)?;
 
     let mut inter_i = MOE_2I2I_MICRO_INTER as i32;
@@ -658,7 +670,7 @@ unsafe fn launch_moe_2i2i_fwd(
             arg_ptr(&mut inter_i),
             arg_ptr(&mut d_u),
         ];
-        drv.launch(pk.moe_2i2i_uor_addr4_up_raw, (240, 1, 1), (128, 1, 1), 0, &mut pu)?;
+        drv.launch(pk.moe_2i2i_uor_addr4_up_raw, (grid_e, 1, 1), (128, 1, 1), 0, &mut pu)?;
     } else if let Some(ref mut ub) = uor_b {
         let mut pu = [
             gb.saved_act_i8.as_param(),
@@ -670,7 +682,7 @@ unsafe fn launch_moe_2i2i_fwd(
             arg_ptr(&mut inter_i),
             arg_ptr(&mut d_u),
         ];
-        drv.launch(pk.moe_2i2i_uor_addr_up_raw, (240, 1, 1), (128, 1, 1), 0, &mut pu)?;
+        drv.launch(pk.moe_2i2i_uor_addr_up_raw, (grid_e, 1, 1), (128, 1, 1), 0, &mut pu)?;
     } else if let Some(ref mut hb) = hopf_b {
         let mut pu = [
             gb.saved_act_i8.as_param(),
@@ -683,7 +695,7 @@ unsafe fn launch_moe_2i2i_fwd(
             arg_ptr(&mut inter_i),
             arg_ptr(&mut d_u),
         ];
-        drv.launch(pk.moe_2i2i_ham2_up_raw, (240, 1, 1), (128, 1, 1), 0, &mut pu)?;
+        drv.launch(pk.moe_2i2i_ham2_up_raw, (grid_e, 1, 1), (128, 1, 1), 0, &mut pu)?;
     } else {
         return Err("--moe-2i2i requires uor-addr-tile4, uor-addr, or hopf2i-ham block".into());
     }
@@ -697,6 +709,8 @@ unsafe fn launch_moe_2i2i_fwd(
         mb.saved_hidden.as_param(),
         mb.saved_hq8.as_param(),
         arg_ptr(&mut ns_i),
+        arg_ptr(&mut cbq_i),
+        arg_ptr(&mut cdq_i),
     ];
     drv.launch(pk.moe_2i2i_rot_up, (n_slots.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut prot)?;
 
@@ -713,7 +727,7 @@ unsafe fn launch_moe_2i2i_fwd(
             arg_ptr(&mut d_j),
             arg_ptr(&mut inter_j),
         ];
-        drv.launch(pk.uor_addr4_fwd_i8_down, (240, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
+        drv.launch(pk.uor_addr4_fwd_i8_down, (grid_e, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
     } else if let Some(ref mut ub) = uor_b {
         let mut pd = [
             mb.saved_hq8.as_param(),
@@ -726,7 +740,7 @@ unsafe fn launch_moe_2i2i_fwd(
             arg_ptr(&mut d_j),
             arg_ptr(&mut inter_j),
         ];
-        drv.launch(pk.uor_addr_fwd_i8_down, (240, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
+        drv.launch(pk.uor_addr_fwd_i8_down, (grid_e, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
     } else if let Some(ref mut hb) = hopf_b {
         let mut pd = [
             mb.saved_hq8.as_param(),
@@ -740,7 +754,7 @@ unsafe fn launch_moe_2i2i_fwd(
             arg_ptr(&mut d_j),
             arg_ptr(&mut inter_j),
         ];
-        drv.launch(pk.hopf2i_ham_fwd_i8_down, (240, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
+        drv.launch(pk.hopf2i_ham_fwd_i8_down, (grid_e, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
     }
 
     let mut pc = [
@@ -758,6 +772,8 @@ unsafe fn launch_moe_2i2i_fwd(
         arg_ptr(&mut n_i),
         arg_ptr(&mut d_i),
         arg_ptr(&mut s_i),
+        arg_ptr(&mut cbq_i),
+        arg_ptr(&mut cdq_i),
     ];
     drv.launch(pk.moe_2i2i_combine_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pc)
 }
@@ -787,16 +803,20 @@ unsafe fn launch_moe_2i2i_bwd_raw(
     n_tok: usize,
     d: usize,
     freeze_blocks: bool,
+    c_base_f32: f32,
+    c_delta_f32: f32,
 ) -> Result<(), String> {
     let null_ptr: CUdeviceptr = 0;
     let n_slots = n_tok * MOE_2I2I_ACTIVE_K;
     let n_routes = 12 * n_tok;
+    let grid_e: u32 = if c_delta_f32 == 0.0 { 120 } else { 240 };
     launch_route_buckets_r(drv, k, expert_ids240, bb, n_routes, 240)?;
 
     let inv_sqrt_d = 1.0f32 / (d as f32).sqrt();
     let inv_sqrt_h = 1.0f32 / (MOE_2I2I_MICRO_INTER as f32).sqrt();
     let mut w_scale = 2.0f32;
-    let mut dc_scale = inv_sqrt_d * INV_SQRT2_F32;
+    let mut dc_scale = inv_sqrt_d;
+    let (mut cb_p1, mut cd_p1) = (c_base_f32, c_delta_f32);
     let mut d_i = d as i32;
     let mut exact0 = 0i32;
     let mut bp1 = [
@@ -811,13 +831,15 @@ unsafe fn launch_moe_2i2i_bwd_raw(
         bb.rd_rows.as_param(),
         arg_ptr(&mut w_scale),
         arg_ptr(&mut dc_scale),
+        arg_ptr(&mut cb_p1),
+        arg_ptr(&mut cd_p1),
         arg_ptr(&mut d_i),
         arg_ptr(&mut exact0),
     ];
-    drv.launch(pk.moe_2i2i_bwd_p1, (240, 1, 1), (256, 1, 1), 0, &mut bp1)?;
+    drv.launch(pk.moe_2i2i_bwd_p1, (grid_e, 1, 1), (256, 1, 1), 0, &mut bp1)?;
 
-    let mut up_scale = INV_SQRT2_F32;
-    let mut r_scale = inv_sqrt_d * inv_sqrt_h * INV_SQRT2_F32;
+    let (mut cb_rot, mut cd_rot) = (c_base_f32, c_delta_f32);
+    let mut r_scale = inv_sqrt_d * inv_sqrt_h;
     let mut thresh = 5e-4f32;
     let mut ns_i = n_slots as i32;
     let mut brot = [
@@ -829,7 +851,8 @@ unsafe fn launch_moe_2i2i_bwd_raw(
         saved_hidden,
         null_param(&null_ptr),
         ms.d_weights.as_param(),
-        arg_ptr(&mut up_scale),
+        arg_ptr(&mut cb_rot),
+        arg_ptr(&mut cd_rot),
         arg_ptr(&mut r_scale),
         arg_ptr(&mut thresh),
         arg_ptr(&mut ns_i),
@@ -846,9 +869,9 @@ unsafe fn launch_moe_2i2i_bwd_raw(
         arg_ptr(&mut d_p2),
         arg_ptr(&mut inter_p2),
     ];
-    drv.launch(k.exbwd_p2, (240, (d / 64) as u32, 1), (256, 1, 1), 0, &mut bp2)?;
+    drv.launch(k.exbwd_p2, (grid_e, (d / 64) as u32, 1), (256, 1, 1), 0, &mut bp2)?;
 
-    let mut gd_scale = INV_SQRT2_F32;
+    let (mut cb_cmb, mut cd_cmb) = (c_base_f32, c_delta_f32);
     let mut din_scale = inv_sqrt_h;
     let mut r_inv_sh = 1.0f32 / ((d as f32) * 0.5f32).sqrt();
     let mut thr_c = 5e-4f32;
@@ -862,7 +885,8 @@ unsafe fn launch_moe_2i2i_bwd_raw(
         ms.d_weights.as_param(),
         bb.gd_rows.as_param(),
         ms.dw_scores.as_param(),
-        arg_ptr(&mut gd_scale),
+        arg_ptr(&mut cb_cmb),
+        arg_ptr(&mut cd_cmb),
         arg_ptr(&mut din_scale),
         arg_ptr(&mut r_inv_sh),
         arg_ptr(&mut thr_c),
@@ -883,7 +907,7 @@ unsafe fn launch_moe_2i2i_bwd_raw(
             d_grad_up,
             arg_ptr(&mut d_gup),
         ];
-        drv.launch(pk.moe_2i2i_grad_up_gemm, ((d / 64) as u32, 240, 1), (256, 1, 1), 0, &mut bgup)?;
+        drv.launch(pk.moe_2i2i_grad_up_gemm, ((d / 64) as u32, grid_e, 1), (256, 1, 1), 0, &mut bgup)?;
 
         let (mut act0, mut pd, mut qd) = (0i32, d as i32, MOE_2I2I_MICRO_INTER as i32);
         let mut bgdn = [
@@ -897,7 +921,7 @@ unsafe fn launch_moe_2i2i_bwd_raw(
             arg_ptr(&mut pd),
             arg_ptr(&mut qd),
         ];
-        drv.launch(k.expert_gemm, (((d / 64) * (MOE_2I2I_MICRO_INTER / 64)) as u32, 240, 1), (256, 1, 1), 0, &mut bgdn)?;
+        drv.launch(k.expert_gemm, (((d / 64) * (MOE_2I2I_MICRO_INTER / 64)) as u32, grid_e, 1), (256, 1, 1), 0, &mut bgdn)?;
 
         let (mut n_rg, mut ro_rg) = (n_tok as i32, d as i32);
         let mut brg = [
@@ -932,6 +956,8 @@ unsafe fn launch_moe_2i2i_bwd(
     n_tok: usize,
     d: usize,
     freeze_blocks: bool,
+    c_base_f32: f32,
+    c_delta_f32: f32,
 ) -> Result<(), String> {
     let act8_p = gb.saved_act_i8.as_param();
     let eids_p = mb.expert_ids240.as_param();
@@ -946,7 +972,7 @@ unsafe fn launch_moe_2i2i_bwd(
         act8_p, eids_p, hq8_p,
         w_p, aff_p, pi1_p, pi2_p,
         hid_p, d_shared_din, cur_dc, d_grad_up, d_grad_down,
-        n_tok, d, freeze_blocks,
+        n_tok, d, freeze_blocks, c_base_f32, c_delta_f32,
     )
 }
 
@@ -958,6 +984,7 @@ struct Stage3CEval<'a, 'b> {
     pub moe_state: Option<(&'b mut MoE2I2ITables<'a>, &'b mut [MoE2I2IBlock<'a>], &'b mut MoE2I2IScratch<'a>)>,
     pub b1_b: &'b mut B1Bufs<'a>,
     pub fi8_b: &'b mut FwdI8Bufs<'a>,
+    pub moe_scales_q15: (i32, i32),
 }
 
 struct SurpriseCompactScratch<'a> {
@@ -2368,10 +2395,12 @@ fn run_eval_pass<'a>(
                         let uor4_b = ev.uor4_blks.as_mut().map(|u| &mut u[fbi]);
                         let uor_b = ev.uor_blks.as_mut().map(|u| &mut u[fbi]);
                         let hopf_b = ev.hopf_blks.as_mut().map(|h| &mut h[fbi]);
+                        let (ev_cb_q15, ev_cd_q15) = ev.moe_scales_q15;
                         unsafe {
                             launch_moe_2i2i_fwd(
                                 drv, k, ev.pk, m_tbl, &mut m_blks[fbi], ms, gb, uor4_b, uor_b, hopf_b,
                                 ev.b1_b, ev.fi8_b, car_ptr, n_blk, cfg.d_model, s_inter, false,
+                                ev_cb_q15, ev_cd_q15,
                             )?;
                         }
                     } else if let Some(ref mut u4_blks) = ev.uor4_blks {
@@ -2979,9 +3008,15 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         s3_bandlimit: 1,
         s3_null: S3NullMode::None,
         s3_grad_route: S3GradRoute::All,
+        s3_grow_sched: HarmonicGrowthSchedule::disabled(),
+        s3_sobolev: false,
         hopf_fibre_mode: 0,
         uor_addr_tiles: 32,
+        uor_addr4_cb_lr_mult: 24.0,
+        uor_addr4_cb_wd: 0.05,
         moe_2i2i: true,
+        moe_2i2i_grow_sched: MoE2I2IGrowthSchedule::disabled(),
+        moe_2i2i_lr_mult: 1.0,
         surprise_bwd_keep: 1.0,
         surprise_bwd_win: 128,
         surprise_bwd_random: false,
@@ -4299,6 +4334,12 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         }
     }
     let p13_tc = if gcfg.tc_trunk { p13_kernels.as_ref() } else { None };
+    let s3_grow_sched = HarmonicGrowthSchedule {
+        steps: gcfg.s3_grow_sched.steps,
+        sobolev: gcfg.s3_sobolev,
+    };
+    s3_grow_sched.validate()?;
+    let init_s3_lmax = s3_grow_sched.active_l_max(0, gcfg.s3_bandlimit);
     let mut s3_native_state = if gcfg.s3_harmonics_native {
         if gcfg.s3_primary && (qk_dim < 8 + 8 * nh || nh > 8) {
             return Err(format!(
@@ -4306,7 +4347,9 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             )
             .into());
         }
-        let tbl = S3NativeTables::build(&drv, gcfg.s3_bandlimit, gcfg.s3_null, gcfg.s3_grad_route, gcfg.s3_primary)?;
+        let mut tbl = S3NativeTables::build(&drv, init_s3_lmax, gcfg.s3_null, gcfg.s3_grad_route, gcfg.s3_primary)?;
+        tbl.s3_growth_enabled = s3_grow_sched.is_enabled();
+        tbl.s3_sobolev = gcfg.s3_sobolev;
         let mut blks = Vec::with_capacity(nb);
         for bi in 0..nb {
             blks.push(S3NativeBlock::new_with_primary(
@@ -4316,7 +4359,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 block_t_len[bi],
                 nh,
                 qk_dim,
-                gcfg.s3_bandlimit,
+                init_s3_lmax,
                 gcfg.s3_primary,
                 Some(&tbl.harm_table),
                 resume_s3_primary.as_ref().map(|p| &p.blocks[bi]),
@@ -4324,8 +4367,8 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         }
         let sc = S3NativeScratch::new(&drv, n_tok, d, gcfg.batch, nh)?;
         println!(
-            "[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary={} | L_max={} | null={} | grad_route={} | tc_trunk={}",
-            gcfg.s3_primary, gcfg.s3_bandlimit, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str(), gcfg.tc_trunk
+            "[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary={} | L_max={} (grow={:?} sobolev={}) | null={} | grad_route={} | tc_trunk={}",
+            gcfg.s3_primary, tbl.l_max, s3_grow_sched.steps, gcfg.s3_sobolev, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str(), gcfg.tc_trunk
         );
         Some((tbl, blks, sc))
     } else {
@@ -4348,6 +4391,16 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         );
         moe_state = Some((m_tbl, m_blks, ms));
     }
+    if s3_grow_sched.is_enabled() || gcfg.s3_sobolev || (moe_2i2i && (gcfg.moe_2i2i_grow_sched.delta_start > 0 || (gcfg.moe_2i2i_lr_mult - 1.0).abs() > 1e-6)) || uor_addr4 {
+        let (_, _, cb_q0, cd_q0) = gcfg.moe_2i2i_grow_sched.scales_for_step(0);
+        println!(
+            "[P2B] grow_steps={:?} sobolev={} | cb4_lr_mult={:.1} cb4_wd={:.3} | 2i2i_delta_start={} ramp={} lr_mult={:.2} step0_q15=({},{})",
+            s3_grow_sched.steps, gcfg.s3_sobolev, gcfg.uor_addr4_cb_lr_mult, gcfg.uor_addr4_cb_wd,
+            gcfg.moe_2i2i_grow_sched.delta_start, gcfg.moe_2i2i_grow_sched.delta_ramp, gcfg.moe_2i2i_lr_mult,
+            cb_q0, cd_q0
+        );
+    }
+    let (_, _, init_cb_q15, init_cd_q15) = gcfg.moe_2i2i_grow_sched.scales_for_step(0);
     let (hopf_ev_init, s3c_ev_init) = if hopf2i_ham && !hopf_permuted && !moe_2i2i {
         let h_ev = match (&p13_kernels, &mut hopf_state) {
             (Some(pk), Some((_, ref mut h_blks, _))) => Some((pk, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8)),
@@ -4363,6 +4416,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             moe_state: moe_state.as_mut().map(|(mt, mb, ms)| (mt, mb.as_mut_slice(), ms)),
             b1_b: &mut b1_bufs,
             fi8_b: &mut fwd_i8,
+            moe_scales_q15: (init_cb_q15, init_cd_q15),
         });
         (None, s_ev)
     } else {
@@ -4415,6 +4469,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 moe_state: moe_state.as_mut().map(|(mt, mb, ms)| (mt, mb.as_mut_slice(), ms)),
                 b1_b: &mut b1_bufs,
                 fi8_b: &mut fwd_i8,
+                moe_scales_q15: (init_cb_q15, init_cd_q15),
             });
             (None, s_ev)
         } else {
@@ -4596,6 +4651,32 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     }
     for step in 1..=gcfg.steps {
         GC_STEP.store(step, Ordering::Relaxed);
+        if s3_grow_sched.is_enabled() {
+            if let Some((ref mut tbl, _, _)) = s3_native_state {
+                let new_lmax = s3_grow_sched.active_l_max(step, gcfg.s3_bandlimit);
+                if new_lmax != tbl.l_max {
+                    println!(
+                        "[P2B-GROW step={:4}] S^3 L_max: {} -> {} (sobolev={})",
+                        step, tbl.l_max, new_lmax, gcfg.s3_sobolev
+                    );
+                    tbl.l_max = new_lmax;
+                }
+            }
+        }
+        let (moe_cb_f32, moe_cd_f32, moe_cb_q15, moe_cd_q15) = gcfg.moe_2i2i_grow_sched.scales_for_step(step);
+        if moe_2i2i && gcfg.moe_2i2i_grow_sched.delta_start > 0 {
+            if step == gcfg.moe_2i2i_grow_sched.delta_start + 1 {
+                println!(
+                    "[P2B-SO2  step={:4}] 2I x 2I delta ramp start: base_only -> SO(2) (c_base={:.4}, c_delta={:.4}, q15=({},{}))",
+                    step, moe_cb_f32, moe_cd_f32, moe_cb_q15, moe_cd_q15
+                );
+            } else if gcfg.moe_2i2i_grow_sched.delta_ramp > 0 && step == gcfg.moe_2i2i_grow_sched.delta_start + gcfg.moe_2i2i_grow_sched.delta_ramp {
+                println!(
+                    "[P2B-SO2  step={:4}] 2I x 2I delta ramp complete: unitary (c_base={:.4}, c_delta={:.4}, q15=({},{}))",
+                    step, moe_cb_f32, moe_cd_f32, moe_cb_q15, moe_cd_q15
+                );
+            }
+        }
         let diag_now = gcfg.diag_every > 0 && step % gcfg.diag_every == 0;
         if diag_now {
             for rs in d_router_stats.iter_mut() {
@@ -5125,6 +5206,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                             launch_moe_2i2i_fwd(
                                 &drv, &kernels, pk, m_tbl, &mut m_blks[fbi], ms, gb, uor4_b, uor_b, hopf_b,
                                 &mut b1_bufs, &mut fwd_i8, car_ptr, n_blk, d, s_inter, true,
+                                moe_cb_q15, moe_cd_q15,
                             )?;
                         }
                     }
@@ -5797,12 +5879,14 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                                 sc.c_mb_pair_i2.as_param(), sc.c_mb_saved_hidden.as_param(),
                                 d_shared_din.as_param(), cur_dc.as_param(), d_grad_up.as_param(),
                                 d_grad_down.as_param(), bwd_n_blk, d, gcfg.freeze_blocks,
+                                moe_cb_f32, moe_cd_f32,
                             )?;
                         } else {
                             launch_moe_2i2i_bwd(
                                 &drv, &kernels, pk, m_tbl, &mut m_blks[bi], ms, gb, &mut b1_bufs,
                                 d_shared_din.as_param(), cur_dc.as_param(), d_grad_up.as_param(),
                                 d_grad_down.as_param(), n_blk, d, gcfg.freeze_blocks,
+                                moe_cb_f32, moe_cd_f32,
                             )?;
                         }
                     }
@@ -7024,6 +7108,10 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                     arg_ptr(&mut bc2_inv),
                     arg_ptr(&mut max_scale_up),
                 ];
+                let moe_exp_lr = if moe_2i2i { lr_block_arg * gcfg.moe_2i2i_lr_mult } else { lr_block_arg };
+                let moe_base_only_commit = moe_2i2i && moe_cd_q15 == 0 && step < gcfg.moe_2i2i_grow_sched.delta_start;
+                let eff_up_commit_rows = if moe_base_only_commit { (up_total_rows as usize) / 2 } else { up_total_rows as usize };
+                let eff_dn_commit_rows = if moe_base_only_commit { (down_total_rows as usize) / 2 } else { down_total_rows as usize };
                 if kernels.code == 7 {
                     if let (Some(pk), Some((ref mut ua4_tbl, ref mut u4_blks, _))) = (&p13_kernels, &mut uor4_state) {
                         let ub4 = &mut u4_blks[bi];
@@ -7034,7 +7122,8 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                                 &mut ub4.up_d_cb, &mut ub4.up_cb_i8, &mut ub4.up_cb_col_i32, &mut ub4.up_cb_inv_norm,
                                 &mut gb.up_deq, &mut ub4.up_w8, &mut ub4.up_packed_slots, &mut ub4.up_g,
                                 &mut fwd_i8.bad, None,
-                                up_total_rows as usize, d, lr_block_arg, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                eff_up_commit_rows, d, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                gcfg.uor_addr4_cb_lr_mult, gcfg.uor_addr4_cb_wd,
                             )?;
                         }
                     }
@@ -7048,7 +7137,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                                 &mut ub.up_d_cb, &mut ub.up_cb_i8, &mut ub.up_cb_inv_norm,
                                 &mut gb.up_deq, &mut ub.up_w8, &mut ub.up_tile_ids, &mut ub.up_syms,
                                 &mut ub.up_q_tiles, &mut ub.up_g, &mut d_v10_ovf, None,
-                                up_total_rows as usize, d, lr_block_arg, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                eff_up_commit_rows, d, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
                             )?;
                         }
                     }
@@ -7068,7 +7157,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                                 &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
                                 idx_opt, q_opt,
                                 &mut d_v10_ovf, &mut fwd_i8.bad, None,
-                                up_total_rows as usize, d, lr_block_arg, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                eff_up_commit_rows, d, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
                             )?;
                         }
                     }
@@ -7133,7 +7222,8 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                                 &mut ub4.down_d_cb, &mut ub4.down_cb_i8, &mut ub4.down_cb_col_i32, &mut ub4.down_cb_inv_norm,
                                 &mut gb.down_deq, &mut ub4.down_w8, &mut ub4.down_packed_slots, &mut ub4.down_g,
                                 &mut fwd_i8.bad, None,
-                                down_total_rows as usize, eff_inter, lr_block_arg, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                eff_dn_commit_rows, eff_inter, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                gcfg.uor_addr4_cb_lr_mult, gcfg.uor_addr4_cb_wd,
                             )?;
                         }
                     }
@@ -7147,7 +7237,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                                 &mut ub.down_d_cb, &mut ub.down_cb_i8, &mut ub.down_cb_inv_norm,
                                 &mut gb.down_deq, &mut ub.down_w8, &mut ub.down_tile_ids, &mut ub.down_syms,
                                 &mut ub.down_q_tiles, &mut ub.down_g, &mut d_v10_ovf, None,
-                                down_total_rows as usize, eff_inter, lr_block_arg, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                eff_dn_commit_rows, eff_inter, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
                             )?;
                         }
                     }
@@ -7167,7 +7257,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                                 &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
                                 idx_opt, q_opt,
                                 &mut d_v10_ovf, &mut fwd_i8.bad, None,
-                                down_total_rows as usize, eff_inter, lr_block_arg, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                                eff_dn_commit_rows, eff_inter, moe_exp_lr, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
                             )?;
                         }
                     }
@@ -7727,6 +7817,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                     moe_state: moe_state.as_mut().map(|(mt, mb, ms)| (mt, mb.as_mut_slice(), ms)),
                     b1_b: &mut b1_bufs,
                     fi8_b: &mut fwd_i8,
+                    moe_scales_q15: (moe_cb_q15, moe_cd_q15),
                 });
                 (None, s_ev)
             } else {
@@ -7780,6 +7871,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                         moe_state: moe_state.as_mut().map(|(mt, mb, ms)| (mt, mb.as_mut_slice(), ms)),
                         b1_b: &mut b1_bufs,
                         fi8_b: &mut fwd_i8,
+                        moe_scales_q15: (moe_cb_q15, moe_cd_q15),
                     });
                     (None, s_ev)
                 } else {

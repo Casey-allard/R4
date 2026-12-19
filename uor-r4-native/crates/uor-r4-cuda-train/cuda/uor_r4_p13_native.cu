@@ -2861,6 +2861,46 @@ extern "C" __global__ __launch_bounds__(256, 4) void p13_adamw_f32_kernel(
     w[idx] = fminf(fmaxf(w[idx] - lr * upd, -clamp_abs), clamp_abs);
 }
 
+/// Phase 2 / P2-B: Function-preserving S^3 harmonic gain AdamW commit with optional Sobolev damping.
+/// Keeps `gains[h, ell] = gains_m = gains_v = 0.0f` strictly for inactive `ell > l_max`.
+extern "C" __global__ __launch_bounds__(256, 4) void s3_gains_adamw_sobolev_kernel(
+    float* __restrict__ w,
+    float* __restrict__ m,
+    float* __restrict__ v,
+    const float* __restrict__ grad,
+    int32_t num_heads,
+    int32_t l_max,
+    int32_t sobolev,
+    float lr,
+    float inv_tok,
+    float wd,
+    float bc1_inv,
+    float bc2_inv,
+    float clamp_abs
+) {
+    const int32_t idx = static_cast<int32_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= num_heads * 9) return;
+    const int32_t ell = idx % 9;
+    if (ell > l_max) {
+        w[idx] = 0.0f;
+        m[idx] = 0.0f;
+        v[idx] = 0.0f;
+        return;
+    }
+    const float damp = (sobolev != 0) ? (1.0f / (1.0f + static_cast<float>(ell * ell))) : 1.0f;
+    const float eff_lr = lr * damp;
+    const float eff_clamp = clamp_abs * damp;
+    const float g = grad[idx] * inv_tok;
+    const float m_new = 0.9f * m[idx] + 0.1f * g;
+    const float v_new = 0.999f * v[idx] + 0.001f * g * g;
+    m[idx] = m_new;
+    v[idx] = v_new;
+    const float m_hat = m_new * bc1_inv;
+    const float v_hat = v_new * bc2_inv;
+    const float upd = (m_hat / (sqrtf(v_hat) + 1e-8f)) + wd * w[idx];
+    w[idx] = fminf(fmaxf(w[idx] - eff_lr * upd, -eff_clamp), eff_clamp);
+}
+
 // ============================================================================
 // Group 4: Pillar 3 Primary Operator (W=64, 0 HBM meta, dedicated Q_s3/K_s3)
 // ============================================================================
@@ -5838,7 +5878,9 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_rot_up_kernel(
     const int32_t* __restrict__ quats_q15,  // [120, 4]
     int32_t* __restrict__ saved_hidden,     // [N * 6, 64]
     int8_t* __restrict__ hq8,               // [N * 12, 64]
-    int32_t N_slots
+    int32_t N_slots,
+    int32_t c_base_q15,
+    int32_t c_delta_q15
 ) {
     const int slot = static_cast<int>(blockIdx.x) * 16 + (threadIdx.x >> 4);
     if (slot >= N_slots) return;
@@ -5852,20 +5894,25 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_rot_up_kernel(
     const size_t base_off = static_cast<size_t>(slot * 2) * 64 + b * 4;
     const size_t delt_off = static_cast<size_t>(slot * 2 + 1) * 64 + b * 4;
 
-    const int64_t u0 = u_raw_i64[delt_off];
-    const int64_t u1 = u_raw_i64[delt_off + 1];
-    const int64_t u2 = u_raw_i64[delt_off + 2];
-    const int64_t u3 = u_raw_i64[delt_off + 3];
+    int64_t r0 = 0, r1 = 0, r2 = 0, r3 = 0;
+    if (c_delta_q15 != 0) {
+        const int64_t u0 = u_raw_i64[delt_off];
+        const int64_t u1 = u_raw_i64[delt_off + 1];
+        const int64_t u2 = u_raw_i64[delt_off + 2];
+        const int64_t u3 = u_raw_i64[delt_off + 3];
 
-    const int64_t r0 = (q0 * u0 - q1 * u1 - q2 * u2 - q3 * u3) >> 15;
-    const int64_t r1 = (q1 * u0 + q0 * u1 - q3 * u2 + q2 * u3) >> 15;
-    const int64_t r2 = (q2 * u0 + q3 * u1 + q0 * u2 - q1 * u3) >> 15;
-    const int64_t r3 = (q3 * u0 - q2 * u1 + q1 * u2 + q0 * u3) >> 15;
+        r0 = (q0 * u0 - q1 * u1 - q2 * u2 - q3 * u3) >> 15;
+        r1 = (q1 * u0 + q0 * u1 - q3 * u2 + q2 * u3) >> 15;
+        r2 = (q2 * u0 + q3 * u1 + q0 * u2 - q1 * u3) >> 15;
+        r3 = (q3 * u0 - q2 * u1 + q1 * u2 + q0 * u3) >> 15;
+    }
 
-    const int64_t p0 = ((u_raw_i64[base_off] + r0) * 23170LL) >> 31;
-    const int64_t p1 = ((u_raw_i64[base_off + 1] + r1) * 23170LL) >> 31;
-    const int64_t p2 = ((u_raw_i64[base_off + 2] + r2) * 23170LL) >> 31;
-    const int64_t p3 = ((u_raw_i64[base_off + 3] + r3) * 23170LL) >> 31;
+    const int64_t cb = static_cast<int64_t>(c_base_q15);
+    const int64_t cd = static_cast<int64_t>(c_delta_q15);
+    const int64_t p0 = (u_raw_i64[base_off] * cb + r0 * cd) >> 31;
+    const int64_t p1 = (u_raw_i64[base_off + 1] * cb + r1 * cd) >> 31;
+    const int64_t p2 = (u_raw_i64[base_off + 2] * cb + r2 * cd) >> 31;
+    const int64_t p3 = (u_raw_i64[base_off + 3] * cb + r3 * cd) >> 31;
 
     const int32_t h0 = (p0 > 0) ? static_cast<int32_t>(p0 >= 4096 ? 4096 : p0) : 0;
     const int32_t h1 = (p1 > 0) ? static_cast<int32_t>(p1 >= 4096 ? 4096 : p1) : 0;
@@ -5923,7 +5970,9 @@ extern "C" __global__ __launch_bounds__(256, 2) void moe_2i2i_combine_fwd_kernel
     int32_t* __restrict__ saved_shared_hidden,
     int32_t N,
     int32_t d_model,
-    int32_t s_inter
+    int32_t s_inter,
+    int32_t c_base_q15,
+    int32_t c_delta_q15
 ) {
     const int n = static_cast<int>(blockIdx.x);
     if (n >= N) return;
@@ -6003,12 +6052,18 @@ extern "C" __global__ __launch_bounds__(256, 2) void moe_2i2i_combine_fwd_kernel
     __syncthreads();
 
     int32_t* c_ptr = carriers + static_cast<size_t>(n) * d_model;
+    const int64_t cb = static_cast<int64_t>(c_base_q15);
+    const int64_t cd = static_cast<int64_t>(c_delta_q15);
     for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
-        int64_t r_sum = 0;
-        for (int k = 0; k < 12; ++k) {
-            r_sum += static_cast<int64_t>(contrib[(static_cast<size_t>(n) * 12 + k) * d_model + i]);
+        int64_t r_base = 0;
+        int64_t r_delta = 0;
+        for (int k = 0; k < 6; ++k) {
+            r_base += static_cast<int64_t>(contrib[(static_cast<size_t>(n) * 12 + k * 2) * d_model + i]);
+            if (cd != 0) {
+                r_delta += static_cast<int64_t>(contrib[(static_cast<size_t>(n) * 12 + k * 2 + 1) * d_model + i]);
+            }
         }
-        const int32_t total_exp = s_exp_out[i] + static_cast<int32_t>((r_sum * 23170LL) >> 15);
+        const int32_t total_exp = s_exp_out[i] + static_cast<int32_t>((r_base * cb + r_delta * cd) >> 15);
         const int32_t exp_clamped = p13_clamp_i32(static_cast<int64_t>(total_exp), -512, 512);
         c_ptr[i] = p13_clamp_i32(static_cast<int64_t>(c_ptr[i]) + static_cast<int64_t>(exp_clamped), -32767, 32767);
     }
@@ -6028,7 +6083,9 @@ extern "C" __global__ __launch_bounds__(64) void moe_2i2i_fwd_f32_kernel(
     float* __restrict__ u_pre_out,          // [N * 6, 64]
     float* __restrict__ hq_rows_out,        // [N * 12, 64]
     int32_t N,
-    int32_t d_model
+    int32_t d_model,
+    float c_base,
+    float c_delta
 ) {
     const int n = static_cast<int>(blockIdx.x);
     if (n >= N) return;
@@ -6071,8 +6128,7 @@ extern "C" __global__ __launch_bounds__(64) void moe_2i2i_fwd_f32_kernel(
         else if (sub == 2) r_rot = q2 * v0 + q3 * v1 + q0 * v2 - q1 * v3;
         else r_rot = q3 * v0 - q2 * v1 + q1 * v2 + q0 * v3;
 
-        const float inv_s2 = 0.7071067811865476f;
-        const float pre = inv_s2 * (s_ub[r] + r_rot);
+        const float pre = c_base * s_ub[r] + c_delta * r_rot;
         const float hv = (pre > 0.0f) ? pre : 0.0f;
         u_pre_out[slot * 64 + r] = pre;
         s_hid[r] = hv;
@@ -6099,7 +6155,7 @@ extern "C" __global__ __launch_bounds__(64) void moe_2i2i_fwd_f32_kernel(
                 zb += rb[c] * s_hid[c];
                 zd += rd[c] * s_drot[c];
             }
-            s_y[i] += (wf * 0.7071067811865476f) * (zb + zd);
+            s_y[i] += wf * (c_base * zb + c_delta * zd);
         }
         __syncthreads();
     }
@@ -6123,6 +6179,8 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_bwd_p1_kernel(
     float* __restrict__ rd_rows,            // [N * 12, 64]
     float w_scale,                          // 2.0f in live training, 1.0f in exact_f32_mode
     float dc_scale,                         // rsqrt(d_model) in live training, 1.0f in exact_f32_mode
+    float c_base,                           // SO(2) base scale
+    float c_delta,                          // SO(2) delta scale
     int32_t d_model,
     int32_t exact_f32_mode
 ) {
@@ -6183,6 +6241,7 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_bwd_p1_kernel(
             const int route = s_route[ty * 4 + a];
             if (route < 0) continue;
             const float wf = w_f32[route >> 1];
+            const float cm = ((route & 1) == 0) ? c_base : c_delta;
             #pragma unroll
             for (int b = 0; b < 4; ++b) {
                 const int q = tx * 4 + b;
@@ -6191,8 +6250,8 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_bwd_p1_kernel(
                     ? hq_rows[o]
                     : (static_cast<float>(saved_hq8[o]) * (1.0f / 3.0f));
                 if (!exact_f32_mode) hq_rows[o] = hq;
-                dhid_rows[o] = acc[a][b] * wf * dc_scale;
-                rd_rows[o] = acc[a][b] * hq;
+                dhid_rows[o] = acc[a][b] * wf * dc_scale * cm;
+                rd_rows[o] = acc[a][b] * hq * cm;
             }
         }
     }
@@ -6209,8 +6268,9 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_bwd_rot_kernel(
     const int32_t* __restrict__ saved_hidden, // [N * 6, 64] (nullable)
     const float* __restrict__ u_pre_f32,    // [N * 6, 64] (nullable)
     float* __restrict__ d_weights,          // [N * 6]
-    float up_scale,                         // 0.7071067811865476f (unitary 1/sqrt(2))
-    float r_scale,                          // inv_sqrt_d * inv_sqrt_h * INV_SQRT2 in training, INV_SQRT2 in exact_f32_mode
+    float c_base,                           // SO(2) base scale
+    float c_delta,                          // SO(2) delta scale
+    float r_scale,                          // inv_sqrt_d * inv_sqrt_h in training, 1.0f in exact_f32_mode
     float thresh,                           // 5e-4f in training, 0.0f in exact_f32_mode
     int32_t N_slots
 ) {
@@ -6224,13 +6284,15 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_bwd_rot_kernel(
     const size_t delt_off = static_cast<size_t>(slot * 2 + 1) * 64 + b * 4;
 
     const float db0 = dhid_rows[base_off], db1 = dhid_rows[base_off + 1], db2 = dhid_rows[base_off + 2], db3 = dhid_rows[base_off + 3];
-    const float dd0 = dhid_rows[delt_off], dd1 = dhid_rows[delt_off + 1], dd2 = dhid_rows[delt_off + 2], dd3 = dhid_rows[delt_off + 3];
-
-    // Adjoint of L(conj(q[i2])) is L(q[i2])
-    const float dh0 = db0 + (q0 * dd0 - q1 * dd1 - q2 * dd2 - q3 * dd3);
-    const float dh1 = db1 + (q1 * dd0 + q0 * dd1 - q3 * dd2 + q2 * dd3);
-    const float dh2 = db2 + (q2 * dd0 + q3 * dd1 + q0 * dd2 - q1 * dd3);
-    const float dh3 = db3 + (q3 * dd0 - q2 * dd1 + q1 * dd2 + q0 * dd3);
+    float dh0 = db0, dh1 = db1, dh2 = db2, dh3 = db3;
+    if (c_delta != 0.0f) {
+        const float dd0 = dhid_rows[delt_off], dd1 = dhid_rows[delt_off + 1], dd2 = dhid_rows[delt_off + 2], dd3 = dhid_rows[delt_off + 3];
+        // Adjoint of L(conj(q[i2])) is L(q[i2])
+        dh0 += (q0 * dd0 - q1 * dd1 - q2 * dd2 - q3 * dd3);
+        dh1 += (q1 * dd0 + q0 * dd1 - q3 * dd2 + q2 * dd3);
+        dh2 += (q2 * dd0 + q3 * dd1 + q0 * dd2 - q1 * dd3);
+        dh3 += (q3 * dd0 - q2 * dd1 + q1 * dd2 + q0 * dd3);
+    }
 
     const size_t hoff = static_cast<size_t>(slot) * 64 + b * 4;
     const bool a0 = (saved_hidden != nullptr) ? (saved_hidden[hoff] > 0) : (u_pre_f32[hoff] > 0.0f);
@@ -6238,16 +6300,24 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_bwd_rot_kernel(
     const bool a2 = (saved_hidden != nullptr) ? (saved_hidden[hoff + 2] > 0) : (u_pre_f32[hoff + 2] > 0.0f);
     const bool a3 = (saved_hidden != nullptr) ? (saved_hidden[hoff + 3] > 0) : (u_pre_f32[hoff + 3] > 0.0f);
 
-    const float p0 = a0 ? (dh0 * up_scale) : 0.0f;
-    const float p1 = a1 ? (dh1 * up_scale) : 0.0f;
-    const float p2 = a2 ? (dh2 * up_scale) : 0.0f;
-    const float p3 = a3 ? (dh3 * up_scale) : 0.0f;
+    const float g0 = a0 ? dh0 : 0.0f;
+    const float g1 = a1 ? dh1 : 0.0f;
+    const float g2 = a2 ? dh2 : 0.0f;
+    const float g3 = a3 ? dh3 : 0.0f;
 
-    // Adjoint of L(q[i2]) is L(conj(q[i2]))
-    const float u0 =  q0 * p0 + q1 * p1 + q2 * p2 + q3 * p3;
-    const float u1 = -q1 * p0 + q0 * p1 + q3 * p2 - q2 * p3;
-    const float u2 = -q2 * p0 - q3 * p1 + q0 * p2 + q1 * p3;
-    const float u3 = -q3 * p0 + q2 * p1 - q1 * p2 + q0 * p3;
+    const float p0 = g0 * c_base;
+    const float p1 = g1 * c_base;
+    const float p2 = g2 * c_base;
+    const float p3 = g3 * c_base;
+
+    float u0 = 0.0f, u1 = 0.0f, u2 = 0.0f, u3 = 0.0f;
+    if (c_delta != 0.0f) {
+        // Adjoint of L(q[i2]) is L(conj(q[i2]))
+        u0 = c_delta * ( q0 * g0 + q1 * g1 + q2 * g2 + q3 * g3);
+        u1 = c_delta * (-q1 * g0 + q0 * g1 + q3 * g2 - q2 * g3);
+        u2 = c_delta * (-q2 * g0 - q3 * g1 + q0 * g2 + q1 * g3);
+        u3 = c_delta * (-q3 * g0 + q2 * g1 - q1 * g2 + q0 * g3);
+    }
 
     dhid_rows[base_off] = p0; dhid_rows[base_off + 1] = p1; dhid_rows[base_off + 2] = p2; dhid_rows[base_off + 3] = p3;
     dhid_rows[delt_off] = u0; dhid_rows[delt_off + 1] = u1; dhid_rows[delt_off + 2] = u2; dhid_rows[delt_off + 3] = u3;
@@ -6256,8 +6326,10 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_bwd_rot_kernel(
     gu_rows[base_off] = th(p0); gu_rows[base_off + 1] = th(p1); gu_rows[base_off + 2] = th(p2); gu_rows[base_off + 3] = th(p3);
     gu_rows[delt_off] = th(u0); gu_rows[delt_off + 1] = th(u1); gu_rows[delt_off + 2] = th(u2); gu_rows[delt_off + 3] = th(u3);
 
-    float rd = rd_rows[base_off] + rd_rows[base_off + 1] + rd_rows[base_off + 2] + rd_rows[base_off + 3]
-             + rd_rows[delt_off] + rd_rows[delt_off + 1] + rd_rows[delt_off + 2] + rd_rows[delt_off + 3];
+    float rd = rd_rows[base_off] + rd_rows[base_off + 1] + rd_rows[base_off + 2] + rd_rows[base_off + 3];
+    if (c_delta != 0.0f) {
+        rd += rd_rows[delt_off] + rd_rows[delt_off + 1] + rd_rows[delt_off + 2] + rd_rows[delt_off + 3];
+    }
     #pragma unroll
     for (int off = 8; off >= 1; off >>= 1) {
         rd += __shfl_xor_sync(0xFFFFFFFFU, rd, off);
@@ -6278,7 +6350,8 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_bwd_combine_kernel(
     const float* __restrict__ d_weights,    // [N * 6]
     float* __restrict__ gd_rows,            // [N * 12, d_model]
     float* __restrict__ dw_scores,          // [N * 6]
-    float gd_scale,                         // 0.7071067811865476f (unitary 1/sqrt(2))
+    float c_base,                           // SO(2) base scale
+    float c_delta,                          // SO(2) delta scale
     float din_scale,                        // rsqrt(64) in training, 0.5f in exact_f32_mode (cancels exbwd_p2's 2x)
     float router_inv_sqrt_half,             // rsqrt(ro_dim/2) in training, 1.0f when comparing raw d_aff
     float thresh,                           // 5e-4f in training, 0.0f in exact_f32_mode
@@ -6299,7 +6372,15 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_bwd_combine_kernel(
 
     for (int m = 0; m < 12; ++m) {
         const size_t route = static_cast<size_t>(n) * 12 + m;
-        const float wf = w_f32[route >> 1] * gd_scale;
+        const bool is_delta = (m & 1) != 0;
+        if (c_delta == 0.0f && is_delta) {
+            for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+                gd_rows[route * d_model + i] = 0.0f;
+            }
+            continue;
+        }
+        const float cm = is_delta ? c_delta : c_base;
+        const float wf = w_f32[route >> 1] * cm;
         for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
             const float g = s_dc[i] * wf;
             gd_rows[route * d_model + i] = (thresh <= 0.0f || fabsf(g) > thresh) ? g : 0.0f;
@@ -6811,6 +6892,8 @@ extern "C" __global__ __launch_bounds__(16) void uor_addr4_codebook_adamw_commit
     float inv_tokens,
     float bc1_inv,
     float bc2_inv,
+    float cb_lr_mult,
+    float cb_wd,
     int32_t K_tiles
 ) {
     __shared__ int32_t s_ci[16];
@@ -6820,7 +6903,7 @@ extern "C" __global__ __launch_bounds__(16) void uor_addr4_codebook_adamw_commit
     const int k = threadIdx.x;
     const size_t idx = static_cast<size_t>(tid) * 16 + k;
     const float beta1 = 0.9f, beta2 = 0.999f, eps = 1e-6f;
-    const float cb_lr = lr * 128.0f;
+    const float cb_lr = lr * cb_lr_mult;
     float g = d_cb[idx] * inv_tokens;
     float c = cb_f32[idx];
     if (g != 0.0f) {
@@ -6831,7 +6914,7 @@ extern "C" __global__ __launch_bounds__(16) void uor_addr4_codebook_adamw_commit
         cb_v[idx] = v;
         const float mh = m * bc1_inv;
         const float vh = v * bc2_inv;
-        c = fminf(fmaxf(c - cb_lr * mh / (sqrtf(vh) + eps), -127.0f), 127.0f);
+        c = fminf(fmaxf(c * (1.0f - lr * cb_wd) - cb_lr * mh / (sqrtf(vh) + eps), -127.0f), 127.0f);
         cb_f32[idx] = c;
     }
     const int8_t ci = static_cast<int8_t>(p13_clamp_i32(static_cast<int64_t>(rintf(c)), -127, 127));

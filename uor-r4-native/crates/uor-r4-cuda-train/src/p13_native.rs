@@ -12,6 +12,7 @@ use uor_r4_core::hopf2i::{
     hopf2i_ham_project_q_f32, hopf2i_ham_quantize_dense_matrix, hopf2i_zphi_tables_fnv1a32,
     hopf2i_zphi_tables_fnv1a64, Hopf2IFibreMode, Hopf2IGroupAlgebra, Hopf2IHamMode,
 };
+use uor_r4_core::p2b_growth::{HarmonicGrowthSchedule, MoE2I2IGrowthSchedule};
 use uor_r4_core::s3_harmonics::{
     encode_gain_shape_int, extract_kuramoto_quadrant_2bit, kuramoto_phase_coupling_q15,
     lie_rotor_step_q30, quats_q15_fnv1a32, quats_q15_fnv1a64, rel_class_lut_fnv1a32,
@@ -21,7 +22,7 @@ use uor_r4_core::s3_harmonics::{
     Z256TernaryMatrix, NUM_2I_CLASSES,
 };
 use uor_r4_core::stage3c::{
-    rational_top6_bwd, INV_SQRT2_F32, MoE2I2IExact, ProductKey2I2IRouter, MOE_2I2I_ACTIVE_K,
+    rational_top6_bwd, INV_SQRT2_F32, INV_SQRT2_Q15, MoE2I2IExact, ProductKey2I2IRouter, MOE_2I2I_ACTIVE_K,
     MOE_2I2I_MICRO_INTER, MOE_2I_SIZE, MOE_ROUTER_BIAS_CLAMP,
 };
 use uor_r4_core::tilebank::{
@@ -183,6 +184,7 @@ pub struct P13Kernels {
     pub moe_2i2i_router_grad: CUfunction,
     pub p13_add_f32: CUfunction,
     pub p13_adamw_f32: CUfunction,
+    pub s3_gains_adamw_sobolev: CUfunction,
     pub compact_win_f32: CUfunction,
     pub compact_win_i32: CUfunction,
     pub compact_win_i8: CUfunction,
@@ -269,6 +271,7 @@ impl P13Kernels {
             moe_2i2i_router_grad: drv.get_function(m, "moe_2i2i_router_grad_kernel")?,
             p13_add_f32: drv.get_function(m, "p13_add_f32_clamped_kernel")?,
             p13_adamw_f32: drv.get_function(m, "p13_adamw_f32_kernel")?,
+            s3_gains_adamw_sobolev: drv.get_function(m, "s3_gains_adamw_sobolev_kernel")?,
             compact_win_f32: drv.get_function(m, "compact_win_f32_kernel")?,
             compact_win_i32: drv.get_function(m, "compact_win_i32_kernel")?,
             compact_win_i8: drv.get_function(m, "compact_win_i8_kernel")?,
@@ -638,6 +641,8 @@ pub struct S3NativeTables<'a> {
     pub grad_route: i32,
     pub l_max: usize,
     pub s3_primary: bool,
+    pub s3_growth_enabled: bool,
+    pub s3_sobolev: bool,
 }
 
 impl<'a> S3NativeTables<'a> {
@@ -703,6 +708,8 @@ impl<'a> S3NativeTables<'a> {
             grad_route: grad_route as i32,
             l_max,
             s3_primary,
+            s3_growth_enabled: false,
+            s3_sobolev: false,
         })
     }
 }
@@ -1874,7 +1881,41 @@ pub unsafe fn commit_s3_native_adamw(
         ];
         drv.launch(pk.p13_adamw_f32, (cnt.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut params)
     };
-    launch_upd(&mut sb.gains, &mut sb.gains_m, &mut sb.gains_v, &mut sb.grad_gains, num_heads * NUM_2I_CLASSES, 1e-4, 4.0)?;
+    if tbl.s3_growth_enabled || tbl.s3_sobolev {
+        let mut nh_i32 = num_heads as i32;
+        let mut lmax_g = tbl.l_max as i32;
+        let mut sob_i32 = if tbl.s3_sobolev { 1i32 } else { 0i32 };
+        let mut lr_a = lr;
+        let mut it_a = inv_tok;
+        let mut wd_a = 1e-4f32;
+        let mut b1_a = bc1_inv;
+        let mut b2_a = bc2_inv;
+        let mut cl_a = 4.0f32;
+        let mut g_params = [
+            sb.gains.as_param(),
+            sb.gains_m.as_param(),
+            sb.gains_v.as_param(),
+            sb.grad_gains.as_param(),
+            arg_ptr(&mut nh_i32),
+            arg_ptr(&mut lmax_g),
+            arg_ptr(&mut sob_i32),
+            arg_ptr(&mut lr_a),
+            arg_ptr(&mut it_a),
+            arg_ptr(&mut wd_a),
+            arg_ptr(&mut b1_a),
+            arg_ptr(&mut b2_a),
+            arg_ptr(&mut cl_a),
+        ];
+        drv.launch(
+            pk.s3_gains_adamw_sobolev,
+            ((num_heads * NUM_2I_CLASSES).div_ceil(256) as u32, 1, 1),
+            (256, 1, 1),
+            0,
+            &mut g_params,
+        )?;
+    } else {
+        launch_upd(&mut sb.gains, &mut sb.gains_m, &mut sb.gains_v, &mut sb.grad_gains, num_heads * NUM_2I_CLASSES, 1e-4, 4.0)?;
+    }
     if tbl.s3_primary {
         launch_upd(&mut sb.omega_head_shadow, &mut sb.omega_head_m, &mut sb.omega_head_v, &mut sb.grad_omega_head, num_heads, 0.0, 0.5)?;
         launch_upd(&mut sb.w_rotor_shadow, &mut sb.w_rotor_p13_m, &mut sb.w_rotor_p13_v, &mut sb.grad_w_rotor_p13, num_heads * 3 * 16, 1e-3, 1.0)?;
@@ -4921,6 +4962,8 @@ pub unsafe fn launch_uor_addr4_commit_matrix(
     weight_decay: f32,
     bc1_inv: f32,
     bc2_inv: f32,
+    cb_lr_mult: f32,
+    cb_wd: f32,
 ) -> Result<(), String> {
     let mut n_i = rows as i32;
     let mut k_i = cols as i32;
@@ -4939,7 +4982,7 @@ pub unsafe fn launch_uor_addr4_commit_matrix(
     ];
     drv.launch(pk.uor_addr4_cb_bwd_accum, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut bp)?;
 
-    let (mut lr_c, mut it_c, mut b1_c, mut b2_c) = (lr, inv_tokens, bc1_inv, bc2_inv);
+    let (mut lr_c, mut it_c, mut b1_c, mut b2_c, mut cbm_c, mut cbw_c) = (lr, inv_tokens, bc1_inv, bc2_inv, cb_lr_mult, cb_wd);
     let mut cp = [
         cb_f32.as_param(),
         cb_m.as_param(),
@@ -4952,6 +4995,8 @@ pub unsafe fn launch_uor_addr4_commit_matrix(
         arg_ptr(&mut it_c),
         arg_ptr(&mut b1_c),
         arg_ptr(&mut b2_c),
+        arg_ptr(&mut cbm_c),
+        arg_ptr(&mut cbw_c),
         arg_ptr(&mut kt_i),
     ];
     drv.launch(pk.uor_addr4_cb_adamw_commit, (tbl.k_tiles as u32, 1, 1), (16, 1, 1), 0, &mut cp)?;
@@ -5696,11 +5741,12 @@ pub fn run_verify_stage3c(cfg: TierConfig) -> Result<(), Box<dyn std::error::Err
         let mut d_gr1 = drv.alloc_zeros::<f32>(MOE_2I_SIZE * half)?;
         let mut d_gr2 = drv.alloc_zeros::<f32>(MOE_2I_SIZE * half)?;
 
-        let (mut ni, mut di) = (n_tok as i32, d_model as i32);
+        let (mut ni, mut di, mut cb_u, mut cd_u) = (n_tok as i32, d_model as i32, INV_SQRT2_F32, INV_SQRT2_F32);
         let mut fp = [
             d_x.as_param(), d_up_deq.as_param(), d_dn_deq.as_param(),
             d_p1.as_param(), d_p2.as_param(), d_wf.as_param(), m_tbl.quats_f32.as_param(),
             d_y.as_param(), d_upre.as_param(), d_hq.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di),
+            arg_ptr(&mut cb_u), arg_ptr(&mut cd_u),
         ];
         unsafe {
             drv.launch(pk.moe_2i2i_fwd_f32, (n_tok as u32, 1, 1), (64, 1, 1), 0, &mut fp)?;
@@ -5715,23 +5761,24 @@ pub fn run_verify_stage3c(cfg: TierConfig) -> Result<(), Box<dyn std::error::Err
         let mut ps = [d_counts.as_param(), arg_ptr(&mut nch_i), arg_ptr(&mut ne_i), d_starts.as_param()];
         let mut pt = [d_eids.as_param(), arg_ptr(&mut r_i), arg_ptr(&mut ch_i), arg_ptr(&mut ne_i), d_counts.as_param(), d_starts.as_param(), d_perm.as_param()];
         let null_ptr: CUdeviceptr = 0;
-        let (mut w_sc, mut dc_sc, mut exact1, mut inter_i) = (1.0f32, INV_SQRT2_F32, 1i32, 64i32);
+        let (mut w_sc, mut dc_sc, mut cb_p1, mut cd_p1, mut exact1, mut inter_i) = (1.0f32, 1.0f32, INV_SQRT2_F32, INV_SQRT2_F32, 1i32, 64i32);
         let mut bp1 = [
             d_dc.as_param(), d_dn_deq.as_param(), d_perm.as_param(), d_starts.as_param(),
             null_param(&null_ptr), d_wf.as_param(), d_hq.as_param(), d_dhid.as_param(), d_rd.as_param(),
-            arg_ptr(&mut w_sc), arg_ptr(&mut dc_sc), arg_ptr(&mut di), arg_ptr(&mut exact1),
+            arg_ptr(&mut w_sc), arg_ptr(&mut dc_sc), arg_ptr(&mut cb_p1), arg_ptr(&mut cd_p1), arg_ptr(&mut di), arg_ptr(&mut exact1),
         ];
-        let (mut up_sc, mut r_sc, mut thr0, mut ns_i) = (INV_SQRT2_F32, INV_SQRT2_F32, 0.0f32, n_slots as i32);
+        let (mut cb_rot, mut cd_rot, mut r_sc, mut thr0, mut ns_i) = (INV_SQRT2_F32, INV_SQRT2_F32, 1.0f32, 0.0f32, n_slots as i32);
         let mut brot = [
             d_dhid.as_param(), d_gu.as_param(), d_rd.as_param(), d_p2.as_param(), m_tbl.quats_f32.as_param(),
             null_param(&null_ptr), d_upre.as_param(), d_dw.as_param(),
-            arg_ptr(&mut up_sc), arg_ptr(&mut r_sc), arg_ptr(&mut thr0), arg_ptr(&mut ns_i),
+            arg_ptr(&mut cb_rot), arg_ptr(&mut cd_rot), arg_ptr(&mut r_sc), arg_ptr(&mut thr0), arg_ptr(&mut ns_i),
         ];
         let mut bp2 = [
             d_dhid.as_param(), d_up_deq.as_param(), d_perm.as_param(), d_starts.as_param(), d_din.as_param(),
             arg_ptr(&mut di), arg_ptr(&mut inter_i),
         ];
-        let (mut gd_sc, mut din_sc, mut r_inv_sh, mut clear1) = (
+        let (mut cb_cmb, mut cd_cmb, mut din_sc, mut r_inv_sh, mut clear1) = (
+            INV_SQRT2_F32,
             INV_SQRT2_F32,
             0.5f32,
             1.0f32 / (half as f32).sqrt(),
@@ -5739,7 +5786,7 @@ pub fn run_verify_stage3c(cfg: TierConfig) -> Result<(), Box<dyn std::error::Err
         );
         let mut bcomb = [
             null_param(&null_ptr), d_dc.as_param(), d_din.as_param(), d_aff.as_param(), d_wf.as_param(), d_dw.as_param(),
-            d_gd.as_param(), d_dws.as_param(), arg_ptr(&mut gd_sc), arg_ptr(&mut din_sc), arg_ptr(&mut r_inv_sh),
+            d_gd.as_param(), d_dws.as_param(), arg_ptr(&mut cb_cmb), arg_ptr(&mut cd_cmb), arg_ptr(&mut din_sc), arg_ptr(&mut r_inv_sh),
             arg_ptr(&mut thr0), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut clear1),
         ];
         let mut bgup = [
@@ -6210,6 +6257,7 @@ pub fn run_verify_stage3c(cfg: TierConfig) -> Result<(), Box<dyn std::error::Err
             let mut ps = [d_counts.as_param(), arg_ptr(&mut nch_i), arg_ptr(&mut ne_i), d_starts.as_param()];
             let mut pt = [d_eids.as_param(), arg_ptr(&mut r_i), arg_ptr(&mut ch_i), arg_ptr(&mut ne_i), d_counts.as_param(), d_starts.as_param(), d_perm.as_param()];
             let (mut inter_i, mut d_i, mut ns_i, mut nt_i, mut si0) = (micro_inter as i32, d_model as i32, n_slots as i32, n_tok as i32, 0i32);
+            let (mut cb_q15, mut cd_q15) = (INV_SQRT2_Q15 as i32, INV_SQRT2_Q15 as i32);
             let mut pu = [
                 d_act.as_param(), d_wup.as_param(), d_gup.as_param(),
                 d_perm.as_param(), d_starts.as_param(), d_uraw.as_param(), arg_ptr(&mut inter_i), arg_ptr(&mut d_i),
@@ -6217,6 +6265,7 @@ pub fn run_verify_stage3c(cfg: TierConfig) -> Result<(), Box<dyn std::error::Err
             let mut prot = [
                 d_uraw.as_param(), d_p2.as_param(), m_tbl.quats_q15.as_param(),
                 d_sav.as_param(), d_hq8.as_param(), arg_ptr(&mut ns_i),
+                arg_ptr(&mut cb_q15), arg_ptr(&mut cd_q15),
             ];
             let mut pd = [
                 d_hq8.as_param(), d_wdn.as_param(), d_gdn.as_param(),
@@ -6229,6 +6278,7 @@ pub fn run_verify_stage3c(cfg: TierConfig) -> Result<(), Box<dyn std::error::Err
                 d_sh_pos.as_param(), d_sh_pos.as_param(), d_sh_sc.as_param(),
                 d_contrib.as_param(), d_car.as_param(), d_sav.as_param(),
                 arg_ptr(&mut nt_i), arg_ptr(&mut d_i), arg_ptr(&mut si0),
+                arg_ptr(&mut cb_q15), arg_ptr(&mut cd_q15),
             ];
             unsafe {
                 drv.launch(f_rcnt, (n_chunks.div_ceil(128) as u32, 1, 1), (128, 1, 1), 0, &mut pc)?;
@@ -6583,5 +6633,516 @@ pub fn run_verify_p2a() -> Result<(), Box<dyn std::error::Error>> {
     gate1::verify_p2a_step1_parity(TIER_6M)?;
 
     println!("\n[VERIFY-P2A] ALL CHECKS PASSED");
+    Ok(())
+}
+
+/// Phase 2 / P2-B verification suite (`--verify-p2b`):
+/// - `[G-P2B-HARM-GROW]`: `s3_gains_adamw_sobolev_kernel` vs CPU + inactive `ell > l_max` exact `0.0` + `0` diff bits across `L=1->2->4->8` transitions
+/// - `[G-P2B-CB4-WD]`: `uor_addr4_codebook_adamw_commit_kernel` (`cb_lr_mult`, `cb_wd`) vs CPU
+/// - `[G-P2B-SO2-EXACT]`: base-only `(32768, 0)` 0-diff vs full 12-route, mid-ramp `SO(2)` FD gradcheck & GPU vs CPU, post-ramp `(23170, 23170)` vs `MoE2I2IExact`
+pub fn run_verify_p2b() -> Result<(), Box<dyn std::error::Error>> {
+    println!("=== UOR-R4 Phase 2 / P2-B Verification (`--verify-p2b`) ===");
+    let drv = CudaDriver::new(0)?;
+    let pk = P13Kernels::load(&drv)?;
+    let g1_mod = drv.load_ptx(GATE1_PTX)?;
+    let f_rcnt = drv.get_function(g1_mod, "expert_route_count_kernel")?;
+    let f_rscan = drv.get_function(g1_mod, "expert_route_scan_kernel")?;
+    let f_rscat = drv.get_function(g1_mod, "expert_route_scatter_kernel")?;
+    let f_exbwd_p2 = drv.get_function(g1_mod, "exbwd_p2_kernel")?;
+    let f_exgemm = drv.get_function(g1_mod, "expert_grad_gemm_kernel")?;
+    let mut seed = 0x5032_4201u64;
+
+    // 1. [G-P2B-HARM-GROW] Sobolev gain commit + 0-bit-diff function preservation across L=1->2->4->8
+    {
+        let nh = 8usize;
+        let cnt = nh * NUM_2I_CLASSES;
+        let mut w_init = vec![0.0f32; cnt];
+        let mut m_init = vec![0.0f32; cnt];
+        let mut v_init = vec![0.0f32; cnt];
+        let mut grad = vec![0.0f32; cnt];
+        for h in 0..nh {
+            for ell in 0..NUM_2I_CLASSES {
+                let idx = h * NUM_2I_CLASSES + ell;
+                seed = splitmix64(seed);
+                grad[idx] = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 40.0;
+                if ell <= 2 {
+                    seed = splitmix64(seed);
+                    w_init[idx] = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.6;
+                    m_init[idx] = 0.01f32 * ((ell + 1) as f32);
+                    v_init[idx] = 0.002f32 * ((h + 1) as f32);
+                }
+            }
+        }
+        let (lr, inv_tok, wd, bc1, bc2, clamp_abs) = (0.0025f32, 1.0f32 / 128.0f32, 1e-4f32, 1.15f32, 1.05f32, 4.0f32);
+        for (lmax, sob) in [(1usize, true), (2usize, true), (4usize, true), (8usize, false)] {
+            let mut w_cpu = w_init.clone();
+            let mut m_cpu = m_init.clone();
+            let mut v_cpu = v_init.clone();
+            for h in 0..nh {
+                for ell in 0..NUM_2I_CLASSES {
+                    let i = h * NUM_2I_CLASSES + ell;
+                    if ell > lmax {
+                        w_cpu[i] = 0.0; m_cpu[i] = 0.0; v_cpu[i] = 0.0;
+                        continue;
+                    }
+                    let damp = if sob { HarmonicGrowthSchedule::sobolev_lr_scale(ell) } else { 1.0 };
+                    let eff_lr = lr * damp;
+                    let eff_clamp = if sob { HarmonicGrowthSchedule::sobolev_gain_clamp(ell) } else { clamp_abs };
+                    let g = grad[i] * inv_tok;
+                    m_cpu[i] = 0.9 * m_cpu[i] + 0.1 * g;
+                    v_cpu[i] = 0.999 * v_cpu[i] + 0.001 * g * g;
+                    let mh = m_cpu[i] * bc1;
+                    let vh = v_cpu[i] * bc2;
+                    let upd = (mh / (vh.sqrt() + 1e-8)) + wd * w_cpu[i];
+                    w_cpu[i] = (w_cpu[i] - eff_lr * upd).clamp(-eff_clamp, eff_clamp);
+                }
+            }
+            let mut d_w = drv.htod_copy(&w_init)?;
+            let mut d_m = drv.htod_copy(&m_init)?;
+            let mut d_v = drv.htod_copy(&v_init)?;
+            let mut d_g = drv.htod_copy(&grad)?;
+            let (mut nhi, mut li, mut si) = (nh as i32, lmax as i32, if sob { 1i32 } else { 0i32 });
+            let (mut lr_a, mut it_a, mut wd_a, mut b1_a, mut b2_a, mut cl_a) = (lr, inv_tok, wd, bc1, bc2, clamp_abs);
+            let mut gp = [
+                d_w.as_param(), d_m.as_param(), d_v.as_param(), d_g.as_param(),
+                arg_ptr(&mut nhi), arg_ptr(&mut li), arg_ptr(&mut si),
+                arg_ptr(&mut lr_a), arg_ptr(&mut it_a), arg_ptr(&mut wd_a), arg_ptr(&mut b1_a), arg_ptr(&mut b2_a), arg_ptr(&mut cl_a),
+            ];
+            unsafe { drv.launch(pk.s3_gains_adamw_sobolev, (1, 1, 1), (256, 1, 1), 0, &mut gp)?; }
+            drv.synchronize()?;
+            let w_gpu = drv.dtoh_copy(&d_w)?;
+            let m_gpu = drv.dtoh_copy(&d_m)?;
+            let v_gpu = drv.dtoh_copy(&d_v)?;
+            for h in 0..nh {
+                for ell in (lmax + 1)..NUM_2I_CLASSES {
+                    let i = h * NUM_2I_CLASSES + ell;
+                    assert_eq!(w_gpu[i].to_bits(), 0, "inactive gain ell={ell} > lmax={lmax} non-zero");
+                    assert_eq!(m_gpu[i].to_bits(), 0, "inactive m ell={ell} > lmax={lmax} non-zero");
+                    assert_eq!(v_gpu[i].to_bits(), 0, "inactive v ell={ell} > lmax={lmax} non-zero");
+                }
+            }
+            let wg64: Vec<f64> = w_gpu.iter().map(|&x| x as f64).collect();
+            let wc64: Vec<f64> = w_cpu.iter().map(|&x| x as f64).collect();
+            let (rel, cos) = rel_l2_and_cos_f64(&wg64, &wc64);
+            assert!(rel < 1e-6 && cos > 0.999999, "sobolev commit mismatch lmax={lmax}: rel={rel}");
+        }
+
+        // Exact 0-bit-diff in class_table_q10 & s3_primary_attn_fwd_i32 across L=1 -> 2 -> 4 -> 8
+        let mut tbl = S3NativeTables::build(&drv, 1, S3NullMode::None, S3GradRoute::All, true)?;
+        let (batch, t_len, d_model, qk_dim) = (1usize, 80usize, 512usize, 128usize);
+        let n_tok = batch * t_len;
+        let mut sb = S3NativeBlock::new_with_primary(&drv, 0, batch, t_len, nh, qk_dim, 1, true, Some(&tbl.harm_table), None)?;
+        let mut vp = vec![0i32; n_tok * d_model];
+        let mut qp = vec![0i32; n_tok * qk_dim];
+        let mut norm = vec![0i32; n_tok * d_model];
+        for v in &mut vp { seed = splitmix64(seed); *v = ((seed % 2049) as i32) - 1024; }
+        for v in &mut qp { seed = splitmix64(seed); *v = ((seed % 41) as i32) - 20; }
+        for v in &mut norm { seed = splitmix64(seed); *v = ((seed % 257) as i32) - 128; }
+        let mut d_vp = drv.htod_copy(&vp)?;
+        let mut d_qp = drv.htod_copy(&qp)?;
+        let mut d_norm = drv.htod_copy(&norm)?;
+        let mut base_cls = Vec::new();
+        let mut base_car = Vec::new();
+        for &lm in &[1usize, 2, 4, 8] {
+            let mut nhi = nh as i32;
+            let mut lmi = lm as i32;
+            let tot_e = nh * 48 + nh + nh * NUM_2I_CLASSES;
+            let mut qparams = [
+                sb.w_rotor_shadow.as_param(), sb.omega_head_shadow.as_param(), sb.gate_s3_shadow.as_param(), sb.gains.as_param(),
+                tbl.chi_f32.as_param(), sb.w_rotor_q15.as_param(), sb.omega_head_q15.as_param(), sb.gate_s3_q10.as_param(),
+                sb.class_table_q10.as_param(), sb.w_rotor_p13.as_param(), sb.omega_head.as_param(), sb.gate_s3.as_param(),
+                arg_ptr(&mut nhi), arg_ptr(&mut lmi),
+            ];
+            let mut d_car = drv.alloc_zeros::<i32>(n_tok * d_model)?;
+            tbl.l_max = lm;
+            unsafe {
+                drv.launch(pk.s3_ste_quantize_primary, (tot_e.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qparams)?;
+                launch_s3_primary_serving_fwd(&drv, &pk, &mut tbl, &mut sb, d_norm.as_param(), d_qp.as_param(), d_vp.as_param(), d_car.as_param(), batch, t_len, d_model, qk_dim, nh, 8192)?;
+            }
+            drv.synchronize()?;
+            let cls_h = drv.dtoh_copy(&sb.class_table_q10)?;
+            let car_h = drv.dtoh_copy(&d_car)?;
+            if lm == 1 {
+                base_cls = cls_h;
+                base_car = car_h;
+            } else {
+                assert_eq!(cls_h, base_cls, "class_table_q10 drifted at transition L={lm}");
+                assert_eq!(car_h, base_car, "s3_primary_attn_fwd_i32 drifted at transition L={lm}");
+            }
+        }
+        println!("  [G-P2B-HARM-GROW] Sobolev AdamW rel_l2<1e-6 + inactive ell==0 + L=1->2->4->8 exact 0-bit diff | PASS");
+    }
+
+    // 2. [G-P2B-CB4-WD] uor_addr4_codebook_adamw_commit_kernel (cb_lr_mult=24.0, cb_wd=0.05) vs CPU
+    {
+        let k_tiles = DEFAULT_TILE4_CODEBOOK_K;
+        let n_el = k_tiles * TILE4_ELEMS;
+        let mut cb_f = vec![0.0f32; n_el];
+        let mut cb_m = vec![0.0f32; n_el];
+        let mut cb_v = vec![0.0f32; n_el];
+        let mut d_cb = vec![0.0f32; n_el];
+        for i in 0..n_el {
+            seed = splitmix64(seed);
+            cb_f[i] = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 180.0;
+            seed = splitmix64(seed);
+            d_cb[i] = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 50.0;
+            cb_m[i] = 0.05;
+            cb_v[i] = 0.01;
+        }
+        let (lr, inv_tok, bc1, bc2, cb_lr_mult, cb_wd) = (0.002f32, 1.0f32 / 64.0f32, 1.12f32, 1.04f32, 24.0f32, 0.05f32);
+        let mut cpu_f = cb_f.clone();
+        let mut cpu_ci8 = vec![0i8; n_el];
+        for i in 0..n_el {
+            let mut g = d_cb[i] * inv_tok;
+            if g != 0.0 {
+                g = g.clamp(-2.0, 2.0);
+                let m = 0.9 * cb_m[i] + 0.1 * g;
+                let v = 0.999 * cb_v[i] + 0.001 * g * g;
+                let mh = m * bc1;
+                let vh = v * bc2;
+                cpu_f[i] = (cpu_f[i] * (1.0 - lr * cb_wd) - (lr * cb_lr_mult) * mh / (vh.sqrt() + 1e-6)).clamp(-127.0, 127.0);
+            }
+            cpu_ci8[i] = cpu_f[i].round_ties_even().clamp(-127.0, 127.0) as i8;
+        }
+        let mut d_cbf = drv.htod_copy(&cb_f)?;
+        let mut d_cbm = drv.htod_copy(&cb_m)?;
+        let mut d_cbv = drv.htod_copy(&cb_v)?;
+        let mut d_dcb = drv.htod_copy(&d_cb)?;
+        let mut d_ci8 = drv.alloc_zeros::<i8>(n_el)?;
+        let mut d_col = drv.alloc_zeros::<i32>(k_tiles * 4)?;
+        let mut d_inv = drv.alloc_zeros::<f32>(k_tiles)?;
+        let (mut lra, mut ita, mut b1a, mut b2a, mut lma, mut wda, mut kta) = (lr, inv_tok, bc1, bc2, cb_lr_mult, cb_wd, k_tiles as i32);
+        let mut cp = [
+            d_cbf.as_param(), d_cbm.as_param(), d_cbv.as_param(), d_dcb.as_param(),
+            d_ci8.as_param(), d_col.as_param(), d_inv.as_param(),
+            arg_ptr(&mut lra), arg_ptr(&mut ita), arg_ptr(&mut b1a), arg_ptr(&mut b2a), arg_ptr(&mut lma), arg_ptr(&mut wda), arg_ptr(&mut kta),
+        ];
+        unsafe { drv.launch(pk.uor_addr4_cb_adamw_commit, (k_tiles as u32, 1, 1), (16, 1, 1), 0, &mut cp)?; }
+        drv.synchronize()?;
+        let gpu_f64: Vec<f64> = drv.dtoh_copy(&d_cbf)?.into_iter().map(|v| v as f64).collect();
+        let cpu_f64: Vec<f64> = cpu_f.into_iter().map(|v| v as f64).collect();
+        let (rel, cos) = rel_l2_and_cos_f64(&gpu_f64, &cpu_f64);
+        assert!(rel < 1e-6 && cos > 0.999999, "cb4 wd mismatch: rel={rel} cos={cos}");
+        assert_eq!(drv.dtoh_copy(&d_ci8)?, cpu_ci8, "cb4 i8 mismatch");
+        println!("  [G-P2B-CB4-WD] K={k_tiles} mult={cb_lr_mult} wd={cb_wd}: GPU vs CPU rel_l2={rel:.3e} cos={cos:.8} (i8 exact) | PASS");
+    }
+
+    // 3. [G-P2B-SO2-EXACT] (a) base-only (32768, 0) 0-diff vs full 12-route, (b) mid-ramp FD & GPU vs CPU, (c) post-ramp exact
+    {
+        let (n_tok, d_model, micro_inter, ro_dim) = (4usize, 64usize, 64usize, 64usize);
+        let half = ro_dim / 2;
+        let mut wr1 = vec![0.0f32; MOE_2I_SIZE * half];
+        let mut wr2 = vec![0.0f32; MOE_2I_SIZE * half];
+        for v in &mut wr1 { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.4; }
+        for v in &mut wr2 { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.4; }
+        let mut x = vec![0.0f32; n_tok * d_model];
+        let mut dc = vec![0.0f32; n_tok * d_model];
+        let mut act_i8 = vec![0i8; n_tok * d_model];
+        for i in 0..n_tok * d_model {
+            seed = splitmix64(seed);
+            let q = ((seed % 15) as i32) - 7;
+            act_i8[i] = q as i8;
+            x[i] = (q as f32) / 4.0;
+            seed = splitmix64(seed);
+            dc[i] = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.6;
+        }
+        let mut up_deq = vec![0.0f32; 240 * micro_inter * d_model];
+        let mut dn_deq = vec![0.0f32; 240 * d_model * micro_inter];
+        let mut w_up_i8 = vec![0i8; 240 * micro_inter * d_model];
+        let mut w_dn_i8 = vec![0i8; 240 * d_model * micro_inter];
+        for i in 0..up_deq.len() {
+            seed = splitmix64(seed);
+            w_up_i8[i] = ((seed % 61) as i8) - 30;
+            up_deq[i] = (w_up_i8[i] as f32) * 0.015;
+        }
+        for i in 0..dn_deq.len() {
+            seed = splitmix64(seed);
+            w_dn_i8[i] = ((seed % 61) as i8) - 30;
+            dn_deq[i] = (w_dn_i8[i] as f32) * 0.015;
+        }
+        let g_up = vec![1024u16; 240 * (micro_inter / 4) * (d_model / 16)];
+        let g_dn = vec![1024u16; 240 * (d_model / 4) * (micro_inter / 16)];
+
+        let router = ProductKey2I2IRouter::new(ro_dim, wr1, wr2, vec![0.0; MOE_2I_SIZE], vec![0.0; MOE_2I_SIZE])?;
+        let mut pairs_all = Vec::with_capacity(n_tok * 6);
+        let mut w_all = Vec::with_capacity(n_tok * 6);
+        let mut w_q15 = Vec::with_capacity(n_tok * 6);
+        for t in 0..n_tok {
+            let r = router.route_f32(&x[t * d_model..(t + 1) * d_model]);
+            pairs_all.extend_from_slice(&r.pairs);
+            w_all.extend_from_slice(&r.weights);
+            w_q15.extend_from_slice(&r.weights_q15);
+        }
+        let n_slots = n_tok * 6;
+        let n_routes = n_tok * 12;
+        let n_chunks = n_routes.div_ceil(1024);
+        let p1_u32: Vec<u32> = pairs_all.iter().map(|&(a, _)| a as u32).collect();
+        let p2_u32: Vec<u32> = pairs_all.iter().map(|&(_, b)| b as u32).collect();
+        let eids240: Vec<u32> = pairs_all.iter().flat_map(|&(a, b)| [a as u32, (120 + b) as u32]).collect();
+        let wq240: Vec<i32> = w_q15.iter().flat_map(|&w| [w, w]).collect();
+
+        let mut m_tbl = MoE2I2ITables::build(&drv)?;
+        let mut d_act = drv.htod_copy(&act_i8)?;
+        let mut d_wup = drv.htod_copy(&w_up_i8)?;
+        let mut d_wdn = drv.htod_copy(&w_dn_i8)?;
+        let mut d_gup = drv.htod_copy(&g_up)?;
+        let mut d_gdn = drv.htod_copy(&g_dn)?;
+        let mut d_p2 = drv.htod_copy(&p2_u32)?;
+        let mut d_eids = drv.htod_copy(&eids240)?;
+        let mut d_wq240 = drv.htod_copy(&wq240)?;
+        let mut d_counts = drv.alloc_zeros::<i32>(n_chunks * 240)?;
+        let mut d_starts = drv.alloc_zeros::<i32>(241)?;
+        let mut d_perm = drv.alloc_zeros::<i32>(n_routes)?;
+        let (mut r_i, mut ch_i, mut ne_i, mut nch_i) = (n_routes as i32, 1024i32, 240i32, n_chunks as i32);
+        let mut pc = [d_eids.as_param(), arg_ptr(&mut r_i), arg_ptr(&mut ch_i), arg_ptr(&mut ne_i), d_counts.as_param()];
+        let mut ps = [d_counts.as_param(), arg_ptr(&mut nch_i), arg_ptr(&mut ne_i), d_starts.as_param()];
+        let mut pt = [d_eids.as_param(), arg_ptr(&mut r_i), arg_ptr(&mut ch_i), arg_ptr(&mut ne_i), d_counts.as_param(), d_starts.as_param(), d_perm.as_param()];
+        unsafe {
+            drv.launch(f_rcnt, (n_chunks.div_ceil(128) as u32, 1, 1), (128, 1, 1), 0, &mut pc)?;
+            drv.launch(f_rscan, (1, 1, 1), (256, 1, 1), 0, &mut ps)?;
+            drv.launch(f_rscat, (n_chunks.div_ceil(128) as u32, 1, 1), (128, 1, 1), 0, &mut pt)?;
+        }
+
+        // (a) Base-only grid=120 vs full 12-route grid=240 at (32768, 0) + (c) post-ramp (23170, 23170) vs MoE2I2IExact
+        let mut run_int8_case = |grid_e: u32, cb_q15: i32, cd_q15: i32| -> Result<(Vec<i32>, Vec<i32>), String> {
+            let mut d_uraw = drv.alloc_zeros::<i64>(n_routes * micro_inter)?;
+            let mut d_sav = drv.alloc_zeros::<i32>(n_slots * micro_inter)?;
+            let mut d_hq8 = drv.alloc_zeros::<i8>(n_routes * micro_inter)?;
+            let mut d_contrib = drv.alloc_zeros::<i32>(n_routes * d_model)?;
+            let mut d_car = drv.alloc_zeros::<i32>(n_tok * d_model)?;
+            let mut d_ap = drv.alloc_zeros::<u64>(n_tok * 3)?;
+            let mut d_an = drv.alloc_zeros::<u64>(n_tok * 3)?;
+            let mut d_sh_pos = drv.alloc_zeros::<u64>(1)?;
+            let mut d_sh_sc = drv.alloc_zeros::<i16>(d_model)?;
+            let (mut inter_i, mut d_i, mut ns_i, mut nt_i, mut si0) = (micro_inter as i32, d_model as i32, n_slots as i32, n_tok as i32, 0i32);
+            let (mut cbq, mut cdq) = (cb_q15, cd_q15);
+            let mut pu = [d_act.as_param(), d_wup.as_param(), d_gup.as_param(), d_perm.as_param(), d_starts.as_param(), d_uraw.as_param(), arg_ptr(&mut inter_i), arg_ptr(&mut d_i)];
+            let mut prot = [d_uraw.as_param(), d_p2.as_param(), m_tbl.quats_q15.as_param(), d_sav.as_param(), d_hq8.as_param(), arg_ptr(&mut ns_i), arg_ptr(&mut cbq), arg_ptr(&mut cdq)];
+            let mut pd = [d_hq8.as_param(), d_wdn.as_param(), d_gdn.as_param(), d_perm.as_param(), d_starts.as_param(), d_wq240.as_param(), d_contrib.as_param(), arg_ptr(&mut d_i), arg_ptr(&mut inter_i)];
+            let mut pcomb = [
+                d_ap.as_param(), d_an.as_param(), d_sh_pos.as_param(), d_sh_pos.as_param(), d_sh_sc.as_param(),
+                d_sh_pos.as_param(), d_sh_pos.as_param(), d_sh_sc.as_param(), d_contrib.as_param(), d_car.as_param(),
+                d_sav.as_param(), arg_ptr(&mut nt_i), arg_ptr(&mut d_i), arg_ptr(&mut si0), arg_ptr(&mut cbq), arg_ptr(&mut cdq),
+            ];
+            unsafe {
+                drv.launch(pk.moe_2i2i_uor_addr4_up_raw, (grid_e, 1, 1), (128, 1, 1), 0, &mut pu)?;
+                drv.launch(pk.moe_2i2i_rot_up, (n_slots.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut prot)?;
+                drv.launch(pk.uor_addr4_fwd_i8_down, (grid_e, (d_model / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
+                drv.launch(pk.moe_2i2i_combine_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pcomb)?;
+            }
+            drv.synchronize()?;
+            Ok((drv.dtoh_copy(&d_car)?, drv.dtoh_copy(&d_sav)?))
+        };
+        let (car_base, sav_base) = run_int8_case(120, 32768, 0)?;
+        let (car_full0, sav_full0) = run_int8_case(240, 32768, 0)?;
+        assert_eq!(car_base, car_full0, "base-only grid=120 != full grid=240 at c_delta=0");
+        assert_eq!(sav_base, sav_full0, "base-only saved_hidden != full at c_delta=0");
+
+        let (car_post, _) = run_int8_case(240, INV_SQRT2_Q15 as i32, INV_SQRT2_Q15 as i32)?;
+        let moe_ref = MoE2I2IExact::zeros(d_model, micro_inter)?;
+        let split_exp = |buf: &[i8], rows: usize, cols: usize| -> (Vec<Vec<i8>>, Vec<Vec<i8>>) {
+            let sz = rows * cols;
+            ((0..120).map(|i| buf[i * sz..(i + 1) * sz].to_vec()).collect(),
+             (120..240).map(|i| buf[i * sz..(i + 1) * sz].to_vec()).collect())
+        };
+        let (wbu, wdu) = split_exp(&w_up_i8, micro_inter, d_model);
+        let (wbd, wdd) = split_exp(&w_dn_i8, d_model, micro_inter);
+        for t in 0..n_tok {
+            let x_i32: Vec<i32> = act_i8[t * d_model..(t + 1) * d_model].iter().map(|&v| v as i32).collect();
+            let cpu_out: Vec<i32> = moe_ref
+                .forward_selected_q15(&x_i32, &pairs_all[t * 6..(t + 1) * 6], &w_q15[t * 6..(t + 1) * 6], &wbu, &wdu, &wbd, &wdd, 1024, 1024)
+                .into_iter().map(|v| v.clamp(-512, 512)).collect();
+            assert_eq!(&car_post[t * d_model..(t + 1) * d_model], cpu_out.as_slice(), "post-ramp exact mismatch tok={t}");
+        }
+
+        // (b) Mid-ramp SO(2) adjoint FD gradcheck (theta = 0.35 * pi/4)
+        let ramp = MoE2I2IGrowthSchedule { delta_start: 100, delta_ramp: 200 };
+        let (cb_mid, cd_mid, _, _) = ramp.scales_for_step(170);
+        let mut d_x = drv.htod_copy(&x)?;
+        let mut d_dc = drv.htod_copy(&dc)?;
+        let mut d_up_deq = drv.htod_copy(&up_deq)?;
+        let mut d_dn_deq = drv.htod_copy(&dn_deq)?;
+        let mut d_p1 = drv.htod_copy(&p1_u32)?;
+        let mut d_wf = drv.htod_copy(&w_all)?;
+        let mut d_y = drv.alloc_zeros::<f32>(n_tok * d_model)?;
+        let mut d_upre = drv.alloc_zeros::<f32>(n_slots * micro_inter)?;
+        let mut d_hq = drv.alloc_zeros::<f32>(n_routes * micro_inter)?;
+        let mut d_dhid = drv.alloc_zeros::<f32>(n_routes * micro_inter)?;
+        let mut d_gu = drv.alloc_zeros::<f32>(n_routes * micro_inter)?;
+        let mut d_rd = drv.alloc_zeros::<f32>(n_routes * micro_inter)?;
+        let mut d_din = drv.alloc_zeros::<f32>(n_routes * d_model)?;
+        let mut d_gd = drv.alloc_zeros::<f32>(n_routes * d_model)?;
+        let mut d_dw = drv.alloc_zeros::<f32>(n_slots)?;
+        let mut d_grad_up = drv.alloc_zeros::<f32>(240 * micro_inter * d_model)?;
+        let mut d_grad_dn = drv.alloc_zeros::<f32>(240 * d_model * micro_inter)?;
+        let null_ptr: CUdeviceptr = 0;
+        let (mut ni, mut di, mut cba, mut cda) = (n_tok as i32, d_model as i32, cb_mid, cd_mid);
+        let mut fp = [
+            d_x.as_param(), d_up_deq.as_param(), d_dn_deq.as_param(),
+            d_p1.as_param(), d_p2.as_param(), d_wf.as_param(), m_tbl.quats_f32.as_param(),
+            d_y.as_param(), d_upre.as_param(), d_hq.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di),
+            arg_ptr(&mut cba), arg_ptr(&mut cda),
+        ];
+        let (mut w_sc, mut dc_sc, mut cbp, mut cdp, mut exact1, mut inter_i) = (1.0f32, 1.0f32, cb_mid, cd_mid, 1i32, 64i32);
+        let mut bp1 = [
+            d_dc.as_param(), d_dn_deq.as_param(), d_perm.as_param(), d_starts.as_param(),
+            null_param(&null_ptr), d_wf.as_param(), d_hq.as_param(), d_dhid.as_param(), d_rd.as_param(),
+            arg_ptr(&mut w_sc), arg_ptr(&mut dc_sc), arg_ptr(&mut cbp), arg_ptr(&mut cdp), arg_ptr(&mut di), arg_ptr(&mut exact1),
+        ];
+        let (mut cbr, mut cdr, mut r_sc, mut thr0, mut ns_i) = (cb_mid, cd_mid, 1.0f32, 0.0f32, n_slots as i32);
+        let mut brot = [
+            d_dhid.as_param(), d_gu.as_param(), d_rd.as_param(), d_p2.as_param(), m_tbl.quats_f32.as_param(),
+            null_param(&null_ptr), d_upre.as_param(), d_dw.as_param(),
+            arg_ptr(&mut cbr), arg_ptr(&mut cdr), arg_ptr(&mut r_sc), arg_ptr(&mut thr0), arg_ptr(&mut ns_i),
+        ];
+        let mut bp2 = [d_dhid.as_param(), d_up_deq.as_param(), d_perm.as_param(), d_starts.as_param(), d_din.as_param(), arg_ptr(&mut di), arg_ptr(&mut inter_i)];
+        let (mut cbc, mut cdc, mut din_sc, mut r_inv, mut clear1) = (cb_mid, cd_mid, 0.5f32, 1.0f32, 1i32);
+        let mut bcomb = [
+            null_param(&null_ptr), d_dc.as_param(), d_din.as_param(), null_param(&null_ptr), d_wf.as_param(), d_dw.as_param(),
+            d_gd.as_param(), null_param(&null_ptr), arg_ptr(&mut cbc), arg_ptr(&mut cdc), arg_ptr(&mut din_sc), arg_ptr(&mut r_inv),
+            arg_ptr(&mut thr0), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut clear1),
+        ];
+        let mut bgup = [d_gu.as_param(), null_param(&null_ptr), d_x.as_param(), d_perm.as_param(), d_starts.as_param(), d_grad_up.as_param(), arg_ptr(&mut di)];
+        let (mut act0, mut pd, mut qd) = (0i32, d_model as i32, micro_inter as i32);
+        let mut bgdn = [d_gd.as_param(), d_hq.as_param(), null_param(&null_ptr), arg_ptr(&mut act0), d_perm.as_param(), d_starts.as_param(), d_grad_dn.as_param(), arg_ptr(&mut pd), arg_ptr(&mut qd)];
+        unsafe {
+            drv.launch(pk.moe_2i2i_fwd_f32, (n_tok as u32, 1, 1), (64, 1, 1), 0, &mut fp)?;
+            drv.launch(pk.moe_2i2i_bwd_p1, (240, 1, 1), (256, 1, 1), 0, &mut bp1)?;
+            drv.launch(pk.moe_2i2i_bwd_rot, (n_slots.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut brot)?;
+            drv.launch(f_exbwd_p2, (240, (d_model / 64) as u32, 1), (256, 1, 1), 0, &mut bp2)?;
+            drv.launch(pk.moe_2i2i_bwd_combine, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut bcomb)?;
+            drv.launch(pk.moe_2i2i_grad_up_gemm, ((d_model / 64) as u32, 240, 1), (256, 1, 1), 0, &mut bgup)?;
+            drv.launch(f_exgemm, (((d_model / 64) * (micro_inter / 64)) as u32, 240, 1), (256, 1, 1), 0, &mut bgdn)?;
+        }
+        drv.synchronize()?;
+        let gpu_y: Vec<f64> = drv.dtoh_copy(&d_y)?.into_iter().map(|v| v as f64).collect();
+        let gpu_dx: Vec<f64> = drv.dtoh_copy(&d_dc)?.into_iter().map(|v| v as f64).collect();
+        let gpu_dw: Vec<f64> = drv.dtoh_copy(&d_dw)?.into_iter().map(|v| v as f64).collect();
+        let gpu_gup: Vec<f64> = drv.dtoh_copy(&d_grad_up)?.into_iter().map(|v| v as f64).collect();
+        let gpu_gdn: Vec<f64> = drv.dtoh_copy(&d_grad_dn)?.into_iter().map(|v| v as f64).collect();
+
+        // CPU f64 SO(2) mid-ramp forward & exact FD
+        let cb_quats = Hopf2ICodebook::build().quats_f32;
+        let eval_mid_f64 = |xv: &[f64], upv: &[f64], dnv: &[f64], wfv: &[f64]| -> (Vec<f64>, f64) {
+            let cb = cb_mid as f64;
+            let cd = cd_mid as f64;
+            let mut y = vec![0.0f64; n_tok * d_model];
+            for t in 0..n_tok {
+                for k in 0..6 {
+                    let (i1, i2) = pairs_all[t * 6 + k];
+                    let wf = wfv[t * 6 + k];
+                    let q = cb_quats[i2];
+                    let (q0, q1, q2, q3) = (q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64);
+                    let mut ub = vec![0.0f64; micro_inter];
+                    let mut ud = vec![0.0f64; micro_inter];
+                    for r in 0..micro_inter {
+                        let mut sb = 0.0; let mut sd = 0.0;
+                        let bo = i1 * micro_inter * d_model + r * d_model;
+                        let do_ = (120 + i2) * micro_inter * d_model + r * d_model;
+                        for j in 0..d_model {
+                            let xj = xv[t * d_model + j];
+                            sb += upv[bo + j] * xj;
+                            sd += upv[do_ + j] * xj;
+                        }
+                        ub[r] = sb; ud[r] = sd;
+                    }
+                    let mut hid = vec![0.0f64; micro_inter];
+                    let mut drot = vec![0.0f64; micro_inter];
+                    for b in 0..(micro_inter / 4) {
+                        let (v0, v1, v2, v3) = (ud[b * 4], ud[b * 4 + 1], ud[b * 4 + 2], ud[b * 4 + 3]);
+                        let rr = [
+                            q0 * v0 - q1 * v1 - q2 * v2 - q3 * v3,
+                            q1 * v0 + q0 * v1 - q3 * v2 + q2 * v3,
+                            q2 * v0 + q3 * v1 + q0 * v2 - q1 * v3,
+                            q3 * v0 - q2 * v1 + q1 * v2 + q0 * v3,
+                        ];
+                        for s in 0..4 {
+                            let pre = cb * ub[b * 4 + s] + cd * rr[s];
+                            hid[b * 4 + s] = if pre > 0.0 { pre } else { 0.0 };
+                        }
+                        let (h0, h1, h2, h3) = (hid[b * 4], hid[b * 4 + 1], hid[b * 4 + 2], hid[b * 4 + 3]);
+                        drot[b * 4] = q0 * h0 + q1 * h1 + q2 * h2 + q3 * h3;
+                        drot[b * 4 + 1] = -q1 * h0 + q0 * h1 + q3 * h2 - q2 * h3;
+                        drot[b * 4 + 2] = -q2 * h0 - q3 * h1 + q0 * h2 + q1 * h3;
+                        drot[b * 4 + 3] = -q3 * h0 + q2 * h1 - q1 * h2 + q0 * h3;
+                    }
+                    for i in 0..d_model {
+                        let mut zb = 0.0; let mut zd = 0.0;
+                        let bo = i1 * d_model * micro_inter + i * micro_inter;
+                        let do_ = (120 + i2) * d_model * micro_inter + i * micro_inter;
+                        for c in 0..micro_inter {
+                            zb += dnv[bo + c] * hid[c];
+                            zd += dnv[do_ + c] * drot[c];
+                        }
+                        y[t * d_model + i] += wf * (cb * zb + cd * zd);
+                    }
+                }
+            }
+            let loss: f64 = y.iter().zip(&dc).map(|(&a, &b)| a * (b as f64)).sum();
+            (y, loss)
+        };
+        let mut x64: Vec<f64> = x.iter().map(|&v| v as f64).collect();
+        let mut up64: Vec<f64> = up_deq.iter().map(|&v| v as f64).collect();
+        let mut dn64: Vec<f64> = dn_deq.iter().map(|&v| v as f64).collect();
+        let mut wf64: Vec<f64> = w_all.iter().map(|&v| v as f64).collect();
+        let (cpu_y_mid, _) = eval_mid_f64(&x64, &up64, &dn64, &wf64);
+        let (rel_y, cos_y) = rel_l2_and_cos_f64(&gpu_y, &cpu_y_mid);
+        assert!(rel_y < 1e-5 && cos_y > 0.999999, "mid-ramp y_fwd mismatch: rel={rel_y}");
+
+        let eps = 1e-6f64;
+        let (mut fd_dx, mut an_dx) = (Vec::new(), Vec::new());
+        for idx in (0..x64.len()).step_by(7) {
+            let o = x64[idx];
+            x64[idx] = o + eps; let (_, lp) = eval_mid_f64(&x64, &up64, &dn64, &wf64);
+            x64[idx] = o - eps; let (_, lm) = eval_mid_f64(&x64, &up64, &dn64, &wf64);
+            x64[idx] = o;
+            fd_dx.push((lp - lm) / (2.0 * eps));
+            an_dx.push(gpu_dx[idx]);
+        }
+        let (mut fd_dw, mut an_dw) = (Vec::new(), Vec::new());
+        for idx in 0..wf64.len() {
+            let o = wf64[idx];
+            wf64[idx] = o + eps; let (_, lp) = eval_mid_f64(&x64, &up64, &dn64, &wf64);
+            wf64[idx] = o - eps; let (_, lm) = eval_mid_f64(&x64, &up64, &dn64, &wf64);
+            wf64[idx] = o;
+            fd_dw.push((lp - lm) / (2.0 * eps));
+            an_dw.push(gpu_dw[idx]);
+        }
+        let (mut fd_up, mut an_up) = (Vec::new(), Vec::new());
+        let (mut fd_dn, mut an_dn) = (Vec::new(), Vec::new());
+        for &(i1, i2) in &pairs_all[0..2] {
+            for e in [i1, 120 + i2] {
+                for r in (0..micro_inter).step_by(19) {
+                    for j in (0..d_model).step_by(23) {
+                        let idx = e * micro_inter * d_model + r * d_model + j;
+                        let o = up64[idx];
+                        up64[idx] = o + eps; let (_, lp) = eval_mid_f64(&x64, &up64, &dn64, &wf64);
+                        up64[idx] = o - eps; let (_, lm) = eval_mid_f64(&x64, &up64, &dn64, &wf64);
+                        up64[idx] = o;
+                        fd_up.push((lp - lm) / (2.0 * eps));
+                        an_up.push(gpu_gup[idx]);
+                    }
+                }
+                for i in (0..d_model).step_by(19) {
+                    for c in (0..micro_inter).step_by(23) {
+                        let idx = e * d_model * micro_inter + i * micro_inter + c;
+                        let o = dn64[idx];
+                        dn64[idx] = o + eps; let (_, lp) = eval_mid_f64(&x64, &up64, &dn64, &wf64);
+                        dn64[idx] = o - eps; let (_, lm) = eval_mid_f64(&x64, &up64, &dn64, &wf64);
+                        dn64[idx] = o;
+                        fd_dn.push((lp - lm) / (2.0 * eps));
+                        an_dn.push(gpu_gdn[idx]);
+                    }
+                }
+            }
+        }
+        for (lbl, an, fd) in [("dx", &an_dx, &fd_dx), ("d_weights", &an_dw, &fd_dw), ("dw_up", &an_up, &fd_up), ("dw_dn", &an_dn, &fd_dn)] {
+            let (rel, cos) = rel_l2_and_cos_f64(an, fd);
+            assert!(rel < 1e-5 && cos > 0.999999, "mid-ramp SO(2) FD {lbl} mismatch: rel={rel} cos={cos}");
+        }
+        println!("  [G-P2B-SO2-EXACT] base-only (32768,0)==0 diff | mid-ramp (cos={cb_mid:.4},sin={cd_mid:.4}) y/dx/dw/up/dn FD rel_l2<1e-5 | post-ramp (23170,23170)==0 diff | PASS");
+    }
+
+    println!("\n[VERIFY-P2B] ALL CHECKS PASSED");
     Ok(())
 }

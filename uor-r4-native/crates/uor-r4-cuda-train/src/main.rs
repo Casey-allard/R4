@@ -588,15 +588,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut verify_stage2b_ham = false;
     let mut verify_stage3c = false;
     let mut verify_p2a = false;
+    let mut verify_p2b = false;
     let mut tc_trunk = false;
     let mut s3_harmonics_native = false;
     let mut s3_primary = false;
     let mut s3_bandlimit: usize = 8;
     let mut s3_null = p13_native::S3NullMode::None;
     let mut s3_grad_route = p13_native::S3GradRoute::All;
+    let mut s3_grow_steps: [usize; 3] = [0, 0, 0];
+    let mut s3_sobolev = false;
     let mut hopf_fibre_mode: i32 = 0;
     let mut uor_addr_tiles: usize = 1024;
+    let mut uor_addr4_cb_lr_mult: f32 = 24.0;
+    let mut uor_addr4_cb_wd: f32 = 0.05;
     let mut moe_2i2i = false;
+    let mut moe_2i2i_delta_start: usize = 0;
+    let mut moe_2i2i_delta_ramp: usize = 200;
+    let mut moe_2i2i_lr_mult: f32 = 1.0;
     let mut surprise_bwd_keep: f32 = 1.0;
     let mut surprise_bwd_win: usize = 512;
     let mut surprise_bwd_random = false;
@@ -872,6 +880,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 verify_p2a = true;
                 i += 1;
             }
+            "--verify-p2b" => {
+                verify_p2b = true;
+                i += 1;
+            }
+            "--s3-grow-steps" if i + 1 < args.len() => {
+                let parts: Vec<usize> = args[i + 1]
+                    .split(',')
+                    .map(|s| s.trim().parse::<usize>().expect("--s3-grow-steps takes S1,S2,S3 integers"))
+                    .collect();
+                assert_eq!(parts.len(), 3, "--s3-grow-steps requires exactly 3 comma-separated integers");
+                s3_grow_steps = [parts[0], parts[1], parts[2]];
+                i += 2;
+            }
+            "--s3-sobolev" => {
+                s3_sobolev = true;
+                i += 1;
+            }
+            "--uor-addr4-cb-lr-mult" if i + 1 < args.len() => {
+                uor_addr4_cb_lr_mult = args[i + 1].parse().expect("--uor-addr4-cb-lr-mult takes a float >= 0");
+                assert!(uor_addr4_cb_lr_mult.is_finite() && uor_addr4_cb_lr_mult >= 0.0);
+                i += 2;
+            }
+            "--uor-addr4-cb-wd" if i + 1 < args.len() => {
+                uor_addr4_cb_wd = args[i + 1].parse().expect("--uor-addr4-cb-wd takes a float >= 0");
+                assert!(uor_addr4_cb_wd.is_finite() && uor_addr4_cb_wd >= 0.0);
+                i += 2;
+            }
+            "--moe-2i2i-delta-start" if i + 1 < args.len() => {
+                moe_2i2i_delta_start = args[i + 1].parse().expect("--moe-2i2i-delta-start takes a usize");
+                i += 2;
+            }
+            "--moe-2i2i-delta-ramp" if i + 1 < args.len() => {
+                moe_2i2i_delta_ramp = args[i + 1].parse().expect("--moe-2i2i-delta-ramp takes a usize");
+                i += 2;
+            }
+            "--moe-2i2i-lr-mult" if i + 1 < args.len() => {
+                moe_2i2i_lr_mult = args[i + 1].parse().expect("--moe-2i2i-lr-mult takes a float > 0");
+                assert!(moe_2i2i_lr_mult.is_finite() && moe_2i2i_lr_mult > 0.0);
+                i += 2;
+            }
             "--surprise-bwd-keep" if i + 1 < args.len() => {
                 surprise_bwd_keep = args[i + 1].parse().expect("--surprise-bwd-keep takes a float in (0, 1]");
                 assert!(surprise_bwd_keep.is_finite() && surprise_bwd_keep > 0.0 && surprise_bwd_keep <= 1.0, "--surprise-bwd-keep must be in (0, 1]");
@@ -965,6 +1013,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if verify_p2a {
         return p13_native::run_verify_p2a();
+    }
+    if verify_p2b {
+        return p13_native::run_verify_p2b();
     }
     if grad_check {
         return gradcheck::run_grad_check(cfg);
@@ -1083,9 +1134,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             s3_bandlimit,
             s3_null,
             s3_grad_route,
+            s3_grow_sched: uor_r4_core::p2b_growth::HarmonicGrowthSchedule {
+                steps: s3_grow_steps,
+                sobolev: s3_sobolev,
+            },
+            s3_sobolev,
             hopf_fibre_mode,
             uor_addr_tiles,
+            uor_addr4_cb_lr_mult,
+            uor_addr4_cb_wd,
             moe_2i2i,
+            moe_2i2i_grow_sched: uor_r4_core::p2b_growth::MoE2I2IGrowthSchedule {
+                delta_start: moe_2i2i_delta_start,
+                delta_ramp: moe_2i2i_delta_ramp,
+            },
+            moe_2i2i_lr_mult,
             surprise_bwd_keep,
             surprise_bwd_win,
             surprise_bwd_random,
