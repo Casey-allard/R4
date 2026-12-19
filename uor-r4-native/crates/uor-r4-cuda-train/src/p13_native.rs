@@ -16,6 +16,9 @@ use uor_r4_core::p2b_growth::{HarmonicGrowthSchedule, MoE2I2IGrowthSchedule};
 use uor_r4_core::p2c_opt_scan::{
     lowstate_opt_step_row, lowstate_vram_bytes, lowstate_vram_ratio, seq_bwd_scan_ref, HMEM_MODES,
 };
+use uor_r4_core::p2d_nvme_bank::{
+    populate_uort_v1_domain_shard, populate_uort_v2_nvme_bank, verify_uort_v2_shard,
+};
 use uor_r4_core::s3_harmonics::{
     encode_gain_shape_int, extract_kuramoto_quadrant_2bit, kuramoto_phase_coupling_q15,
     lie_rotor_step_q30, quats_q15_fnv1a32, quats_q15_fnv1a64, rel_class_lut_fnv1a32,
@@ -25,16 +28,20 @@ use uor_r4_core::s3_harmonics::{
     Z256TernaryMatrix, NUM_2I_CLASSES,
 };
 use uor_r4_core::stage3c::{
-    rational_top6_bwd, INV_SQRT2_F32, INV_SQRT2_Q15, MoE2I2IExact, ProductKey2I2IRouter, MOE_2I2I_ACTIVE_K,
-    MOE_2I2I_MICRO_INTER, MOE_2I_SIZE, MOE_ROUTER_BIAS_CLAMP,
+    moe_2i2i_route_q12, rational_top6_bwd, MoE2I2IBlockParams, MoE2I2IExact, ProductKey2I2IRouter,
+    INV_SQRT2_F32, INV_SQRT2_Q15, MOE_2I2I_ACTIVE_K, MOE_2I2I_MICRO_INTER, MOE_2I_SIZE,
+    MOE_ROUTER_BIAS_CLAMP,
 };
 use uor_r4_core::tilebank::{
-    b4_tables_fnv1a32, b4_tables_fnv1a64, cl06_tables_fnv1a32, cl06_tables_fnv1a64,
+    b4_tables_fnv1a32, b4_tables_fnv1a64, cl06_tables_fnv1a32, cl06_tables_fnv1a64, pack_slot_4x4,
     UorAddrCodebookQat, UorAddrTile4CodebookQat, UorAddrTile4Matrix, B4_PERM, B4_PERM_COUNT,
     B4_TABLES_FNV1A32, B4_TABLES_FNV1A64, DEFAULT_TILE4_CODEBOOK_K, TILE4_ELEMS,
     UOR_ADDR_CL06_SYMS, UOR_TILE_DIM, UOR_TILE_ELEMENTS,
 };
-use uor_r4_core::v10::Hopf2IHam2ExpertMatrix;
+use uor_r4_core::v10::{
+    Hopf2IHam2ExpertMatrix, UorAddrTile4Codebooks, UorAddrTile4ExpertMatrix, UorlV10Model,
+    V10Manifest,
+};
 use uor_r4_core::v9::Cl06Group;
 use uor_r4_core::weight_codes::{Hopf2ICodebook, HOPF_2I_COUNT};
 use uor_r4_core::{TierConfig, UnitS3Q30, Q15_ONE, Q30_ONE, TIER_6M};
@@ -178,10 +185,12 @@ pub struct P13Kernels {
     pub uor_addr4_fwd_i8_up: CUfunction,
     pub uor_addr4_fwd_i8_down: CUfunction,
     pub uor_addr4_fwd_i8_raw: CUfunction,
+    pub uor_addr4_expand_planes: CUfunction,
     pub moe_2i2i_uor_addr4_up_raw: CUfunction,
     pub lowstate_adamw_row_update: CUfunction,
     pub f32_to_q15: CUfunction,
     pub moe_2i2i_route: CUfunction,
+    pub moe_2i2i_route_q12: CUfunction,
     pub moe_2i2i_rot_up: CUfunction,
     pub moe_2i2i_combine_fwd: CUfunction,
     pub moe_2i2i_fwd_f32: CUfunction,
@@ -270,10 +279,12 @@ impl P13Kernels {
             uor_addr4_fwd_i8_up: drv.get_function(m, "uor_addr4_fwd_i8_up_kernel")?,
             uor_addr4_fwd_i8_down: drv.get_function(m, "uor_addr4_fwd_i8_down_kernel")?,
             uor_addr4_fwd_i8_raw: drv.get_function(m, "uor_addr4_fwd_i8_raw_kernel")?,
+            uor_addr4_expand_planes: drv.get_function(m, "uor_addr4_expand_planes_kernel")?,
             moe_2i2i_uor_addr4_up_raw: drv.get_function(m, "moe_2i2i_uor_addr4_up_raw_kernel")?,
             lowstate_adamw_row_update: drv.get_function(m, "lowstate_adamw_row_update_kernel")?,
             f32_to_q15: drv.get_function(m, "f32_to_q15_kernel")?,
             moe_2i2i_route: drv.get_function(m, "moe_2i2i_route_kernel")?,
+            moe_2i2i_route_q12: drv.get_function(m, "moe_2i2i_route_q12_kernel")?,
             moe_2i2i_rot_up: drv.get_function(m, "moe_2i2i_rot_up_kernel")?,
             moe_2i2i_combine_fwd: drv.get_function(m, "moe_2i2i_combine_fwd_kernel")?,
             moe_2i2i_fwd_f32: drv.get_function(m, "moe_2i2i_fwd_f32_kernel")?,
@@ -5380,6 +5391,145 @@ pub unsafe fn launch_uor_addr4_init_matrix(
     drv.launch(pk.uor_addr4_quantize_expand, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
 
+/// Computes `cb_f32`, `cb_col_i32`, `cb_inv_norm` from canonical `cb_i8` tiles for GPU resume.
+pub fn tile4_cb_aux_tables(cb_i8: &[[i8; TILE4_ELEMS]]) -> (Vec<f32>, Vec<i8>, Vec<i32>, Vec<f32>) {
+    let kt = cb_i8.len();
+    let mut cb_f32 = Vec::with_capacity(kt * TILE4_ELEMS);
+    let mut cb_i8_flat = Vec::with_capacity(kt * TILE4_ELEMS);
+    let mut cb_col_i32 = Vec::with_capacity(kt * 4);
+    let mut cb_inv_norm = Vec::with_capacity(kt);
+    for t in cb_i8 {
+        let mut nsq = 0i64;
+        for &v in t {
+            cb_f32.push(v as f32);
+            cb_i8_flat.push(v);
+            nsq += (v as i64) * (v as i64);
+        }
+        for c in 0..4usize {
+            let b0 = (t[c] as u8) as u32;
+            let b1 = (t[4 + c] as u8) as u32;
+            let b2 = (t[8 + c] as u8) as u32;
+            let b3 = (t[12 + c] as u8) as u32;
+            cb_col_i32.push((b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) as i32);
+        }
+        cb_inv_norm.push(if nsq > 0 { 1.0f32 / (nsq as f32).sqrt() } else { 0.0f32 });
+    }
+    (cb_f32, cb_i8_flat, cb_col_i32, cb_inv_norm)
+}
+
+/// Converts a block's `UorAddrTile4ExpertMatrix` slice into flat GPU `(packed_slots, g_plane)`.
+pub fn pack_slots_from_tile4_mats(mats: &[UorAddrTile4ExpertMatrix]) -> (Vec<u32>, Vec<u16>) {
+    if mats.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let (rows, cols) = (mats[0].rows, mats[0].cols);
+    let tiles_x = cols / 4;
+    let g_cols = cols / 64;
+    let rows4 = rows / 4;
+    let ne = mats.len();
+    let mut packed_slots = vec![0u32; ne * rows4 * tiles_x];
+    let mut g_plane = vec![0u16; ne * rows4 * g_cols];
+    for (e, m) in mats.iter().enumerate() {
+        assert_eq!((m.rows, m.cols), (rows, cols));
+        for rg in 0..rows4 {
+            let ty = e * rows4 + rg;
+            for cg in 0..g_cols {
+                let gi = rg * g_cols + cg;
+                g_plane[ty * g_cols + cg] = m.g[gi];
+                let q_mask = u16::from_le_bytes([m.q[2 * gi], m.q[2 * gi + 1]]) as u32;
+                for s in 0..16usize {
+                    let lo16 = u16::from_le_bytes([
+                        m.idx[32 * gi + 2 * s],
+                        m.idx[32 * gi + 2 * s + 1],
+                    ]) as u32;
+                    let hi1 = (q_mask >> s) & 1;
+                    let tx = cg * 16 + s;
+                    packed_slots[ty * tiles_x + tx] = lo16 | (hi1 << 16);
+                }
+            }
+        }
+    }
+    (packed_slots, g_plane)
+}
+
+/// Splits GPU `(packed_slots, g_plane)` for one block's experts into canonical `UorAddrTile4ExpertMatrix` values.
+pub fn split_tile4_planes_from_gpu(
+    packed_slots: &[u32],
+    g_plane: &[u16],
+    ne: usize,
+    rows: usize,
+    cols: usize,
+) -> Vec<UorAddrTile4ExpertMatrix> {
+    let tiles_x = cols / 4;
+    let g_cols = cols / 64;
+    let rows4 = rows / 4;
+    (0..ne)
+        .map(|e| {
+            let mut m = UorAddrTile4ExpertMatrix::zeros(rows, cols);
+            for rg in 0..rows4 {
+                let ty = e * rows4 + rg;
+                for cg in 0..g_cols {
+                    let gi = rg * g_cols + cg;
+                    m.g[gi] = g_plane[ty * g_cols + cg];
+                    let mut q_mask = 0u16;
+                    for s in 0..16usize {
+                        let tx = cg * 16 + s;
+                        let ps = packed_slots[ty * tiles_x + tx];
+                        m.idx[32 * gi + 2 * s..32 * gi + 2 * s + 2]
+                            .copy_from_slice(&((ps & 0xFFFF) as u16).to_le_bytes());
+                        if ((ps >> 16) & 1) != 0 {
+                            q_mask |= 1u16 << s;
+                        }
+                    }
+                    m.q[2 * gi..2 * gi + 2].copy_from_slice(&q_mask.to_le_bytes());
+                }
+            }
+            m
+        })
+        .collect()
+}
+
+/// Expands resumed canonical `4x4 B_4` planes directly on GPU without re-quantizing.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_uor_addr4_resume_expand(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut UorAddr4Tables<'_>,
+    packed_slots: &mut DeviceBuf<'_, u32>,
+    g_plane: &mut DeviceBuf<'_, u16>,
+    cb_i8: &mut DeviceBuf<'_, i8>,
+    deq: &mut DeviceBuf<'_, f32>,
+    w8: &mut DeviceBuf<'_, i8>,
+    w_q15_opt: Option<&mut DeviceBuf<'_, i16>>,
+    w_sh_opt: Option<&mut DeviceBuf<'_, f32>>,
+    d_bad: &mut DeviceBuf<'_, i32>,
+    rows: usize,
+    cols: usize,
+) -> Result<(), String> {
+    let null_ptr: CUdeviceptr = 0;
+    let mut n_i = rows as i32;
+    let mut k_i = cols as i32;
+    let mut kt_i = tbl.k_tiles as i32;
+    let num_slots = (rows / 4) * (cols / 4);
+    let q15_p = w_q15_opt.map(|b| b.as_param()).unwrap_or_else(|| null_param(&null_ptr));
+    let sh_p = w_sh_opt.map(|b| b.as_param()).unwrap_or_else(|| null_param(&null_ptr));
+    let mut p = [
+        packed_slots.as_param(),
+        g_plane.as_param(),
+        cb_i8.as_param(),
+        tbl.b4_perm.as_param(),
+        deq.as_param(),
+        w8.as_param(),
+        q15_p,
+        sh_p,
+        d_bad.as_param(),
+        arg_ptr(&mut n_i),
+        arg_ptr(&mut k_i),
+        arg_ptr(&mut kt_i),
+    ];
+    drv.launch(pk.uor_addr4_expand_planes, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut p)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn launch_uor_addr4_commit_matrix(
     drv: &CudaDriver,
@@ -8041,5 +8191,322 @@ pub fn run_verify_p2c() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     println!("\n[VERIFY-P2C] ALL CHECKS PASSED");
+    Ok(())
+}
+
+/// Checks compiled PTX in `P13_PTX` to confirm every pure-integer serving kernel emits `0` FP ops.
+pub fn check_serving_kernels_ptx_zero_fp() -> Result<usize, String> {
+    const SERVING_KERNELS: &[&str] = &[
+        "z256_bmma_ternary_and_fwd_kernel",
+        "z256_bmma_ternary_xor_fwd_kernel",
+        "z256_scalar_popcnt_fwd_kernel",
+        "s3_harmonic_9class_fwd_kernel",
+        "s3_lie_rotor_kuramoto_fwd_kernel",
+        "s3_rotor_omega_proj_fwd_q15_kernel",
+        "s3_rotor_chunk_fwd_p3_q30_kernel",
+        "s3_primary_quantize_qk_2i_i32_kernel",
+        "s3_primary_attn_fwd_i32_kernel",
+        "hopf2i_ham_fwd_i8_up_kernel",
+        "hopf2i_ham_fwd_i8_down_kernel",
+        "hopf2i_ham_fwd_i8_raw_kernel",
+        "moe_2i2i_ham2_up_raw_kernel",
+        "uor_addr_fwd_i8_up_kernel",
+        "uor_addr_fwd_i8_down_kernel",
+        "uor_addr4_fwd_i8_up_kernel",
+        "uor_addr4_fwd_i8_down_kernel",
+        "uor_addr4_fwd_i8_raw_kernel",
+        "moe_2i2i_uor_addr4_up_raw_kernel",
+        "moe_2i2i_rot_up_kernel",
+        "moe_2i2i_combine_fwd_kernel",
+        "moe_2i2i_route_q12_kernel",
+    ];
+    for &kname in SERVING_KERNELS {
+        let marker = format!(".visible .entry {kname}(");
+        let start = P13_PTX
+            .find(&marker)
+            .ok_or_else(|| format!("missing serving kernel `{kname}` in P13_PTX"))?;
+        let after = &P13_PTX[start..];
+        let body_open = after
+            .find('{')
+            .ok_or_else(|| format!("missing body opening brace for `{kname}`"))?;
+        let mut depth = 0i32;
+        let mut end = after.len();
+        for (idx, ch) in after[body_open..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = body_open + idx + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let body = &after[body_open..end];
+        for line in body.lines() {
+            let trimmed = line.split("//").next().unwrap_or("").trim();
+            if trimmed.is_empty()
+                || trimmed.starts_with('.')
+                || trimmed.starts_with('{')
+                || trimmed.starts_with('}')
+                || trimmed.ends_with(':')
+            {
+                continue;
+            }
+            if trimmed.contains(".f16")
+                || trimmed.contains(".f32")
+                || trimmed.contains(".f64")
+                || trimmed.contains("sqrt")
+                || trimmed.contains("rcp.approx")
+                || trimmed.contains("ex2.")
+                || trimmed.contains("lg2.")
+                || trimmed.contains("sin.")
+                || trimmed.contains("cos.")
+            {
+                return Err(format!("floating-point PTX op found in `{kname}`: `{trimmed}`"));
+            }
+        }
+    }
+    Ok(SERVING_KERNELS.len())
+}
+
+/// Phase 2 / P2-D verification gate (`--verify-p2d`):
+/// - `[G-P2D-ROUTE-Q12]`: GPU `moe_2i2i_route_q12_kernel` vs `uor_r4_core::stage3c::moe_2i2i_route_q12` (`0` mismatches)
+/// - `[G-P2D-PTX-ZERO-FP]`: `0` FP ops in PTX across `moe_2i2i_route_q12_kernel` + all serving kernels
+/// - `[G-P2D-ROUNDTRIP-ALL5]`: All-5-Pillars export -> disk reload -> 0-step resume exact parity (`0` mismatches)
+/// - `[G-P2D-NVME-UORT]`: Streaming `UORT v1` + `UORT v2` populate + SHA-256 readback + 1-byte tamper rejection
+pub fn run_verify_p2d() -> Result<(), Box<dyn std::error::Error>> {
+    let drv = CudaDriver::new(0)?;
+    let pk = P13Kernels::load(&drv)?;
+    println!("================================================================================");
+    println!("P2-D VERIFICATION SUITE: Pure-Integer Q12 Router, All-5-Pillars UORL v10, NVMe .uort");
+    println!("================================================================================");
+
+    // 1. [G-P2D-ROUTE-Q12]
+    {
+        let (n_tok, ro_dim) = (67usize, 512usize);
+        let half = ro_dim / 2;
+        let mut seed = 0x2D01_2026u64;
+        let mut h_i8 = vec![0i8; n_tok * ro_dim];
+        let mut w_r1 = vec![0i16; MOE_2I_SIZE * half];
+        let mut w_r2 = vec![0i16; MOE_2I_SIZE * half];
+        let mut b1 = vec![0i32; MOE_2I_SIZE];
+        let mut b2 = vec![0i32; MOE_2I_SIZE];
+        for v in &mut h_i8 {
+            seed = splitmix64(seed);
+            *v = ((seed % 15) as i8) - 7;
+        }
+        // Include exact tie rows & mixed signs
+        for i in 0..MOE_2I_SIZE {
+            b1[i] = (((i as i32) % 7) - 3) * 128;
+            b2[i] = (((i as i32) % 5) - 2) * 128;
+            for j in 0..half {
+                seed = splitmix64(seed);
+                w_r1[i * half + j] = ((seed % 8001) as i16) - 4000;
+                seed = splitmix64(seed);
+                w_r2[i * half + j] = ((seed % 8001) as i16) - 4000;
+            }
+        }
+        // Force tie rows on first 4 keys & zero-input token at row 0
+        h_i8[..ro_dim].fill(0);
+        for j in 0..half {
+            w_r1[half + j] = w_r1[j];
+            w_r2[half + j] = w_r2[j];
+        }
+        b1[1] = b1[0];
+        b2[1] = b2[0];
+
+        let blk = MoE2I2IBlockParams {
+            ro_dim,
+            w_r1_q12: w_r1.clone(),
+            w_r2_q12: w_r2.clone(),
+            b1_q12: b1.clone(),
+            b2_q12: b2.clone(),
+        };
+
+        let mut d_h = drv.htod_copy(&h_i8)?;
+        let mut d_w1 = drv.htod_copy(&w_r1)?;
+        let mut d_w2 = drv.htod_copy(&w_r2)?;
+        let mut d_b1 = drv.htod_copy(&b1)?;
+        let mut d_b2 = drv.htod_copy(&b2)?;
+        let mut d_pi1 = drv.alloc_zeros::<u32>(n_tok * MOE_2I2I_ACTIVE_K)?;
+        let mut d_pi2 = drv.alloc_zeros::<u32>(n_tok * MOE_2I2I_ACTIVE_K)?;
+        let mut d_wq = drv.alloc_zeros::<i32>(n_tok * MOE_2I2I_ACTIVE_K)?;
+        let mut d_e240 = drv.alloc_zeros::<u32>(n_tok * MOE_2I2I_ACTIVE_K * 2)?;
+        let mut d_wq240 = drv.alloc_zeros::<i32>(n_tok * MOE_2I2I_ACTIVE_K * 2)?;
+        let (mut ni, mut ri) = (n_tok as i32, ro_dim as i32);
+        let mut rp = [
+            d_h.as_param(),
+            d_w1.as_param(),
+            d_w2.as_param(),
+            d_b1.as_param(),
+            d_b2.as_param(),
+            d_pi1.as_param(),
+            d_pi2.as_param(),
+            d_wq.as_param(),
+            d_e240.as_param(),
+            d_wq240.as_param(),
+            arg_ptr(&mut ni),
+            arg_ptr(&mut ri),
+        ];
+        unsafe {
+            drv.launch(pk.moe_2i2i_route_q12, (n_tok.div_ceil(8) as u32, 1, 1), (256, 1, 1), 0, &mut rp)?;
+        }
+        drv.synchronize()?;
+        let gpu_i1 = drv.dtoh_copy(&d_pi1)?;
+        let gpu_i2 = drv.dtoh_copy(&d_pi2)?;
+        let gpu_wq = drv.dtoh_copy(&d_wq)?;
+        let gpu_e240 = drv.dtoh_copy(&d_e240)?;
+        let gpu_wq240 = drv.dtoh_copy(&d_wq240)?;
+
+        let mut mism = 0usize;
+        for t in 0..n_tok {
+            let cpu_r = moe_2i2i_route_q12(&blk, &h_i8[t * ro_dim..(t + 1) * ro_dim]);
+            for k in 0..MOE_2I2I_ACTIVE_K {
+                let o = t * MOE_2I2I_ACTIVE_K + k;
+                if gpu_i1[o] as usize != cpu_r.pairs[k].0
+                    || gpu_i2[o] as usize != cpu_r.pairs[k].1
+                    || gpu_wq[o] != cpu_r.weights_q15[k]
+                    || gpu_e240[o * 2] as usize != cpu_r.pairs[k].0
+                    || gpu_e240[o * 2 + 1] as usize != 120 + cpu_r.pairs[k].1
+                    || gpu_wq240[o * 2] != cpu_r.weights_q15[k]
+                    || gpu_wq240[o * 2 + 1] != cpu_r.weights_q15[k]
+                {
+                    mism += 1;
+                }
+            }
+        }
+        assert_eq!(mism, 0, "moe_2i2i_route_q12 GPU != CPU mismatches={mism}");
+        println!(
+            "  [G-P2D-ROUTE-Q12] N={n_tok} ro_dim={ro_dim} (incl. ties & zero-row): GPU moe_2i2i_route_q12_kernel == Rust moe_2i2i_route_q12 (0 mismatches) | PASS"
+        );
+    }
+
+    // 2. [G-P2D-PTX-ZERO-FP]
+    {
+        let n_kernels = check_serving_kernels_ptx_zero_fp()?;
+        println!(
+            "  [G-P2D-PTX-ZERO-FP] ALL_{n_kernels}_SERVING_KERNELS_ZERO_FP (incl. moe_2i2i_route_q12_kernel): 0 FP ops in PTX | PASS"
+        );
+    }
+
+    // 3. [G-P2D-ROUNDTRIP-ALL5]
+    {
+        gate1::verify_p2d_all5_roundtrip()?;
+    }
+
+    // 4. [G-P2D-NVME-UORT]
+    {
+        let tmp_dir = std::env::temp_dir().join(format!("uor_p2d_nvme_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir)?;
+
+        let mut cfg = TierConfig {
+            name: "p2d-nvme-smoke",
+            num_blocks: 2,
+            d_model: 64,
+            expert_inter: 64,
+            num_experts: 240,
+            top_k: 2,
+            num_heads: 4,
+            radial_shells: 4,
+            vocab_size: 128,
+            csr_top_cells: 2,
+            clifford_slots: 64,
+        };
+        let mut base = uor_r4_core::model::UorlV2Model::new_deterministic(cfg, 0x2D2D_0007);
+        base.header.version = uor_r4_core::model::UORL_V8_VERSION;
+        for b in &mut base.blocks {
+            b.experts_up.clear();
+            b.experts_down.clear();
+        }
+        let kt = 8usize;
+        let mut up_cb_i8 = Vec::with_capacity(2);
+        let mut down_cb_i8 = Vec::with_capacity(2);
+        let mut tu = Vec::with_capacity(2);
+        let mut td = Vec::with_capacity(2);
+        for b in 0..2usize {
+            let cu = UorAddrTile4CodebookQat::init_codebook(kt, 10 + b as u64);
+            let cd = UorAddrTile4CodebookQat::init_codebook(kt, 20 + b as u64);
+            up_cb_i8.push(cu.codebook);
+            down_cb_i8.push(cd.codebook);
+            let mut ups = Vec::with_capacity(240);
+            let mut downs = Vec::with_capacity(240);
+            for e in 0..240usize {
+                let mut mu = UorAddrTile4ExpertMatrix::zeros(64, 64);
+                let mut md = UorAddrTile4ExpertMatrix::zeros(64, 64);
+                for gi in 0..mu.num_groups() {
+                    let p = pack_slot_4x4(((gi + e) % kt) as u8, ((gi * 5 + e) % 24) as u8, ((e + gi) % 16) as u8, 5);
+                    mu.idx[32 * gi..32 * gi + 2].copy_from_slice(&((p & 0xFFFF) as u16).to_le_bytes());
+                    mu.q[2 * gi..2 * gi + 2].copy_from_slice(&1u16.to_le_bytes());
+                    mu.g[gi] = 700;
+                    md.idx[32 * gi..32 * gi + 2].copy_from_slice(&((p & 0xFFFF) as u16).to_le_bytes());
+                    md.q[2 * gi..2 * gi + 2].copy_from_slice(&1u16.to_le_bytes());
+                    md.g[gi] = 600;
+                }
+                ups.push(mu);
+                downs.push(md);
+            }
+            tu.push(ups);
+            td.push(downs);
+        }
+        let v10 = UorlV10Model {
+            base,
+            manifest: V10Manifest {
+                trained: true,
+                steps: 1,
+                val_nll_x10000: 50000,
+                val_bpb_x10000: 40000,
+                trainer_commit: "p2d-verify".into(),
+                run: "p2d".into(),
+                data: "synth".into(),
+                tokenizer_sha256: String::new(),
+                created_utc: "2026-12-19T00:00:00Z".into(),
+            },
+            tokenizer: None,
+            e8_up: Vec::new(),
+            e8_down: Vec::new(),
+            ham2_up: None,
+            ham2_down: None,
+            tile4_codebooks: Some(UorAddrTile4Codebooks {
+                version: 1,
+                k_tiles: kt as u32,
+                up_cb_i8,
+                down_cb_i8,
+            }),
+            tile4_up: Some(tu),
+            tile4_down: Some(td),
+            mem_mode_recorded: false,
+        };
+        let v1_path = tmp_dir.join("p2d_v1.uort");
+        let v1_w: Vec<f32> = (0..(64 * 64)).map(|i| (((i * 17) % 101) as f32 - 50.0) * 0.01).collect();
+        let v1_bytes = populate_uort_v1_domain_shard(&v1_path, "blk0.shared_up", &v1_w, 64, 64)?;
+        assert!(v1_bytes > 0);
+        let bank_dir = tmp_dir.join("bank");
+        let manifest = populate_uort_v2_nvme_bank(&bank_dir, &v10, 3, 0x2D2D_BEEF)?;
+        assert_eq!(manifest.shards.len(), 3);
+        let sh0 = bank_dir.join(&manifest.shards[0].filename);
+        let st0 = verify_uort_v2_shard(&sh0)?;
+        assert_eq!(st0.sha256_hex, manifest.shards[0].sha256_hex);
+
+        // Planted 1-byte tamper rejection
+        let mut tampered = std::fs::read(&sh0)?;
+        let mid = tampered.len() / 2;
+        tampered[mid] ^= 0x01;
+        let bad_path = tmp_dir.join("tampered.uort");
+        std::fs::write(&bad_path, &tampered)?;
+        let tamper_err = verify_uort_v2_shard(&bad_path).is_err();
+        assert!(tamper_err, "1-byte tamper MUST fail verify_uort_v2_shard");
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let _ = &mut cfg;
+        println!(
+            "  [G-P2D-NVME-UORT] UORT v1 ({v1_bytes} B) + UORT v2 3 shards (SHA-256 readback OK + 1-byte tamper rejected) | PASS"
+        );
+    }
+
+    println!("\n[VERIFY-P2D] ALL CHECKS PASSED");
     Ok(())
 }

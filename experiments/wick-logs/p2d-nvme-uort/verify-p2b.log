@@ -1,0 +1,6 @@
+=== UOR-R4 Phase 2 / P2-B Verification (`--verify-p2b`) ===
+  [G-P2B-HARM-GROW] Sobolev AdamW rel_l2<1e-6 + inactive ell==0 + L=1->2->4->8 exact 0-bit diff | PASS
+  [G-P2B-CB4-WD] K=32 mult=24 wd=0.05: GPU vs CPU rel_l2=4.663e-8 cos=1.00000000 (i8 exact) | PASS
+  [G-P2B-SO2-EXACT] base-only (32768,0)==0 diff | mid-ramp (cos=0.9625,sin=0.2714) y/dx/dw/up/dn FD rel_l2<1e-5 | post-ramp (23170,23170)==0 diff | PASS
+
+[VERIFY-P2B] ALL CHECKS PASSED

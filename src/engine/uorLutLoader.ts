@@ -11,13 +11,18 @@
 
 import {
   type S3PrimaryBlockState,
+  UORL_V10_FLAG_MOE_2I2I,
   UORL_V10_FLAG_S3_PRIMARY,
   UORL_V10_FLAG_STAGE3B,
   UORL_V10_PARITY_SEED,
   UORL_V10_VERSION,
+  UORL_V10_WEIGHT_CODE_E8,
   UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
+  UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4,
+  type UorlMoE2I2IConfig,
   type UorlS3PrimaryConfig,
   type UorlStage3BConfig,
+  type UorlTile4CodebooksConfig,
   type UorlV10ExpertSection,
   type UorlV10ExtHeader,
   type UorlV10Manifest,
@@ -30,13 +35,23 @@ import {
   getV10MatrixGroupOffset,
   ham2MatvecDownAccumScalarI64,
   ham2MatvecUpScalarI64,
+  moe2i2iStepRef,
+  moe2i2iTrailerBytes,
+  parseMoE2I2ITrailer,
   parseS3PrimaryTrailer,
+  parseTile4CodebooksTrailer,
   parseUorlV10Sections,
   readRecordedMemMode,
   resetS3PrimaryBlockState,
   s3PrimaryStepExact,
   s3PrimaryTrailerBytes,
+  tile4CodebooksTrailerBytes,
+  tile4MatvecDownAccumScalarI64,
+  tile4MatvecUpScalarI64,
+  validateCanonicalTile4Planes,
+  writeMoE2I2ITrailer,
   writeS3PrimaryTrailer,
+  writeTile4CodebooksTrailer,
 } from './uorlV10E8.ts';
 import { WasmSimd128FullUorlEngine } from './uorlWasmSimd128Full.ts';
 
@@ -187,6 +202,8 @@ export interface UorlV2Model {
   v10Experts?: UorlV10ExpertSection;
   stage3b?: UorlStage3BConfig;
   s3Primary?: UorlS3PrimaryConfig;
+  tile4Codebooks?: UorlTile4CodebooksConfig;
+  moe2i2i?: UorlMoE2I2IConfig;
   fullWasmEngine?: WasmSimd128FullUorlEngine;
 }
 
@@ -513,11 +530,12 @@ export function parseUorlV2Model(
   const s3bTrailerBytes = v10 && v10.ext.stage3b ? 16 + 2 * dModel : 0;
   const s3pTrailerBytes =
     v10 && v10.ext.s3Primary ? s3PrimaryTrailerBytes(numBlocks, numHeads) : 0;
-  const totalTrailerBytes = s3bTrailerBytes + s3pTrailerBytes;
-  const expectedCoreBodyBytes = v10 ? v10.ext.bodyBytes - totalTrailerBytes : 0;
-  if (v10 && expectedCoreBodyBytes < 0) {
+  const fixedTrailerBytes = s3bTrailerBytes + s3pTrailerBytes;
+  const hasTile4 = Boolean(v10 && v10.ext.weightCode === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+  const hasMoe2i2i = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_MOE_2I2I) !== 0);
+  if (v10 && v10.ext.bodyBytes < fixedTrailerBytes) {
     throw new Error(
-      `UORL v10 trailer body_bytes too small: ${v10.ext.bodyBytes} < ${totalTrailerBytes}`
+      `UORL v10 trailer body_bytes too small: ${v10.ext.bodyBytes} < ${fixedTrailerBytes}`
     );
   }
   if (v10 && v10.ext.s3Primary) {
@@ -534,7 +552,67 @@ export function parseUorlV2Model(
   }
 
   let parsedBody: ReturnType<typeof readBodyWithQRows> | null = null;
-  if (v10 && shModes === ASSOC_MODES_V11B) {
+  let coreBodyBytes = v10 ? v10.ext.bodyBytes - fixedTrailerBytes : 0;
+  let tile4Codebooks: UorlTile4CodebooksConfig | undefined;
+  let moe2i2i: UorlMoE2I2IConfig | undefined;
+
+  if (v10 && (hasTile4 || hasMoe2i2i)) {
+    const bodyEnd = v10.ext.bodyOffset + v10.ext.bodyBytes;
+    const candidates =
+      header.version < UORL_V6_VERSION || shModes !== ASSOC_MODES_V11B
+        ? [qkRows]
+        : v10.ext.s3Primary
+          ? [qkRows]
+          : recordedMode !== undefined
+            ? [recordedMode === 6 ? 0 : numHeads]
+            : [numHeads, 0];
+    let lastErr: unknown = null;
+    for (const qRows of candidates) {
+      try {
+        const attempt = readBodyWithQRows(qRows);
+        let cur = v10.ext.bodyOffset + attempt.bodyReadBytes + fixedTrailerBytes;
+        if (cur > bodyEnd) {
+          throw new Error(`UORL v10 body_bytes too small: need >= ${cur - v10.ext.bodyOffset}, have ${v10.ext.bodyBytes}`);
+        }
+        let parsedT4: UorlTile4CodebooksConfig | undefined;
+        if (hasTile4) {
+          const r = parseTile4CodebooksTrailer(bytes, dv, cur, bodyEnd, numBlocks);
+          parsedT4 = r.config;
+          cur += r.byteLength;
+        }
+        let parsedM2: UorlMoE2I2IConfig | undefined;
+        if (hasMoe2i2i) {
+          const r = parseMoE2I2ITrailer(dv, cur, bodyEnd, numBlocks, expertInter, numExperts);
+          parsedM2 = r.config;
+          cur += r.byteLength;
+        }
+        if (cur !== bodyEnd) {
+          throw new Error(
+            `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${cur - v10.ext.bodyOffset}`
+          );
+        }
+        parsedBody = attempt;
+        coreBodyBytes = attempt.bodyReadBytes;
+        tile4Codebooks = parsedT4;
+        moe2i2i = parsedM2;
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!parsedBody) {
+      throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+    }
+    if (tile4Codebooks && v10.experts) {
+      validateCanonicalTile4Planes(
+        v10.experts.planeI,
+        v10.experts.planeQ,
+        v10.experts.planeG,
+        v10.experts.totalGroups,
+        tile4Codebooks.kTiles
+      );
+    }
+  } else if (v10 && shModes === ASSOC_MODES_V11B) {
     const requestedMode = recordedMode ?? opts?.memMode ?? manifestMemMode;
     const candidates = v10.ext.s3Primary
       ? [qkRows]
@@ -550,7 +628,7 @@ export function parseUorlV2Model(
       try {
         const attempt = readBodyWithQRows(qRows);
         lastRead = attempt.bodyReadBytes;
-        if (attempt.bodyReadBytes === expectedCoreBodyBytes) {
+        if (attempt.bodyReadBytes === coreBodyBytes) {
           parsedBody = attempt;
           break;
         }
@@ -565,7 +643,7 @@ export function parseUorlV2Model(
     }
   } else {
     parsedBody = readBodyWithQRows(qkRows);
-    if (v10 && parsedBody.bodyReadBytes !== expectedCoreBodyBytes) {
+    if (v10 && parsedBody.bodyReadBytes !== coreBodyBytes) {
       throw new Error(
         `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${parsedBody.bodyReadBytes}`
       );
@@ -574,7 +652,7 @@ export function parseUorlV2Model(
 
   let stage3b: UorlStage3BConfig | undefined;
   if (v10 && v10.ext.stage3b) {
-    const tPos = v10.ext.bodyOffset + expectedCoreBodyBytes;
+    const tPos = v10.ext.bodyOffset + coreBodyBytes;
     const nLow = dv.getUint32(tPos + 0, true);
     const nUp = dv.getUint32(tPos + 4, true);
     const nPost = dv.getUint32(tPos + 8, true);
@@ -591,7 +669,7 @@ export function parseUorlV2Model(
 
   let s3Primary: UorlS3PrimaryConfig | undefined;
   if (v10 && v10.ext.s3Primary) {
-    const tPos = v10.ext.bodyOffset + expectedCoreBodyBytes + s3bTrailerBytes;
+    const tPos = v10.ext.bodyOffset + coreBodyBytes + s3bTrailerBytes;
     s3Primary = parseS3PrimaryTrailer(dv, tPos, s3pTrailerBytes, numBlocks, numHeads);
   }
 
@@ -638,8 +716,11 @@ export function parseUorlV2Model(
     detectedMemMode <= 10 &&
     shModes === ASSOC_MODES_V11B &&
     blocks.every((blk) => blk.wAttnK.rows === qkRows && blk.wAttnV?.rows === dModel);
+  const expertWc = v10?.experts.weightCode ?? UORL_V10_WEIGHT_CODE_E8;
+  const moeWasmCompatible = !moe2i2i || expertWc === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4;
   const canFullWasm =
     wantWasm &&
+    moeWasmCompatible &&
     ((detectedMemMode === 0 &&
       (header.version === UORL_V8_VERSION || header.version === UORL_V10_VERSION)) ||
       isV11ModeSupported);
@@ -666,6 +747,8 @@ export function parseUorlV2Model(
       : {}),
     ...(stage3b ? { stage3b } : {}),
     ...(s3Primary ? { s3Primary } : {}),
+    ...(tile4Codebooks ? { tile4Codebooks } : {}),
+    ...(moe2i2i ? { moe2i2i } : {}),
   };
 
   if (canFullWasm) {
@@ -673,14 +756,14 @@ export function parseUorlV2Model(
       model.fullWasmEngine = new WasmSimd128FullUorlEngine(model);
       if (
         model.v10Experts &&
-        model.v10Experts.weightCode !== UORL_V10_WEIGHT_CODE_HOPF2I_HAM2
+        (model.v10Experts.weightCode ?? UORL_V10_WEIGHT_CODE_E8) === UORL_V10_WEIGHT_CODE_E8
       ) {
         model.v10Experts.wasmEngine = model.fullWasmEngine.createE8Adapter();
       }
     } catch {
       if (
         model.v10Experts &&
-        model.v10Experts.weightCode !== UORL_V10_WEIGHT_CODE_HOPF2I_HAM2 &&
+        (model.v10Experts.weightCode ?? UORL_V10_WEIGHT_CODE_E8) === UORL_V10_WEIGHT_CODE_E8 &&
         model.v10Experts.totalGroups > 0
       ) {
         try {
@@ -698,7 +781,7 @@ export function parseUorlV2Model(
   } else if (
     wantWasm &&
     model.v10Experts &&
-    model.v10Experts.weightCode !== UORL_V10_WEIGHT_CODE_HOPF2I_HAM2 &&
+    (model.v10Experts.weightCode ?? UORL_V10_WEIGHT_CODE_E8) === UORL_V10_WEIGHT_CODE_E8 &&
     model.v10Experts.totalGroups > 0 &&
     !model.v10Experts.wasmEngine
   ) {
@@ -830,6 +913,16 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
     }
     bodyLen += s3PrimaryTrailerBytes(h.numBlocks, h.numHeads);
   }
+  const serWc = model.v10Experts.weightCode ?? UORL_V10_WEIGHT_CODE_E8;
+  if (serWc === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4) {
+    if (!model.tile4Codebooks) {
+      throw new Error('Tile4 v10 model requires tile4Codebooks trailer');
+    }
+    bodyLen += tile4CodebooksTrailerBytes(h.numBlocks, model.tile4Codebooks.kTiles);
+  }
+  if (model.moe2i2i) {
+    bodyLen += moe2i2iTrailerBytes(h.numBlocks, model.moe2i2i.roDim);
+  }
 
   const bodyBytes = new Uint8Array(bodyLen);
   const bdv = new DataView(bodyBytes.buffer);
@@ -867,6 +960,26 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
   if (model.s3Primary) {
     cursor.pos += writeS3PrimaryTrailer(bdv, cursor.pos, model.s3Primary, h.numBlocks, h.numHeads);
     extFlags = (extFlags | UORL_V10_FLAG_S3_PRIMARY) >>> 0;
+  }
+  if (serWc === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4 && model.tile4Codebooks) {
+    cursor.pos += writeTile4CodebooksTrailer(
+      bodyBytes,
+      bdv,
+      cursor.pos,
+      model.tile4Codebooks,
+      h.numBlocks
+    );
+  }
+  if (model.moe2i2i) {
+    cursor.pos += writeMoE2I2ITrailer(
+      bdv,
+      cursor.pos,
+      model.moe2i2i,
+      h.numBlocks,
+      h.expertInter,
+      h.numExperts
+    );
+    extFlags = (extFlags | UORL_V10_FLAG_MOE_2I2I) >>> 0;
   }
 
   return assembleUorlV10Bytes({
@@ -1638,58 +1751,87 @@ export function forwardStepExactUorlV2(
       }
       if (isV10 && model.v10Experts) {
         const v10Exp = model.v10Experts;
-        const isHam2 = v10Exp.weightCode === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
+        const wc = v10Exp.weightCode ?? UORL_V10_WEIGHT_CODE_E8;
+        const isHam2 = wc === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
+        const isTile4 = wc === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4;
         for (let i = 0; i < d; i++) {
           const v = state.normed[i];
           const absV = v < 0 ? -v : v;
           const mag = Math.min(7, (absV * 3 + 128) >> 8);
           state.actI16[i] = v < 0 ? -mag : mag;
         }
-        const useWasm = !isHam2 && !forceScalarE8 && v10Exp.wasmEngine !== undefined;
-        for (let k = 0; k < 2; k++) {
-          const eid = eIds[k];
-          const upOff = getV10MatrixGroupOffset(v10Exp, b, eid, false);
-          const downOff = getV10MatrixGroupOffset(v10Exp, b, eid, true);
-          if (isHam2) {
-            ham2MatvecUpScalarI64(v10Exp, upOff, expertInter, d, state.actI16, state.hidden);
-          } else if (useWasm) {
-            v10Exp.wasmEngine!.matvecUp(upOff, expertInter, d, state.actI16, state.hidden);
-          } else {
-            e8MatvecUpScalarI64(v10Exp, upOff, expertInter, d, state.actI16, state.hidden);
-          }
-          for (let r = 0; r < expertInter; r++) {
-            const hv = state.hidden[r];
-            state.hidI16[r] = hv > 0 ? Math.min(7, (hv * 3 + 128) >> 8) : 0;
-          }
-          if (isHam2) {
-            ham2MatvecDownAccumScalarI64(
-              v10Exp,
-              downOff,
-              d,
-              expertInter,
-              state.hidI16,
-              eW[k],
-              state.expertOut
-            );
-          } else if (useWasm) {
-            v10Exp.wasmEngine!.matvecDownAccum(
-              downOff,
-              d,
-              expertInter,
-              state.hidI16,
-              eW[k],
-              state.expertOut
-            );
-          } else {
-            e8MatvecDownAccumScalarI64(
-              v10Exp,
-              downOff,
-              d,
-              expertInter,
-              state.hidI16,
-              eW[k],
-              state.expertOut
-            );
+        if (model.moe2i2i) {
+          const actI32 = new Int32Array(d);
+          for (let i = 0; i < d; i++) actI32[i] = state.actI16[i];
+          moe2i2iStepRef(model.moe2i2i, b, v10Exp, model.tile4Codebooks, actI32, state.expertOut);
+        } else {
+          const useWasm = !isHam2 && !isTile4 && !forceScalarE8 && v10Exp.wasmEngine !== undefined;
+          for (let k = 0; k < 2; k++) {
+            const eid = eIds[k];
+            const upOff = getV10MatrixGroupOffset(v10Exp, b, eid, false);
+            const downOff = getV10MatrixGroupOffset(v10Exp, b, eid, true);
+            if (isTile4 && model.tile4Codebooks) {
+              tile4MatvecUpScalarI64(
+                model.tile4Codebooks.upCbI8[b],
+                v10Exp,
+                upOff,
+                expertInter,
+                d,
+                state.actI16,
+                state.hidden
+              );
+            } else if (isHam2) {
+              ham2MatvecUpScalarI64(v10Exp, upOff, expertInter, d, state.actI16, state.hidden);
+            } else if (useWasm) {
+              v10Exp.wasmEngine!.matvecUp(upOff, expertInter, d, state.actI16, state.hidden);
+            } else {
+              e8MatvecUpScalarI64(v10Exp, upOff, expertInter, d, state.actI16, state.hidden);
+            }
+            for (let r = 0; r < expertInter; r++) {
+              const hv = state.hidden[r];
+              state.hidI16[r] = hv > 0 ? Math.min(7, (hv * 3 + 128) >> 8) : 0;
+            }
+            if (isTile4 && model.tile4Codebooks) {
+              tile4MatvecDownAccumScalarI64(
+                model.tile4Codebooks.downCbI8[b],
+                v10Exp,
+                downOff,
+                d,
+                expertInter,
+                state.hidI16,
+                eW[k],
+                state.expertOut
+              );
+            } else if (isHam2) {
+              ham2MatvecDownAccumScalarI64(
+                v10Exp,
+                downOff,
+                d,
+                expertInter,
+                state.hidI16,
+                eW[k],
+                state.expertOut
+              );
+            } else if (useWasm) {
+              v10Exp.wasmEngine!.matvecDownAccum(
+                downOff,
+                d,
+                expertInter,
+                state.hidI16,
+                eW[k],
+                state.expertOut
+              );
+            } else {
+              e8MatvecDownAccumScalarI64(
+                v10Exp,
+                downOff,
+                d,
+                expertInter,
+                state.hidI16,
+                eW[k],
+                state.expertOut
+              );
+            }
           }
         }
       } else {

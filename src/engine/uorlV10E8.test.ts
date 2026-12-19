@@ -59,6 +59,34 @@ import {
   sha256HexSyncV10,
   validateCanonicalE8Planes,
   validateCanonicalHam2Planes,
+  B4_PERM_COUNT,
+  B4_PERM_FLAT_U8,
+  B4_TABLES_FNV1A32,
+  B4_TABLES_FNV1A64,
+  MOE_2I_SIZE,
+  MOE_INV_SQRT2_Q15,
+  MOE_QUATS_Q15_FNV1A32,
+  TILE4_ELEMS,
+  UORL_V10_FLAG_MOE_2I2I,
+  UORL_V10_TILE4_GROUP_SIZE,
+  UORL_V10_WEIGHT_CODE_TILE4_NAME,
+  UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4,
+  type UorlMoE2I2IBlockConfig,
+  type UorlMoE2I2IConfig,
+  type UorlTile4CodebooksConfig,
+  b4TablesFnv1a32,
+  b4TablesFnv1a64,
+  moe2i2iRouteQ12Ref,
+  moe2i2iTrailerBytes,
+  packSlot4x4,
+  parseMoE2I2ITrailer,
+  rotUpQ15ScaledRef,
+  tile4CodebooksTrailerBytes,
+  tile4MatvecAccBigInt,
+  tile4MatvecDownAccumBigInt,
+  tile4MatvecDownAccumScalarI64,
+  tile4MatvecUpScalarI64,
+  verifyB4Tables,
 } from './uorlV10E8.ts';
 import { WasmS3PrimaryStandaloneRunner } from './uorlWasmSimd128Full.ts';
 import {
@@ -1306,10 +1334,10 @@ test('S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 
     /gate_s3_q10/
   );
   expectReject(
-    'unknown flag bit 4',
+    'unknown flag bit 3',
     (c) => {
       const dv = new DataView(c.buffer);
-      dv.setUint32(80, dv.getUint32(80, true) | (1 << 4), true);
+      dv.setUint32(80, dv.getUint32(80, true) | (1 << 3), true);
     },
     /unknown flags/
   );
@@ -1541,4 +1569,393 @@ test('HOPF2I_HAM2 v10: standalone, +S3Primary, +Stage3B+S3Primary 140-tok parity
     (c) => new DataView(c.buffer).setUint32(68, 2, true),
     /unsupported weight_code=2/
   );
+});
+
+// ============================================================================
+// P2-D STEP 3: UOR-ADDR TILE4 B_4 (weight_code = 4) & MoE 2I x 2I TESTS
+// ============================================================================
+
+function makeSyntheticTile4Planes(
+  totalGroups: number,
+  kTiles: number,
+  rng: () => number,
+  includeZeroGroup = true
+): { planeI: Uint8Array; planeQ: Uint8Array; planeG: Uint16Array } {
+  const planeI = new Uint8Array(totalGroups * 32);
+  const planeQ = new Uint8Array(totalGroups * 2);
+  const planeG = new Uint16Array(totalGroups);
+  for (let g = 0; g < totalGroups; g++) {
+    if (includeZeroGroup && g === 1) {
+      planeG[g] = 0;
+      continue;
+    }
+    let qMask = 0;
+    let anyNz = false;
+    for (let s = 0; s < 16; s++) {
+      if (s % 5 === 2) continue; // canonical zero slot
+      const tid = Math.floor(rng() * kTiles);
+      const permId = Math.floor(rng() * B4_PERM_COUNT);
+      const signMask = Math.floor(rng() * 16);
+      const qTile = 1 + Math.floor(rng() * 7);
+      const packed = packSlot4x4(tid, permId, signMask, qTile);
+      const lo = packed & 0xffff;
+      planeI[g * 32 + s * 2] = lo & 0xff;
+      planeI[g * 32 + s * 2 + 1] = (lo >>> 8) & 0xff;
+      if ((qTile >>> 2) & 1) qMask |= 1 << s;
+      anyNz = true;
+    }
+    planeQ[g * 2] = qMask & 0xff;
+    planeQ[g * 2 + 1] = (qMask >>> 8) & 0xff;
+    planeG[g] = anyNz ? 256 + Math.floor(rng() * 8000) : 0;
+  }
+  return { planeI, planeQ, planeG };
+}
+
+function makeTile4Codebooks(
+  numBlocks: number,
+  kTiles: number,
+  rng: () => number
+): UorlTile4CodebooksConfig {
+  const mkCb = () => {
+    const arr = new Int8Array(kTiles * TILE4_ELEMS);
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] = Math.round((rng() * 2 - 1) * 120); // strictly within [-127, 127]
+    }
+    return arr;
+  };
+  return {
+    version: 1,
+    kTiles,
+    upCbI8: Array.from({ length: numBlocks }, mkCb),
+    downCbI8: Array.from({ length: numBlocks }, mkCb),
+  };
+}
+
+function makeMoE2I2IConfig(
+  numBlocks: number,
+  roDim: number,
+  microInter: number,
+  cBaseQ15: number,
+  cDeltaQ15: number,
+  rng: () => number
+): UorlMoE2I2IConfig {
+  const half = roDim >>> 1;
+  const wLen = MOE_2I_SIZE * half;
+  const blocks: UorlMoE2I2IBlockConfig[] = Array.from({ length: numBlocks }, () => {
+    const wR1Q12 = new Int16Array(wLen);
+    const wR2Q12 = new Int16Array(wLen);
+    const b1Q12 = new Int32Array(MOE_2I_SIZE);
+    const b2Q12 = new Int32Array(MOE_2I_SIZE);
+    for (let i = 0; i < wLen; i++) {
+      wR1Q12[i] = Math.round((rng() * 2 - 1) * 1024);
+      wR2Q12[i] = Math.round((rng() * 2 - 1) * 1024);
+    }
+    for (let i = 0; i < MOE_2I_SIZE; i++) {
+      b1Q12[i] = Math.round((rng() * 2 - 1) * 200);
+      b2Q12[i] = Math.round((rng() * 2 - 1) * 200);
+    }
+    return { roDim, wR1Q12, wR2Q12, b1Q12, b2Q12 };
+  });
+  return { version: 1, roDim, microInter, cBaseQ15, cDeltaQ15, blocks };
+}
+
+test('Tile4 B_4: locked FNV-1a checksums, plane size (36 B/grp = 1.125 bpw), and direct WASM==BigInt', () => {
+  assert.equal(b4TablesFnv1a64(), B4_TABLES_FNV1A64);
+  assert.equal(b4TablesFnv1a32(), B4_TABLES_FNV1A32);
+  assert.doesNotThrow(() => verifyB4Tables());
+
+  // 6m tier: 12 blocks * 8 experts * 2 * (192*512 / 256) = 73,728 groups * 36 B = 2,654,208 B
+  const g6m = (192 * 512) / UORL_V10_TILE4_GROUP_SIZE;
+  assert.equal(g6m, 384);
+  const lay6m = computeV10ExpertPlaneOffsets(0, 12 * 8 * 2 * g6m, UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+  assert.equal(lay6m.iBytes, 12 * 8 * 2 * g6m * 32);
+  assert.equal(lay6m.qBytes, 12 * 8 * 2 * g6m * 2);
+  assert.equal(lay6m.gBytes, 12 * 8 * 2 * g6m * 2);
+
+  // Build tiny standalone Tile4 model to obtain a real WasmSimd128FullUorlEngine instance
+  const rng = makeRng(0x3c4b_2026);
+  const numBlocks = 1, numExperts = 2, dModel = 64, expertInter = 64, sharedInter = 64, numHeads = 4, vocabSize = 64, roDim = 64, shModes = 8, kTiles = 8;
+  const tokJson = JSON.stringify({ model: { type: 'BPE', vocab: { '<PAD>': 0 }, merges: [] } });
+  const tokSha = sha256HexSyncV10(new TextEncoder().encode(tokJson));
+  const gpm = (expertInter * dModel) / UORL_V10_TILE4_GROUP_SIZE;
+  const tg = numBlocks * numExperts * 2 * gpm;
+  const { planeI, planeQ, planeG } = makeSyntheticTile4Planes(tg, kTiles, rng, true);
+  const planes = computeV10ExpertPlaneOffsets(0, tg, UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+  const cb = makeTile4Codebooks(numBlocks, kTiles, rng);
+  const manifestJson = formatCanonicalV10ManifestJson({
+    format: 'uorl', version: 10, trained: false, steps: 0, val_nll: 0, val_bpb: 0,
+    weight_code: UORL_V10_WEIGHT_CODE_TILE4_NAME, expert_bpw: 1.125, other_tensors: 'uorl-v8-hopf-lut',
+    trainer: 'test', trainer_commit: '0000000', run: 'tile4', data: 'synth', tokenizer_sha256: tokSha, created_utc: '2026-12-19T00:00:00Z',
+  });
+  const bytes = serializeUorlV10Model({
+    header: {
+      version: UORL_V10_VERSION, numBlocks, dModel, expertInter, sharedInter, numExperts, topK: 2, numHeads,
+      vocabSize, csrTopCells: 0, roDim, shModes, trainSteps: 0, valBpb: 0, valBpbX1000: 0,
+      parityChecksum: 0n, parityChecksumHex: '0x0000000000000000',
+    },
+    fileBytes: 0,
+    embedQ8: makeI16(vocabSize * dModel, 240, rng),
+    blocks: [{
+      wConv: makeI16(4 * dModel, 180, rng),
+      wRotor: makeI16(4 * dModel, 180, rng),
+      wShK: makeI16(numHeads * shModes * 25, 160, rng),
+      wShQ: makeI16(numHeads * shModes * 25, 160, rng),
+      wShOut: makeI16(dModel, 160, rng),
+      routerBias: makeI16(numExperts, 120, rng),
+      wAttnQ: makeBitPlaneMatrix(numHeads * shModes, dModel, rng),
+      wAttnK: makeBitPlaneMatrix(numHeads * shModes, dModel, rng),
+      wAttnV: makeBitPlaneMatrix(dModel, dModel, rng),
+      wGate: makeBitPlaneMatrix(numExperts, dModel, rng),
+      sharedUp: makeBitPlaneMatrix(sharedInter, dModel, rng),
+      sharedDown: makeBitPlaneMatrix(dModel, sharedInter, rng),
+      expertsUp: [],
+      expertsDown: [],
+    }],
+    cellCentroids: { rows: 0, cols: dModel, wordsPerRow: 1, posU32: new Uint32Array(0), negU32: new Uint32Array(0), rowScaleQ15: new Int16Array(0) },
+    roProj: makeBitPlaneMatrix(roDim, dModel, rng),
+    vocabRows: makeBitPlaneMatrix(vocabSize, roDim, rng),
+    cellBiasQ8: new Int16Array(0),
+    vocabBiasQ8: makeI16(vocabSize, 120, rng),
+    v10Ext: {
+      extBytes: 64, weightCode: UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4, groupSize: UORL_V10_TILE4_GROUP_SIZE,
+      gscaleShift: 17, flags: UORL_V10_FLAG_TOKENIZER_EMBEDDED, trained: false, tokenizerEmbedded: true,
+      s3Primary: false, stage3b: false, valNllX10000: 0, manifestBytes: manifestJson.length,
+      tokenizerBytes: tokJson.length, bodyOffset: 4096, bodyBytes: 0, expertOffset: 0, expertBytes: planes.expertBytes,
+    },
+    v10Manifest: JSON.parse(manifestJson) as UorlV10Manifest,
+    v10ManifestJson: manifestJson,
+    v10EmbeddedTokenizerJson: tokJson,
+    v10Experts: {
+      weightCode: UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4, numBlocks, numExperts, dModel, expertInter,
+      groupsPerMatrix: gpm, totalGroups: tg, planeI, planeQ, planeG,
+      padItoQ: planes.padItoQ, padQtoG: planes.padQtoG, expertBytes: planes.expertBytes,
+    },
+    tile4Codebooks: cb,
+  });
+
+  const model = parseUorlV2Model(bytes);
+  assert.ok(model.fullWasmEngine, 'Tile4 should mount fullWasmEngine');
+  const eng = model.fullWasmEngine!;
+  const i32 = new Int32Array(eng.memory.buffer);
+  const md = eng.modelDescPtr >>> 2;
+  const sd = eng.stateDescPtr >>> 2;
+  const bd = i32[md + 12] >>> 2;
+  const b4PermPtr = i32[md + 44];
+  const upCbPtr = i32[bd + 30];
+  const dnCbPtr = i32[bd + 31];
+  const iPtr = i32[md + 21];
+  const qPtr = i32[md + 22];
+  const gPtr = i32[md + 23];
+  const actPtr = i32[sd + 42];
+  const uBasePtr = i32[sd + 44];
+  const rBasePtr = i32[sd + 46];
+  const hidPtr = i32[sd + 6];
+  const expOutPtr = i32[sd + 8];
+
+  const actI32 = new Int32Array(dModel);
+  for (let i = 0; i < dModel; i++) actI32[i] = ((i * 5) % 15) - 7;
+  new Int32Array(eng.memory.buffer, actPtr, dModel).set(actI32);
+
+  // Mode 0: i64 acc
+  eng.exports.tile4_matvec_acc_wasm(b4PermPtr, upCbPtr, iPtr, qPtr, gPtr, actPtr, uBasePtr, expertInter, dModel >>> 6, 0, 0);
+  const refAcc = new BigInt64Array(expertInter);
+  tile4MatvecAccBigInt(cb.upCbI8[0], planeI, planeQ, planeG, 0, expertInter, dModel, actI32, refAcc);
+  assert.deepEqual(new BigInt64Array(eng.memory.buffer, uBasePtr, expertInter), refAcc);
+
+  // Mode 1: up relu+clamp
+  eng.exports.tile4_matvec_acc_wasm(b4PermPtr, upCbPtr, iPtr, qPtr, gPtr, actPtr, hidPtr, expertInter, dModel >>> 6, 1, 0);
+  const refHid = new Int32Array(expertInter);
+  tile4MatvecUpScalarI64(cb.upCbI8[0], model.v10Experts!, 0, expertInter, dModel, actI32, refHid);
+  assert.deepEqual(new Int32Array(eng.memory.buffer, hidPtr, expertInter), refHid);
+
+  // Mode 2: down accum i32
+  new Int32Array(eng.memory.buffer, expOutPtr, dModel).fill(123);
+  eng.exports.tile4_matvec_acc_wasm(b4PermPtr, dnCbPtr, iPtr + gpm * 32, qPtr + gpm * 2, gPtr + gpm * 2, actPtr, expOutPtr, dModel, expertInter >>> 6, 2, 16384);
+  const refOut = new Int32Array(dModel).fill(123);
+  tile4MatvecDownAccumScalarI64(cb.downCbI8[0], model.v10Experts!, gpm, dModel, expertInter, actI32, 16384, refOut);
+  assert.deepEqual(new Int32Array(eng.memory.buffer, expOutPtr, dModel), refOut);
+
+  // Mode 3: down accum i64
+  new BigInt64Array(eng.memory.buffer, rBasePtr, dModel).fill(7n);
+  eng.exports.tile4_matvec_acc_wasm(b4PermPtr, dnCbPtr, iPtr + gpm * 32, qPtr + gpm * 2, gPtr + gpm * 2, actPtr, rBasePtr, dModel, expertInter >>> 6, 3, 23170);
+  const refOut64 = new BigInt64Array(dModel).fill(7n);
+  tile4MatvecDownAccumBigInt(cb.downCbI8[0], model.v10Experts!, gpm, dModel, expertInter, actI32, 23170, refOut64);
+  assert.deepEqual(new BigInt64Array(eng.memory.buffer, rBasePtr, dModel), refOut64);
+
+  // Direct MoE router tie-break & rational Q15 bound check
+  const zeroBlk: UorlMoE2I2IBlockConfig = {
+    roDim: 64,
+    wR1Q12: new Int16Array(MOE_2I_SIZE * 32),
+    wR2Q12: new Int16Array(MOE_2I_SIZE * 32),
+    b1Q12: new Int32Array(MOE_2I_SIZE),
+    b2Q12: new Int32Array(MOE_2I_SIZE),
+  };
+  const tieRes = moe2i2iRouteQ12Ref(zeroBlk, new Int8Array(64));
+  assert.deepEqual(tieRes.pairs, [[0, 0], [0, 1], [0, 2], [0, 3], [1, 0], [1, 1]]);
+  const sumW = Array.from(tieRes.weightsQ15).reduce((a, b) => a + b, 0);
+  assert.ok(sumW > 0 && sumW <= 32768);
+  assert.ok(Array.from(tieRes.weightsQ15).every((w) => w > 0 && w <= 16384));
+
+  // Base-only rotUpQ15ScaledRef ignores uDelta completely when cDeltaQ15 == 0
+  const ub = new BigInt64Array(8).fill(1n << 25n);
+  const udWild = new BigInt64Array(8).fill(1n << 28n);
+  const hqb = new Int32Array(8), hqd = new Int32Array(8), hid = new Int32Array(8);
+  const q0 = getS3PrimaryTables().quatsQ15;
+  rotUpQ15ScaledRef(q0[17 * 4], q0[17 * 4 + 1], q0[17 * 4 + 2], q0[17 * 4 + 3], ub, udWild, 32768n, 0n, hqb, hqd, hid);
+  assert.equal(hid[0], Number((ub[0] * 32768n) >> 31n));
+  assert.equal(MOE_QUATS_Q15_FNV1A32, S3_PRIMARY_QUATS_Q15_FNV1A32);
+  assert.equal(B4_PERM_FLAT_U8.byteLength, 96);
+});
+
+test('P2-D Full Stack: Tile4 + MoE 2Ix2I + S3Primary + V11-F mode 10 WASM==BigInt parity & fault rejections', () => {
+  const rng = makeRng(0x2d3c_4096);
+  const numBlocks = 1;
+  const numExperts = 240; // required for MoE 2I x 2I
+  const dModel = 64;
+  const expertInter = 64;
+  const sharedInter = 64;
+  const numHeads = 4;
+  const shModes = 16; // ASSOC_MODES_V11B
+  const qkDim = numHeads * shModes; // 64 >= 8 + 8*4 = 40
+  const vocabSize = 64;
+  const roDim = 64;
+  const kTiles = 4;
+
+  const tokJson = JSON.stringify({ model: { type: 'BPE', vocab: { '<PAD>': 0 }, merges: [] } });
+  const tokSha = sha256HexSyncV10(new TextEncoder().encode(tokJson));
+  const gpm = (expertInter * dModel) / UORL_V10_TILE4_GROUP_SIZE;
+  const tg = numBlocks * numExperts * 2 * gpm;
+  const { planeI, planeQ, planeG } = makeSyntheticTile4Planes(tg, kTiles, rng, true);
+  const planes = computeV10ExpertPlaneOffsets(0, tg, UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+  const cb = makeTile4Codebooks(numBlocks, kTiles, rng);
+  const moe = makeMoE2I2IConfig(numBlocks, roDim, expertInter, MOE_INV_SQRT2_Q15, MOE_INV_SQRT2_Q15, rng);
+  const s3p: UorlS3PrimaryConfig = {
+    version: S3_PRIMARY_VERSION,
+    window: S3_PRIMARY_WINDOW,
+    lMax: 8,
+    couplingKQ15: S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
+    blocks: [{
+      wRotorQ15: makeI16(numHeads * 3 * 16, 4096, rng),
+      omegaHeadQ15: makeI16(numHeads, 1024, rng),
+      classTableQ10: makeI16(numHeads * S3_PRIMARY_NUM_2I_CLASSES, 512, rng),
+      gateS3Q10: makeI16(numHeads, 512, rng),
+    }],
+  };
+
+  const flags =
+    UORL_V10_FLAG_TOKENIZER_EMBEDDED |
+    UORL_V10_FLAG_MOE_2I2I |
+    UORL_V10_FLAG_S3_PRIMARY |
+    UORL_V10_FLAG_MEM_MODE |
+    (10 << UORL_V10_MEM_MODE_SHIFT);
+  const manifestJson = formatCanonicalV10ManifestJson({
+    format: 'uorl', version: 10, trained: false, steps: 0, val_nll: 0, val_bpb: 0,
+    weight_code: UORL_V10_WEIGHT_CODE_TILE4_NAME, expert_bpw: 1.125, other_tensors: 'uorl-v8-hopf-lut',
+    trainer: 'test', trainer_commit: '0000000', run: 'p2d-full', data: 'synth', tokenizer_sha256: tokSha, created_utc: '2026-12-19T00:00:00Z',
+  });
+  const bytes = serializeUorlV10Model({
+    header: {
+      version: UORL_V10_VERSION, numBlocks, dModel, expertInter, sharedInter, numExperts, topK: 2, numHeads,
+      vocabSize, csrTopCells: 0, roDim, shModes, trainSteps: 0, valBpb: 0, valBpbX1000: 0,
+      parityChecksum: 0n, parityChecksumHex: '0x0000000000000000',
+    },
+    fileBytes: 0,
+    memMode: 10,
+    embedQ8: makeI16(vocabSize * dModel, 240, rng),
+    blocks: [{
+      wConv: makeI16(4 * dModel, 180, rng),
+      wRotor: makeI16(4 * dModel, 180, rng),
+      wShK: makeI16(qkDim * 25, 160, rng),
+      wShQ: makeI16(qkDim * 25, 160, rng),
+      wShOut: makeI16(dModel, 160, rng),
+      routerBias: makeI16(numExperts, 120, rng),
+      wAttnQ: makeBitPlaneMatrix(qkDim, dModel, rng),
+      wAttnK: makeBitPlaneMatrix(qkDim, dModel, rng),
+      wAttnV: makeBitPlaneMatrix(dModel, dModel, rng),
+      wGate: makeBitPlaneMatrix(numExperts, dModel, rng),
+      sharedUp: makeBitPlaneMatrix(sharedInter, dModel, rng),
+      sharedDown: makeBitPlaneMatrix(dModel, sharedInter, rng),
+      expertsUp: [],
+      expertsDown: [],
+    }],
+    cellCentroids: { rows: 0, cols: dModel, wordsPerRow: 1, posU32: new Uint32Array(0), negU32: new Uint32Array(0), rowScaleQ15: new Int16Array(0) },
+    roProj: makeBitPlaneMatrix(roDim, dModel, rng),
+    vocabRows: makeBitPlaneMatrix(vocabSize, roDim, rng),
+    cellBiasQ8: new Int16Array(0),
+    vocabBiasQ8: makeI16(vocabSize, 120, rng),
+    v10Ext: {
+      extBytes: 64, weightCode: UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4, groupSize: UORL_V10_TILE4_GROUP_SIZE,
+      gscaleShift: 17, flags, trained: false, tokenizerEmbedded: true, moe2i2i: true,
+      s3Primary: true, stage3b: false, memMode: 10, valNllX10000: 0, manifestBytes: manifestJson.length,
+      tokenizerBytes: tokJson.length, bodyOffset: 4096, bodyBytes: 0, expertOffset: 0, expertBytes: planes.expertBytes,
+    },
+    v10Manifest: JSON.parse(manifestJson) as UorlV10Manifest,
+    v10ManifestJson: manifestJson,
+    v10EmbeddedTokenizerJson: tokJson,
+    v10Experts: {
+      weightCode: UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4, numBlocks, numExperts, dModel, expertInter,
+      groupsPerMatrix: gpm, totalGroups: tg, planeI, planeQ, planeG,
+      padItoQ: planes.padItoQ, padQtoG: planes.padQtoG, expertBytes: planes.expertBytes,
+    },
+    s3Primary: s3p,
+    tile4Codebooks: cb,
+    moe2i2i: moe,
+  });
+
+  const modelWasm = parseUorlV2Model(bytes);
+  const modelRef = parseUorlV2Model(bytes, { mountWasmSimd: false });
+  assert.equal(modelWasm.memMode, 10);
+  assert.ok(modelWasm.fullWasmEngine, 'P2-D full stack must mount fullWasmEngine');
+  assert.ok(modelWasm.tile4Codebooks && modelWasm.moe2i2i && modelWasm.s3Primary);
+
+  // Run 72 tokens (crosses S3_ROT_CHUNK=64 boundary!) and assert bit-exact token + carrier parity
+  const stW = new UorlV2RuntimeState(modelWasm.header);
+  const stR = new UorlV2RuntimeState(modelRef.header);
+  let tokW = 3, tokR = 3;
+  for (let t = 0; t < 72; t++) {
+    tokW = forwardStepExactUorlV2(modelWasm, stW, tokW, (t & 1) === 1);
+    tokR = forwardStepExactUorlV2(modelRef, stR, tokR, (t & 1) === 1);
+    assert.equal(tokW, tokR, `Token mismatch at t=${t}: wasm=${tokW} ref=${tokR}`);
+    assert.deepEqual(stW.carrier, stR.carrier, `Carrier mismatch at t=${t}`);
+  }
+  assert.equal(stR.s3PrimaryStates![0].tokPos, 72);
+
+  // Planted-defect rejections
+  const dv0 = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const bodyOff = dv0.getUint32(96, true);
+  const bodyLen = dv0.getUint32(104, true);
+  const expOff = dv0.getUint32(112, true);
+  const bodyEnd = bodyOff + bodyLen;
+  const moeLen = moe2i2iTrailerBytes(numBlocks, roDim);
+  const t4Len = tile4CodebooksTrailerBytes(numBlocks, kTiles);
+  const moeStart = bodyEnd - moeLen;
+  const t4Start = moeStart - t4Len;
+  const expPlanes = computeV10ExpertPlaneOffsets(expOff, tg, UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+
+  const expectReject = (label: string, mutate: (c: Uint8Array) => void, pat: RegExp) => {
+    const copy = new Uint8Array(bytes);
+    mutate(copy);
+    assert.throws(() => parseUorlV2Model(copy), pat, `Defect "${label}" was not rejected!`);
+  };
+
+  expectReject('tile4 bad b4_fnv1a32', (c) => new DataView(c.buffer).setUint32(t4Start + 8, 0xdeadbeef, true), /b4_fnv1a32/);
+  expectReject('tile4 -128 in codebook', (c) => { c[t4Start + 12] = 0x80; }, /-128 forbidden/);
+  expectReject('moe_2i2i bad quats_fnv1a32', (c) => new DataView(c.buffer).setUint32(moeStart + 20, 0xbad00001, true), /quats_fnv1a32/);
+  assert.throws(
+    () => parseMoE2I2ITrailer(dv0, moeStart, bodyEnd, numBlocks, expertInter, 8),
+    /num_experts=240/
+  );
+  expectReject('tile4 g > 32767', (c) => new DataView(c.buffer).setUint16(expPlanes.gOffset, 40000, true), /exceeds 32767/);
+  expectReject('tile4 g=0 with nonzero slot', (c) => new DataView(c.buffer).setUint16(expPlanes.gOffset, 0, true), /g=0 with non-zero/);
+  expectReject('tile4 g>0 on all-zero group', (c) => new DataView(c.buffer).setUint16(expPlanes.gOffset + 2, 11, true), /all-zero group/);
+  expectReject('tile4 tid >= kTiles', (c) => { c[expPlanes.iOffset] = (c[expPlanes.iOffset] & 0xe0) | kTiles; }, /out-of-range tid/);
+  expectReject('tile4 permId >= 24', (c) => {
+    const dv = new DataView(c.buffer);
+    dv.setUint16(expPlanes.iOffset, packSlot4x4(0, 24, 0, 1) & 0xffff, true);
+  }, /perm_id=24/);
+  expectReject('tile4 non-canonical zero slot', (c) => {
+    const dv = new DataView(c.buffer);
+    dv.setUint16(expPlanes.iOffset + 4, packSlot4x4(1, 0, 0, 0) & 0xffff, true);
+    dv.setUint16(expPlanes.qOffset, dv.getUint16(expPlanes.qOffset, true) & ~(1 << 2), true);
+  }, /non-canonical zero slot/);
 });

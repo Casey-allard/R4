@@ -1,0 +1,15 @@
+=== UOR-R4 Stage 3C UOR-ADDR (0.41 bpw) & 2I x 2I (14,400) Verification (`--verify-stage3c`) | tier=uor-hopf-256k ===
+  [G3C-CL06-TABLES] 1,024-byte Cl(0,6) table FNV1A_64=0xe5c22789cd81aca5 FNV1A_32=0x1fb27545 | PASS
+  [G3C-PLANTED-DEFECT] UOR-ADDR 1-bit w8 flip caught (74 output diffs)
+  [G3C-UOR-ADDR-EXACT] quantize + expand (0.410156 bpw, |w8|<=119) & INT8 wmma == matvec_uor_addr_exact (64x512 & 512x64 x 80 routes, 0 mismatches) | PASS
+  [G3C-UOR-ADDR-CB-FD] GPU vs CPU rel_l2=7.429e-8 cos=1.00000000 | GPU vs FD rel_l2=1.603e-5 cos=1.0000000 | PASS
+  [G3C-2I2I-ROUTE] N=32 ro_dim=256 rational top-6 (0 expf, dom_exh=32/32): 0 pair/aff/q15/bias-inv mismatches | PASS
+  [G3C-2I2I-FD] N=4 d=64 K=6 unitary+rational: all 8 tensors rel_l2<1e-5 cos>0.999999 | dx FD=8.001e-4 dw_r1 FD=2.268e-7 dw_r2 FD=2.407e-7 | PASS
+  [G3C-B4-TABLES] 192-byte B_4 table FNV1A_64=0x2328c7354f4e4285 FNV1A_32=0x93c9ad25 | PASS
+  [G3C-TILE4-ERR] up 64x512: gpu_rel_sq_err=0.3622 cpu_rel_sq_err=0.3622 (<0.42) raw_bpw=1.1250 | PASS
+  [G3C-TILE4-ERR] down 512x64: gpu_rel_sq_err=0.3687 cpu_rel_sq_err=0.3686 (<0.42) raw_bpw=1.1250 | PASS
+  [G3C-TILE4-EXACT] & [G3C-TILE4-INT8] 4x4 B_4 expand + INT8 wmma == matvec_uor_addr4_exact (64x512 & 512x64 x 80 routes, 0 mismatches) | PASS
+  [G3C-TILE4-FD] 4x4 B_4 CB bwd GPU vs CPU rel_l2=1.691e-7 cos=1.00000000 | GPU vs FD rel_l2=7.673e-6 cos=1.0000000 | PASS
+  [G3C-2I2I-INT8] N=2 d=64 K=6 pure-integer (rot_up_q15 + uor_addr4_wmma + combine_fwd) == MoE2I2IExact::forward_selected_q15 (0 mismatches) | PASS
+
+[VERIFY-STAGE3C] ALL CHECKS PASSED

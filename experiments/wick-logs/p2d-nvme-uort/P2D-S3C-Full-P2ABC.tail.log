@@ -1,0 +1,30 @@
+[P2    step= 2000] b1 rms x_norm=256.4 conv=17.6 mix=25.4 sum=260.1 | cos(x,conv)=+0.083 cos(x,mix)=+0.016 cos(conv,mix)=+0.008 | sum^2/x^2=1.029 = 1 +0.016 conv +0.013 mix +0.000 conv*mix | rms(experts)/rms(normed)=0.073 cos(normed,experts)=+0.149 | recompute_mismatch=5389770
+[P2    step= 2000] b0 rms x_norm=256.6 conv=19.6 mix=26.4 sum=258.6 | cos(x,conv)=-0.005 cos(x,mix)=-0.001 cos(conv,mix)=+0.021 | sum^2/x^2=1.016 = 1 +0.005 conv +0.010 mix +0.000 conv*mix | rms(experts)/rms(normed)=0.079 cos(normed,experts)=+0.114 | recompute_mismatch=4905881
+[DIAG  step= 2000] router b0 2i2i top_i1=i118(5657) top_i2=i10(4136) alive_sides=239/240
+[DIAG  step= 2000] router b1 2i2i top_i1=i115(3489) top_i2=i71(4786) alive_sides=238/240
+[DIAG  step= 2000] router b2 2i2i top_i1=i116(3759) top_i2=i79(2966) alive_sides=239/240
+[DIAG  step= 2000] router b3 2i2i top_i1=i43(4655) top_i2=i82(1907) alive_sides=239/240
+[DIAG  step= 2000] router b4 2i2i top_i1=i79(2035) top_i2=i95(1995) alive_sides=239/240
+[DIAG  step= 2000] router b5 2i2i top_i1=i34(3411) top_i2=i37(2160) alive_sides=239/240
+[DIAG  step= 2000] router b6 2i2i top_i1=i39(2514) top_i2=i115(3162) alive_sides=238/240
+[DIAG  step= 2000] router b7 2i2i top_i1=i95(2080) top_i2=i65(4187) alive_sides=240/240
+[DIAG  step= 2000] router b8 2i2i top_i1=i76(3865) top_i2=i62(2160) alive_sides=240/240
+[DIAG  step= 2000] router b9 2i2i top_i1=i69(2118) top_i2=i96(2270) alive_sides=240/240
+[DIAG  step= 2000] router b10 2i2i top_i1=i5(2031) top_i2=i18(2865) alive_sides=237/240
+[DIAG  step= 2000] router b11 2i2i top_i1=i95(2238) top_i2=i52(3263) alive_sides=239/240
+[TRAIN step=2000/20000] NLL=3.1500 | BPT=4.545 | Top1=34.16% | H4_alive=238.9/240 | lr=0.00196 | 70839 tok/s
+[S3-P13 step=2000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.544e-2 grad_c=4.726e-3 grad_rotor=6.555e-2 (oh=2.814e-2 wrot=5.920e-2 om_blk0=6.044e-3) grad_gate=1.548e-2
+[P2A   step=2000] mode=random-null keep=0.333 W=512 | win=8/24 tok=2588/4810 | mean_kept_loss=3.6829 mean_skipped_loss=2.5294
+[P0    step=2000] route_entropy mean=0.9643 min_block_step=0.9148 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=6.8160 max=9.5880 clipped=0/100 steps
+[VAL   step=2000/20000] NLL=3.5155 | BPT=5.072 | est_BPB=2.731 (vs Uni=-1.979, Bi=-0.386) | Serve_Top1=34.07% (n=64926)
+[XRAY  step=2000] embed_rms=145.1 | carrier_rms=255.7 | carrier_mean=-6.7 | b11_max|hmem|=538 (sat=0.00%) | b11_max|w_conv|=0.202 | b11_max|w_sh_out|=2.447 | b11_q/k_sc=98.2/73.6 | b11_v/g_sc=139.0/128.0 | b11_up_sc=134.4 | b11_dn_sc=26.7 | voc_sc=134.3
+[V10] step=2000 overflow_groups=0 (cumulative since start)
+[BEST  step=2000/20000] New best val NLL=3.5155 (est_BPB=2.731) | weight code 7 (no export)
+[WCONV step= 2000] RMS wc0/wc1/wc2/wc3 per block: b0 0.0450/0.0375/0.0356/0.0281 | b1 0.0419/0.0352/0.0305/0.0238 | b2 0.0381/0.0340/0.0279/0.0215 | b3 0.0325/0.0352/0.0260/0.0221 | b4 0.0300/0.0378/0.0254/0.0226 | b5 0.0296/0.0398/0.0274/0.0238 | b6 0.0332/0.0416/0.0279/0.0233 | b7 0.0364/0.0447/0.0297/0.0236 | b8 0.0435/0.0478/0.0326/0.0257 | b9 0.0484/0.0478/0.0331/0.0277 | b10 0.0540/0.0475/0.0359/0.0304 | b11 0.0606/0.0483/0.0415/0.0375
+[STOP  step= 2000/20000] --stop-at-step reached (LR schedule kept for 20000 steps)
+[DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 353.7s (69490 train tok/s) | train NLL 8.4393 -> 3.1500 | val NLL 8.4392 -> 3.5155
+[P13-SPEED] steps=2000 | 176.83 ms/step | 69490 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=1 | null=none | grad_route=all
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/P2D-S3C-Full-P2ABC.uor-lut | groups: 737280 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/P2D-S3C-Full-P2ABC.uor-lut | 35606528 bytes | weight_code=tile4 | steps=2000 val_nll=3.5155 val_bpb=2.7310 | GPU==CPU parity=0x64f407199d1e7482 | disk reload parity=0x64f407199d1e7482 | overflow_groups=0 | trainer_commit=9109e19b5122ab5bb1c0f624a504d2fa564b91f9 | mem_mode=10 (from the file) | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170)

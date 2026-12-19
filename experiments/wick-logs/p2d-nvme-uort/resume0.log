@@ -1,0 +1,28 @@
+[DATA] Loaded UORT v1 stream: 749085238 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 1.15s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=GATE 2E RESUME | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=128 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=6 x Seq=2048 (12288 tok/step) | Steps=0 | EvalEvery=250 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/P2D-S3C-Full-P2ABC-resume0.uor-lut
+============================================================================
+[SPLIT] Train=747085238 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.09s, n=1281839) Uniform: NLL=8.318 BPB=6.462 | Unigram: NLL=6.063 BPB=4.710 | Bigram: NLL=4.013 BPB=3.117 Top1=21.01%
+[RESUME] Loaded UORL v10 /mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/P2D-S3C-Full-P2ABC.uor-lut (mem_mode 10, weight_code tile4, moe_2i2i=true, run P2D-S3C-Full-P2ABC, data clean_direct, prev_steps=2000, val_nll=3.5155, parity=0x64f407199d1e7482, start_cursor=0) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded Tile4 planes); AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps 0; router EMA starts fresh
+[RESUME] routed experts: the file's Tile4 B_4 v10 planes (packed_slots/g/codebooks) are the live planes; w8/deq expanded directly (no starting quantization)
+[P2C-OPT] --opt-low-state ON (uor-addr-tile4) | w_q15+m_i4+row_rms=452.8 MiB vs FP32 AdamW=2160.0 MiB (4.77x compression)
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=8 (grow=[0, 0, 0] sobolev=true) | null=none | grad_route=all | tc_trunk=true
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (11.32B addressable) | RESUMED q12 router + SO(2)=(23170,23170)
+[P2B] grow_steps=[0, 0, 0] sobolev=true | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=0 ramp=200 lr_mult=1.00 step0_q15=(23170,23170)
+[VAL step=   0] NLL=3.5167 (Uniform=8.318) | BPT=5.073 | est_BPB=2.732 | Serve_Top1=34.06%
+[XRAY  step=   0] embed_rms=145.1 | carrier_rms=255.7 | carrier_mean=-6.7
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=0 (0 = model default, commit bound 2048)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=100
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0450/0.0375/0.0356/0.0281 | b1 0.0419/0.0352/0.0305/0.0238 | b2 0.0381/0.0340/0.0279/0.0215 | b3 0.0325/0.0352/0.0260/0.0221 | b4 0.0300/0.0378/0.0254/0.0226 | b5 0.0296/0.0398/0.0274/0.0238 | b6 0.0332/0.0416/0.0279/0.0233 | b7 0.0364/0.0447/0.0297/0.0236 | b8 0.0435/0.0478/0.0326/0.0257 | b9 0.0484/0.0478/0.0331/0.0277 | b10 0.0540/0.0475/0.0359/0.0304 | b11 0.0606/0.0483/0.0415/0.0375
+[DONE TRAIN] 0 steps (0.00M tokens, next_cursor=0) in 0.0s (0 train tok/s) | train NLL 3.5167 -> 3.5167 | val NLL 3.5167 -> 3.5167
+[P13-SPEED] steps=0 | 0.18 ms/step | 0 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/P2D-S3C-Full-P2ABC-resume0.uor-lut | groups: 737280 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/P2D-S3C-Full-P2ABC-resume0.uor-lut | 35606528 bytes | weight_code=tile4 | steps=2000 val_nll=3.5167 val_bpb=2.7319 | GPU==CPU parity=0x64f407199d1e7482 | disk reload parity=0x64f407199d1e7482 | overflow_groups=0 | trainer_commit=9109e19b5122ab5bb1c0f624a504d2fa564b91f9 | mem_mode=10 (from the file) | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170)

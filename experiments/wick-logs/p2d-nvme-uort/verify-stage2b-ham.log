@@ -1,0 +1,12 @@
+=== UOR-R4 Stage 2B Orthogonal Hamilton-Block 2I Verification (`--verify-stage2b-ham`) | tier=uor-hopf-256k ===
+  [G2B-HAM-TABLES] 1,080-byte Z[phi] table FNV1A_64=0x4b21d432a518a4bd FNV1A_32=0xfb587cdd | PASS
+  [G2B-HAM-FD] r=1 (64x64): GPU vs FD rel_l2=3.701e-8 cos=1.00000000 | GPU vs CPU rel_l2=0.000e0 | PASS
+  [G2B-HAM-FD] r=2 (64x64): GPU vs FD rel_l2=3.722e-8 cos=1.00000000 | GPU vs CPU rel_l2=0.000e0 | PASS
+  [G2B-HAM-EXACT] Ham1L2+Full: quantize=0 mismatches | (192x512) & (512x192) x 80 routes wmma == hopf2i_ham_matvec_zphi_exact (0 mismatches, |w8_a|<=118, |w8_b|<=59) | PASS
+  [G2B-HAM-PLANES] Ham2 idx/q/g planes == Hopf2IHam2ExpertMatrix (0 mismatches) + resume_expand exact + planted defect caught | PASS
+  [G2B-PLANTED-DEFECT] 1-bit w8_a flip caught (75 output diffs)
+  [G2B-HAM-EXACT] Ham2L21+Full: quantize=0 mismatches | (192x512) & (512x192) x 80 routes wmma == hopf2i_ham_matvec_zphi_exact (0 mismatches, |w8_a|<=118, |w8_b|<=59) | PASS
+  [G2B-HAM-EXACT] Ham2L21+BaseOnly: quantize=0 mismatches | (192x512) & (512x192) x 80 routes wmma == hopf2i_ham_matvec_zphi_exact (0 mismatches, |w8_a|<=118, |w8_b|<=59) | PASS
+  [G2B-FIBRE-PERM] permuted S^1 twist active (deq finite, rel_diff vs full=3.299e-1) | PASS
+
+[VERIFY-STAGE2B-HAM] ALL CHECKS PASSED

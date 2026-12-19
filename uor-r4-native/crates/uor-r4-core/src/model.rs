@@ -623,6 +623,8 @@ pub struct UorlV2Model {
     pub stage3b: Option<crate::stage3::Stage3BParams>,
     /// Optional Pillar 3 `--s3-primary` pure-integer W=64 9-class spherical harmonic + SU(2)/Kuramoto operator.
     pub s3_primary: Option<crate::s3_harmonics::S3PrimaryParams>,
+    /// Optional Stage 3C Product-Key `2I × 2I` (`14,400`) pure-integer router parameters (`V10_FLAG_MOE_2I2I`).
+    pub moe_2i2i: Option<crate::stage3c::MoE2I2IParams>,
 }
 
 fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16) -> TernaryBitPlaneMatrix {
@@ -764,7 +766,49 @@ impl UorlV2Model {
             mem_mode: 0,
             stage3b: None,
             s3_primary: None,
+            moe_2i2i: None,
         }
+    }
+
+    /// Exact byte length written by `write_body(out, include_routed_experts)` for a given `v11_gate_rows`.
+    pub fn core_body_byte_len(
+        header: &UorlV2Header,
+        include_routed_experts: bool,
+        v11_gate_rows: usize,
+    ) -> usize {
+        let nb = header.num_blocks as usize;
+        let d = header.d_model as usize;
+        let inter = header.expert_inter as usize;
+        let s_inter = header.shared_inter as usize;
+        let ne = header.num_experts as usize;
+        let nh = header.num_heads as usize;
+        let shm = header.sh_modes as usize;
+        let ro_dim = header.ro_dim as usize;
+        let vocab = header.vocab_size as usize;
+        let is_v6 = header.version >= UORL_V6_VERSION;
+        let is_v8 = header.version >= UORL_V8_VERSION;
+        let qk_dim = nh * shm;
+        let bp = |rows: usize, cols: usize| -> usize {
+            rows * (2 * ((cols + 63) / 64) * 8 + 2)
+        };
+        let q_rows = if shm == ASSOC_MODES_V11B { v11_gate_rows } else { qk_dim };
+        let mut blk_bytes = 2
+            * (CONV_TAPS * d
+                + 4 * d
+                + nh * shm * SPHERICAL_HARMONICS_L4 * 2
+                + d
+                + ne);
+        if is_v6 {
+            blk_bytes += bp(q_rows, d) + bp(qk_dim, d);
+        }
+        if is_v8 {
+            blk_bytes += bp(d, d) + bp(ne, d);
+        }
+        blk_bytes += bp(s_inter, d) + bp(d, s_inter);
+        if include_routed_experts {
+            blk_bytes += ne * (bp(inter, d) + bp(d, inter));
+        }
+        2 * vocab * d + nb * blk_bytes + bp(ro_dim, d) + bp(vocab, ro_dim) + 2 * vocab
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -956,6 +1000,7 @@ impl UorlV2Model {
             mem_mode: 0,
             stage3b: None,
             s3_primary: None,
+            moe_2i2i: None,
         })
     }
 
@@ -1156,6 +1201,15 @@ pub trait RoutedExperts {
     /// Adds routed expert `eid` of `block`, weighted by `w_q15`, into `state.expert_out`. The
     /// input is the INT4 activation planes in `state.act_pos`/`state.act_neg`.
     fn apply(&self, block: usize, eid: usize, w_q15: i64, state: &mut UorlV2State);
+    /// Applies Stage 3C Product-Key `2I × 2I` routed composition into `state.expert_out`.
+    fn apply_moe_2i2i(
+        &self,
+        block: usize,
+        moe: &crate::stage3c::MoE2I2IParams,
+        state: &mut UorlV2State,
+    ) {
+        let _ = (block, moe, state);
+    }
 }
 
 /// The v8 routed experts, read from the model's own `experts_up`/`experts_down`.
@@ -1464,14 +1518,9 @@ pub fn forward_block_step_exact<E: RoutedExperts>(
         );
     }
 
-    // 2c. 3-Plane INT4 Shared Expert + Top-2 H4 120-Icosian 2-Bit Sparse Experts
+    // 2c. 3-Plane INT4 Shared Expert + Routed Experts (H4 Top-2 or Stage 3C Product-Key 2I×2I)
     rms_norm_q8(&state.carrier, &mut state.normed);
     encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
-    let (e_ids, e_w) = if is_v8 && blk.w_gate.rows == experts.num_experts(b) {
-        route_h4_learned(&blk.w_gate, &state.act_pos, &state.act_neg, &blk.router_bias)
-    } else {
-        route_h4_with_bias(state.s3_states[b], radial_shell, state.cl06_frames[b], &blk.router_bias)
-    };
     for v in state.expert_out.iter_mut() {
         *v = 0;
     }
@@ -1484,8 +1533,17 @@ pub fn forward_block_step_exact<E: RoutedExperts>(
         matvec_uint4_accum(&blk.shared_down, &state.shid_pos, 0, &mut state.expert_out);
     }
 
-    for k in 0..2 {
-        experts.apply(b, e_ids[k], e_w[k] as i64, state);
+    if let Some(ref m2) = model.moe_2i2i {
+        experts.apply_moe_2i2i(b, m2, state);
+    } else {
+        let (e_ids, e_w) = if is_v8 && blk.w_gate.rows == experts.num_experts(b) {
+            route_h4_learned(&blk.w_gate, &state.act_pos, &state.act_neg, &blk.router_bias)
+        } else {
+            route_h4_with_bias(state.s3_states[b], radial_shell, state.cl06_frames[b], &blk.router_bias)
+        };
+        for k in 0..2 {
+            experts.apply(b, e_ids[k], e_w[k] as i64, state);
+        }
     }
 
     for i in 0..d {

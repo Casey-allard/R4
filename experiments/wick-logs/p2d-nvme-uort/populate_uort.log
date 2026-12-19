@@ -1,0 +1,24 @@
+[POPULATE-UORT] domains=10/10 verified | disk=253.24 MiB (265544400 B) | wall=0.8716s (290.5 MB/s) | peak_rss=72.2 MiB | eff_bpw=0.018759 | addressable=113.25B | 500B=45 domains (1.11 GiB) | 1T=89 domains (2.20 GiB) | v1_shard=/mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/p2d-domain0.uort (212050 B)
+	Command being timed: "/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/target/release/uor-r4-cuda-train --populate-uort --model /mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/P2D-S3C-Full-P2ABC.uor-lut --out-dir /mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/nvme-bank-10d --domains 10 --v1-shard /mnt/nvme2tb/claude/uor-native/runs/p2d-nvme-uort/p2d-domain0.uort"
+	User time (seconds): 1.57
+	System time (seconds): 0.05
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:01.63
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 73892
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 5
+	Minor (reclaiming a frame) page faults: 19324
+	Voluntary context switches: 125
+	Involuntary context switches: 22
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 519060
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

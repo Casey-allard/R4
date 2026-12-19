@@ -325,7 +325,7 @@ export async function runUorlContractSuite(params: {
     trained: model.v10Ext ? model.v10Ext.trained : null,
     weightEncoding:
       model.header.version === UORL_V10_VERSION
-        ? 'e8-2level-sharehalf-g64'
+        ? (model.v10Manifest?.weight_code ?? 'e8-2level-sharehalf-g64')
         : 'bitplane-2bit',
     greedyCases: results,
     tokenizerCheck,

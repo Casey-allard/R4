@@ -1,0 +1,113 @@
+=== UOR-R4 Phase 2 / P2-A Verification (`--verify-p2a`) ===
+  [G-P2A-CB-SMEM] (512x512, 16384 slots, SMEM atomicAdd): GPU vs CPU rel_l2=4.930e-7 cos=1.00000000 | PASS
+  [G-P2A-ROUTE-TILED] N=67 (16-tok tiled, tail CTA=3): 0 pair/aff/wf/wq15/counts mismatches | PASS
+  [G-P2A-SCAN-WIN] B=2 T=64 W=T: 0 differing bits (dc/dv/bkq/bdb/gwc/gwo/fuses) + W=32 active | PASS
+  [G-P2A-S3-WIN] B=2 T=80 W=T: max_rel_l2=2.570e-7 min_cos=1.00000000 + W=40 active | PASS
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-6m | blocks=2 d=512 qk_dim=128 ro_dim=192 shared=128 expert=192 experts=120 vocab=4096
+Batch=2 x Seq=128 (256 tok/step) | Steps=1 | EvalEvery=10 | Peak AdamW LR=0.0020 | Out=/tmp/p2a_parity.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[BAKEOFF-STAGE3C] weight_code=7 (uor-addr-tile4, raw_bpw=1.1250, eff_bpw=0.0187, K=32 4x4 canonical tiles -> 12288 rotated via B_4) | step-0 recon_rel_sq_err=0.3709
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=1 (grow=[0, 0, 0] sobolev=false) | null=none | grad_route=all | tc_trunk=true
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (1.89B addressable)
+[P2B] grow_steps=[0, 0, 0] sobolev=false | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=0 ramp=0 lr_mult=1.00 step0_q15=(23170,23170)
+[VAL step=   0] NLL=8.4903 (Uniform=8.318) | BPT=12.249 | est_BPB=4.900 | Serve_Top1=0.00%
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=2048 (0 = model default, commit bound 16384)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=10
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-6m | blocks=2 d=512 qk_dim=128 ro_dim=192 shared=128 expert=192 experts=120 vocab=4096
+Batch=2 x Seq=128 (256 tok/step) | Steps=1 | EvalEvery=10 | Peak AdamW LR=0.0020 | Out=/tmp/p2a_parity.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[BAKEOFF-STAGE3C] weight_code=7 (uor-addr-tile4, raw_bpw=1.1250, eff_bpw=0.0187, K=32 4x4 canonical tiles -> 12288 rotated via B_4) | step-0 recon_rel_sq_err=0.3709
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=1 (grow=[0, 0, 0] sobolev=false) | null=none | grad_route=all | tc_trunk=true
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (1.89B addressable)
+[P2B] grow_steps=[0, 0, 0] sobolev=false | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=0 ramp=0 lr_mult=1.00 step0_q15=(23170,23170)
+[VAL step=   0] NLL=8.4903 (Uniform=8.318) | BPT=12.249 | est_BPB=4.900 | Serve_Top1=0.00%
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=2048 (0 = model default, commit bound 16384)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=10
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-6m | blocks=2 d=512 qk_dim=128 ro_dim=192 shared=128 expert=192 experts=120 vocab=4096
+Batch=2 x Seq=128 (256 tok/step) | Steps=1 | EvalEvery=10 | Peak AdamW LR=0.0020 | Out=/tmp/p2a_parity.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[BAKEOFF-STAGE3C] weight_code=7 (uor-addr-tile4, raw_bpw=1.1250, eff_bpw=0.0187, K=32 4x4 canonical tiles -> 12288 rotated via B_4) | step-0 recon_rel_sq_err=0.3709
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=1 (grow=[0, 0, 0] sobolev=false) | null=none | grad_route=all | tc_trunk=true
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (1.89B addressable)
+[P2B] grow_steps=[0, 0, 0] sobolev=false | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=0 ramp=0 lr_mult=1.00 step0_q15=(23170,23170)
+[VAL step=   0] NLL=8.4903 (Uniform=8.318) | BPT=12.249 | est_BPB=4.900 | Serve_Top1=0.00%
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=2048 (0 = model default, commit bound 16384)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=10
+[P2A] Surprise-gated sparse window backward ON | mode=off-compact | keep=1.000 | win_len=128 | n_win=2
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000
+  [G-P2A-FULL-PARITY] S3C-Full-v2 (42 tensors, 35756608 elems): off_vs_off=9.224e-7 (bit_mism=1781197, worst=blk[0].wk:2.174e-6) | on_vs_off=8.596e-7 (<= 2.767e-6, bit_mism=1486352) | worst_tensor=blk[0].wk rel_l2=1.983e-6 (<1e-5) cos=1.000000000 (>0.999999) | PASS
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-6m | blocks=2 d=512 qk_dim=128 ro_dim=192 shared=128 expert=192 experts=120 vocab=4096
+Batch=2 x Seq=128 (256 tok/step) | Steps=1 | EvalEvery=10 | Peak AdamW LR=0.0020 | Out=/tmp/p2a_parity.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[BAKEOFF] routed-expert weight code 3 (UORL v10 E8 2-level share-half g64, integer forward, 2.75 bpw); starting shadows quantized
+[P13] --tc-trunk INT8 Tensor Core trunk/shared backward acceleration ON
+[VAL step=   0] NLL=8.4881 (Uniform=8.318) | BPT=12.246 | est_BPB=4.898 | Serve_Top1=0.00%
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=2048 (0 = model default, commit bound 16384)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=10
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-6m | blocks=2 d=512 qk_dim=128 ro_dim=192 shared=128 expert=192 experts=120 vocab=4096
+Batch=2 x Seq=128 (256 tok/step) | Steps=1 | EvalEvery=10 | Peak AdamW LR=0.0020 | Out=/tmp/p2a_parity.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[BAKEOFF] routed-expert weight code 3 (UORL v10 E8 2-level share-half g64, integer forward, 2.75 bpw); starting shadows quantized
+[P13] --tc-trunk INT8 Tensor Core trunk/shared backward acceleration ON
+[VAL step=   0] NLL=8.4881 (Uniform=8.318) | BPT=12.246 | est_BPB=4.898 | Serve_Top1=0.00%
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=2048 (0 = model default, commit bound 16384)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=10
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-6m | blocks=2 d=512 qk_dim=128 ro_dim=192 shared=128 expert=192 experts=120 vocab=4096
+Batch=2 x Seq=128 (256 tok/step) | Steps=1 | EvalEvery=10 | Peak AdamW LR=0.0020 | Out=/tmp/p2a_parity.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[BAKEOFF] routed-expert weight code 3 (UORL v10 E8 2-level share-half g64, integer forward, 2.75 bpw); starting shadows quantized
+[P13] --tc-trunk INT8 Tensor Core trunk/shared backward acceleration ON
+[VAL step=   0] NLL=8.4881 (Uniform=8.318) | BPT=12.246 | est_BPB=4.898 | Serve_Top1=0.00%
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=2048 (0 = model default, commit bound 16384)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=10
+[P2A] Surprise-gated sparse window backward ON | mode=off-compact | keep=1.000 | win_len=128 | n_win=2
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000
+  [G-P2A-FULL-PARITY] V11F-E8 (28 tensors, 51361280 elems): off_vs_off=3.011e-9 (bit_mism=6449, worst=embed:6.045e-8) | on_vs_off=2.926e-9 (<= 1.000e-6, bit_mism=6273) | worst_tensor=embed rel_l2=5.874e-8 (<1e-5) cos=1.000000000 (>0.999999) | PASS
+
+[VERIFY-P2A] ALL CHECKS PASSED

@@ -1,0 +1,40 @@
+
+=== P2C-H2-Chunk-LowOpt ===
+file_bytes=80367616
+parsed: v10 wc=3 weight_code=hopf2i-ham2-l21-g256 blocks=12 d=512 inter=192 experts=120 heads=8 shModes=16 memMode=10 s3p=true moe2i2i=false tile4Cb=false fullWasm=true loadMs=249.7
+header_parity=0x24442ac4e482d409
+computed_parity_wasm=0x24442ac4e482d409 match=true wasm_tok_s=422.00 us_per_tok=2371.2
+wo04_contract: passed=true v2ParityOk=true weightEncoding=hopf2i-ham2-l21-g256 trained=true contractMs=1913.9
+  [PASS] "The quick brown fox" tok_match=true char_match=true gen_len=32
+  [PASS] "What is the capital of France?" tok_match=true char_match=true gen_len=48
+  [PASS] "Explain the Hopf fibration." tok_match=true char_match=true gen_len=48
+  [PASS] "Write a short poem about the sea." tok_match=true char_match=true gen_len=48
+  [PASS] "2 + 2 =" tok_match=true char_match=true gen_len=16
+wasm_vs_scalar_32tok: exact_match=true wasm_ms=73.05 (438.05 tok/s) scalar_ms=756.84 (42.28 tok/s) speedup=10.36x
+planted_defect_A (1-byte flip @33793): caught=true reason=parity_mismatch:0xeae79d95a5c93f60
+planted_defect_B (token_id+1): caught=true failures=["Greedy token ID mismatch for prompt \"The quick brown fox\""]
+
+=== P2D-S3C-Full-P2ABC ===
+file_bytes=35606528
+parsed: v10 wc=4 weight_code=uor-addr-tile4-b4-g256 blocks=12 d=512 inter=64 experts=240 heads=8 shModes=16 memMode=10 s3p=true moe2i2i=true tile4Cb=true fullWasm=true loadMs=101.7
+header_parity=0x64f407199d1e7482
+computed_parity_wasm=0x64f407199d1e7482 match=true wasm_tok_s=54.00 us_per_tok=18613.0
+wo04_contract: passed=true v2ParityOk=true weightEncoding=uor-addr-tile4-b4-g256 trained=true contractMs=6198.5
+  [PASS] "The quick brown fox" tok_match=true char_match=true gen_len=32
+  [PASS] "What is the capital of France?" tok_match=true char_match=true gen_len=48
+  [PASS] "Explain the Hopf fibration." tok_match=true char_match=true gen_len=48
+  [PASS] "Write a short poem about the sea." tok_match=true char_match=true gen_len=48
+  [PASS] "2 + 2 =" tok_match=true char_match=true gen_len=16
+wasm_vs_scalar_32tok: exact_match=true wasm_ms=593.36 (53.93 tok/s) scalar_ms=3335.32 (9.59 tok/s) speedup=5.62x
+planted_defect_A (1-byte flip @7565144): caught=true reason=parse_error:UORL v10 tile4_codebooks b4_fnv1a32 mismatch: got 0x93c9ad24, want 0x93c9ad25
+planted_defect_B (token_id+1): caught=true failures=["Greedy token ID mismatch for prompt \"The quick brown fox\""]
+
+=== UORT v1: p2d-domain0.uort ===
+v1_bytes=212050 uniqueTiles=3072 totalSlots=3072 dedupRatio=1.00x effBpw=8.6250 matrices=1 verifyMs=10.38
+v1_tamper_caught: UOR-ADDR container SHA-256 mismatch (expected 9d0b17ea639b32523e5125fc039edac4a4d46998e0a9ecf25fc8d4039a3ae02d, got 57815c93b873a231e430712b6441f8f3511aa0df3e22d74b73672a881f325092)
+
+=== UORT v2: nvme-bank-10d/domain_000.uort ===
+v2_bytes=26554440 domainId=0 nb=12 d=512 microInter=64 kTiles=32 nExperts=240 b4Fnv=0x93c9ad25 nonzeroSlots=11796480 totalGroups=737280 sha256=58b8a82809c181e43ae92b7744a51cdf50b5293080dfb6075df7c0d37ced6f89 verifyMs=368.68
+v2_tamper_caught: UORT v2 shard SHA-256 mismatch (expected 7c0d788da005b784d7c030ba2858c4d3f010c254909502b3e1b65dacf83255f6, got 58b8a82809c181e43ae92b7744a51cdf50b5293080dfb6075df7c0d37ced6f89)
+
+WO04_LIVE_WICK_ALL_PASS

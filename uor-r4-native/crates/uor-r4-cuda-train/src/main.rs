@@ -21,7 +21,12 @@ use std::env;
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::Write;
+use std::path::Path;
 use std::time::Instant;
+use uor_r4_core::p2d_nvme_bank::{
+    populate_uort_v1_domain_shard, populate_uort_v2_nvme_bank, verify_uort_v2_shard,
+};
+use uor_r4_core::v10::UorlV10Model;
 use uor_r4_core::{
     eval_spherical_harmonics_l4_q15, hopf_project_q30, mul_s3_q30, route_h4_icosian_top2,
     SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, UnitS3Q30, UorlHeader, Q15_ONE, Q30_ONE,
@@ -590,6 +595,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut verify_p2a = false;
     let mut verify_p2b = false;
     let mut verify_p2c = false;
+    let mut verify_p2d = false;
+    let mut populate_uort = false;
+    let mut pop_model_path: Option<String> = None;
+    let mut pop_out_dir: Option<String> = None;
+    let mut pop_domains: u32 = 10;
+    let mut pop_seed: u64 = 0x2D2D_2026_0001;
+    let mut pop_v1_shard: Option<String> = None;
     let mut chunk_bwd_scan = false;
     let mut opt_low_state = false;
     let mut tc_trunk = false;
@@ -670,7 +682,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tokenizer_path = Some(args[i + 1].clone());
                 i += 2;
             }
-            "--out" if i + 1 < args.len() => {
+            "--out" | "--v10-out" if i + 1 < args.len() => {
                 out_path = Some(args[i + 1].clone());
                 i += 2;
             }
@@ -749,14 +761,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--weight-code" if i + 1 < args.len() => {
                 weight_code = match args[i + 1].as_str() {
-                    "ternary" => 0,
-                    "e8" => 1,
-                    "hopf" => 2,
-                    "e8v10" => 3,
-                    "hopf2i-ham1" => 4,
-                    "hopf2i-ham2" => 5,
-                    "uor-addr" => 6,
-                    "uor-addr-tile4" => 7,
+                    "ternary" | "0" => 0,
+                    "e8" | "1" => 1,
+                    "hopf" | "2" => 2,
+                    "e8v10" | "3" => 3,
+                    "hopf2i-ham1" | "4" => 4,
+                    "hopf2i-ham2" | "5" => 5,
+                    "uor-addr" | "6" => 6,
+                    "uor-addr-tile4" | "7" => 7,
                     other => panic!("--weight-code takes ternary, e8, hopf, e8v10, hopf2i-ham1, hopf2i-ham2, uor-addr or uor-addr-tile4 (got {other})"),
                 };
                 i += 2;
@@ -890,6 +902,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--verify-p2c" => {
                 verify_p2c = true;
                 i += 1;
+            }
+            "--verify-p2d" => {
+                verify_p2d = true;
+                i += 1;
+            }
+            "--populate-uort" => {
+                populate_uort = true;
+                i += 1;
+            }
+            "--model" if i + 1 < args.len() => {
+                pop_model_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--out-dir" if i + 1 < args.len() => {
+                pop_out_dir = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--domains" if i + 1 < args.len() => {
+                pop_domains = args[i + 1].parse().expect("--domains takes a positive integer");
+                i += 2;
+            }
+            "--seed" if i + 1 < args.len() => {
+                let s = args[i + 1].trim();
+                pop_seed = if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                    u64::from_str_radix(hex, 16).expect("--seed hex u64")
+                } else {
+                    s.parse().expect("--seed u64")
+                };
+                i += 2;
+            }
+            "--v1-shard" if i + 1 < args.len() => {
+                pop_v1_shard = Some(args[i + 1].clone());
+                i += 2;
             }
             "--chunk-bwd-scan" => {
                 chunk_bwd_scan = true;
@@ -1035,6 +1080,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if verify_p2c {
         return p13_native::run_verify_p2c();
     }
+    if verify_p2d {
+        return p13_native::run_verify_p2d();
+    }
+    if populate_uort {
+        return run_populate_uort(
+            pop_model_path.as_deref().ok_or("--populate-uort requires --model <path.uor-lut>")?,
+            pop_out_dir.as_deref().ok_or("--populate-uort requires --out-dir <dir>")?,
+            pop_domains,
+            pop_seed,
+            pop_v1_shard.as_deref(),
+        );
+    }
     if grad_check {
         return gradcheck::run_grad_check(cfg);
     }
@@ -1178,4 +1235,74 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         run_gate0_gpu(cfg, batch.unwrap_or(256), steps.unwrap_or(100))
     }
+}
+
+fn read_proc_vm_hwm_kb() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmHWM:") {
+            let num = rest.split_whitespace().next()?;
+            return num.parse::<u64>().ok();
+        }
+    }
+    None
+}
+
+fn run_populate_uort(
+    model_path: &str,
+    out_dir: &str,
+    domains: u32,
+    seed: u64,
+    v1_shard: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let model = UorlV10Model::load_file(model_path)?;
+    let out = Path::new(out_dir);
+    let manifest = populate_uort_v2_nvme_bank(out, &model, domains, seed)?;
+    for sh in &manifest.shards {
+        let p = out.join(&sh.filename);
+        let st = verify_uort_v2_shard(&p)?;
+        assert_eq!(
+            st.sha256_hex, sh.sha256_hex,
+            "SHA-256 mismatch on {}: {} vs {}",
+            p.display(), st.sha256_hex, sh.sha256_hex
+        );
+    }
+    let mut v1_info = String::new();
+    if let Some(v1_path) = v1_shard {
+        let su = &model.base.blocks[0].shared_up;
+        let (rows, cols) = (su.rows, su.cols);
+        let mut w_f32 = vec![0.0f32; rows * cols];
+        for r in 0..rows {
+            let sc = (su.row_scale_q15[r] as f32) / 32768.0;
+            for c in 0..cols {
+                let widx = r * su.words_per_row + (c >> 6);
+                let bit = 1u64 << (c & 63);
+                let pos = (su.pos_bits[widx] & bit) != 0;
+                let neg = (su.neg_bits[widx] & bit) != 0;
+                let tr = if pos { 1.0f32 } else if neg { -1.0f32 } else { 0.0f32 };
+                w_f32[r * cols + c] = tr * sc;
+            }
+        }
+        let v1_bytes = populate_uort_v1_domain_shard(Path::new(v1_path), "blk0.shared_up", &w_f32, rows, cols)?;
+        v1_info = format!(" | v1_shard={v1_path} ({v1_bytes} B)");
+    }
+    let rss_mb = read_proc_vm_hwm_kb().map_or(-1.0, |kb| kb as f64 / 1024.0);
+    println!(
+        "[POPULATE-UORT] domains={}/{} verified | disk={:.2} MiB ({} B) | wall={:.4}s ({:.1} MB/s) | peak_rss={:.1} MiB | eff_bpw={:.6} | addressable={:.2}B | 500B={} domains ({:.2} GiB) | 1T={} domains ({:.2} GiB){}",
+        manifest.shards.len(),
+        domains,
+        (manifest.total_disk_bytes as f64) / 1048576.0,
+        manifest.total_disk_bytes,
+        manifest.wall_sec,
+        manifest.throughput_mb_s,
+        rss_mb,
+        manifest.effective_bpw,
+        (manifest.addressable_params as f64) / 1e9,
+        manifest.domains_for_500b,
+        (manifest.bytes_for_500b as f64) / (1024.0 * 1024.0 * 1024.0),
+        manifest.domains_for_1t,
+        (manifest.bytes_for_1t as f64) / (1024.0 * 1024.0 * 1024.0),
+        v1_info
+    );
+    Ok(())
 }

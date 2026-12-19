@@ -1,0 +1,31 @@
+{
+  "format": "uort-nvme-bank",
+  "version": 2,
+  "num_domains": 10,
+  "num_blocks": 12,
+  "d_model": 512,
+  "micro_inter": 64,
+  "k_tiles": 32,
+  "n_experts": 240,
+  "total_disk_bytes": 265544400,
+  "wall_sec": 0.871634,
+  "throughput_mb_s": 290.538,
+  "addressable_params": 113246208000,
+  "effective_bpw": 0.018759,
+  "domains_for_500b": 45,
+  "bytes_for_500b": 1194949800,
+  "domains_for_1t": 89,
+  "bytes_for_1t": 2363345160,
+  "shards": [
+    {"domain_id": 0, "filename": "domain_000.uort", "disk_bytes": 26554440, "sha256": "58b8a82809c181e43ae92b7744a51cdf50b5293080dfb6075df7c0d37ced6f89"},
+    {"domain_id": 1, "filename": "domain_001.uort", "disk_bytes": 26554440, "sha256": "c46d8dddbe7444d39bce8066cbaca6c4f68c3a0bfe041641b27b1ccdeed9911b"},
+    {"domain_id": 2, "filename": "domain_002.uort", "disk_bytes": 26554440, "sha256": "a433cb0cf9b97650f41df44be2a71437ecd337c7e3c73454b6ebff8de834d321"},
+    {"domain_id": 3, "filename": "domain_003.uort", "disk_bytes": 26554440, "sha256": "bee9b8c3485eb23b1f7567cb8e7bbf5c221c2232388110d31920a5f3eec611dc"},
+    {"domain_id": 4, "filename": "domain_004.uort", "disk_bytes": 26554440, "sha256": "aa523db4f5c8343a12b5ed415aa689cb9d6a6c886e6a72a0ad3d1e8b0366cf4b"},
+    {"domain_id": 5, "filename": "domain_005.uort", "disk_bytes": 26554440, "sha256": "5c5bc2e9cc4cb2b48c10ea39c3edbb67884798144c18f3a69e4e40853ed340d9"},
+    {"domain_id": 6, "filename": "domain_006.uort", "disk_bytes": 26554440, "sha256": "eb1202326d9af218181fd43539288bb4e7eecdb7ed5640f78c0ebdd8ec097f09"},
+    {"domain_id": 7, "filename": "domain_007.uort", "disk_bytes": 26554440, "sha256": "5a6e0a8e17fb5a624bd6cbf872f4444c839072022b80b29d6d036cfe6ff89e73"},
+    {"domain_id": 8, "filename": "domain_008.uort", "disk_bytes": 26554440, "sha256": "6c028cdaf8b7af8b8f86a6b717aeca69cf88330e1e821e2a511e82ee04ed0a2f"},
+    {"domain_id": 9, "filename": "domain_009.uort", "disk_bytes": 26554440, "sha256": "eb73efde3270fec68a3970c495074fd0b7c3b0e9082850451406be59d2d87fd2"}
+  ]
+}

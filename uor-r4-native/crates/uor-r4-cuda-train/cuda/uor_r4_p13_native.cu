@@ -7578,3 +7578,294 @@ extern "C" __global__ __launch_bounds__(256, 4) void hopf2i_ham_lowstate_adamw_u
         w_row[c1] = static_cast<int16_t>(p13_clamp_i32(static_cast<int64_t>(roundf(__fmul_rn(w1_new, 32768.0f))), -32767, 32767));
     }
 }
+
+/// Phase 2 / P2-D: Pure-integer 64-bit integer square root (`floor(sqrt(n))`, ZERO floats).
+__device__ __forceinline__ uint64_t p13_isqrt64(uint64_t n) {
+    uint64_t res = 0ULL;
+    uint64_t bit = 1ULL << 62;
+    while (bit > n) bit >>= 2;
+    while (bit != 0ULL) {
+        if (n >= res + bit) {
+            n -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return res;
+}
+
+/// Phase 2 / P2-D: Pure-integer Product-Key `2I x 2I` router matching `uor_r4_core::stage3c::moe_2i2i_route_q12`
+/// bit-for-bit (`0` floating-point instructions in PTX, `0` stack spills).
+/// Grid: (ceil(N / 8), 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void moe_2i2i_route_q12_kernel(
+    const int8_t* __restrict__ h_i8,          // [N, ro_dim]
+    const int16_t* __restrict__ w_r1_q12,     // [120, half]
+    const int16_t* __restrict__ w_r2_q12,     // [120, half]
+    const int32_t* __restrict__ b1_q12,       // [120]
+    const int32_t* __restrict__ b2_q12,       // [120]
+    uint32_t* __restrict__ out_pairs_i1,      // [N * 6]
+    uint32_t* __restrict__ out_pairs_i2,      // [N * 6]
+    int32_t* __restrict__ out_w_q15,          // [N * 6]
+    uint32_t* __restrict__ out_expert_ids240, // [N * 12] (nullable)
+    int32_t* __restrict__ out_w_q15_240,      // [N * 12] (nullable)
+    int32_t N,
+    int32_t ro_dim
+) {
+    static constexpr int ROUTE_Q12_TK = 8;
+    static constexpr int64_t Q12_MIN = (-9223372036854775807LL - 1LL);
+    const int n_base = static_cast<int>(blockIdx.x) * ROUTE_Q12_TK;
+    if (n_base >= N) return;
+    const int n_cnt = (N - n_base < ROUTE_Q12_TK) ? (N - n_base) : ROUTE_Q12_TK;
+    const int half = ro_dim >> 1;
+    const int64_t sqrt_half_q8 = static_cast<int64_t>(p13_isqrt64(static_cast<uint64_t>(half) << 16));
+    const int64_t denom = 3LL * ((sqrt_half_q8 > 1LL) ? sqrt_half_q8 : 1LL);
+
+    __shared__ union {
+        int8_t h[ROUTE_Q12_TK][512];
+        struct {
+            int64_t raw1[ROUTE_Q12_TK][120];
+            int64_t raw2[ROUTE_Q12_TK][120];
+            int64_t s1[ROUTE_Q12_TK][120];
+            int64_t s2[ROUTE_Q12_TK][120];
+        } sc;
+    } s_u;
+    __shared__ int32_t s_top1_i[ROUTE_Q12_TK][4];
+    __shared__ int64_t s_top1_s[ROUTE_Q12_TK][4];
+    __shared__ int32_t s_top2_i[ROUTE_Q12_TK][4];
+    __shared__ int64_t s_top2_s[ROUTE_Q12_TK][4];
+    __shared__ int32_t s_best_i1[ROUTE_Q12_TK][6];
+    __shared__ int32_t s_best_i2[ROUTE_Q12_TK][6];
+    __shared__ int64_t s_best_s[ROUTE_Q12_TK][6];
+    __shared__ int64_t s_uk_q16[ROUTE_Q12_TK][6];
+
+    const int total_h = n_cnt * ro_dim;
+    for (int idx = threadIdx.x; idx < total_h; idx += blockDim.x) {
+        const int t = idx / ro_dim;
+        const int j = idx - t * ro_dim;
+        s_u.h[t][j] = h_i8[static_cast<size_t>(n_base + t) * ro_dim + j];
+    }
+    __syncthreads();
+
+    int64_t acc[ROUTE_Q12_TK];
+    #pragma unroll
+    for (int t = 0; t < ROUTE_Q12_TK; ++t) acc[t] = 0LL;
+
+    if (threadIdx.x < 240) {
+        const int side = (threadIdx.x < 120) ? 0 : 1;
+        const int i = side ? (threadIdx.x - 120) : threadIdx.x;
+        const int16_t* w_row = (side ? w_r2_q12 : w_r1_q12) + static_cast<size_t>(i) * half;
+        const int h_off = side ? half : 0;
+        for (int j = 0; j < half; ++j) {
+            const int64_t wv = static_cast<int64_t>(w_row[j]);
+            if (n_cnt == ROUTE_Q12_TK) {
+                #pragma unroll
+                for (int t = 0; t < ROUTE_Q12_TK; ++t) {
+                    acc[t] += wv * static_cast<int64_t>(s_u.h[t][h_off + j]);
+                }
+            } else {
+                for (int t = 0; t < n_cnt; ++t) {
+                    acc[t] += wv * static_cast<int64_t>(s_u.h[t][h_off + j]);
+                }
+            }
+        }
+    }
+    __syncthreads();
+
+    if (threadIdx.x < 120) {
+        const int i = threadIdx.x;
+        const int64_t bi = static_cast<int64_t>(b1_q12[i]);
+        for (int t = 0; t < n_cnt; ++t) {
+            const int64_t raw = (acc[t] << 8) / denom;
+            s_u.sc.raw1[t][i] = raw;
+            s_u.sc.s1[t][i] = raw + bi;
+        }
+    } else if (threadIdx.x < 240) {
+        const int i = threadIdx.x - 120;
+        const int64_t bi = static_cast<int64_t>(b2_q12[i]);
+        for (int t = 0; t < n_cnt; ++t) {
+            const int64_t raw = (acc[t] << 8) / denom;
+            s_u.sc.raw2[t][i] = raw;
+            s_u.sc.s2[t][i] = raw + bi;
+        }
+    }
+    __syncthreads();
+
+    if (threadIdx.x < static_cast<uint32_t>(n_cnt)) {
+        const int t = static_cast<int>(threadIdx.x);
+        const int n = n_base + t;
+        for (int s = 0; s < 4; ++s) {
+            s_top1_i[t][s] = 0x7FFFFFFF; s_top1_s[t][s] = Q12_MIN;
+            s_top2_i[t][s] = 0x7FFFFFFF; s_top2_s[t][s] = Q12_MIN;
+        }
+        for (int idx = 0; idx < 120; ++idx) {
+            const int64_t sc1 = s_u.sc.s1[t][idx];
+            for (int slot = 0; slot < 4; ++slot) {
+                if (sc1 > s_top1_s[t][slot] || (sc1 == s_top1_s[t][slot] && idx < s_top1_i[t][slot])) {
+                    for (int j = 3; j > slot; --j) {
+                        s_top1_s[t][j] = s_top1_s[t][j - 1];
+                        s_top1_i[t][j] = s_top1_i[t][j - 1];
+                    }
+                    s_top1_s[t][slot] = sc1; s_top1_i[t][slot] = idx;
+                    break;
+                }
+            }
+            const int64_t sc2 = s_u.sc.s2[t][idx];
+            for (int slot = 0; slot < 4; ++slot) {
+                if (sc2 > s_top2_s[t][slot] || (sc2 == s_top2_s[t][slot] && idx < s_top2_i[t][slot])) {
+                    for (int j = 3; j > slot; --j) {
+                        s_top2_s[t][j] = s_top2_s[t][j - 1];
+                        s_top2_i[t][j] = s_top2_i[t][j - 1];
+                    }
+                    s_top2_s[t][slot] = sc2; s_top2_i[t][slot] = idx;
+                    break;
+                }
+            }
+        }
+        for (int k = 0; k < 6; ++k) {
+            s_best_i1[t][k] = 0x7FFFFFFF; s_best_i2[t][k] = 0x7FFFFFFF; s_best_s[t][k] = Q12_MIN;
+        }
+        for (int a = 0; a < 4; ++a) {
+            for (int b = 0; b < 4; ++b) {
+                const int i1 = s_top1_i[t][a], i2 = s_top2_i[t][b];
+                const int64_t sc = s_top1_s[t][a] + s_top2_s[t][b];
+                for (int slot = 0; slot < 6; ++slot) {
+                    const bool tie_less = (sc == s_best_s[t][slot]) && (i1 < s_best_i1[t][slot] || (i1 == s_best_i1[t][slot] && i2 < s_best_i2[t][slot]));
+                    if (sc > s_best_s[t][slot] || tie_less) {
+                        for (int j = 5; j > slot; --j) {
+                            s_best_s[t][j] = s_best_s[t][j - 1];
+                            s_best_i1[t][j] = s_best_i1[t][j - 1];
+                            s_best_i2[t][j] = s_best_i2[t][j - 1];
+                        }
+                        s_best_s[t][slot] = sc; s_best_i1[t][slot] = i1; s_best_i2[t][slot] = i2;
+                        break;
+                    }
+                }
+            }
+        }
+
+        int64_t aff_sum = 0LL;
+        for (int k = 0; k < 6; ++k) {
+            const int64_t a = s_u.sc.raw1[t][s_best_i1[t][k]] + s_u.sc.raw2[t][s_best_i2[t][k]];
+            s_best_s[t][k] = a;
+            aff_sum += a;
+        }
+        const int64_t mean_q12 = aff_sum / 6LL;
+
+        int64_t sum_q = 0LL;
+        for (int k = 0; k < 6; ++k) {
+            int64_t z_q8 = (s_best_s[t][k] - mean_q12) >> 4;
+            if (z_q8 < -512LL) z_q8 = -512LL;
+            if (z_q8 > 512LL) z_q8 = 512LL;
+            const int64_t uk_q16 = (4LL << 16) + (z_q8 << 9) + ((z_q8 * z_q8) >> 1);
+            s_uk_q16[t][k] = uk_q16;
+            sum_q += uk_q16;
+        }
+
+        for (int k = 0; k < 6; ++k) {
+            const size_t o = static_cast<size_t>(n) * 6 + k;
+            const uint32_t i1 = static_cast<uint32_t>(s_best_i1[t][k]);
+            const uint32_t i2 = static_cast<uint32_t>(s_best_i2[t][k]);
+            const int32_t wq = static_cast<int32_t>((s_uk_q16[t][k] * 32768LL) / sum_q);
+            out_pairs_i1[o] = i1;
+            out_pairs_i2[o] = i2;
+            out_w_q15[o] = wq;
+            if (out_expert_ids240 != nullptr) {
+                out_expert_ids240[o * 2] = i1;
+                out_expert_ids240[o * 2 + 1] = 120U + i2;
+            }
+            if (out_w_q15_240 != nullptr) {
+                out_w_q15_240[o * 2] = wq;
+                out_w_q15_240[o * 2 + 1] = wq;
+            }
+        }
+    }
+}
+
+/// Phase 2 / P2-D: Expands canonical `4x4 B_4` tile4 planes (`packed_slots`, `g_plane`, `cb_i8`)
+/// directly to `w8_out`, `deq`, and optional `w_q15_opt` / `w_sh_opt` for zero-step `--resume`.
+/// Grid: (ceil(num_slots / 256), 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void uor_addr4_expand_planes_kernel(
+    const uint32_t* __restrict__ packed_slots, // [num_slots]
+    const uint16_t* __restrict__ g_plane,      // [num_slots / 16]
+    const int8_t* __restrict__ cb_i8,          // [K_tiles, 16]
+    const uint8_t* __restrict__ b4_perm,       // [24, 4]
+    float* __restrict__ deq,                   // [N, K]
+    int8_t* __restrict__ w8_out,               // [N, K]
+    int16_t* __restrict__ w_q15_opt,           // [N, K] (nullable)
+    float* __restrict__ w_sh_opt,              // [N, K] (nullable)
+    int32_t* __restrict__ bad_bound,           // [1]
+    int32_t N,
+    int32_t K,
+    int32_t K_tiles
+) {
+    __shared__ uint8_t s_perm[24][4];
+    if (threadIdx.x < 96) {
+        const int p = threadIdx.x >> 2;
+        const int c = threadIdx.x & 3;
+        s_perm[p][c] = b4_perm[p * 4 + c];
+    }
+    __syncthreads();
+
+    const int tiles_x = K >> 2;
+    const int total_slots = (N >> 2) * tiles_x;
+    const int slot = static_cast<int>(blockIdx.x) * 256 + threadIdx.x;
+    if (slot >= total_slots) return;
+
+    const int ty = slot / tiles_x;
+    const int tx = slot - ty * tiles_x;
+    const int r0 = ty * 4;
+    const int c0 = tx * 4;
+    const int ngr = K >> 6;
+    const uint16_t g_u16 = g_plane[static_cast<size_t>(ty) * ngr + (tx >> 4)];
+    const float gs = static_cast<float>(g_u16) * (1.0f / 524288.0f);
+
+    const uint32_t ps = packed_slots[slot];
+    const uint32_t tid = ps & 0x1FU;
+    const uint32_t pi = (ps >> 5) & 0x1FU;
+    const uint32_t sgn = (ps >> 10) & 0x0FU;
+    const uint32_t qt = (ps >> 14) & 0x07U;
+
+    if (tid >= static_cast<uint32_t>(K_tiles) || pi >= 24U || g_u16 > 32767U || (qt == 0U && ps != 0U)) {
+        atomicAdd(bad_bound, 1);
+        return;
+    }
+
+    const int p0 = s_perm[pi][0], p1 = s_perm[pi][1], p2 = s_perm[pi][2], p3 = s_perm[pi][3];
+    const int8_t* cb = cb_i8 + static_cast<size_t>(tid) * 16;
+    const int s0 = (sgn & 1U) ? -1 : 1, s1 = (sgn & 2U) ? -1 : 1;
+    const int s2 = (sgn & 4U) ? -1 : 1, s3 = (sgn & 8U) ? -1 : 1;
+
+    for (int r = 0; r < 4; ++r) {
+        const size_t ro = static_cast<size_t>(r0 + r) * K + c0;
+        const int8_t* cr = cb + r * 4;
+        int32_t wv0 = 0, wv1 = 0, wv2 = 0, wv3 = 0;
+        if (qt > 0U && g_u16 > 0U) {
+            const int32_t qti = static_cast<int32_t>(qt);
+            wv0 = (qti * s0 * static_cast<int32_t>(cr[p0])) / 8;
+            wv1 = (qti * s1 * static_cast<int32_t>(cr[p1])) / 8;
+            wv2 = (qti * s2 * static_cast<int32_t>(cr[p2])) / 8;
+            wv3 = (qti * s3 * static_cast<int32_t>(cr[p3])) / 8;
+            if (abs(wv0) > 111 || abs(wv1) > 111 || abs(wv2) > 111 || abs(wv3) > 111) {
+                atomicAdd(bad_bound, 1);
+            }
+        }
+        w8_out[ro] = static_cast<int8_t>(wv0);
+        w8_out[ro + 1] = static_cast<int8_t>(wv1);
+        w8_out[ro + 2] = static_cast<int8_t>(wv2);
+        w8_out[ro + 3] = static_cast<int8_t>(wv3);
+        const float d0 = static_cast<float>(wv0) * gs, d1 = static_cast<float>(wv1) * gs;
+        const float d2 = static_cast<float>(wv2) * gs, d3 = static_cast<float>(wv3) * gs;
+        deq[ro] = d0; deq[ro + 1] = d1; deq[ro + 2] = d2; deq[ro + 3] = d3;
+        if (w_sh_opt != nullptr) {
+            w_sh_opt[ro] = d0; w_sh_opt[ro + 1] = d1; w_sh_opt[ro + 2] = d2; w_sh_opt[ro + 3] = d3;
+        }
+        if (w_q15_opt != nullptr) {
+            w_q15_opt[ro]     = static_cast<int16_t>(p13_clamp_i32(llrintf(d0 * 32768.0f), -24576, 24576));
+            w_q15_opt[ro + 1] = static_cast<int16_t>(p13_clamp_i32(llrintf(d1 * 32768.0f), -24576, 24576));
+            w_q15_opt[ro + 2] = static_cast<int16_t>(p13_clamp_i32(llrintf(d2 * 32768.0f), -24576, 24576));
+            w_q15_opt[ro + 3] = static_cast<int16_t>(p13_clamp_i32(llrintf(d3 * 32768.0f), -24576, 24576));
+        }
+    }
+}

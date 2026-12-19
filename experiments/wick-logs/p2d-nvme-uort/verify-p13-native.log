@@ -1,0 +1,54 @@
+=== UOR-R4 Pillars 1 & 3 Native SM 8.9 Verification (`--verify-p13-native`) | tier=uor-hopf-256k ===
+
+[GROUP 1] Pillar 1 Z/256Z Bit-Plane SM 8.9 BMMA & Block-Scaled INT8 Backward
+  [G1-BMMA] (17x63x65) and.popc: 0/1071 mismatches | xor.popc: 0/1071 mismatches | BIT-EXACT
+  [G1-BMMA] (33x129x257) and.popc: 0/4257 mismatches | xor.popc: 0/4257 mismatches | BIT-EXACT
+  [G1-BMMA] (64x512x512) and.popc: 0/32768 mismatches | xor.popc: 0/32768 mismatches | BIT-EXACT
+  [G1-INT8-BWD] W^T @ dy (64x512x512): rel_l2=3.010e-5 (<1e-4), cos=1.0000000 (>0.9999) | PASS
+  [G1-INT8-BWD] dy^T @ X (512x512x256): rel_l2=4.502e-5 (<1e-4), cos=1.0000000 (>0.9999) | PASS
+
+[BENCH] SM 8.9 bmma (and.popc / xor.popc) vs Scalar __popcll on uor-hopf-6m shapes:
+  shape=(4096x512x512): bmma_and=0.0299 ms (1149.74 b1-TOPS, 14.92x) | bmma_xor=0.0305 ms (1127.43 b1-TOPS, 14.63x) | scalar_popcnt=0.4460 ms (77.04 b1-TOPS)
+  shape=(4096x192x512): bmma_and=0.0139 ms (927.77 b1-TOPS, 12.14x) | bmma_xor=0.0143 ms (899.77 b1-TOPS, 11.77x) | scalar_popcnt=0.1686 ms (76.44 b1-TOPS)
+  [G1-TC-TRUNK] tc_seqred_proj_grad_i8        : rel_l2=3.000e-5 (<1e-4), cos=1.0000000 (>0.9999) | PASS
+  [G1-TC-TRUNK] tc_seqred_shared_down_grad_i8 : rel_l2=3.031e-5 (<1e-4), cos=1.0000000 (>0.9999) | PASS
+  [G1-TC-TRUNK] tc_shared_bwd_dhid_i8         : rel_l2=3.595e-5 (<1e-4), cos=1.0000000 (>0.9999) | PASS
+  [G1-TC-TRUNK] tc_shared_bwd_din_i8          : rel_l2=3.593e-5 (<1e-4), cos=1.0000000 (>0.9999) | PASS
+  [G1-TC-TRUNK] tc_v_bwd_add_dcarrier_i8      : rel_l2=2.192e-5 (<1e-4), cos=1.0000000 (>0.9999) | PASS
+  [G1-TC-TRUNK] tc_qk_bwd_add_dcarrier_i8     : rel_l2=1.706e-5 (<1e-4), cos=1.0000000 (>0.9999) | PASS
+
+[GROUP 2] Pillar 3 S^3 ~= SU(2) 2I 9-Class Harmonic Filter & Gain-Shape Fwd/Bwd
+  [G2-FWD] s3_harmonic_9class_fwd_kernel (L_max=1,2,4,8 + PermutedClass + Shuffled2I): 0 mismatches | BIT-EXACT
+  [G2-BWD] score   : rel_l2=1.043e-7 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G2-BWD] grad_q  : rel_l2=1.053e-7 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G2-BWD] grad_k  : rel_l2=1.097e-7 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G2-BWD] grad_r_q: rel_l2=8.246e-8 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G2-BWD] grad_r_k: rel_l2=9.031e-8 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G2-BWD] grad_c  : rel_l2=1.017e-7 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G2-BWD] grad_g  : rel_l2=1.121e-7 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G2-FD ] GPU grad_g vs Rust FD: rel_l2=1.121e-7 (<1e-5), cos=1.00000000 | PASS
+  [G2-ATTN-FD] exact Chebyshev U'_ell tangent pullback (Q8-real): |grad_q_rotor|=4.750e0 | grad_omegas rel=2.926e-7 cos=1.0000000 | grad_oh rel=2.216e-7 cos=1.0000000 | grad_gate_s3 rel=1.065e-7 cos=1.0000000 | PASS
+  [G2-ATTN-LIVE] 2I quantized fwd -> U'_ell tangent bwd: |delta_Q8| max=124 rms=53.64 | |grad_omegas|=4.571e0 | |grad_oh|=8.221e0 | PASS
+  [G2-GRAD-ROUTE] rotor-only: d_k_proj=0 d_carrier=0 rotor_max_diff=2.38e-7 | damped-0.1: dc_rel=3.13e-8 dkp_rel=7.11e-8 | null_mode=3 (PermutedClassLive) |gq_tan|=1.280e0 vs null_mode=1 |gq_tan|=1.167e-7 | PASS
+  [G2-PRIMARY-FD] W=64 T=80 B=1 H=8 L_max=8 (2T exact Q8): d_q_s3=9.80e-7 d_k_s3=2.86e-7 d_v=2.55e-7 g=3.04e-7 gate=5.47e-7 om=8.14e-7 oh=5.19e-7 (all cos>0.99999) | d_q_proj[0..7]=0.0 | PASS
+  [G2-PRIMARY-LIVE] 2I W=64 fwd -> U'_ell bwd (|q_proj|~20 Q8): |delta_Q8| max=45 rms=9.21 | |grad_omegas|=1.433e1 |grad_oh|=1.083e1 | null_mode=3: |delta_Q8| max=46 rms=10.64 |grad_omegas|=1.486e1 |grad_oh|=1.187e1 | PASS
+  [G2-PRIMARY-TABLES] quats_q15 FNV1A_64=0xf56dad2e2e14d04d FNV1A_32=0x3926a7ed | rel_class_lut FNV1A_64=0x6fa41acc1cf2c8a5 FNV1A_32=0xaa508945 | PASS
+  [G2-PRIMARY-SERVE-EXACT] T=150 H=8 d=512 coupling=1024: gpu_vs_cpu_mismatches=0 (active_carrier_updates=74586) | PASS
+
+[GROUP 3] Pillar 3 SU(2) Lie Rotor + S^1 Kuramoto Clock (16,384-step Zero Drift & BPTT)
+  [G3-FWD] 16,384-step Lie Rotor + Kuramoto clock: 0 mismatches | norm=[1.0000000..1.0000000] (0 drift) | all 4 quadrants visited | BIT-EXACT
+  [G3-BPTT] q_states       : rel_l2=7.321e-8 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G3-BPTT] grad_q0        : rel_l2=1.048e-7 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G3-BPTT] grad_omegas    : rel_l2=9.139e-8 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G3-BPTT] grad_omega_head: rel_l2=1.463e-7 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G3-CHUNK] chunk_q_states: rel_l2=4.223e-8 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G3-CHUNK] chunk_grad_q0 : rel_l2=5.172e-8 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G3-CHUNK] chunk_grad_om : rel_l2=5.462e-8 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G3-CHUNK] chunk_grad_oh : rel_l2=1.577e-7 (<1e-5), cos=1.00000000 (>0.9999) | PASS
+  [G3-KURAMOTO-CHUNK] Q30 fwd=0 mismatches (vs seq cos=0.999418) | BPTT vs FD: gq0=5.890e-5 gom=9.584e-5 goh=5.264e-5 (cos>1.000000, active delta=3.077e0) | PASS
+
+[PLANTED-DEFECT] Verifying gate catches 1-bit BMMA & 1-LUT S3 corruptions:
+  [PLANTED-DEFECT 1] 1-bit pos_bits corruption caught (1 mismatches)
+  [PLANTED-DEFECT 2] 1-LUT rel_class_lut[7][19] corruption caught (gpu=6698000000 != cpu=9216000000)
+
+[VERIFY-P13-NATIVE] ALL CHECKS PASSED (0 BMMA/S3/Rotor errors, INT8 bwd <1e-4, S3/BPTT bwd <1e-5, planted defects caught)

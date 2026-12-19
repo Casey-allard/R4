@@ -18,10 +18,13 @@ export const UORL_V10_VERSION = 10;
 export const UORL_V10_EXT_HEADER_BYTES = 64;
 export const UORL_V10_WEIGHT_CODE_E8 = 1;
 export const UORL_V10_WEIGHT_CODE_HOPF2I_HAM2 = 3;
+export const UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4 = 4;
 export const UORL_V10_WEIGHT_CODE_E8_NAME = 'e8-2level-sharehalf-g64';
 export const UORL_V10_WEIGHT_CODE_HAM2_NAME = 'hopf2i-ham2-l21-g256';
+export const UORL_V10_WEIGHT_CODE_TILE4_NAME = 'uor-addr-tile4-b4-g256';
 export const UORL_V10_GROUP_SIZE = 64;
 export const UORL_V10_HAM_GROUP_SIZE = 256;
+export const UORL_V10_TILE4_GROUP_SIZE = 256;
 export const UORL_V10_GSCALE_SHIFT = 17;
 export const UORL_V10_PARITY_SEED = 0x554f_524c_000a_0000n;
 export const HOPF2I_HAM_ZERO_SENTINEL = 240;
@@ -32,6 +35,8 @@ export const HOPF2I_ZPHI_TABLES_FNV1A32 = 0xfb58_7cdd;
 
 export const UORL_V10_FLAG_TRAINED = 1 << 0;
 export const UORL_V10_FLAG_TOKENIZER_EMBEDDED = 1 << 1;
+/** Flags bit 4: the file appends a Stage 3C Product-Key `2I x 2I` router trailer (requiring `num_experts == 240`). */
+export const UORL_V10_FLAG_MOE_2I2I = 1 << 4;
 /** Flags bit 5: the file appends a Pillar 3 `--s3-primary` trailer (after Stage 3B if present) to the body. */
 export const UORL_V10_FLAG_S3_PRIMARY = 1 << 5;
 /** Flags bit 6: the file appends a Stage 3B temporal R4-on-R4 trailer to the body. */
@@ -45,6 +50,7 @@ export const UORL_V10_MEM_MODE_MAX = 10;
 export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_TRAINED |
   UORL_V10_FLAG_TOKENIZER_EMBEDDED |
+  UORL_V10_FLAG_MOE_2I2I |
   UORL_V10_FLAG_S3_PRIMARY |
   UORL_V10_FLAG_STAGE3B |
   UORL_V10_FLAG_MEM_MODE |
@@ -411,6 +417,7 @@ export interface UorlV10ExtHeader {
   readonly flags: number;
   readonly trained: boolean;
   readonly tokenizerEmbedded: boolean;
+  readonly moe2i2i?: boolean;
   readonly s3Primary: boolean;
   readonly stage3b: boolean;
   /** The memory mode the file records, or undefined for files from before flags bit 7. */
@@ -431,8 +438,11 @@ export interface UorlV10Manifest {
   readonly steps: number;
   readonly val_nll: number;
   readonly val_bpb: number;
-  readonly weight_code: 'e8-2level-sharehalf-g64' | 'hopf2i-ham2-l21-g256';
-  readonly expert_bpw: 2.75 | 2.0625;
+  readonly weight_code:
+    | 'e8-2level-sharehalf-g64'
+    | 'hopf2i-ham2-l21-g256'
+    | 'uor-addr-tile4-b4-g256';
+  readonly expert_bpw: 2.75 | 2.0625 | 1.125;
   readonly other_tensors: 'uorl-v8-hopf-lut';
   readonly trainer: string;
   readonly trainer_commit: string;
@@ -504,8 +514,9 @@ export function computeV10ExpertPlaneOffsets(
   expertBytes: number;
 } {
   const isHam2 = weightCode === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
-  const iPer = isHam2 ? 48 : 16;
-  const qPer = isHam2 ? 16 : 4;
+  const isTile4 = weightCode === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4;
+  const iPer = isTile4 ? 32 : isHam2 ? 48 : 16;
+  const qPer = isTile4 ? 2 : isHam2 ? 16 : 4;
   const iOffset = expertOffset;
   const iBytes = totalGroups * iPer;
   const qOffset = align4096(iOffset + iBytes);
@@ -647,11 +658,17 @@ export function parseUorlV10Sections(
   if (extBytes !== UORL_V10_EXT_HEADER_BYTES) {
     throw new Error(`UORL v10 invalid ext_bytes=${extBytes} (expected 64)`);
   }
-  if (weightCode !== UORL_V10_WEIGHT_CODE_E8 && weightCode !== UORL_V10_WEIGHT_CODE_HOPF2I_HAM2) {
-    throw new Error(`UORL v10 unsupported weight_code=${weightCode} (expected 1 or 3)`);
+  if (
+    weightCode !== UORL_V10_WEIGHT_CODE_E8 &&
+    weightCode !== UORL_V10_WEIGHT_CODE_HOPF2I_HAM2 &&
+    weightCode !== UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4
+  ) {
+    throw new Error(`UORL v10 unsupported weight_code=${weightCode} (expected 1, 3, or 4)`);
   }
   const isHam2 = weightCode === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
-  const expectedGroupSize = isHam2 ? UORL_V10_HAM_GROUP_SIZE : UORL_V10_GROUP_SIZE;
+  const isTile4 = weightCode === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4;
+  const expectedGroupSize =
+    isHam2 || isTile4 ? UORL_V10_TILE4_GROUP_SIZE : UORL_V10_GROUP_SIZE;
   if (groupSize !== expectedGroupSize) {
     throw new Error(
       `UORL v10 invalid group_size=${groupSize} (expected ${expectedGroupSize} for weight_code=${weightCode})`
@@ -714,8 +731,12 @@ export function parseUorlV10Sections(
   if (manifest.format !== 'uorl' || manifest.version !== 10) {
     throw new Error(`UORL v10 manifest format/version mismatch (${manifest.format}/${manifest.version})`);
   }
-  const wantWcName = isHam2 ? UORL_V10_WEIGHT_CODE_HAM2_NAME : UORL_V10_WEIGHT_CODE_E8_NAME;
-  const wantBpw = isHam2 ? 2.0625 : 2.75;
+  const wantWcName = isTile4
+    ? UORL_V10_WEIGHT_CODE_TILE4_NAME
+    : isHam2
+      ? UORL_V10_WEIGHT_CODE_HAM2_NAME
+      : UORL_V10_WEIGHT_CODE_E8_NAME;
+  const wantBpw = isTile4 ? 1.125 : isHam2 ? 2.0625 : 2.75;
   if (manifest.weight_code !== wantWcName || manifest.expert_bpw !== wantBpw) {
     throw new Error(`UORL v10 manifest weight_code/bpw mismatch (${manifest.weight_code}/${manifest.expert_bpw})`);
   }
@@ -778,7 +799,9 @@ export function parseUorlV10Sections(
     planeG[g] = dv.getUint16(planes.gOffset + g * 2, true);
   }
 
-  if (isHam2) {
+  if (isTile4) {
+    validateCanonicalTile4Planes(planeI, planeQ, planeG, totalGroups, DEFAULT_TILE4_CODEBOOK_K);
+  } else if (isHam2) {
     validateCanonicalHam2Planes(planeI, planeQ, planeG, totalGroups);
   } else {
     validateCanonicalE8Planes(planeI, planeQ, planeG, totalGroups);
@@ -792,6 +815,7 @@ export function parseUorlV10Sections(
     flags,
     trained,
     tokenizerEmbedded,
+    moe2i2i: (flags & UORL_V10_FLAG_MOE_2I2I) !== 0,
     s3Primary: (flags & UORL_V10_FLAG_S3_PRIMARY) !== 0,
     stage3b: (flags & UORL_V10_FLAG_STAGE3B) !== 0,
     memMode,
@@ -805,7 +829,7 @@ export function parseUorlV10Sections(
   };
 
   let wasmEngine: WasmSimd128E8Engine | undefined;
-  if (mountWasmSimd && !isHam2 && totalGroups > 0) {
+  if (mountWasmSimd && !isHam2 && !isTile4 && totalGroups > 0) {
     try {
       wasmEngine = new WasmSimd128E8Engine(planeI, planeQ, planeG, Math.max(header.dModel, header.expertInter));
     } catch {
@@ -1379,10 +1403,17 @@ export class WasmSimd128E8Engine {
 export function formatCanonicalV10ManifestJson(m: UorlV10Manifest): string {
   // Keys strictly in §6 normative order, exact decimal formatting, no trailing whitespace
   const wcName =
-    m.weight_code === UORL_V10_WEIGHT_CODE_HAM2_NAME
-      ? UORL_V10_WEIGHT_CODE_HAM2_NAME
-      : UORL_V10_WEIGHT_CODE_E8_NAME;
-  const bpwStr = wcName === UORL_V10_WEIGHT_CODE_HAM2_NAME ? '2.0625' : '2.75';
+    m.weight_code === UORL_V10_WEIGHT_CODE_TILE4_NAME
+      ? UORL_V10_WEIGHT_CODE_TILE4_NAME
+      : m.weight_code === UORL_V10_WEIGHT_CODE_HAM2_NAME
+        ? UORL_V10_WEIGHT_CODE_HAM2_NAME
+        : UORL_V10_WEIGHT_CODE_E8_NAME;
+  const bpwStr =
+    wcName === UORL_V10_WEIGHT_CODE_TILE4_NAME
+      ? '1.125'
+      : wcName === UORL_V10_WEIGHT_CODE_HAM2_NAME
+        ? '2.0625'
+        : '2.75';
   return (
     `{"format":"uorl","version":10,"trained":${m.trained ? 'true' : 'false'},` +
     `"steps":${Math.trunc(m.steps)},"val_nll":${m.val_nll.toFixed(4)},` +
@@ -1412,10 +1443,19 @@ export function assembleUorlV10Bytes(params: {
   }
   const weightCode = params.experts.weightCode ?? UORL_V10_WEIGHT_CODE_E8;
   const isHam2 = weightCode === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
-  if (weightCode !== UORL_V10_WEIGHT_CODE_E8 && !isHam2) {
+  const isTile4 = weightCode === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4;
+  if (weightCode !== UORL_V10_WEIGHT_CODE_E8 && !isHam2 && !isTile4) {
     throw new Error(`assembleUorlV10Bytes unsupported weight_code=${weightCode}`);
   }
-  if (isHam2) {
+  if (isTile4) {
+    validateCanonicalTile4Planes(
+      params.experts.planeI,
+      params.experts.planeQ,
+      params.experts.planeG,
+      params.experts.totalGroups,
+      DEFAULT_TILE4_CODEBOOK_K
+    );
+  } else if (isHam2) {
     validateCanonicalHam2Planes(
       params.experts.planeI,
       params.experts.planeQ,
@@ -1449,7 +1489,7 @@ export function assembleUorlV10Bytes(params: {
   // 64-byte v10 extension header at offset 64
   dv.setUint32(64, UORL_V10_EXT_HEADER_BYTES, true);
   dv.setUint32(68, weightCode, true);
-  dv.setUint32(72, isHam2 ? UORL_V10_HAM_GROUP_SIZE : UORL_V10_GROUP_SIZE, true);
+  dv.setUint32(72, isHam2 || isTile4 ? UORL_V10_TILE4_GROUP_SIZE : UORL_V10_GROUP_SIZE, true);
   dv.setUint32(76, UORL_V10_GSCALE_SHIFT, true);
   dv.setUint32(80, params.extFlags >>> 0, true);
   dv.setUint32(84, params.valNllX10000 >>> 0, true);
@@ -2732,5 +2772,947 @@ export function ham2MatvecDownAccumScalarI64(
       const scaled = acc4[r] >> 18n;
       outExpert[r0 + r] += Number((scaled * wBig) >> 15n);
     }
+  }
+}
+
+// ============================================================================
+// 10. STAGE 3C `UOR-ADDR TILE4 B_4` (1.125 bpw, `weight_code = 4`) & `MoE 2I x 2I`
+// ============================================================================
+
+export const TILE4_SIDE = 4;
+export const TILE4_ELEMS = TILE4_SIDE * TILE4_SIDE; // 16
+export const B4_PERM_COUNT = 24;
+export const B4_SIGN_COUNT = 16;
+export const TILE4_GROUP_SLOTS = 16; // 4x64 = 256 weights per g_u16
+export const TILE4_Q_MAX = 7;
+export const TILE4_Q_DENOM = 8;
+export const DEFAULT_TILE4_CODEBOOK_K = 32;
+export const B4_TABLES_FNV1A64 = 0x2328_c735_4f4e_4285n;
+export const B4_TABLES_FNV1A32 = 0x93c9_ad25;
+
+export const MOE_2I_SIZE = 120;
+export const MOE_2I2I_TOP_K1 = 4;
+export const MOE_2I2I_TOP_K2 = 4;
+export const MOE_2I2I_ACTIVE_K = 6;
+export const MOE_INV_SQRT2_Q15 = 23_170;
+export const MOE_QUATS_Q15_FNV1A32 = 0x3926_a7ed;
+
+/** Exact lexicographic table of all 24 `S_4` column permutations (`tilebank.rs:1124`). */
+export const B4_PERM: readonly (readonly [number, number, number, number])[] = [
+  [0, 1, 2, 3],
+  [0, 1, 3, 2],
+  [0, 2, 1, 3],
+  [0, 2, 3, 1],
+  [0, 3, 1, 2],
+  [0, 3, 2, 1],
+  [1, 0, 2, 3],
+  [1, 0, 3, 2],
+  [1, 2, 0, 3],
+  [1, 2, 3, 0],
+  [1, 3, 0, 2],
+  [1, 3, 2, 0],
+  [2, 0, 1, 3],
+  [2, 0, 3, 1],
+  [2, 1, 0, 3],
+  [2, 1, 3, 0],
+  [2, 3, 0, 1],
+  [2, 3, 1, 0],
+  [3, 0, 1, 2],
+  [3, 0, 2, 1],
+  [3, 1, 0, 2],
+  [3, 1, 2, 0],
+  [3, 2, 0, 1],
+  [3, 2, 1, 0],
+];
+
+export const B4_PERM_FLAT_U8 = new Uint8Array(
+  B4_PERM.flatMap((p) => [p[0], p[1], p[2], p[3]])
+);
+
+export const B4_INV_PERM: readonly (readonly [number, number, number, number])[] = B4_PERM.map(
+  (p) => {
+    const inv: [number, number, number, number] = [0, 0, 0, 0];
+    for (let c = 0; c < 4; c++) inv[p[c]] = c;
+    return inv;
+  }
+);
+
+/** Canonical 192-byte serialization: `B4_PERM[24][4]` followed by `B4_INV_PERM[24][4]`. */
+export function b4TablesBytes(): Uint8Array {
+  const out = new Uint8Array(192);
+  for (let p = 0; p < B4_PERM_COUNT; p++) {
+    for (let c = 0; c < 4; c++) {
+      out[p * 4 + c] = B4_PERM[p][c];
+      out[96 + p * 4 + c] = B4_INV_PERM[p][c];
+    }
+  }
+  return out;
+}
+
+export function b4TablesFnv1a64(): bigint {
+  return fnv1a64Bytes(b4TablesBytes());
+}
+
+export function b4TablesFnv1a32(): number {
+  return fnv1a32Bytes(b4TablesBytes());
+}
+
+export function verifyB4Tables(): void {
+  const h64 = b4TablesFnv1a64();
+  const h32 = b4TablesFnv1a32();
+  if (h64 !== B4_TABLES_FNV1A64 || h32 !== B4_TABLES_FNV1A32) {
+    throw new Error(
+      `B4 table checksum mismatch: fnv64=0x${h64.toString(16)} (want 0x${B4_TABLES_FNV1A64.toString(16)}), fnv32=0x${h32.toString(16)} (want 0x${B4_TABLES_FNV1A32.toString(16)})`
+    );
+  }
+}
+
+export function packSlot4x4(
+  tileId: number,
+  permId: number,
+  signMask: number,
+  qTile: number
+): number {
+  return (
+    (tileId & 0x1f) |
+    ((permId & 0x1f) << 5) |
+    ((signMask & 0x0f) << 10) |
+    ((qTile & 0x07) << 14)
+  ) >>> 0;
+}
+
+export function unpackSlot4x4(packed: number): [number, number, number, number] {
+  return [
+    packed & 0x1f,
+    (packed >>> 5) & 0x1f,
+    (packed >>> 10) & 0x0f,
+    (packed >>> 14) & 0x07,
+  ];
+}
+
+export interface UorlTile4CodebooksConfig {
+  version: number;
+  kTiles: number;
+  /** Per-block `[kTiles * 16]` signed `i8` tiles (`-128` forbidden). */
+  upCbI8: Int8Array[];
+  /** Per-block `[kTiles * 16]` signed `i8` tiles (`-128` forbidden). */
+  downCbI8: Int8Array[];
+}
+
+export function tile4CodebooksTrailerBytes(numBlocks: number, kTiles: number): number {
+  return 12 + numBlocks * 2 * kTiles * TILE4_ELEMS;
+}
+
+export function validateTile4Codebooks(
+  cfg: UorlTile4CodebooksConfig,
+  numBlocks: number
+): void {
+  if (cfg.version !== 1) {
+    throw new Error(`UORL v10 tile4_codebooks unsupported version=${cfg.version}`);
+  }
+  if (cfg.kTiles < 1 || cfg.kTiles > DEFAULT_TILE4_CODEBOOK_K) {
+    throw new Error(`UORL v10 tile4_codebooks k_tiles=${cfg.kTiles} must be in 1..=${DEFAULT_TILE4_CODEBOOK_K}`);
+  }
+  if (cfg.upCbI8.length !== numBlocks || cfg.downCbI8.length !== numBlocks) {
+    throw new Error(
+      `UORL v10 tile4_codebooks block count (${cfg.upCbI8.length}/${cfg.downCbI8.length}) != ${numBlocks}`
+    );
+  }
+  const wantLen = cfg.kTiles * TILE4_ELEMS;
+  for (let b = 0; b < numBlocks; b++) {
+    const up = cfg.upCbI8[b];
+    const dn = cfg.downCbI8[b];
+    if (up.length !== wantLen || dn.length !== wantLen) {
+      throw new Error(`UORL v10 tile4_codebooks block ${b}: tile byte count != ${wantLen}`);
+    }
+    for (let i = 0; i < wantLen; i++) {
+      if (up[i] === -128 || dn[i] === -128) {
+        throw new Error(`UORL v10 tile4_codebooks block ${b}: -128 forbidden in i8 codebook`);
+      }
+    }
+  }
+}
+
+export function parseTile4CodebooksTrailer(
+  bytes: Uint8Array,
+  dv: DataView,
+  offset: number,
+  maxEnd: number,
+  numBlocks: number
+): { config: UorlTile4CodebooksConfig; byteLength: number } {
+  if (offset + 12 > maxEnd) {
+    throw new Error(`UORL v10 tile4_codebooks trailer truncated at header (offset ${offset})`);
+  }
+  const version = dv.getUint32(offset + 0, true);
+  const kTiles = dv.getUint32(offset + 4, true);
+  const b4Fnv = dv.getUint32(offset + 8, true);
+  if (version !== 1) {
+    throw new Error(`UORL v10 tile4_codebooks unsupported version=${version}`);
+  }
+  if (kTiles < 1 || kTiles > DEFAULT_TILE4_CODEBOOK_K) {
+    throw new Error(`UORL v10 tile4_codebooks k_tiles=${kTiles} must be in 1..=${DEFAULT_TILE4_CODEBOOK_K}`);
+  }
+  if (b4Fnv !== B4_TABLES_FNV1A32) {
+    throw new Error(
+      `UORL v10 tile4_codebooks b4_fnv1a32 mismatch: got 0x${b4Fnv.toString(16)}, want 0x${B4_TABLES_FNV1A32.toString(16)}`
+    );
+  }
+  const byteLength = tile4CodebooksTrailerBytes(numBlocks, kTiles);
+  if (offset + byteLength > maxEnd) {
+    throw new Error(`UORL v10 tile4_codebooks trailer truncated (need ${byteLength} bytes)`);
+  }
+  const tileBytes = kTiles * TILE4_ELEMS;
+  const upCbI8: Int8Array[] = [];
+  const downCbI8: Int8Array[] = [];
+  let cur = offset + 12;
+  for (let b = 0; b < numBlocks; b++) {
+    const up = new Int8Array(bytes.slice(cur, cur + tileBytes).buffer);
+    cur += tileBytes;
+    const dn = new Int8Array(bytes.slice(cur, cur + tileBytes).buffer);
+    cur += tileBytes;
+    upCbI8.push(up);
+    downCbI8.push(dn);
+  }
+  const config: UorlTile4CodebooksConfig = { version, kTiles, upCbI8, downCbI8 };
+  validateTile4Codebooks(config, numBlocks);
+  return { config, byteLength };
+}
+
+export function writeTile4CodebooksTrailer(
+  out: Uint8Array,
+  dv: DataView,
+  offset: number,
+  cfg: UorlTile4CodebooksConfig,
+  numBlocks: number
+): number {
+  validateTile4Codebooks(cfg, numBlocks);
+  dv.setUint32(offset + 0, cfg.version >>> 0, true);
+  dv.setUint32(offset + 4, cfg.kTiles >>> 0, true);
+  dv.setUint32(offset + 8, B4_TABLES_FNV1A32 >>> 0, true);
+  let cur = offset + 12;
+  const tileBytes = cfg.kTiles * TILE4_ELEMS;
+  for (let b = 0; b < numBlocks; b++) {
+    out.set(new Uint8Array(cfg.upCbI8[b].buffer, cfg.upCbI8[b].byteOffset, tileBytes), cur);
+    cur += tileBytes;
+    out.set(new Uint8Array(cfg.downCbI8[b].buffer, cfg.downCbI8[b].byteOffset, tileBytes), cur);
+    cur += tileBytes;
+  }
+  return cur - offset;
+}
+
+/**
+ * Validates canonical Stage 3C `UOR-ADDR Tile4 B_4` (`1.125 bpw`, `4x64` = `256` weights) planes:
+ *  - `planeI`: `32 * totalGroups` bytes (`16 x u16 LE` low bits per group)
+ *  - `planeQ`: `2 * totalGroups` bytes (`u16 LE` high-bit mask for `q_tile >> 2`)
+ *  - `planeG`: `totalGroups` `u16` values (`<= 32767`)
+ *  - Every slot: `tid < kTiles`, `permId < 24`, `qTile == 0` iff `lo == 0`
+ *  - `g == 0` iff all 16 slots have `qTile == 0`.
+ */
+export function validateCanonicalTile4Planes(
+  planeI: Uint8Array,
+  planeQ: Uint8Array,
+  planeG: Uint16Array,
+  totalGroups: number,
+  kTiles: number
+): void {
+  if (kTiles < 1 || kTiles > DEFAULT_TILE4_CODEBOOK_K) {
+    throw new Error(`UORL v10 Tile4 invalid k_tiles=${kTiles}`);
+  }
+  if (planeI.byteLength !== totalGroups * 32) {
+    throw new Error(
+      `UORL v10 Tile4 Plane I size mismatch: got ${planeI.byteLength}, expected ${totalGroups * 32}`
+    );
+  }
+  if (planeQ.byteLength !== totalGroups * 2) {
+    throw new Error(
+      `UORL v10 Tile4 Plane Q size mismatch: got ${planeQ.byteLength}, expected ${totalGroups * 2}`
+    );
+  }
+  if (planeG.length !== totalGroups) {
+    throw new Error(
+      `UORL v10 Tile4 Plane G length mismatch: got ${planeG.length}, expected ${totalGroups}`
+    );
+  }
+
+  for (let g = 0; g < totalGroups; g++) {
+    const gVal = planeG[g];
+    if (gVal > E8_MAX_GROUP_SCALE) {
+      throw new Error(
+        `UORL v10 Tile4 canonical violation at group ${g}: g=${gVal} exceeds ${E8_MAX_GROUP_SCALE}`
+      );
+    }
+    const qBase = g * 2;
+    const qMask = planeQ[qBase] | (planeQ[qBase + 1] << 8);
+    const iBase = g * 32;
+    let allZero = true;
+    for (let s = 0; s < TILE4_GROUP_SLOTS; s++) {
+      const io = iBase + s * 2;
+      const lo = planeI[io] | (planeI[io + 1] << 8);
+      const qHi = (qMask >>> s) & 1;
+      const [tid, permId, signMask, qTile] = unpackSlot4x4(lo | (qHi << 16));
+      if (tid >= kTiles || permId >= B4_PERM_COUNT) {
+        throw new Error(
+          `UORL v10 Tile4 canonical violation at group ${g} slot ${s}: out-of-range tid=${tid} (k=${kTiles}) or perm_id=${permId}`
+        );
+      }
+      if (qTile === 0) {
+        if (tid !== 0 || permId !== 0 || signMask !== 0) {
+          throw new Error(
+            `UORL v10 Tile4 canonical violation at group ${g} slot ${s}: non-canonical zero slot (lo=0x${lo.toString(16)})`
+          );
+        }
+      } else {
+        allZero = false;
+      }
+    }
+    if (gVal === 0 && !allZero) {
+      throw new Error(`UORL v10 Tile4 canonical violation at group ${g}: g=0 with non-zero slot`);
+    }
+    if (gVal > 0 && allZero) {
+      throw new Error(`UORL v10 Tile4 canonical violation at group ${g}: g=${gVal} on all-zero group`);
+    }
+  }
+}
+
+export interface UorlMoE2I2IBlockConfig {
+  roDim: number;
+  /** `[120 * (roDim / 2)]` `i16`. */
+  wR1Q12: Int16Array;
+  /** `[120 * (roDim / 2)]` `i16`. */
+  wR2Q12: Int16Array;
+  /** `[120]` `i32`. */
+  b1Q12: Int32Array;
+  /** `[120]` `i32`. */
+  b2Q12: Int32Array;
+}
+
+export interface UorlMoE2I2IConfig {
+  version: number;
+  roDim: number;
+  microInter: number;
+  cBaseQ15: number;
+  cDeltaQ15: number;
+  blocks: UorlMoE2I2IBlockConfig[];
+}
+
+export function moe2i2iTrailerBytes(numBlocks: number, roDim: number): number {
+  return 24 + numBlocks * (240 * roDim + 960);
+}
+
+export function validateMoE2I2IConfig(
+  cfg: UorlMoE2I2IConfig,
+  numBlocks: number,
+  expertInter: number,
+  numExperts: number
+): void {
+  if (cfg.version !== 1) {
+    throw new Error(`UORL v10 moe_2i2i unsupported version=${cfg.version}`);
+  }
+  if (cfg.roDim === 0 || cfg.roDim % 2 !== 0) {
+    throw new Error(`UORL v10 moe_2i2i bad ro_dim=${cfg.roDim}`);
+  }
+  if (cfg.microInter !== expertInter || cfg.microInter === 0 || cfg.microInter % 4 !== 0) {
+    throw new Error(`UORL v10 moe_2i2i micro_inter=${cfg.microInter} != expert_inter=${expertInter}`);
+  }
+  if (cfg.cBaseQ15 < 0 || cfg.cBaseQ15 > 32_768 || cfg.cDeltaQ15 < 0 || cfg.cDeltaQ15 > 32_768) {
+    throw new Error(
+      `UORL v10 moe_2i2i c_base_q15=${cfg.cBaseQ15} / c_delta_q15=${cfg.cDeltaQ15} out of 0..32768`
+    );
+  }
+  if (numExperts !== 2 * MOE_2I_SIZE) {
+    throw new Error(`UORL v10 moe_2i2i requires num_experts=240, got ${numExperts}`);
+  }
+  if (cfg.blocks.length !== numBlocks) {
+    throw new Error(`UORL v10 moe_2i2i blocks=${cfg.blocks.length} != num_blocks=${numBlocks}`);
+  }
+  const half = cfg.roDim >>> 1;
+  const wLen = MOE_2I_SIZE * half;
+  for (let b = 0; b < numBlocks; b++) {
+    const blk = cfg.blocks[b];
+    if (blk.roDim !== cfg.roDim || blk.wR1Q12.length !== wLen || blk.wR2Q12.length !== wLen) {
+      throw new Error(`UORL v10 moe_2i2i block ${b}: w_r1/w_r2 length mismatch`);
+    }
+    if (blk.b1Q12.length !== MOE_2I_SIZE || blk.b2Q12.length !== MOE_2I_SIZE) {
+      throw new Error(`UORL v10 moe_2i2i block ${b}: b1/b2 length mismatch`);
+    }
+  }
+}
+
+export function parseMoE2I2ITrailer(
+  dv: DataView,
+  offset: number,
+  maxEnd: number,
+  numBlocks: number,
+  expertInter: number,
+  numExperts: number
+): { config: UorlMoE2I2IConfig; byteLength: number } {
+  if (offset + 24 > maxEnd) {
+    throw new Error(`UORL v10 moe_2i2i trailer truncated at header (offset ${offset})`);
+  }
+  const version = dv.getUint32(offset + 0, true);
+  const roDim = dv.getUint32(offset + 4, true);
+  const microInter = dv.getUint32(offset + 8, true);
+  const cBaseQ15 = dv.getUint32(offset + 12, true);
+  const cDeltaQ15 = dv.getUint32(offset + 16, true);
+  const quatsFnv = dv.getUint32(offset + 20, true);
+  if (version !== 1) {
+    throw new Error(`UORL v10 moe_2i2i unsupported version=${version}`);
+  }
+  if (roDim === 0 || roDim % 2 !== 0) {
+    throw new Error(`UORL v10 moe_2i2i bad ro_dim=${roDim}`);
+  }
+  if (microInter !== expertInter || microInter % 4 !== 0) {
+    throw new Error(`UORL v10 moe_2i2i micro_inter=${microInter} != expert_inter=${expertInter}`);
+  }
+  if (cBaseQ15 > 32_768 || cDeltaQ15 > 32_768) {
+    throw new Error(`UORL v10 moe_2i2i c_q15 out of range (${cBaseQ15}, ${cDeltaQ15})`);
+  }
+  if (quatsFnv !== MOE_QUATS_Q15_FNV1A32) {
+    throw new Error(
+      `UORL v10 moe_2i2i quats_fnv1a32 mismatch: got 0x${quatsFnv.toString(16)}, want 0x${MOE_QUATS_Q15_FNV1A32.toString(16)}`
+    );
+  }
+  if (numExperts !== 2 * MOE_2I_SIZE) {
+    throw new Error(`UORL v10 moe_2i2i requires num_experts=240, got ${numExperts}`);
+  }
+  const byteLength = moe2i2iTrailerBytes(numBlocks, roDim);
+  if (offset + byteLength > maxEnd) {
+    throw new Error(`UORL v10 moe_2i2i trailer truncated (need ${byteLength} bytes)`);
+  }
+  const half = roDim >>> 1;
+  const wLen = MOE_2I_SIZE * half;
+  const blocks: UorlMoE2I2IBlockConfig[] = [];
+  let cur = offset + 24;
+  for (let b = 0; b < numBlocks; b++) {
+    const wR1Q12 = new Int16Array(wLen);
+    for (let i = 0; i < wLen; i++) { wR1Q12[i] = dv.getInt16(cur, true); cur += 2; }
+    const wR2Q12 = new Int16Array(wLen);
+    for (let i = 0; i < wLen; i++) { wR2Q12[i] = dv.getInt16(cur, true); cur += 2; }
+    const b1Q12 = new Int32Array(MOE_2I_SIZE);
+    for (let i = 0; i < MOE_2I_SIZE; i++) { b1Q12[i] = dv.getInt32(cur, true); cur += 4; }
+    const b2Q12 = new Int32Array(MOE_2I_SIZE);
+    for (let i = 0; i < MOE_2I_SIZE; i++) { b2Q12[i] = dv.getInt32(cur, true); cur += 4; }
+    blocks.push({ roDim, wR1Q12, wR2Q12, b1Q12, b2Q12 });
+  }
+  const config: UorlMoE2I2IConfig = { version, roDim, microInter, cBaseQ15, cDeltaQ15, blocks };
+  validateMoE2I2IConfig(config, numBlocks, expertInter, numExperts);
+  return { config, byteLength };
+}
+
+export function writeMoE2I2ITrailer(
+  dv: DataView,
+  offset: number,
+  cfg: UorlMoE2I2IConfig,
+  numBlocks: number,
+  expertInter: number,
+  numExperts: number
+): number {
+  validateMoE2I2IConfig(cfg, numBlocks, expertInter, numExperts);
+  dv.setUint32(offset + 0, cfg.version >>> 0, true);
+  dv.setUint32(offset + 4, cfg.roDim >>> 0, true);
+  dv.setUint32(offset + 8, cfg.microInter >>> 0, true);
+  dv.setUint32(offset + 12, cfg.cBaseQ15 >>> 0, true);
+  dv.setUint32(offset + 16, cfg.cDeltaQ15 >>> 0, true);
+  dv.setUint32(offset + 20, MOE_QUATS_Q15_FNV1A32 >>> 0, true);
+  let cur = offset + 24;
+  for (let b = 0; b < numBlocks; b++) {
+    const blk = cfg.blocks[b];
+    for (let i = 0; i < blk.wR1Q12.length; i++) { dv.setInt16(cur, blk.wR1Q12[i], true); cur += 2; }
+    for (let i = 0; i < blk.wR2Q12.length; i++) { dv.setInt16(cur, blk.wR2Q12[i], true); cur += 2; }
+    for (let i = 0; i < MOE_2I_SIZE; i++) { dv.setInt32(cur, blk.b1Q12[i], true); cur += 4; }
+    for (let i = 0; i < MOE_2I_SIZE; i++) { dv.setInt32(cur, blk.b2Q12[i], true); cur += 4; }
+  }
+  return cur - offset;
+}
+
+/**
+ * Pure-integer `Tile4 B_4` row-tile accumulator (exact mirror of `uor_r4_core::v10::tile4_matvec_acc`).
+ */
+export function tile4MatvecAccBigInt(
+  cbI8: Int8Array,
+  planeI: Uint8Array,
+  planeQ: Uint8Array,
+  planeG: Uint16Array,
+  matrixGroupOffset: number,
+  rows: number,
+  cols: number,
+  actI32: Int32Array | Int16Array,
+  outAcc: BigInt64Array
+): void {
+  const tilesY = rows >>> 2;
+  const ngr = cols >>> 6;
+  for (let ty = 0; ty < tilesY; ty++) {
+    let a0 = 0n, a1 = 0n, a2 = 0n, a3 = 0n;
+    const r0 = ty << 2;
+    for (let kc = 0; kc < ngr; kc++) {
+      const gi = matrixGroupOffset + ty * ngr + kc;
+      const gVal = planeG[gi];
+      if (gVal === 0) continue;
+      const gBig = BigInt(gVal);
+      const qBase = gi * 2;
+      const qMask = planeQ[qBase] | (planeQ[qBase + 1] << 8);
+      const iBase = gi * 32;
+      let s0 = 0n, s1 = 0n, s2 = 0n, s3 = 0n;
+      for (let s = 0; s < TILE4_GROUP_SLOTS; s++) {
+        const io = iBase + s * 2;
+        const lo = planeI[io] | (planeI[io + 1] << 8);
+        const qHi = (qMask >>> s) & 1;
+        const [tid, permId, signMask, qTile] = unpackSlot4x4(lo | (qHi << 16));
+        if (qTile === 0) continue;
+        const perm = B4_PERM[permId];
+        const tileOff = tid * TILE4_ELEMS;
+        const c0 = (kc << 6) + (s << 2);
+        const x0 = actI32[c0 + 0];
+        const x1 = actI32[c0 + 1];
+        const x2 = actI32[c0 + 2];
+        const x3 = actI32[c0 + 3];
+        const sc0 = (signMask & 1) !== 0 ? -1 : 1;
+        const sc1 = (signMask & 2) !== 0 ? -1 : 1;
+        const sc2 = (signMask & 4) !== 0 ? -1 : 1;
+        const sc3 = (signMask & 8) !== 0 ? -1 : 1;
+        const p0 = perm[0], p1 = perm[1], p2 = perm[2], p3 = perm[3];
+        for (let lr = 0; lr < 4; lr++) {
+          const ro = tileOff + lr * 4;
+          const d0 = Math.max(-127, Math.min(127, sc0 * cbI8[ro + p0]));
+          const d1 = Math.max(-127, Math.min(127, sc1 * cbI8[ro + p1]));
+          const d2 = Math.max(-127, Math.min(127, sc2 * cbI8[ro + p2]));
+          const d3 = Math.max(-127, Math.min(127, sc3 * cbI8[ro + p3]));
+          const w0 = Math.trunc((qTile * d0) / TILE4_Q_DENOM);
+          const w1 = Math.trunc((qTile * d1) / TILE4_Q_DENOM);
+          const w2 = Math.trunc((qTile * d2) / TILE4_Q_DENOM);
+          const w3 = Math.trunc((qTile * d3) / TILE4_Q_DENOM);
+          const dot = BigInt(w0 * x0 + w1 * x1 + w2 * x2 + w3 * x3);
+          if (lr === 0) s0 += dot;
+          else if (lr === 1) s1 += dot;
+          else if (lr === 2) s2 += dot;
+          else s3 += dot;
+        }
+      }
+      a0 += s0 * gBig;
+      a1 += s1 * gBig;
+      a2 += s2 * gBig;
+      a3 += s3 * gBig;
+    }
+    outAcc[r0 + 0] = a0;
+    outAcc[r0 + 1] = a1;
+    outAcc[r0 + 2] = a2;
+    outAcc[r0 + 3] = a3;
+  }
+}
+
+export function tile4MatvecUpScalarI64(
+  cbI8: Int8Array,
+  experts: UorlV10ExpertSection,
+  matrixGroupOffset: number,
+  rows: number,
+  cols: number,
+  actI32: Int32Array | Int16Array,
+  outHidden: Int32Array
+): void {
+  const acc = new BigInt64Array(rows);
+  tile4MatvecAccBigInt(cbI8, experts.planeI, experts.planeQ, experts.planeG, matrixGroupOffset, rows, cols, actI32, acc);
+  for (let r = 0; r < rows; r++) {
+    const v = acc[r];
+    if (v > 0n) {
+      const sh = v >> 16n;
+      outHidden[r] = sh > 4096n ? 4096 : Number(sh);
+    } else {
+      outHidden[r] = 0;
+    }
+  }
+}
+
+export function tile4MatvecDownAccumScalarI64(
+  cbI8: Int8Array,
+  experts: UorlV10ExpertSection,
+  matrixGroupOffset: number,
+  rows: number,
+  cols: number,
+  hidI32: Int32Array | Int16Array,
+  wQ15: number,
+  outExpert: Int32Array
+): void {
+  const acc = new BigInt64Array(rows);
+  tile4MatvecAccBigInt(cbI8, experts.planeI, experts.planeQ, experts.planeG, matrixGroupOffset, rows, cols, hidI32, acc);
+  const wBig = BigInt(wQ15);
+  for (let r = 0; r < rows; r++) {
+    outExpert[r] += Number(((acc[r] >> 18n) * wBig) >> 15n);
+  }
+}
+
+export function tile4MatvecDownAccumBigInt(
+  cbI8: Int8Array,
+  experts: UorlV10ExpertSection,
+  matrixGroupOffset: number,
+  rows: number,
+  cols: number,
+  hidI32: Int32Array | Int16Array,
+  wQ15: number,
+  outI64: BigInt64Array
+): void {
+  const acc = new BigInt64Array(rows);
+  tile4MatvecAccBigInt(cbI8, experts.planeI, experts.planeQ, experts.planeG, matrixGroupOffset, rows, cols, hidI32, acc);
+  const wBig = BigInt(wQ15);
+  for (let r = 0; r < rows; r++) {
+    outI64[r] += ((acc[r] >> 18n) * wBig) >> 15n;
+  }
+}
+
+export interface MoE2I2IRouteQ12Result {
+  readonly pairs: [number, number][];
+  readonly selQ12: BigInt64Array;
+  readonly affQ12: BigInt64Array;
+  readonly weightsQ15: Int32Array;
+}
+
+/**
+ * Pure-integer Product-Key `2I x 2I` router matching `uor_r4_core::stage3c::moe_2i2i_route_q12` bit-for-bit.
+ */
+export function moe2i2iRouteQ12Ref(
+  blk: UorlMoE2I2IBlockConfig,
+  hI8: Int8Array
+): MoE2I2IRouteQ12Result {
+  const roDim = blk.roDim;
+  const half = roDim >>> 1;
+  const sqrtHalfQ8 = s3IsqrtBig(BigInt(half) << 16n);
+  const denom = 3n * (sqrtHalfQ8 > 1n ? sqrtHalfQ8 : 1n);
+
+  const raw0 = new BigInt64Array(MOE_2I_SIZE);
+  const raw1 = new BigInt64Array(MOE_2I_SIZE);
+  const sel0 = new BigInt64Array(MOE_2I_SIZE);
+  const sel1 = new BigInt64Array(MOE_2I_SIZE);
+
+  for (let i = 0; i < MOE_2I_SIZE; i++) {
+    const off = i * half;
+    let d0 = 0n;
+    let d1 = 0n;
+    for (let j = 0; j < half; j++) {
+      d0 += BigInt(blk.wR1Q12[off + j]) * BigInt(hI8[j]);
+      d1 += BigInt(blk.wR2Q12[off + j]) * BigInt(hI8[half + j]);
+    }
+    raw0[i] = (d0 << 8n) / denom;
+    raw1[i] = (d1 << 8n) / denom;
+    sel0[i] = raw0[i] + BigInt(blk.b1Q12[i]);
+    sel1[i] = raw1[i] + BigInt(blk.b2Q12[i]);
+  }
+
+  const I64_MIN = -(1n << 63n);
+  const selectTop4 = (scores: BigInt64Array): Array<[number, bigint]> => {
+    const best: Array<[number, bigint]> = [
+      [0x7fffffff, I64_MIN],
+      [0x7fffffff, I64_MIN],
+      [0x7fffffff, I64_MIN],
+      [0x7fffffff, I64_MIN],
+    ];
+    for (let idx = 0; idx < MOE_2I_SIZE; idx++) {
+      const sc = scores[idx];
+      for (let slot = 0; slot < MOE_2I2I_TOP_K1; slot++) {
+        if (sc > best[slot][1] || (sc === best[slot][1] && idx < best[slot][0])) {
+          for (let j = MOE_2I2I_TOP_K1 - 1; j > slot; j--) {
+            best[j] = best[j - 1];
+          }
+          best[slot] = [idx, sc];
+          break;
+        }
+      }
+    }
+    return best;
+  };
+
+  const top0 = selectTop4(sel0);
+  const top1 = selectTop4(sel1);
+
+  const bestPairs: Array<[number, number, bigint]> = Array.from(
+    { length: MOE_2I2I_ACTIVE_K },
+    () => [0x7fffffff, 0x7fffffff, I64_MIN]
+  );
+  for (const [i1, s1] of top0) {
+    for (const [i2, s2] of top1) {
+      const sc = s1 + s2;
+      for (let slot = 0; slot < MOE_2I2I_ACTIVE_K; slot++) {
+        const bp = bestPairs[slot];
+        if (
+          sc > bp[2] ||
+          (sc === bp[2] && (i1 < bp[0] || (i1 === bp[0] && i2 < bp[1])))
+        ) {
+          for (let j = MOE_2I2I_ACTIVE_K - 1; j > slot; j--) {
+            bestPairs[j] = bestPairs[j - 1];
+          }
+          bestPairs[slot] = [i1, i2, sc];
+          break;
+        }
+      }
+    }
+  }
+
+  const pairs: [number, number][] = [];
+  const selQ12 = new BigInt64Array(MOE_2I2I_ACTIVE_K);
+  const affQ12 = new BigInt64Array(MOE_2I2I_ACTIVE_K);
+  let affSum = 0n;
+  for (let k = 0; k < MOE_2I2I_ACTIVE_K; k++) {
+    const [i1, i2, sc] = bestPairs[k];
+    pairs.push([i1, i2]);
+    selQ12[k] = sc;
+    const aff = raw0[i1] + raw1[i2];
+    affQ12[k] = aff;
+    affSum += aff;
+  }
+
+  const meanQ12 = affSum / BigInt(MOE_2I2I_ACTIVE_K);
+  const uQ16 = new BigInt64Array(MOE_2I2I_ACTIVE_K);
+  let sumUQ16 = 0n;
+  for (let k = 0; k < MOE_2I2I_ACTIVE_K; k++) {
+    let zQ8 = (affQ12[k] - meanQ12) >> 4n;
+    if (zQ8 < -512n) zQ8 = -512n;
+    else if (zQ8 > 512n) zQ8 = 512n;
+    const uk = (4n << 16n) + (zQ8 << 9n) + ((zQ8 * zQ8) >> 1n);
+    uQ16[k] = uk;
+    sumUQ16 += uk;
+  }
+  const weightsQ15 = new Int32Array(MOE_2I2I_ACTIVE_K);
+  for (let k = 0; k < MOE_2I2I_ACTIVE_K; k++) {
+    weightsQ15[k] = Number((uQ16[k] * 32768n) / sumUQ16);
+  }
+  return { pairs, selQ12, affQ12, weightsQ15 };
+}
+
+/**
+ * Pure-integer `rot_up_q15_scaled` matching `uor_r4_core::stage3c::MoE2I2IExact::rot_up_q15_scaled`.
+ */
+export function rotUpQ15ScaledRef(
+  q0: number, q1: number, q2: number, q3: number,
+  uBase: BigInt64Array,
+  uDelta: BigInt64Array,
+  cBaseQ15: bigint,
+  cDeltaQ15: bigint,
+  outHqb: Int32Array,
+  outHqd: Int32Array,
+  outHidden?: Int32Array
+): void {
+  const len = uBase.length;
+  const Q0 = BigInt(q0), Q1 = BigInt(q1), Q2 = BigInt(q2), Q3 = BigInt(q3);
+  for (let b = 0; b < len; b += 4) {
+    let r0 = 0n, r1 = 0n, r2 = 0n, r3 = 0n;
+    if (cDeltaQ15 !== 0n) {
+      const u0 = uDelta[b + 0];
+      const u1 = uDelta[b + 1];
+      const u2 = uDelta[b + 2];
+      const u3 = uDelta[b + 3];
+      r0 = (Q0 * u0 - Q1 * u1 - Q2 * u2 - Q3 * u3) >> 15n;
+      r1 = (Q1 * u0 + Q0 * u1 - Q3 * u2 + Q2 * u3) >> 15n;
+      r2 = (Q2 * u0 + Q3 * u1 + Q0 * u2 - Q1 * u3) >> 15n;
+      r3 = (Q3 * u0 - Q2 * u1 + Q1 * u2 + Q0 * u3) >> 15n;
+    }
+    const rs = [r0, r1, r2, r3];
+    let h0 = 0n, h1 = 0n, h2 = 0n, h3 = 0n;
+    for (let j = 0; j < 4; j++) {
+      const ps = (uBase[b + j] * cBaseQ15 + rs[j] * cDeltaQ15) >> 31n;
+      const h = ps > 0n ? (ps > 4096n ? 4096 : Number(ps)) : 0;
+      if (outHidden) outHidden[b + j] = h;
+      outHqb[b + j] = h <= 0 ? 0 : Math.min(7, (h * 3 + 128) >> 8);
+      if (j === 0) h0 = BigInt(h);
+      else if (j === 1) h1 = BigInt(h);
+      else if (j === 2) h2 = BigInt(h);
+      else h3 = BigInt(h);
+    }
+    const ds = [
+      (Q0 * h0 + Q1 * h1 + Q2 * h2 + Q3 * h3) >> 15n,
+      (-Q1 * h0 + Q0 * h1 + Q3 * h2 - Q2 * h3) >> 15n,
+      (-Q2 * h0 - Q3 * h1 + Q0 * h2 + Q1 * h3) >> 15n,
+      (-Q3 * h0 + Q2 * h1 - Q1 * h2 + Q0 * h3) >> 15n,
+    ];
+    for (let j = 0; j < 4; j++) {
+      const v = ds[j];
+      const av = v < 0n ? -v : v;
+      let m = (av * 3n + 128n) >> 8n;
+      if (m > 7n) m = 7n;
+      outHqd[b + j] = v < 0n ? -Number(m) : Number(m);
+    }
+  }
+}
+
+function e8RowAccBigInt(
+  experts: UorlV10ExpertSection,
+  matrixGroupOffset: number,
+  row: number,
+  cols: number,
+  act: Int32Array | Int16Array
+): bigint {
+  const roots = getE8DoubledRootTable241();
+  const ngr = cols >>> 6;
+  let tot = 0n;
+  for (let kc = 0; kc < ngr; kc++) {
+    const grp = matrixGroupOffset + row * ngr + kc;
+    const G = BigInt(experts.planeG[grp]);
+    if (G === 0n) continue;
+    const iBase = grp * 16;
+    const qBase = grp * 4;
+    const c0 = kc << 6;
+    let sum = 0;
+    for (let blk = 0; blk < 8; blk++) {
+      const qByte = experts.planeQ[qBase + (blk >>> 1)];
+      const q1 = (blk & 1) === 0 ? (qByte & 0x0f) : (qByte >>> 4);
+      if (q1 === 0) continue;
+      const idx1 = experts.planeI[iBase + blk];
+      const idx2 = experts.planeI[iBase + 8 + blk];
+      const r1 = idx1 * 8;
+      const r2 = idx2 * 8;
+      const a0 = c0 + blk * 8;
+      let d1 = 0, d2 = 0;
+      for (let t = 0; t < 8; t++) {
+        const av = act[a0 + t];
+        d1 += roots[r1 + t] * av;
+        d2 += roots[r2 + t] * av;
+      }
+      sum += (d1 * 2 + d2) * q1;
+    }
+    tot += BigInt(sum) * G;
+  }
+  return tot;
+}
+
+/**
+ * Exact pure-integer Stage 3C `MoE 2I x 2I` step matching `V10RoutedExperts::apply_moe_2i2i`
+ * across `Tile4` (`weight_code = 4`), `Ham2` (`3`), and `E8` (`1`).
+ */
+export function moe2i2iStepRef(
+  moe: UorlMoE2I2IConfig,
+  blockIdx: number,
+  experts: UorlV10ExpertSection,
+  tile4Codebooks: UorlTile4CodebooksConfig | undefined,
+  actI32: Int32Array,
+  expertOut: Int32Array
+): void {
+  const d = expertOut.length;
+  const inter = moe.microInter;
+  const roDim = moe.roDim;
+  const hI8 = new Int8Array(roDim);
+  for (let i = 0; i < roDim; i++) hI8[i] = actI32[i];
+  const route = moe2i2iRouteQ12Ref(moe.blocks[blockIdx], hI8);
+  const quats = getS3PrimaryTables().quatsQ15;
+
+  const cBase = BigInt(moe.cBaseQ15);
+  const cDelta = BigInt(moe.cDeltaQ15);
+  const uBase = new BigInt64Array(inter);
+  const uDelta = new BigInt64Array(inter);
+  const rBase = new BigInt64Array(d);
+  const rDelta = new BigInt64Array(d);
+  const hqb = new Int32Array(inter);
+  const hqd = new Int32Array(inter);
+
+  const wc = experts.weightCode ?? UORL_V10_WEIGHT_CODE_E8;
+  const hamTbl = wc === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2 ? getHopf2IZPhiTables() : null;
+
+  for (let k = 0; k < MOE_2I2I_ACTIVE_K; k++) {
+    const [i1, i2] = route.pairs[k];
+    const wQ15 = route.weightsQ15[k];
+    const wBig = BigInt(wQ15);
+    const up1Off = getV10MatrixGroupOffset(experts, blockIdx, i1, false);
+    const dn1Off = getV10MatrixGroupOffset(experts, blockIdx, i1, true);
+    const up2Off = getV10MatrixGroupOffset(experts, blockIdx, 120 + i2, false);
+    const dn2Off = getV10MatrixGroupOffset(experts, blockIdx, 120 + i2, true);
+    const qOff = i2 * 4;
+
+    if (wc === UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4 && tile4Codebooks) {
+      tile4MatvecAccBigInt(
+        tile4Codebooks.upCbI8[blockIdx], experts.planeI, experts.planeQ, experts.planeG,
+        up1Off, inter, d, actI32, uBase
+      );
+      if (cDelta !== 0n) {
+        tile4MatvecAccBigInt(
+          tile4Codebooks.upCbI8[blockIdx], experts.planeI, experts.planeQ, experts.planeG,
+          up2Off, inter, d, actI32, uDelta
+        );
+      } else {
+        uDelta.fill(0n);
+      }
+      rotUpQ15ScaledRef(
+        quats[qOff], quats[qOff + 1], quats[qOff + 2], quats[qOff + 3],
+        uBase, uDelta, cBase, cDelta, hqb, hqd
+      );
+      tile4MatvecDownAccumBigInt(
+        tile4Codebooks.downCbI8[blockIdx], experts, dn1Off, d, inter, hqb, wQ15, rBase
+      );
+      if (cDelta !== 0n) {
+        tile4MatvecDownAccumBigInt(
+          tile4Codebooks.downCbI8[blockIdx], experts, dn2Off, d, inter, hqd, wQ15, rDelta
+        );
+      }
+    } else if (wc === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2 && hamTbl) {
+      const actI16 = new Int16Array(d);
+      for (let i = 0; i < d; i++) actI16[i] = actI32[i];
+      const gRowsUp = inter >>> 2;
+      const gColsUp = d >>> 6;
+      for (let rg = 0; rg < gRowsUp; rg++) {
+        const ab: [bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n];
+        const ad: [bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n];
+        for (let kc = 0; kc < gColsUp; kc++) {
+          const g1 = up1Off + rg * gColsUp + kc;
+          if (experts.planeG[g1] !== 0) {
+            ham2AccumGroupZPhi(hamTbl, experts.planeI, experts.planeQ, g1, BigInt(experts.planeG[g1]), actI16, kc << 6, ab);
+          }
+          if (cDelta !== 0n) {
+            const g2 = up2Off + rg * gColsUp + kc;
+            if (experts.planeG[g2] !== 0) {
+              ham2AccumGroupZPhi(hamTbl, experts.planeI, experts.planeQ, g2, BigInt(experts.planeG[g2]), actI16, kc << 6, ad);
+            }
+          }
+        }
+        const r0 = rg << 2;
+        for (let dr = 0; dr < 4; dr++) {
+          uBase[r0 + dr] = ab[dr];
+          uDelta[r0 + dr] = ad[dr];
+        }
+      }
+      rotUpQ15ScaledRef(
+        quats[qOff], quats[qOff + 1], quats[qOff + 2], quats[qOff + 3],
+        uBase, uDelta, cBase, cDelta, hqb, hqd
+      );
+      const hqb16 = new Int16Array(inter);
+      const hqd16 = new Int16Array(inter);
+      for (let i = 0; i < inter; i++) { hqb16[i] = hqb[i]; hqd16[i] = hqd[i]; }
+      const gRowsDn = d >>> 2;
+      const gColsDn = inter >>> 6;
+      for (let rg = 0; rg < gRowsDn; rg++) {
+        const ab: [bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n];
+        const ad: [bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n];
+        for (let kc = 0; kc < gColsDn; kc++) {
+          const g1 = dn1Off + rg * gColsDn + kc;
+          if (experts.planeG[g1] !== 0) {
+            ham2AccumGroupZPhi(hamTbl, experts.planeI, experts.planeQ, g1, BigInt(experts.planeG[g1]), hqb16, kc << 6, ab);
+          }
+          if (cDelta !== 0n) {
+            const g2 = dn2Off + rg * gColsDn + kc;
+            if (experts.planeG[g2] !== 0) {
+              ham2AccumGroupZPhi(hamTbl, experts.planeI, experts.planeQ, g2, BigInt(experts.planeG[g2]), hqd16, kc << 6, ad);
+            }
+          }
+        }
+        const r0 = rg << 2;
+        for (let dr = 0; dr < 4; dr++) {
+          rBase[r0 + dr] += ((ab[dr] >> 18n) * wBig) >> 15n;
+          if (cDelta !== 0n) rDelta[r0 + dr] += ((ad[dr] >> 18n) * wBig) >> 15n;
+        }
+      }
+    } else {
+      for (let r = 0; r < inter; r++) {
+        uBase[r] = e8RowAccBigInt(experts, up1Off, r, d, actI32);
+        uDelta[r] = cDelta !== 0n ? e8RowAccBigInt(experts, up2Off, r, d, actI32) : 0n;
+      }
+      rotUpQ15ScaledRef(
+        quats[qOff], quats[qOff + 1], quats[qOff + 2], quats[qOff + 3],
+        uBase, uDelta, cBase, cDelta, hqb, hqd
+      );
+      for (let i = 0; i < d; i++) {
+        rBase[i] += ((e8RowAccBigInt(experts, dn1Off, i, inter, hqb) >> 18n) * wBig) >> 15n;
+        if (cDelta !== 0n) {
+          rDelta[i] += ((e8RowAccBigInt(experts, dn2Off, i, inter, hqd) >> 18n) * wBig) >> 15n;
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < d; i++) {
+    expertOut[i] += Number((rBase[i] * cBase + rDelta[i] * cDelta) >> 15n);
   }
 }

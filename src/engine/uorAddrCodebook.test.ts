@@ -10,12 +10,18 @@ import {
   getCayleyNeighbors2I,
   getHopf2ICayleyTable,
   isUorAddrTileBankBuffer,
+  isUorAddrTileBankV2Buffer,
   loadTileBankFromOpfs,
   loadTileBankWithStatsFromOpfs,
+  loadUorAddrV2ShardFromOpfs,
+  parseAndVerifyUorAddrV2Buffer,
   saveTileBankToOpfs,
+  UORT_V2_HEADER_BYTES,
+  UORT_V2_VERSION,
+  UOR_ADDR_CONTAINER_MAGIC,
 } from './uorAddrCodebook.ts';
-import { OpfsChunkPager, createMemoryOpfsBackend } from './uorOpfsStore.ts';
-import { sha256HexSyncV10 } from './uorlV10E8.ts';
+import { OpfsChunkPager, createMemoryOpfsBackend, savePackageToOpfs } from './uorOpfsStore.ts';
+import { B4_TABLES_FNV1A32, packSlot4x4, sha256HexSyncV10 } from './uorlV10E8.ts';
 
 const RUST_STAGE3C_CONTAINER_LEN = 1375;
 const RUST_STAGE3C_UNIQUE_TILES = 4;
@@ -189,4 +195,121 @@ test('Stage 3C tile bank fixture deduplicates cleanly, persists packageKind meta
   const warm = await loadTileBankWithStatsFromOpfs(pkg.id, { backend: opfs, pager });
   assert.equal(warm.pagerStats.hits, pkg.chunkHashes.length);
   assert.equal(warm.pagerStats.bytesReadFromCache, pkg.totalBytes);
+});
+
+function buildSyntheticUortV2Shard(): Uint8Array {
+  const domainId = 7;
+  const numBlocks = 2;
+  const dModel = 64;
+  const microInter = 64;
+  const kTiles = 4;
+  const nExperts = 2;
+  const gpm = (microInter >>> 2) * (dModel >>> 6); // 16
+  const totalMats = numBlocks * nExperts * 2;
+  const cbTileBytes = kTiles * 16;
+  const totalLen =
+    UORT_V2_HEADER_BYTES +
+    numBlocks * 2 * cbTileBytes +
+    totalMats * gpm * 36 +
+    32;
+  const out = new Uint8Array(totalLen);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, UOR_ADDR_CONTAINER_MAGIC, true);
+  dv.setUint32(4, UORT_V2_VERSION, true);
+  dv.setUint32(8, domainId, true);
+  dv.setUint32(12, numBlocks, true);
+  dv.setUint32(16, dModel, true);
+  dv.setUint32(20, microInter, true);
+  dv.setUint32(24, kTiles, true);
+  dv.setUint32(28, nExperts, true);
+  dv.setUint32(32, B4_TABLES_FNV1A32, true);
+  dv.setUint32(36, 0, true);
+  let cur = UORT_V2_HEADER_BYTES;
+  for (let i = 0; i < numBlocks * 2 * cbTileBytes; i++) {
+    out[cur++] = ((i * 13) % 100) + 1;
+  }
+  for (let m = 0; m < totalMats; m++) {
+    const idxOff = cur;
+    const qOff = idxOff + 32 * gpm;
+    const gOff = qOff + 2 * gpm;
+    for (let gi = 0; gi < gpm; gi++) {
+      if (gi === 0) {
+        let qMask = 0;
+        const packed = packSlot4x4(m % kTiles, gi % 24, 5, 6);
+        dv.setUint16(idxOff + 32 * gi, packed & 0xffff, true);
+        qMask |= 1;
+        dv.setUint16(qOff + 2 * gi, qMask, true);
+        dv.setUint16(gOff + 2 * gi, 2048, true);
+      } else {
+        dv.setUint16(qOff + 2 * gi, 0, true);
+        dv.setUint16(gOff + 2 * gi, 0, true);
+      }
+    }
+    cur = gOff + 2 * gpm;
+  }
+  const hex = sha256HexSyncV10(out.subarray(0, cur));
+  for (let i = 0; i < 32; i++) out[cur + i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+test('UORT v2 (4x4 B_4): sniff, verify, OPFS pager round-trip, and tamper rejection', async () => {
+  const raw = buildSyntheticUortV2Shard();
+  assert.equal(isUorAddrTileBankV2Buffer(raw), true);
+  assert.equal(isUorAddrTileBankBuffer(raw), false);
+
+  const shard = parseAndVerifyUorAddrV2Buffer(raw);
+  assert.equal(shard.header.domainId, 7);
+  assert.equal(shard.header.kTiles, 4);
+  assert.equal(shard.header.b4Fnv1a32, B4_TABLES_FNV1A32);
+  assert.equal(shard.totalMatrices, 8);
+  assert.equal(shard.nonzeroSlots, 8);
+  assert.equal(shard.upCbI8.length, 2);
+
+  // OPFS round-trip via OpfsChunkPager
+  const opfs = createMemoryOpfsBackend();
+  const pkg = await savePackageToOpfs(
+    raw,
+    {
+      filename: 'domain_007.uort',
+      version: UORT_V2_VERSION,
+      packageKind: 'uor-tile-bank',
+      archSummary: 'UORT-v2 4x4 B_4',
+      trained: true,
+      chunkSizeBytes: 1024,
+    },
+    { backend: opfs }
+  );
+  const loaded = await loadUorAddrV2ShardFromOpfs(pkg.id, { backend: opfs });
+  assert.equal(loaded.shard.sha256Hex, shard.sha256Hex);
+  assert.equal(loaded.shard.nonzeroSlots, 8);
+
+  // Tamper rejections (re-sign SHA for semantic header/slot checks)
+  const reSign = (buf: Uint8Array) => {
+    const end = buf.byteLength - 32;
+    const h = sha256HexSyncV10(buf.subarray(0, end));
+    for (let i = 0; i < 32; i++) buf[end + i] = parseInt(h.slice(i * 2, i * 2 + 2), 16);
+    return buf;
+  };
+  const badSha = new Uint8Array(raw);
+  badSha[40] ^= 1;
+  assert.throws(() => parseAndVerifyUorAddrV2Buffer(badSha), /SHA-256 mismatch/);
+
+  const badFnv = new Uint8Array(raw);
+  new DataView(badFnv.buffer).setUint32(32, 0x12345678, true);
+  assert.throws(() => parseAndVerifyUorAddrV2Buffer(reSign(badFnv)), /b4_fnv1a32 mismatch/);
+
+  const badFlags = new Uint8Array(raw);
+  new DataView(badFlags.buffer).setUint32(36, 1, true);
+  assert.throws(() => parseAndVerifyUorAddrV2Buffer(reSign(badFlags)), /unknown UORT v2 flags/i);
+
+  const badCb = new Uint8Array(raw);
+  badCb[UORT_V2_HEADER_BYTES] = 0x80;
+  assert.throws(() => parseAndVerifyUorAddrV2Buffer(reSign(badCb)), /-128/);
+
+  const cbBytes = 2 * 2 * 4 * 16;
+  const badZeroSlot = new Uint8Array(raw);
+  new DataView(badZeroSlot.buffer).setUint16(UORT_V2_HEADER_BYTES + cbBytes + 32 + 2, 1, true);
+  assert.throws(() => parseAndVerifyUorAddrV2Buffer(reSign(badZeroSlot)), /non-canonical zero slot/);
+
+  assert.throws(() => parseAndVerifyUorAddrV2Buffer(raw.subarray(0, raw.byteLength - 1)), /size/);
 });

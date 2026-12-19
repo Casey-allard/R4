@@ -122,6 +122,9 @@ fn fixture(cfg: TierConfig, seed: u64, trained: bool, tokenizer: Option<&[u8]>) 
         e8_down,
         ham2_up: None,
         ham2_down: None,
+        tile4_codebooks: None,
+        tile4_up: None,
+        tile4_down: None,
         mem_mode_recorded: false,
     }
 }
@@ -133,6 +136,10 @@ fn assert_same(a: &UorlV10Model, b: &UorlV10Model) {
     assert_eq!(a.e8_down, b.e8_down);
     assert_eq!(a.ham2_up, b.ham2_up);
     assert_eq!(a.ham2_down, b.ham2_down);
+    assert_eq!(a.tile4_codebooks, b.tile4_codebooks);
+    assert_eq!(a.tile4_up, b.tile4_up);
+    assert_eq!(a.tile4_down, b.tile4_down);
+    assert_eq!(a.base.moe_2i2i, b.base.moe_2i2i);
     let (mut ba, mut bb) = (Vec::new(), Vec::new());
     a.base.write_body(&mut ba, false);
     b.base.write_body(&mut bb, false);
@@ -1493,4 +1500,312 @@ fn v10_ham2_matvec_parity_vs_hopf2i_exact_and_i8_ref() {
             assert!(w8_b[k].abs() <= 59);
         }
     }
+}
+
+fn gen_tile4_matrix(
+    rows: usize,
+    cols: usize,
+    k_tiles: usize,
+    rng: &mut Rng,
+) -> UorAddrTile4ExpertMatrix {
+    let n = (rows / 4) * (cols / 64);
+    let mut idx = vec![0u8; 32 * n];
+    let mut q = vec![0u8; 2 * n];
+    let mut g = vec![0u16; n];
+    for gi in 0..n {
+        if rng.below(10) == 0 {
+            continue; // canonical zero group
+        }
+        let mut qmask = 0u16;
+        let mut any_nz = false;
+        for s in 0..16 {
+            let qt = rng.below(8) as u8;
+            if qt > 0 {
+                any_nz = true;
+                let tid = rng.below(k_tiles as u64) as u8;
+                let perm = rng.below(24) as u8;
+                let sign = rng.below(16) as u8;
+                let packed = pack_slot_4x4(tid, perm, sign, qt);
+                let lo = (packed & 0xFFFF) as u16;
+                idx[32 * gi + 2 * s..32 * gi + 2 * s + 2].copy_from_slice(&lo.to_le_bytes());
+                if (qt >> 2) & 1 != 0 {
+                    qmask |= 1u16 << s;
+                }
+            }
+        }
+        if any_nz {
+            q[2 * gi..2 * gi + 2].copy_from_slice(&qmask.to_le_bytes());
+            g[gi] = (rng.below(32_000) + 1) as u16;
+        }
+    }
+    UorAddrTile4ExpertMatrix {
+        rows,
+        cols,
+        idx,
+        q,
+        g,
+    }
+}
+
+fn tile4_fixture(
+    mut m: UorlV10Model,
+    k_tiles: usize,
+    with_moe_2i2i: bool,
+    seed: u64,
+) -> UorlV10Model {
+    use crate::stage3c::{MoE2I2IBlockParams, MoE2I2IParams, INV_SQRT2_Q15, MOE_2I_SIZE};
+    use crate::tilebank::{UorAddrTile4CodebookQat, TILE4_ELEMS};
+
+    if with_moe_2i2i {
+        let nb = m.base.header.num_blocks as usize;
+        let d = m.base.header.d_model as usize;
+        let inter = m.base.header.expert_inter as usize;
+        let ne = 2 * MOE_2I_SIZE;
+        m.base.header.num_experts = ne as u32;
+        for blk in &mut m.base.blocks {
+            blk.router_bias = vec![0i16; ne];
+            blk.w_gate = crate::TernaryBitPlaneMatrix::new_deterministic(ne, d, seed ^ 0x240);
+        }
+        let half = d / 2;
+        let mut mrng = Rng(seed ^ 0x2121_C0DE);
+        let mut moe_blocks = Vec::with_capacity(nb);
+        for _ in 0..nb {
+            let w1: Vec<i16> = (0..MOE_2I_SIZE * half)
+                .map(|_| (mrng.below(4001) as i16) - 2000)
+                .collect();
+            let w2: Vec<i16> = (0..MOE_2I_SIZE * half)
+                .map(|_| (mrng.below(4001) as i16) - 2000)
+                .collect();
+            let b1: Vec<i32> = (0..MOE_2I_SIZE).map(|i| (i as i32 - 60) * 16).collect();
+            let b2: Vec<i32> = (0..MOE_2I_SIZE).map(|i| (60 - i as i32) * 16).collect();
+            moe_blocks.push(MoE2I2IBlockParams {
+                ro_dim: d,
+                w_r1_q12: w1,
+                w_r2_q12: w2,
+                b1_q12: b1,
+                b2_q12: b2,
+            });
+        }
+        m.base.moe_2i2i = Some(MoE2I2IParams {
+            version: 1,
+            ro_dim: d as u32,
+            micro_inter: inter as u32,
+            c_base_q15: INV_SQRT2_Q15 as u32,
+            c_delta_q15: INV_SQRT2_Q15 as u32,
+            blocks: moe_blocks,
+        });
+    }
+
+    let nb = m.base.header.num_blocks as usize;
+    let ne = m.base.header.num_experts as usize;
+    let d = m.base.header.d_model as usize;
+    let inter = m.base.header.expert_inter as usize;
+    let mut up_cb_i8: Vec<Vec<[i8; TILE4_ELEMS]>> = Vec::with_capacity(nb);
+    let mut down_cb_i8: Vec<Vec<[i8; TILE4_ELEMS]>> = Vec::with_capacity(nb);
+    let mut tu = Vec::with_capacity(nb);
+    let mut td = Vec::with_capacity(nb);
+    let mut rng = Rng(seed ^ 0xB411_2560);
+    for b in 0..nb {
+        let cu = UorAddrTile4CodebookQat::init_codebook(k_tiles, seed ^ (b as u64 * 17 + 1));
+        let cd = UorAddrTile4CodebookQat::init_codebook(k_tiles, seed ^ (b as u64 * 17 + 2));
+        up_cb_i8.push(cu.codebook);
+        down_cb_i8.push(cd.codebook);
+        tu.push((0..ne).map(|_| gen_tile4_matrix(inter, d, k_tiles, &mut rng)).collect());
+        td.push((0..ne).map(|_| gen_tile4_matrix(d, inter, k_tiles, &mut rng)).collect());
+    }
+    m.e8_up.clear();
+    m.e8_down.clear();
+    m.ham2_up = None;
+    m.ham2_down = None;
+    m.tile4_codebooks = Some(UorAddrTile4Codebooks {
+        version: 1,
+        k_tiles: k_tiles as u32,
+        up_cb_i8,
+        down_cb_i8,
+    });
+    m.tile4_up = Some(tu);
+    m.tile4_down = Some(td);
+    m
+}
+
+#[test]
+fn v10_tile4_standalone_roundtrip_bpw_and_matvec_parity() {
+    use crate::tilebank::{UorAddrTile4CodebookQat, DEFAULT_TILE4_CODEBOOK_K};
+
+    let m = tile4_fixture(mode_fixture(10), 16, false, 0x4444_1111);
+    assert_eq!(m.weight_code(), V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+    let bytes = m.to_bytes().unwrap();
+    let ext = UorlV10Ext::from_bytes(bytes[64..128].try_into().unwrap());
+    assert_eq!(ext.weight_code, V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+    assert_eq!(ext.group_size, V10_TILE4_GROUP_SIZE as u32);
+    assert_eq!(ext.flags & V10_FLAG_MOE_2I2I, 0);
+
+    let man_json = std::str::from_utf8(
+        &bytes[V10_MANIFEST_OFFSET..V10_MANIFEST_OFFSET + ext.manifest_bytes as usize],
+    )
+    .unwrap();
+    assert!(man_json.contains("\"weight_code\":\"uor-addr-tile4-b4-g256\",\"expert_bpw\":1.125"));
+
+    let restored = UorlV10Model::from_bytes(&bytes).unwrap();
+    assert_same(&m, &restored);
+    assert_eq!(m.parity_probe(), restored.parity_probe());
+
+    // Exact 1.125 bpw (36 B / 256 weights) & Tile4 matvec parity vs tilebank::matvec_uor_addr4_exact
+    let qat = UorAddrTile4CodebookQat::init_codebook(DEFAULT_TILE4_CODEBOOK_K, 0x9999_1234);
+    let mut rng = Rng(0x7777_4444);
+    let mat_v10 = gen_tile4_matrix(128, 128, DEFAULT_TILE4_CODEBOOK_K, &mut rng);
+    let mat_tb = mat_v10.to_tile4_matrix();
+    let mat_rt = UorAddrTile4ExpertMatrix::from_tile4_matrix(&mat_tb, DEFAULT_TILE4_CODEBOOK_K).unwrap();
+    assert_eq!(mat_v10, mat_rt);
+    assert!((mat_tb.raw_bpw() - 1.125).abs() < 1e-12);
+
+    let act_i8: Vec<i8> = (0..128).map(|i| (((i as i32 * 5) % 15) - 7) as i8).collect();
+    let act_i32: Vec<i32> = act_i8.iter().map(|&v| v as i32).collect();
+    let y_tb = mat_tb.matvec_uor_addr4_exact(&qat.codebook, &act_i8);
+    let mut y_v10 = vec![0i64; 128];
+    tile4_matvec_acc(&qat.codebook, &mat_v10, &act_i32, &mut y_v10);
+    assert_eq!(y_tb, y_v10);
+}
+
+#[test]
+fn v10_tile4_moe_2i2i_s3_primary_stage3b_joint_roundtrip_and_forward_parity() {
+    let base_s3p = s3_primary_fixture(2, 0x533C_3C2D, true);
+    let m = tile4_fixture(base_s3p, 32, true, 0x533C_2401);
+    let bytes = m.to_bytes().unwrap();
+    let ext = UorlV10Ext::from_bytes(bytes[64..128].try_into().unwrap());
+    assert_eq!(ext.weight_code, V10_WEIGHT_CODE_UOR_ADDR_TILE4);
+    assert_ne!(ext.flags & V10_FLAG_MOE_2I2I, 0);
+    assert_ne!(ext.flags & V10_FLAG_S3_PRIMARY, 0);
+    assert_ne!(ext.flags & V10_FLAG_STAGE3B, 0);
+    assert_ne!(ext.flags & V10_FLAG_MEM_MODE, 0);
+
+    let restored = UorlV10Model::from_bytes(&bytes).unwrap();
+    assert_same(&m, &restored);
+    let p_orig = m.parity_probe();
+    let p_rest = restored.parity_probe();
+    assert_eq!(p_orig, p_rest);
+
+    // Core body length helper matches write_body identically across V8, V11-F, and S3-Primary
+    let mut raw_body = Vec::new();
+    m.base.write_body(&mut raw_body, false);
+    let nh = m.base.header.num_heads as usize;
+    let shm = m.base.header.sh_modes as usize;
+    assert_eq!(
+        UorlV2Model::core_body_byte_len(&m.base.header, false, nh * shm),
+        raw_body.len()
+    );
+    let e8_m10 = mode_fixture(10);
+    let mut raw_m10 = Vec::new();
+    e8_m10.base.write_body(&mut raw_m10, false);
+    assert_eq!(
+        UorlV2Model::core_body_byte_len(&e8_m10.base.header, false, e8_m10.base.header.num_heads as usize),
+        raw_m10.len()
+    );
+}
+
+#[test]
+fn v10_tile4_and_moe_2i2i_rejects_noncanonical_and_bad_trailers() {
+    let m = tile4_fixture(mode_fixture(10), 16, true, 0xBAD0_4444);
+    let bytes = m.to_bytes().unwrap();
+    let ext = UorlV10Ext::from_bytes(bytes[64..128].try_into().unwrap());
+    let lay = v10_layout_for(
+        ext.weight_code,
+        ext.manifest_bytes as u64,
+        ext.tokenizer_bytes as u64,
+        ext.body_bytes,
+        v10_total_groups_for(&m.base.header, ext.weight_code).unwrap(),
+    );
+
+    // 1. Corrupt non-canonical slot: q_tile == 0 with non-zero tid/perm/sign
+    let mut bad_nz = m.clone();
+    {
+        let tu = bad_nz.tile4_up.as_mut().unwrap();
+        let mat = &mut tu[0][0];
+        let packed = pack_slot_4x4(1, 3, 2, 0);
+        mat.idx[0..2].copy_from_slice(&((packed & 0xFFFF) as u16).to_le_bytes());
+        mat.q[0] &= !1;
+        assert!(matches!(
+            mat.check_group(0, 16),
+            Err(CanonicalFault::NonCanonicalZeroBlock { block: 0 })
+        ));
+    }
+
+    // 2. Corrupt tid >= k_tiles
+    {
+        let mut bad_tid = m.clone();
+        let tu = bad_tid.tile4_up.as_mut().unwrap();
+        let mat = &mut tu[0][0];
+        let packed = pack_slot_4x4(16, 0, 0, 1);
+        mat.idx[0..2].copy_from_slice(&((packed & 0xFFFF) as u16).to_le_bytes());
+        mat.q[0] &= !1;
+        assert!(matches!(
+            mat.check_group(0, 16),
+            Err(CanonicalFault::IndexOutOfRange { block: 0, value: 16 })
+        ));
+    }
+
+    // 3. Corrupt perm_id >= 24
+    {
+        let mut bad_perm = m.clone();
+        let tu = bad_perm.tile4_up.as_mut().unwrap();
+        let mat = &mut tu[0][0];
+        let packed = pack_slot_4x4(0, 24, 0, 1);
+        mat.idx[0..2].copy_from_slice(&((packed & 0xFFFF) as u16).to_le_bytes());
+        mat.q[0] &= !1;
+        assert!(matches!(
+            mat.check_group(0, 16),
+            Err(CanonicalFault::IndexOutOfRange { block: 0, value: 24 })
+        ));
+    }
+
+    // 4. Corrupt group scale > 32767 in serialized bytes
+    let mut b_gmax = bytes.clone();
+    b_gmax[lay.g_offset as usize..lay.g_offset as usize + 2].copy_from_slice(&32_768u16.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_gmax),
+        Err(V10Error::NonCanonical {
+            fault: CanonicalFault::GTooLarge { g: 32_768 },
+            ..
+        })
+    ));
+
+    // 5. Wrong group_size for weight_code == 4 rejected
+    let mut b_gs = bytes.clone();
+    b_gs[72..76].copy_from_slice(&64u32.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_gs),
+        Err(V10Error::BadExtField {
+            field: "group_size",
+            value: 64
+        })
+    ));
+
+    // 6. Corrupt B4_TABLES_FNV1A32 in tile4 trailer rejected
+    let core_len = UorlV2Model::core_body_byte_len(
+        &m.base.header,
+        false,
+        m.base.header.num_heads as usize,
+    ) as u64;
+    let t4_off = (lay.body_offset + core_len) as usize;
+    let mut b_b4 = bytes.clone();
+    b_b4[t4_off + 8] ^= 0x01;
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_b4),
+        Err(V10Error::BadExtField {
+            field: "tile4.b4_fnv1a32",
+            ..
+        })
+    ));
+
+    // 7. Corrupt MOE_QUATS_Q15_FNV1A32 in moe_2i2i trailer rejected
+    let m2_off = t4_off + UorAddrTile4Codebooks::trailer_bytes(m.base.header.num_blocks as usize, 16) as usize;
+    let mut b_q = bytes;
+    b_q[m2_off + 20] ^= 0x01;
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_q),
+        Err(V10Error::BadExtField {
+            field: "moe_2i2i.quats_fnv1a32",
+            ..
+        })
+    ));
 }

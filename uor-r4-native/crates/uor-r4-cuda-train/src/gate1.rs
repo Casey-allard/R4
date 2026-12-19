@@ -19,10 +19,11 @@ use crate::p13_native::{
     launch_s3_native_bwd, launch_s3_native_fwd, launch_s3_primary_bwd, launch_s3_primary_bwd_win,
     launch_s3_primary_fwd, launch_s3_primary_serving_fwd, launch_uor_addr4_commit_lowstate_matrix,
     launch_uor_addr4_commit_matrix, launch_uor_addr4_init_lowstate_matrix,
-    launch_uor_addr4_init_matrix, launch_uor_addr_commit_matrix, launch_uor_addr_init_matrix,
-    Hopf2IHamBlock, Hopf2IHamTables, MoE2I2IBlock, MoE2I2IScratch, MoE2I2ITables, P13Kernels,
-    S3GradRoute, S3NativeBlock, S3NativeScratch, S3NativeTables, S3NullMode, UorAddr4Block,
-    UorAddr4Tables, UorAddrBlock, UorAddrTables,
+    launch_uor_addr4_init_matrix, launch_uor_addr4_resume_expand, launch_uor_addr_commit_matrix,
+    launch_uor_addr_init_matrix, pack_slots_from_tile4_mats, split_tile4_planes_from_gpu,
+    tile4_cb_aux_tables, Hopf2IHamBlock, Hopf2IHamTables, MoE2I2IBlock, MoE2I2IScratch,
+    MoE2I2ITables, P13Kernels, S3GradRoute, S3NativeBlock, S3NativeScratch, S3NativeTables,
+    S3NullMode, UorAddr4Block, UorAddr4Tables, UorAddrBlock, UorAddrTables,
 };
 use std::f64::consts::LN_2;
 use std::ffi::c_void;
@@ -44,13 +45,14 @@ use uor_r4_core::p2c_opt_scan::lowstate_vram_bytes;
 use uor_r4_core::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams};
 use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3BParams};
 use uor_r4_core::stage3c::{
-    addressable_params as s3c_addressable_params, MOE_2I2I_ACTIVE_K, MOE_2I2I_MICRO_INTER,
-    MOE_2I_SIZE, MOE_ROUTER_BIAS_CLAMP,
+    addressable_params as s3c_addressable_params, MoE2I2IBlockParams, MoE2I2IParams,
+    MOE_2I2I_ACTIVE_K, MOE_2I2I_MICRO_INTER, MOE_2I_SIZE, MOE_ROUTER_BIAS_CLAMP,
 };
-use uor_r4_core::tilebank::DEFAULT_TILE4_CODEBOOK_K;
+use uor_r4_core::tilebank::{B4_PERM, DEFAULT_TILE4_CODEBOOK_K, TILE4_ELEMS};
 use uor_r4_core::v10::{
-    sha256_hex, E8ExpertMatrix, Hopf2IHam2ExpertMatrix, UorlV10Model, V10Manifest, V10_GROUP_SIZE,
-    V10_HAM_GROUP_SIZE, V10_PARITY_SEED,
+    sha256_hex, E8ExpertMatrix, Hopf2IHam2ExpertMatrix, UorAddrTile4Codebooks,
+    UorAddrTile4ExpertMatrix, UorlV10Model, V10Manifest, V10_GROUP_SIZE, V10_HAM_GROUP_SIZE,
+    V10_PARITY_SEED,
 };
 use uor_r4_core::weight_codes::Hopf2ICodebook;
 use uor_r4_core::{SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, E8_CELLS, SPHERICAL_HARMONICS_L4};
@@ -2016,6 +2018,7 @@ fn download_model_from_gpu(
         mem_mode: 0,
         stage3b: None,
         s3_primary: None,
+        moe_2i2i: None,
     })
 }
 
@@ -2572,8 +2575,23 @@ fn run_eval_pass<'a>(
     })
 }
 
+struct MoE2I2IBlockQ12Gpu<'a> {
+    w_r1_q12: DeviceBuf<'a, i16>,
+    w_r2_q12: DeviceBuf<'a, i16>,
+    b1_q12: DeviceBuf<'a, i32>,
+    b2_q12: DeviceBuf<'a, i32>,
+}
+
+struct S3CParityGpu<'a, 'b> {
+    pk: &'b P13Kernels,
+    uor4_blks: &'b mut [UorAddr4Block<'a>],
+    moe_gpu: Option<(&'b mut MoE2I2ITables<'a>, &'b mut [MoE2I2IBlockQ12Gpu<'a>], &'b mut MoE2I2IScratch<'a>, i32, i32)>,
+    b1_b: &'b mut B1Bufs<'a>,
+    fi8_b: &'b mut FwdI8Bufs<'a>,
+}
+
 /// Verifies 100% FULL-MODEL BIT-EXACT PARITY between GPU forward kernels and CPU `forward_step_exact`
-/// on the disk-reloaded UORL v4 `.uor-lut` across 32 autoregressive steps (every token & carrier dim!).
+/// on the disk-reloaded UORL v10 `.uor-lut` across 32 autoregressive steps (every token & carrier dim!).
 #[allow(clippy::too_many_arguments)]
 fn verify_full_model_gpu_cpu_parity(
     drv: &CudaDriver,
@@ -2595,12 +2613,15 @@ fn verify_full_model_gpu_cpu_parity(
     mut s3b_gpu: Option<(&Stage3BParams, &mut DeviceBuf<'_, i16>)>,
     mut s3p_gpu: Option<(&S3PrimaryParams, &P13Kernels, &mut S3NativeTables<'_>, &mut [S3NativeBlock<'_>])>,
     mut hopf_gpu: Option<(&P13Kernels, &mut [Hopf2IHamBlock<'_>], &mut B1Bufs<'_>, &mut FwdI8Bufs<'_>)>,
+    mut s3c_gpu: Option<S3CParityGpu<'_, '_>>,
 ) -> Result<u64, String> {
     let t_len = 32usize;
     let d = cfg.d_model;
     let wpr_d = d / 64;
     let wpr_ro = ro_dim / 64;
     let null_ptr: CUdeviceptr = 0;
+    let has_s3c = s3c_gpu.is_some();
+    let has_s3c_moe = s3c_gpu.as_ref().is_some_and(|s| s.moe_gpu.is_some());
 
     let test_tokens: Vec<u16> = (0..t_len)
         .map(|t| ((t * 173 + 29) % cfg.vocab_size) as u16)
@@ -2625,13 +2646,23 @@ fn verify_full_model_gpu_cpu_parity(
     let mut d_v_proj = drv.alloc_zeros::<i32>(t_len * d)?;
     let mut d_ap = drv.alloc_zeros::<u64>(t_len * ACT_PLANES * wpr_d)?;
     let mut d_an = drv.alloc_zeros::<u64>(t_len * ACT_PLANES * wpr_d)?;
-    let mut d_act_i8 = drv.alloc_zeros::<i8>(if hopf_gpu.is_some() { t_len * d } else { 1 })?;
+    let mut d_act_i8 = drv.alloc_zeros::<i8>(if hopf_gpu.is_some() || has_s3c { t_len * d } else { 1 })?;
     let mut d_ro_vec = drv.alloc_zeros::<i32>(t_len * ro_dim)?;
     let mut d_rap = drv.alloc_zeros::<u64>(t_len * ACT_PLANES * wpr_ro)?;
     let mut d_ran = drv.alloc_zeros::<u64>(t_len * ACT_PLANES * wpr_ro)?;
     let mut d_eids = drv.alloc_zeros::<u32>(t_len * 2)?;
     let mut d_ew = drv.alloc_zeros::<i32>(t_len * 2)?;
     let mut d_pred = drv.alloc_zeros::<u32>(t_len)?;
+    let mut d_u4_hid = drv.alloc_zeros::<i32>(if has_s3c && !has_s3c_moe { t_len * 2 * cfg.expert_inter } else { 1 })?;
+    let moe_slots = t_len * MOE_2I2I_ACTIVE_K;
+    let mut d_moe_pi1 = drv.alloc_zeros::<u32>(if has_s3c_moe { moe_slots } else { 1 })?;
+    let mut d_moe_pi2 = drv.alloc_zeros::<u32>(if has_s3c_moe { moe_slots } else { 1 })?;
+    let mut d_moe_wq = drv.alloc_zeros::<i32>(if has_s3c_moe { moe_slots } else { 1 })?;
+    let mut d_moe_e240 = drv.alloc_zeros::<u32>(if has_s3c_moe { moe_slots * 2 } else { 1 })?;
+    let mut d_moe_wq240 = drv.alloc_zeros::<i32>(if has_s3c_moe { moe_slots * 2 } else { 1 })?;
+    let mut d_moe_hid = drv.alloc_zeros::<i32>(if has_s3c_moe { moe_slots * MOE_2I2I_MICRO_INTER } else { 1 })?;
+    let mut d_moe_hq8 = drv.alloc_zeros::<i8>(if has_s3c_moe { moe_slots * 2 * MOE_2I2I_MICRO_INTER } else { 1 })?;
+    let mut d_moe_sh_hid = drv.alloc_zeros::<i32>(if has_s3c_moe { t_len * s_inter } else { 1 })?;
 
     let mut n_i32 = t_len as i32;
     let mut b_i32 = 1i32;
@@ -2772,7 +2803,7 @@ fn verify_full_model_gpu_cpu_parity(
             cur_car.as_param(),
             d_ap.as_param(),
             d_an.as_param(),
-            if hopf_gpu.is_some() { d_act_i8.as_param() } else { null_param(&null_ptr) },
+            if hopf_gpu.is_some() || has_s3c { d_act_i8.as_param() } else { null_param(&null_ptr) },
             null_param(&null_ptr),
             arg_ptr(&mut ov_yes),
             arg_ptr(&mut n_blk_i32),
@@ -2782,22 +2813,24 @@ fn verify_full_model_gpu_cpu_parity(
             drv.launch(k.pack_rms_int4, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut pack_params)?;
         }
 
-        let mut router_params = [
-            d_ap.as_param(),
-            d_an.as_param(),
-            gb.wgate_pos.as_param(),
-            gb.wgate_neg.as_param(),
-            gb.wgate_scale.as_param(),
-            gb.router_bias.as_param(),
-            d_eids.as_param(),
-            d_ew.as_param(),
-            null_param(&null_ptr),
-            arg_ptr(&mut n_blk_i32),
-            arg_ptr(&mut d_i32),
-            arg_ptr(&mut ne_i32),
-        ];
-        unsafe {
-            drv.launch(k.h4_router_fwd, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut router_params)?;
+        if !has_s3c_moe {
+            let mut router_params = [
+                d_ap.as_param(),
+                d_an.as_param(),
+                gb.wgate_pos.as_param(),
+                gb.wgate_neg.as_param(),
+                gb.wgate_scale.as_param(),
+                gb.router_bias.as_param(),
+                d_eids.as_param(),
+                d_ew.as_param(),
+                null_param(&null_ptr),
+                arg_ptr(&mut n_blk_i32),
+                arg_ptr(&mut d_i32),
+                arg_ptr(&mut ne_i32),
+            ];
+            unsafe {
+                drv.launch(k.h4_router_fwd, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut router_params)?;
+            }
         }
 
         let mut exp_params = [
@@ -2819,13 +2852,110 @@ fn verify_full_model_gpu_cpu_parity(
             gb.down_scale.as_param(),
             cur_car.as_param(),
             null_param(&null_ptr),
-            null_param(&null_ptr),
+            if has_s3c && !has_s3c_moe { d_u4_hid.as_param() } else { null_param(&null_ptr) },
             arg_ptr(&mut n_blk_i32),
             arg_ptr(&mut d_i32),
             arg_ptr(&mut sinter_i32),
             arg_ptr(&mut inter_i32),
         ];
-        if let Some((pk, ref mut h_blks, ref mut b1_b, ref mut fi8_b)) = hopf_gpu.as_mut() {
+        if let Some(ref mut s3c) = s3c_gpu {
+            if let Some((m_tbl, q12_blks, ref mut ms, cb_q15, cd_q15)) = s3c.moe_gpu.as_mut() {
+                let q12_b = &mut q12_blks[fbi];
+                let mut m_ro_i = d as i32;
+                let mut rp = [
+                    d_act_i8.as_param(),
+                    q12_b.w_r1_q12.as_param(),
+                    q12_b.w_r2_q12.as_param(),
+                    q12_b.b1_q12.as_param(),
+                    q12_b.b2_q12.as_param(),
+                    d_moe_pi1.as_param(),
+                    d_moe_pi2.as_param(),
+                    d_moe_wq.as_param(),
+                    d_moe_e240.as_param(),
+                    d_moe_wq240.as_param(),
+                    arg_ptr(&mut n_blk_i32),
+                    arg_ptr(&mut m_ro_i),
+                ];
+                let grid_e: u32 = if *cd_q15 == 0 { 120 } else { 240 };
+                let u4 = &mut s3c.uor4_blks[fbi];
+                let mut minter_i = MOE_2I2I_MICRO_INTER as i32;
+                let mut d_u = d as i32;
+                let mut d_j = d as i32;
+                let mut minter_j = MOE_2I2I_MICRO_INTER as i32;
+                let n_slots = t_blk * MOE_2I2I_ACTIVE_K;
+                let mut ns_i = n_slots as i32;
+                let (mut cbq_i, mut cdq_i) = (*cb_q15, *cd_q15);
+                let mut s_i = s_inter as i32;
+                let cur_car_ptr = cur_car.as_param();
+                unsafe {
+                    drv.launch(s3c.pk.moe_2i2i_route_q12, (t_blk.div_ceil(8) as u32, 1, 1), (256, 1, 1), 0, &mut rp)?;
+                    launch_route_buckets_r(drv, k, d_moe_e240.as_param(), s3c.b1_b, 12 * t_blk, 240)?;
+                    let mut pu = [
+                        d_act_i8.as_param(),
+                        u4.up_w8.as_param(),
+                        u4.up_g.as_param(),
+                        s3c.b1_b.perm.as_param(),
+                        s3c.b1_b.starts.as_param(),
+                        ms.u_raw_i64.as_param(),
+                        arg_ptr(&mut minter_i),
+                        arg_ptr(&mut d_u),
+                    ];
+                    drv.launch(s3c.pk.moe_2i2i_uor_addr4_up_raw, (grid_e, 1, 1), (128, 1, 1), 0, &mut pu)?;
+                    let mut prot = [
+                        ms.u_raw_i64.as_param(),
+                        d_moe_pi2.as_param(),
+                        m_tbl.quats_q15.as_param(),
+                        d_moe_hid.as_param(),
+                        d_moe_hq8.as_param(),
+                        arg_ptr(&mut ns_i),
+                        arg_ptr(&mut cbq_i),
+                        arg_ptr(&mut cdq_i),
+                    ];
+                    drv.launch(s3c.pk.moe_2i2i_rot_up, (n_slots.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut prot)?;
+                    let mut pd = [
+                        d_moe_hq8.as_param(),
+                        u4.down_w8.as_param(),
+                        u4.down_g.as_param(),
+                        s3c.b1_b.perm.as_param(),
+                        s3c.b1_b.starts.as_param(),
+                        d_moe_wq240.as_param(),
+                        s3c.fi8_b.contrib.as_param(),
+                        arg_ptr(&mut d_j),
+                        arg_ptr(&mut minter_j),
+                    ];
+                    drv.launch(s3c.pk.uor_addr4_fwd_i8_down, (grid_e, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
+                    let mut pc = [
+                        d_ap.as_param(),
+                        d_an.as_param(),
+                        gb.shared_up_pos.as_param(),
+                        gb.shared_up_neg.as_param(),
+                        gb.shared_up_scale.as_param(),
+                        gb.shared_dn_pos.as_param(),
+                        gb.shared_dn_neg.as_param(),
+                        gb.shared_dn_scale.as_param(),
+                        s3c.fi8_b.contrib.as_param(),
+                        cur_car_ptr,
+                        d_moe_sh_hid.as_param(),
+                        arg_ptr(&mut n_blk_i32),
+                        arg_ptr(&mut d_i32),
+                        arg_ptr(&mut s_i),
+                        arg_ptr(&mut cbq_i),
+                        arg_ptr(&mut cdq_i),
+                    ];
+                    drv.launch(s3c.pk.moe_2i2i_combine_fwd, (t_blk as u32, 1, 1), (256, 1, 1), 0, &mut pc)?;
+                }
+            } else {
+                let mut p2 = exp_params.to_vec();
+                p2.push(gb.up_deq.as_param());
+                p2.push(gb.down_deq.as_param());
+                unsafe {
+                    launch_uor_addr4_fwd_i8(
+                        drv, k, s3c.pk, &p2, d_act_i8.as_param(), &mut s3c.uor4_blks[fbi],
+                        s3c.b1_b, s3c.fi8_b, t_blk, d, cfg.expert_inter, cfg.num_experts,
+                    )?;
+                }
+            }
+        } else if let Some((pk, ref mut h_blks, ref mut b1_b, ref mut fi8_b)) = hopf_gpu.as_mut() {
             let mut p2 = exp_params.to_vec();
             p2.push(gb.up_deq.as_param());
             p2.push(gb.down_deq.as_param());
@@ -3407,23 +3537,24 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
 
     let shm = kernels.shm;
     let qk_dim = nh * shm;
-    // A v10 resume (modes 7-10, weight code e8v10 or hopf2i-ham2 full) loads a trained .uor-lut v10 file
-    // and keeps every learned weight, memory weights included; every other mem mode still needs a fresh init.
+    // A v10 resume (modes 7-10, weight code e8v10, hopf2i-ham2 full, or uor-addr-tile4) loads a trained
+    // .uor-lut v10 file and keeps every learned weight, memory weights included.
     let exportable_ham2 = gcfg.weight_code == 5 && gcfg.hopf_fibre_mode == 0 && !gcfg.moe_2i2i;
-    let v10_exportable = (gcfg.weight_code == 3 || exportable_ham2) && !gcfg.moe_2i2i;
+    let exportable_tile4 = gcfg.weight_code == 7;
+    let v10_exportable = (gcfg.weight_code == 3 && !gcfg.moe_2i2i) || exportable_ham2 || exportable_tile4;
     let v10_resume = gcfg.resume_path.is_some() && (7..=10).contains(&gcfg.mem_mode) && v10_exportable;
     if s3b_active && gcfg.resume_path.is_some() && !v10_resume {
-        return Err("Stage 3B --resume requires a UORL v10 checkpoint (--mem-mode v11c..v11f and --weight-code e8v10|hopf2i-ham2)".into());
+        return Err("Stage 3B --resume requires a UORL v10 checkpoint (--mem-mode v11c..v11f and --weight-code e8v10|hopf2i-ham2|uor-addr-tile4)".into());
     }
     if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || (gcfg.resume_path.is_some() && !v10_resume) || gcfg.mem_mode > 10) {
-        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f needs --carrier-exact-bwd and a fresh init (no --resume); --resume works with v11c|v11d|v11e|v11f and --weight-code e8v10|hopf2i-ham2 only".into());
+        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f needs --carrier-exact-bwd and a fresh init (no --resume); --resume works with v11c|v11d|v11e|v11f and --weight-code e8v10|hopf2i-ham2|uor-addr-tile4 only".into());
     }
     // The last step this run completes: --stop-at-step ends the loop early.
     let last_step = if gcfg.stop_at_step > 0 { gcfg.stop_at_step.min(gcfg.steps) } else { gcfg.steps };
     for &s in &gcfg.save_steps {
         if !v10_exportable || s == 0 || s > last_step || gcfg.eval_every == 0 || s % gcfg.eval_every != 0 {
             return Err(format!(
-                "--save-every/--save-at step {s}: save points need --weight-code e8v10|hopf2i-ham2 (fibre=full) and steps in 1..={} (the last step this run completes) that are multiples of --eval-every {}",
+                "--save-every/--save-at step {s}: save points need --weight-code e8v10|hopf2i-ham2 (fibre=full)|uor-addr-tile4 and steps in 1..={} (the last step this run completes) that are multiples of --eval-every {}",
                 last_step, gcfg.eval_every
             ).into());
         }
@@ -3437,10 +3568,12 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
     if !(gcfg.conv_gain_max == 0.0 || (gcfg.conv_gain_max >= 1.0 && gcfg.conv_gain_max.is_finite())) {
         return Err("--conv-gain-max must be 0 (off) or a finite value >= 1.0 (zero taps have gain 1.0)".into());
     }
-    // v10 resume: the file's E8 or Ham2 expert planes, `[block][expert]`, uploaded as the live planes instead of the
-    // starting quantization (see the bake-off block below).
+    // v10 resume: the file's E8, Ham2, or Tile4 expert planes, `[block][expert]`, uploaded as the live planes
+    // instead of the starting quantization (see the bake-off block below).
     let mut resume_e8: Option<(Vec<Vec<E8ExpertMatrix>>, Vec<Vec<E8ExpertMatrix>>)> = None;
     let mut resume_ham2: Option<(Vec<Vec<Hopf2IHam2ExpertMatrix>>, Vec<Vec<Hopf2IHam2ExpertMatrix>>)> = None;
+    let mut resume_tile4: Option<(UorAddrTile4Codebooks, Vec<Vec<UorAddrTile4ExpertMatrix>>, Vec<Vec<UorAddrTile4ExpertMatrix>>)> = None;
+    let mut resume_moe_2i2i: Option<MoE2I2IParams> = None;
     let mut resume_w_up_inj: Option<Vec<i16>> = None;
     let mut resume_s3_primary: Option<S3PrimaryParams> = None;
     let (mut init_model, prev_steps) = if v10_resume {
@@ -3452,15 +3585,37 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 loaded.base.mem_mode, loaded.mem_mode_recorded, gcfg.mem_mode
             ).into());
         }
-        if gcfg.weight_code == 3 && loaded.ham2_up.is_some() {
+        if gcfg.weight_code == 3 && (loaded.ham2_up.is_some() || loaded.tile4_up.is_some()) {
             return Err(format!(
-                "RESUME: {rpath} uses weight_code=ham2 (`--weight-code hopf2i-ham2`), but this run requested --weight-code e8v10"
+                "RESUME: {rpath} does not use weight_code=e8, cannot resume with --weight-code e8v10"
             ).into());
         }
         if exportable_ham2 && loaded.ham2_up.is_none() {
             return Err(format!(
-                "RESUME: {rpath} uses weight_code=e8 (`--weight-code e8v10`), but this run requested --weight-code hopf2i-ham2"
+                "RESUME: {rpath} is not weight_code=ham2, cannot resume with --weight-code hopf2i-ham2"
             ).into());
+        }
+        if exportable_tile4 && loaded.tile4_up.is_none() {
+            return Err(format!(
+                "RESUME: {rpath} is not weight_code=tile4, cannot resume with --weight-code uor-addr-tile4"
+            ).into());
+        }
+        match (&loaded.base.moe_2i2i, gcfg.moe_2i2i) {
+            (Some(m2), true) => {
+                if m2.ro_dim as usize != d || m2.micro_inter as usize != MOE_2I2I_MICRO_INTER {
+                    return Err(format!(
+                        "RESUME: {rpath} has moe_2i2i (ro_dim={}, micro_inter={}), expected ({d}, {MOE_2I2I_MICRO_INTER})",
+                        m2.ro_dim, m2.micro_inter
+                    ).into());
+                }
+            }
+            (Some(_), false) => {
+                return Err(format!("RESUME: {rpath} is a --moe-2i2i checkpoint; pass --moe-2i2i").into());
+            }
+            (None, true) => {
+                return Err(format!("RESUME: {rpath} has no --moe-2i2i trailer").into());
+            }
+            (None, false) => {}
         }
         match (&loaded.base.stage3b, gcfg.stage3b_layout) {
             (Some(s3b), Some((nl, nu, np))) => {
@@ -3520,6 +3675,15 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         // (weight code 3 trains the experts through the E8 planes and never reads them).
         let mut skeleton = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008);
         skeleton.to_v11c(0x554F_524C_2026_0008);
+        if gcfg.moe_2i2i {
+            let eff_ne_skel = 2 * MOE_2I_SIZE;
+            skeleton.header.num_experts = eff_ne_skel as u32;
+            skeleton.header.expert_inter = MOE_2I2I_MICRO_INTER as u32;
+            for (bi, blk) in skeleton.blocks.iter_mut().enumerate() {
+                blk.router_bias = vec![0i16; eff_ne_skel];
+                blk.w_gate = TernaryBitPlaneMatrix::new_deterministic(eff_ne_skel, d, 0x240 ^ (bi as u64));
+            }
+        }
         if resume_s3_primary.is_some() {
             let qk_dim_skel = nh * kernels.shm;
             for (bi, blk) in skeleton.blocks.iter_mut().enumerate() {
@@ -3541,26 +3705,47 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 }
             }
         }
-        let UorlV10Model { mut base, manifest, e8_up, e8_down, ham2_up, ham2_down, .. } = loaded;
-        if let Some(diff) = v10_resume_shape_diff(&skeleton, &base, &e8_up, &e8_down, ham2_up.as_deref(), ham2_down.as_deref()) {
+        let UorlV10Model { mut base, manifest, e8_up, e8_down, ham2_up, ham2_down, tile4_codebooks, tile4_up, tile4_down, .. } = loaded;
+        if let Some(diff) = v10_resume_shape_diff(
+            &skeleton, &base, &e8_up, &e8_down, ham2_up.as_deref(), ham2_down.as_deref(),
+            tile4_codebooks.as_ref(), tile4_up.as_deref(), tile4_down.as_deref(),
+        ) {
             return Err(format!("RESUME SHAPE MISMATCH: {rpath}: {diff}").into());
         }
-        for (blk, sk) in base.blocks.iter_mut().zip(skeleton.blocks.into_iter()) {
-            blk.experts_up = sk.experts_up;
-            blk.experts_down = sk.experts_down;
+        if gcfg.moe_2i2i {
+            let m2_taken = base.moe_2i2i.take();
+            resume_moe_2i2i = m2_taken;
+            base.header.num_experts = ne as u32;
+            base.header.expert_inter = inter as u32;
+            for (blk, sk) in base.blocks.iter_mut().zip(skeleton.blocks.iter()) {
+                let mut sk_rb = vec![0i16; ne];
+                sk_rb[..ne.min(blk.router_bias.len())].copy_from_slice(&blk.router_bias[..ne.min(blk.router_bias.len())]);
+                blk.router_bias = sk_rb;
+                blk.w_gate = TernaryBitPlaneMatrix::new_deterministic(ne, d, 0x554F_524C_2026_0008);
+                blk.experts_up = sk.experts_up.clone();
+                blk.experts_down = sk.experts_down.clone();
+            }
+        } else {
+            for (blk, sk) in base.blocks.iter_mut().zip(skeleton.blocks.into_iter()) {
+                blk.experts_up = sk.experts_up;
+                blk.experts_down = sk.experts_down;
+            }
         }
         let ps = base.header.train_steps as usize;
+        let wc_lbl = if exportable_tile4 { "tile4" } else if exportable_ham2 { "ham2" } else { "e8" };
         println!(
-            "[RESUME] Loaded UORL v10 {} (mem_mode {}, weight_code {}, run {}, data {}, prev_steps={}, val_nll={:.4}, parity=0x{:016x}, start_cursor={}) | \
+            "[RESUME] Loaded UORL v10 {} (mem_mode {}, weight_code {}, moe_2i2i={}, run {}, data {}, prev_steps={}, val_nll={:.4}, parity=0x{:016x}, start_cursor={}) | \
              every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded {} planes); \
              AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps {}; router EMA starts fresh",
-            rpath, gcfg.mem_mode, if exportable_ham2 { "ham2" } else { "e8" }, manifest.run, manifest.data, ps,
+            rpath, gcfg.mem_mode, wc_lbl, gcfg.moe_2i2i, manifest.run, manifest.data, ps,
             manifest.val_nll_x10000 as f64 / 10000.0,
             base.header.parity_checksum, gcfg.start_cursor,
-            if exportable_ham2 { "Ham2" } else { "E8" },
+            if exportable_tile4 { "Tile4" } else if exportable_ham2 { "Ham2" } else { "E8" },
             gcfg.steps
         );
-        if exportable_ham2 {
+        if exportable_tile4 {
+            resume_tile4 = Some((tile4_codebooks.unwrap(), tile4_up.unwrap(), tile4_down.unwrap()));
+        } else if exportable_ham2 {
             resume_ham2 = Some((ham2_up.unwrap(), ham2_down.unwrap()));
         } else {
             resume_e8 = Some((e8_up, e8_down));
@@ -4069,10 +4254,69 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         uor_state = Some((ua_tbl, u_blks, d_recon));
     } else if uor_addr4 {
         let pk = p13_kernels.as_ref().expect("p13_kernels loaded for Stage 3C UOR-ADDR-TILE4");
-        let mut ua4_tbl = UorAddr4Tables::build(&drv, gcfg.uor_addr_tiles)?;
+        let k_req = if let Some((ref cb4, _, _)) = resume_tile4 {
+            cb4.k_tiles as usize
+        } else {
+            gcfg.uor_addr_tiles
+        };
+        let mut ua4_tbl = UorAddr4Tables::build(&drv, k_req)?;
         let mut u4_blks = Vec::with_capacity(nb);
         let mut d_init_bad = drv.alloc_zeros::<i32>(1)?;
         let mut d_recon = drv.alloc_zeros::<f32>(2)?;
+        if let Some((ref cb4, ref t4_up, ref t4_dn)) = resume_tile4 {
+            for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
+                let mut ub4 = UorAddr4Block::alloc(&drv, eff_ne, eff_inter, d, ua4_tbl.k_tiles, gcfg.opt_low_state)?;
+                let (ucb_f32, ucb_i8, ucb_col, ucb_inv) = tile4_cb_aux_tables(&cb4.up_cb_i8[bi]);
+                drv.htod_copy_into(&ucb_f32, &mut ub4.up_cb_f32)?;
+                drv.htod_copy_into(&ucb_i8, &mut ub4.up_cb_i8)?;
+                drv.htod_copy_into(&ucb_col, &mut ub4.up_cb_col_i32)?;
+                drv.htod_copy_into(&ucb_inv, &mut ub4.up_cb_inv_norm)?;
+                let (dcb_f32, dcb_i8, dcb_col, dcb_inv) = tile4_cb_aux_tables(&cb4.down_cb_i8[bi]);
+                drv.htod_copy_into(&dcb_f32, &mut ub4.down_cb_f32)?;
+                drv.htod_copy_into(&dcb_i8, &mut ub4.down_cb_i8)?;
+                drv.htod_copy_into(&dcb_col, &mut ub4.down_cb_col_i32)?;
+                drv.htod_copy_into(&dcb_inv, &mut ub4.down_cb_inv_norm)?;
+
+                let (up_ps, up_gp) = pack_slots_from_tile4_mats(&t4_up[bi]);
+                drv.htod_copy_into(&up_ps, &mut ub4.up_packed_slots)?;
+                drv.htod_copy_into(&up_gp, &mut ub4.up_g)?;
+                let (dn_ps, dn_gp) = pack_slots_from_tile4_mats(&t4_dn[bi]);
+                drv.htod_copy_into(&dn_ps, &mut ub4.down_packed_slots)?;
+                drv.htod_copy_into(&dn_gp, &mut ub4.down_g)?;
+
+                unsafe {
+                    if gcfg.opt_low_state {
+                        launch_uor_addr4_resume_expand(
+                            &drv, pk, &mut ua4_tbl, &mut ub4.up_packed_slots, &mut ub4.up_g,
+                            &mut ub4.up_cb_i8, &mut gb.up_deq, &mut ub4.up_w8,
+                            Some(&mut ub4.up_w_q15), None, &mut d_init_bad, eff_ne * eff_inter, d,
+                        )?;
+                        launch_uor_addr4_resume_expand(
+                            &drv, pk, &mut ua4_tbl, &mut ub4.down_packed_slots, &mut ub4.down_g,
+                            &mut ub4.down_cb_i8, &mut gb.down_deq, &mut ub4.down_w8,
+                            Some(&mut ub4.down_w_q15), None, &mut d_init_bad, eff_ne * d, eff_inter,
+                        )?;
+                    } else {
+                        launch_uor_addr4_resume_expand(
+                            &drv, pk, &mut ua4_tbl, &mut ub4.up_packed_slots, &mut ub4.up_g,
+                            &mut ub4.up_cb_i8, &mut gb.up_deq, &mut ub4.up_w8,
+                            None, Some(&mut gb.up_shadow), &mut d_init_bad, eff_ne * eff_inter, d,
+                        )?;
+                        launch_uor_addr4_resume_expand(
+                            &drv, pk, &mut ua4_tbl, &mut ub4.down_packed_slots, &mut ub4.down_g,
+                            &mut ub4.down_cb_i8, &mut gb.down_deq, &mut ub4.down_w8,
+                            None, Some(&mut gb.down_shadow), &mut d_init_bad, eff_ne * d, eff_inter,
+                        )?;
+                    }
+                }
+                u4_blks.push(ub4);
+            }
+            drv.synchronize()?;
+            if drv.dtoh_copy(&d_init_bad)?[0] != 0 {
+                return Err("Stage 3C UOR-ADDR-TILE4 resume exceeded |w8| <= 111 or canonical bound".into());
+            }
+            println!("[RESUME] routed experts: the file's Tile4 B_4 v10 planes (packed_slots/g/codebooks) are the live planes; w8/deq expanded directly (no starting quantization)");
+        } else {
         let mut d_tmp_sh = drv.alloc_zeros::<f32>(if gcfg.opt_low_state { (eff_ne * eff_inter * d).max(eff_ne * d * eff_inter) } else { 1 })?;
         for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
             let mut ub4 = UorAddr4Block::alloc(&drv, eff_ne, eff_inter, d, ua4_tbl.k_tiles, gcfg.opt_low_state)?;
@@ -4144,6 +4388,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             "[BAKEOFF-STAGE3C] weight_code=7 (uor-addr-tile4, raw_bpw=1.1250, eff_bpw={:.4}, K={} 4x4 canonical tiles -> {} rotated via B_4) | step-0 recon_rel_sq_err={:.4}",
             eff_bpw, ua4_tbl.k_tiles, ua4_tbl.k_tiles * 384, recon_err
         );
+        }
         if gcfg.opt_low_state && !u4_blks.is_empty() {
             let fp_bytes = nb * (eff_ne * eff_inter * d + eff_ne * d * eff_inter) * 12;
             let ls_bytes = nb * (
@@ -4512,13 +4757,28 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
         let m_tbl = MoE2I2ITables::build(&drv)?;
         let mut m_blks = Vec::with_capacity(nb);
         for bi in 0..nb {
-            m_blks.push(MoE2I2IBlock::alloc(&drv, bi, block_n_tok[bi], d)?);
+            let mut mb = MoE2I2IBlock::alloc(&drv, bi, block_n_tok[bi], d)?;
+            if let Some(ref m2) = resume_moe_2i2i {
+                let bp = &m2.blocks[bi];
+                let w1_f: Vec<f32> = bp.w_r1_q12.iter().map(|&v| (v as f32) / 4096.0).collect();
+                let w2_f: Vec<f32> = bp.w_r2_q12.iter().map(|&v| (v as f32) / 4096.0).collect();
+                let b1_f: Vec<f32> = bp.b1_q12.iter().map(|&v| (v as f32) / 4096.0).collect();
+                let b2_f: Vec<f32> = bp.b2_q12.iter().map(|&v| (v as f32) / 4096.0).collect();
+                drv.htod_copy_into(&w1_f, &mut mb.w_r1)?;
+                drv.htod_copy_into(&w2_f, &mut mb.w_r2)?;
+                drv.htod_copy_into(&b1_f, &mut mb.b1)?;
+                drv.htod_copy_into(&b2_f, &mut mb.b2)?;
+                mb.b1_host = b1_f;
+                mb.b2_host = b2_f;
+            }
+            m_blks.push(mb);
         }
         let ms = MoE2I2IScratch::alloc(&drv, n_tok)?;
         let addr_p = s3c_addressable_params(nb, d, eff_inter);
         println!(
-            "[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x {} = 384 active) | 240 physical experts ({:.2}B addressable)",
-            eff_inter, (addr_p as f64) / 1e9
+            "[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x {} = 384 active) | 240 physical experts ({:.2}B addressable){}",
+            eff_inter, (addr_p as f64) / 1e9,
+            if let Some(ref m2) = resume_moe_2i2i { format!(" | RESUMED q12 router + SO(2)=({},{})", m2.c_base_q15, m2.c_delta_q15) } else { String::new() }
         );
         moe_state = Some((m_tbl, m_blks, ms));
     }
@@ -4531,7 +4791,13 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             cb_q0, cd_q0
         );
     }
-    let (_, _, init_cb_q15, init_cd_q15) = gcfg.moe_2i2i_grow_sched.scales_for_step(0);
+    let (init_cb_q15, init_cd_q15) = if let Some(ref m2) = resume_moe_2i2i {
+        (m2.c_base_q15 as i32, m2.c_delta_q15 as i32)
+    } else {
+        let (_, _, cbq, cdq) = gcfg.moe_2i2i_grow_sched.scales_for_step(0);
+        (cbq, cdq)
+    };
+    let mut last_moe_scales_q15 = (init_cb_q15, init_cd_q15);
     let (hopf_ev_init, s3c_ev_init) = if hopf2i_ham && !hopf_permuted && !moe_2i2i {
         let h_ev = match (&p13_kernels, &mut hopf_state) {
             (Some(pk), Some((_, ref mut h_blks, _))) => Some((pk, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8)),
@@ -4795,6 +5061,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             }
         }
         let (moe_cb_f32, moe_cd_f32, moe_cb_q15, moe_cd_q15) = gcfg.moe_2i2i_grow_sched.scales_for_step(step);
+        last_moe_scales_q15 = (moe_cb_q15, moe_cd_q15);
         if moe_2i2i && gcfg.moe_2i2i_grow_sched.delta_start > 0 {
             if step == gcfg.moe_2i2i_grow_sched.delta_start + 1 {
                 println!(
@@ -8254,7 +8521,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
                 let cand_chk = verify_full_model_gpu_cpu_parity(
                     &drv, &kernels, cfg, s_inter, ro_dim, &cand, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                    None, None, None, None,
+                    None, None, None, None, None,
                 )?;
                 cand.header.parity_checksum = cand_chk;
                 println!(
@@ -8276,17 +8543,30 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             };
             let hopf_exp = match (&p13_kernels, &mut hopf_state) {
                 (Some(pk), Some((ref mut h_tbl, ref mut h_blks, _))) if exportable_ham2 => {
-                    Some((pk, h_tbl, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8))
+                    Some((pk, h_tbl, h_blks.as_mut_slice()))
                 }
                 _ => None,
             };
+            let uor4_exp = match (&p13_kernels, &mut uor4_state) {
+                (Some(pk), Some((_, ref mut u4_blks, _))) if exportable_tile4 => {
+                    Some((pk, u4_blks.as_mut_slice()))
+                }
+                _ => None,
+            };
+            let moe_exp = moe_state
+                .as_mut()
+                .filter(|_| exportable_tile4)
+                .map(|(m_tbl, m_blks, ms)| (m_tbl, m_blks.as_mut_slice(), ms, (moe_cb_q15, moe_cd_q15)));
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &sp, (prev_steps + step) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), resume_ham2.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                &mut b1_bufs, &mut fwd_i8,
                 s3b_exp,
                 s3p_exp,
                 hopf_exp,
+                uor4_exp,
+                moe_exp,
             )?;
         }
         if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
@@ -8327,17 +8607,30 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             };
             let hopf_exp = match (&p13_kernels, &mut hopf_state) {
                 (Some(pk), Some((ref mut h_tbl, ref mut h_blks, _))) if exportable_ham2 => {
-                    Some((pk, h_tbl, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8))
+                    Some((pk, h_tbl, h_blks.as_mut_slice()))
                 }
                 _ => None,
             };
+            let uor4_exp = match (&p13_kernels, &mut uor4_state) {
+                (Some(pk), Some((_, ref mut u4_blks, _))) if exportable_tile4 => {
+                    Some((pk, u4_blks.as_mut_slice()))
+                }
+                _ => None,
+            };
+            let moe_exp = moe_state
+                .as_mut()
+                .filter(|_| exportable_tile4)
+                .map(|(m_tbl, m_blks, ms)| (m_tbl, m_blks.as_mut_slice(), ms, last_moe_scales_q15));
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &gcfg.out_path, (prev_steps + steps_done) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), resume_ham2.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                &mut b1_bufs, &mut fwd_i8,
                 s3b_exp,
                 s3p_exp,
                 hopf_exp,
+                uor4_exp,
+                moe_exp,
             )?;
         }
         return Ok(());
@@ -8609,7 +8902,7 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
             let parity_checksum = verify_full_model_gpu_cpu_parity(
                 &drv, &kernels, cfg, s_inter, ro_dim, &reloaded, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                None, None, None, None,
+                None, None, None, None, None,
             )?;
             exported.header.parity_checksum = parity_checksum;
             let final_bytes = exported.save_file(&gcfg.out_path)?;
@@ -8839,8 +9132,8 @@ fn run_gate1_inner(gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String, Ve
 /// resume, the file's own group (a row no update has touched since the resume keeps the file's planes). A fresh run
 /// therefore writes the same planes as the in-place re-quantization it replaces.
 #[allow(clippy::too_many_arguments)]
-fn export_v10(
-    drv: &CudaDriver,
+fn export_v10<'a>(
+    drv: &'a CudaDriver,
     kernels: &Gate1Kernels,
     cfg: TierConfig,
     s_inter: usize,
@@ -8861,18 +9154,70 @@ fn export_v10(
     d_voc_neg: &mut DeviceBuf<'_, u64>,
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
+    b1_bufs_arg: &mut B1Bufs<'a>,
+    fwd_i8_arg: &mut FwdI8Bufs<'a>,
     s3b_export: Option<((usize, usize, usize), usize, &mut DeviceBuf<'_, i16>)>,
     mut s3p_export: Option<(&P13Kernels, &mut S3NativeTables<'_>, &mut [S3NativeBlock<'_>])>,
-    mut hopf_export: Option<(&P13Kernels, &mut Hopf2IHamTables<'_>, &mut [Hopf2IHamBlock<'_>], &mut B1Bufs<'_>, &mut FwdI8Bufs<'_>)>,
+    mut hopf_export: Option<(&P13Kernels, &mut Hopf2IHamTables<'_>, &mut [Hopf2IHamBlock<'_>])>,
+    mut uor4_export: Option<(&P13Kernels, &mut [UorAddr4Block<'a>])>,
+    moe_export: Option<(&mut MoE2I2ITables<'a>, &mut [MoE2I2IBlock<'_>], &mut MoE2I2IScratch<'a>, (i32, i32))>,
 ) -> Result<u64, Box<dyn std::error::Error>> {
     let (d, inter, ne, nb) = (cfg.d_model, cfg.expert_inter, cfg.num_experts, gpu_blocks.len());
+    let has_moe = moe_export.is_some();
+    let (eff_ne, eff_inter) = if has_moe { (2 * MOE_2I_SIZE, MOE_2I2I_MICRO_INTER) } else { (ne, inter) };
     let n_w = ne * inter * d;
     let (mut e8_up, mut e8_down) = (Vec::new(), Vec::new());
     let (mut ham2_up_opt, mut ham2_down_opt) = (None, None);
+    let (mut tile4_cb_opt, mut tile4_up_opt, mut tile4_down_opt) = (None, None, None);
     let (mut from_shadow, mut from_file, mut stray) = (0usize, 0usize, 0usize);
     let (mut ovf_exported, mut ovf_file_only) = (0i32, 0i32);
     let cb = Hopf2ICodebook::build();
-    if let Some((pk, h_tbl, ref mut h_blks, _, _)) = hopf_export.as_mut() {
+    if let Some((_, ref mut u4_blks)) = uor4_export.as_mut() {
+        let ucb_flat0 = drv.dtoh_copy(&u4_blks[0].up_cb_i8)?;
+        let kt = ucb_flat0.len() / TILE4_ELEMS;
+        let mut up_cb_i8 = Vec::with_capacity(nb);
+        let mut down_cb_i8 = Vec::with_capacity(nb);
+        let mut tu = Vec::with_capacity(nb);
+        let mut td = Vec::with_capacity(nb);
+        let mut total_slots = 0usize;
+        let mut total_groups = 0usize;
+        for (bi, ub4) in u4_blks.iter().enumerate() {
+            let ucb_flat = drv.dtoh_copy(&ub4.up_cb_i8)?;
+            let dcb_flat = drv.dtoh_copy(&ub4.down_cb_i8)?;
+            let ucb_blk: Vec<[i8; TILE4_ELEMS]> = ucb_flat.chunks_exact(TILE4_ELEMS).map(|c| c.try_into().unwrap()).collect();
+            let dcb_blk: Vec<[i8; TILE4_ELEMS]> = dcb_flat.chunks_exact(TILE4_ELEMS).map(|c| c.try_into().unwrap()).collect();
+            up_cb_i8.push(ucb_blk);
+            down_cb_i8.push(dcb_blk);
+
+            let ups = split_tile4_planes_from_gpu(
+                &drv.dtoh_copy(&ub4.up_packed_slots)?, &drv.dtoh_copy(&ub4.up_g)?,
+                eff_ne, eff_inter, d,
+            );
+            let dns = split_tile4_planes_from_gpu(
+                &drv.dtoh_copy(&ub4.down_packed_slots)?, &drv.dtoh_copy(&ub4.down_g)?,
+                eff_ne, d, eff_inter,
+            );
+            for (e, m) in ups.iter().chain(dns.iter()).enumerate() {
+                if let Err((gn, fault)) = m.validate_canonical(kt) {
+                    return Err(format!("TILE4 EXPORT: block {bi} expert {e} group {gn} non-canonical: {fault:?}").into());
+                }
+                total_groups += m.num_groups();
+                total_slots += m.num_groups() * 16;
+            }
+            tu.push(ups);
+            td.push(dns);
+        }
+        from_shadow = total_groups;
+        let _ = total_slots;
+        tile4_cb_opt = Some(UorAddrTile4Codebooks {
+            version: 1,
+            k_tiles: kt as u32,
+            up_cb_i8,
+            down_cb_i8,
+        });
+        tile4_up_opt = Some(tu);
+        tile4_down_opt = Some(td);
+    } else if let Some((pk, h_tbl, ref mut h_blks)) = hopf_export.as_mut() {
         let n_g = n_w / V10_HAM_GROUP_SIZE;
         let mut s_deq = drv.alloc_zeros::<f32>(n_w)?;
         let mut s_wa = drv.alloc_zeros::<i8>(n_w)?;
@@ -9171,6 +9516,47 @@ fn export_v10(
         s3p.validate(nb, cfg.num_heads)?;
         base.s3_primary = Some(s3p);
     }
+    let mut moe_q12_gpu: Option<Vec<MoE2I2IBlockQ12Gpu<'_>>> = None;
+    if let Some((_, ref m_blks, _, (cb_q15, cd_q15))) = moe_export {
+        base.header.num_experts = eff_ne as u32;
+        base.header.expert_inter = eff_inter as u32;
+        for (bi, blk) in base.blocks.iter_mut().enumerate() {
+            blk.router_bias = vec![0i16; eff_ne];
+            blk.w_gate = TernaryBitPlaneMatrix::new_deterministic(eff_ne, d, 0x240 ^ (bi as u64));
+        }
+        let mut m_blocks = Vec::with_capacity(nb);
+        let mut q12_gpu = Vec::with_capacity(nb);
+        for mb in m_blks.iter() {
+            let w_r1_q12: Vec<i16> = drv.dtoh_copy(&mb.w_r1)?.into_iter().map(|v| (v * 4096.0).round().clamp(-32_767.0, 32_767.0) as i16).collect();
+            let w_r2_q12: Vec<i16> = drv.dtoh_copy(&mb.w_r2)?.into_iter().map(|v| (v * 4096.0).round().clamp(-32_767.0, 32_767.0) as i16).collect();
+            let b1_q12: Vec<i32> = drv.dtoh_copy(&mb.b1)?.into_iter().map(|v| (v * 4096.0).round() as i32).collect();
+            let b2_q12: Vec<i32> = drv.dtoh_copy(&mb.b2)?.into_iter().map(|v| (v * 4096.0).round() as i32).collect();
+            q12_gpu.push(MoE2I2IBlockQ12Gpu {
+                w_r1_q12: drv.htod_copy(&w_r1_q12)?,
+                w_r2_q12: drv.htod_copy(&w_r2_q12)?,
+                b1_q12: drv.htod_copy(&b1_q12)?,
+                b2_q12: drv.htod_copy(&b2_q12)?,
+            });
+            m_blocks.push(MoE2I2IBlockParams {
+                ro_dim: d,
+                w_r1_q12,
+                w_r2_q12,
+                b1_q12,
+                b2_q12,
+            });
+        }
+        let m2 = MoE2I2IParams {
+            version: 1,
+            ro_dim: d as u32,
+            micro_inter: eff_inter as u32,
+            c_base_q15: cb_q15 as u32,
+            c_delta_q15: cd_q15 as u32,
+            blocks: m_blocks,
+        };
+        m2.validate(nb, eff_inter)?;
+        base.moe_2i2i = Some(m2);
+        moe_q12_gpu = Some(q12_gpu);
+    }
     for blk in base.blocks.iter_mut() {
         blk.experts_up.clear();
         blk.experts_down.clear();
@@ -9180,7 +9566,12 @@ fn export_v10(
     let (mut v2_mismatch, mut v2_noncanon) = (0usize, 0usize);
     for bi in [0, nb_last] {
         let gb = &gpu_blocks[bi];
-        let (m1, c1, m2, c2) = if let (Some(ref h2u), Some(ref h2d)) = (&ham2_up_opt, &ham2_down_opt) {
+        let (m1, c1, m2, c2) = if let (Some(ref cb4), Some(ref t4u), Some(ref t4d)) = (&tile4_cb_opt, &tile4_up_opt, &tile4_down_opt) {
+            let kt = cb4.k_tiles as usize;
+            let (m1, c1) = v10_v2_tile4_check(&t4u[bi], &drv.dtoh_copy(&gb.up_deq)?, &cb4.up_cb_i8[bi], kt);
+            let (m2, c2) = v10_v2_tile4_check(&t4d[bi], &drv.dtoh_copy(&gb.down_deq)?, &cb4.down_cb_i8[bi], kt);
+            (m1, c1, m2, c2)
+        } else if let (Some(ref h2u), Some(ref h2d)) = (&ham2_up_opt, &ham2_down_opt) {
             let (m1, c1) = v10_v2_ham2_check(&h2u[bi], &drv.dtoh_copy(&gb.up_deq)?, &cb);
             let (m2, c2) = v10_v2_ham2_check(&h2d[bi], &drv.dtoh_copy(&gb.down_deq)?, &cb);
             (m1, c1, m2, c2)
@@ -9211,7 +9602,7 @@ fn export_v10(
         tokenizer_sha256: sha256_hex(&tok_bytes),
         created_utc: utc_now_iso8601(),
     };
-    let wc_tag = if ham2_up_opt.is_some() { "ham2" } else { "e8" };
+    let wc_tag = if tile4_up_opt.is_some() { "tile4" } else if ham2_up_opt.is_some() { "ham2" } else { "e8" };
     let mut model = UorlV10Model {
         base,
         manifest,
@@ -9220,6 +9611,9 @@ fn export_v10(
         e8_down,
         ham2_up: ham2_up_opt,
         ham2_down: ham2_down_opt,
+        tile4_codebooks: tile4_cb_opt,
+        tile4_up: tile4_up_opt,
+        tile4_down: tile4_down_opt,
         mem_mode_recorded: true,
     };
     let s3b_parity_ref = s3b_export.and_then(|(_, _, buf)| model.base.stage3b.as_ref().map(|p| (p, buf)));
@@ -9227,7 +9621,19 @@ fn export_v10(
         (Some((pk, tbl, blks)), Some(p)) => Some((p, *pk, &mut **tbl, &mut **blks)),
         _ => None,
     };
-    let hopf_parity_ref = hopf_export.map(|(pk, _, blks, b1, fi8)| (pk, blks, b1, fi8));
+    let (hopf_parity_ref, s3c_parity_ref) = if let Some((pk, _, blks)) = hopf_export {
+        (Some((pk, blks, b1_bufs_arg, fwd_i8_arg)), None)
+    } else if let Some((pk, u4_blks)) = uor4_export {
+        let moe_gpu = match (moe_export, moe_q12_gpu.as_deref_mut()) {
+            (Some((m_tbl, _, ms, (cb_q15, cd_q15))), Some(q12_blks)) => {
+                Some((m_tbl, q12_blks, ms, cb_q15, cd_q15))
+            }
+            _ => None,
+        };
+        (None, Some(S3CParityGpu { pk, uor4_blks: u4_blks, moe_gpu, b1_b: b1_bufs_arg, fi8_b: fwd_i8_arg }))
+    } else {
+        (None, None)
+    };
     let chk = verify_full_model_gpu_cpu_parity(
         drv, kernels, cfg, s_inter, ro_dim, &model.base, d_embed_q8, gpu_blocks,
         d_ro_pos, d_ro_neg, d_ro_scale, d_voc_pos, d_voc_neg, d_voc_scale, d_voc_bias,
@@ -9235,6 +9641,7 @@ fn export_v10(
         s3b_parity_ref,
         s3p_parity_ref,
         hopf_parity_ref,
+        s3c_parity_ref,
     )?;
     model.base.header.parity_checksum = chk;
     let bytes = model.save_file(out_path)?;
@@ -9249,6 +9656,9 @@ fn export_v10(
     if reloaded.base.s3_primary != model.base.s3_primary {
         return Err("V10 EXPORT: reloaded S3Primary config does not match exported model".into());
     }
+    if reloaded.base.moe_2i2i != model.base.moe_2i2i {
+        return Err("V10 EXPORT: reloaded MoE2I2I config does not match exported model".into());
+    }
     let disk_chk = reloaded.parity_probe();
     if disk_chk != chk {
         return Err(format!("V10 DISK RELOAD PARITY MISMATCH: disk=0x{disk_chk:016x} vs gpu=0x{chk:016x}").into());
@@ -9261,10 +9671,14 @@ fn export_v10(
         Some(p) => format!(" | s3_primary(W={},L={},k={})", p.window, p.l_max, p.coupling_k_q15),
         None => String::new(),
     };
+    let moe_tag = match &reloaded.base.moe_2i2i {
+        Some(m) => format!(" | moe_2i2i(cb={},cd={})", m.c_base_q15, m.c_delta_q15),
+        None => String::new(),
+    };
     println!(
-        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}",
+        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}",
         out_path, bytes, wc_tag, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
-        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag
+        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag, moe_tag
     );
     Ok(chk)
 }
@@ -9324,6 +9738,9 @@ fn v10_resume_shape_diff(
     e8_down: &[Vec<E8ExpertMatrix>],
     ham2_up: Option<&[Vec<Hopf2IHam2ExpertMatrix>]>,
     ham2_down: Option<&[Vec<Hopf2IHam2ExpertMatrix>]>,
+    tile4_cb: Option<&UorAddrTile4Codebooks>,
+    tile4_up: Option<&[Vec<UorAddrTile4ExpertMatrix>]>,
+    tile4_down: Option<&[Vec<UorAddrTile4ExpertMatrix>]>,
 ) -> Option<String> {
     let (a, b) = (&fresh.header, &loaded.header);
     let ha = [a.num_blocks, a.d_model, a.num_heads, a.sh_modes, a.shared_inter, a.expert_inter, a.num_experts, a.ro_dim, a.vocab_size];
@@ -9351,7 +9768,15 @@ fn v10_resume_shape_diff(
             return Some(format!("block {i}: [conv rotor sh_k sh_q sh_out router] {ll:?} vs {lf:?}; [q k v gate shared_up shared_down] {ml:?} vs {mf:?}"));
         }
         let (inter, d, ne) = (fresh.header.expert_inter as usize, fresh.header.d_model as usize, fresh.header.num_experts as usize);
-        if let (Some(hu), Some(hd)) = (ham2_up, ham2_down) {
+        if let (Some(cb4), Some(tu), Some(td)) = (tile4_cb, tile4_up, tile4_down) {
+            let kt = cb4.k_tiles as usize;
+            let ok = |ms: &Vec<UorAddrTile4ExpertMatrix>, r: usize, c: usize| {
+                ms.len() == ne && ms.iter().all(|m| m.rows == r && m.cols == c && m.validate_canonical(kt).is_ok())
+            };
+            if cb4.up_cb_i8.len() <= i || cb4.down_cb_i8.len() <= i || tu.len() <= i || td.len() <= i || !ok(&tu[i], inter, d) || !ok(&td[i], d, inter) {
+                return Some(format!("block {i}: Tile4 expert planes/codebooks invalid for {ne} x ({inter}x{d} up, {d}x{inter} down)"));
+            }
+        } else if let (Some(hu), Some(hd)) = (ham2_up, ham2_down) {
             let ok = |ms: &Vec<Hopf2IHam2ExpertMatrix>, r: usize, c: usize| ms.len() == ne && ms.iter().all(|m| m.rows == r && m.cols == c);
             if hu.len() <= i || hd.len() <= i || !ok(&hu[i], inter, d) || !ok(&hd[i], d, inter) {
                 return Some(format!("block {i}: Ham2 expert planes are not {ne} x ({inter}x{d} up, {d}x{inter} down)"));
@@ -9364,6 +9789,59 @@ fn v10_resume_shape_diff(
         }
     }
     None
+}
+
+fn v10_v2_tile4_check(
+    mats: &[UorAddrTile4ExpertMatrix],
+    deq: &[f32],
+    cb_i8: &[[i8; TILE4_ELEMS]],
+    k_tiles: usize,
+) -> (usize, usize) {
+    let (mut mism, mut nonc, mut off) = (0usize, 0usize, 0usize);
+    for m in mats {
+        let g_cols = m.cols / 64;
+        for n in 0..m.num_groups() {
+            if m.validate_canonical(k_tiles).is_err() && n == 0 {
+                nonc += 1;
+            }
+            let rg = n / g_cols;
+            let cg = n % g_cols;
+            let gs = (m.g[n] as f32) * (1.0f32 / 524_288.0f32);
+            let q_mask = u16::from_le_bytes([m.q[2 * n], m.q[2 * n + 1]]);
+            for s in 0..16usize {
+                let lo16 = u16::from_le_bytes([m.idx[32 * n + 2 * s], m.idx[32 * n + 2 * s + 1]]);
+                let tid = (lo16 & 0x1F) as usize;
+                let pi = ((lo16 >> 5) & 0x1F) as usize;
+                let sgn = ((lo16 >> 10) & 0x0F) as u32;
+                let q_lo = ((lo16 >> 14) & 0x03) as i32;
+                let q_hi = (((q_mask >> s) & 1) as i32) << 2;
+                let qt = q_lo | q_hi;
+                if tid >= cb_i8.len() || pi >= 24 {
+                    nonc += 1;
+                    continue;
+                }
+                let perm = &B4_PERM[pi];
+                let tile = &cb_i8[tid];
+                for rr in 0..4usize {
+                    let row_off = off + (rg * 4 + rr) * m.cols + cg * 64 + s * 4;
+                    for cc in 0..4usize {
+                        let s_c = if (sgn & (1 << cc)) != 0 { -1i32 } else { 1i32 };
+                        let wv = if qt > 0 && m.g[n] > 0 {
+                            (qt * s_c * (tile[rr * 4 + perm[cc] as usize] as i32)) / 8
+                        } else {
+                            0
+                        };
+                        let exp = (wv as f32) * gs;
+                        if deq[row_off + cc].to_bits() != exp.to_bits() {
+                            mism += 1;
+                        }
+                    }
+                }
+            }
+        }
+        off += m.rows * m.cols;
+    }
+    (mism, nonc)
 }
 
 fn split_ham2_planes(idx: &[u8], q: &[u8], g: &[u16], ne: usize, rows: usize, cols: usize) -> Vec<Hopf2IHam2ExpertMatrix> {
@@ -9758,4 +10236,112 @@ pub fn run_conv_bound_selftest() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Err("[GAIN-SELFTEST] FAIL".into())
     }
+}
+
+/// `[G-P2D-ROUNDTRIP-ALL5]`: Trains a smoke-size All-5-Pillars model (`weight_code=7 --moe-2i2i
+/// --s3-primary --mem-mode 10 --opt-low-state`), exports `UORL v10`, reloads from disk, and
+/// confirms a 0-step `--resume` reproduces exact `GPU == CPU == Disk Reload` parity (`0` mismatches).
+pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
+    let tmp_dir = std::env::temp_dir().join(format!("uor_p2d_all5_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir)?;
+    let tok_path = tmp_dir.join("tok.json");
+    let model_path = tmp_dir.join("all5.uor-lut");
+    let resume_out = tmp_dir.join("all5_resumed.uor-lut");
+    std::fs::write(&tok_path, "{}")?;
+
+    let mut train_cfg = Gate1Config {
+        tier: uor_r4_core::TIER_6M,
+        smoke_test: true,
+        diag_bigram: false,
+        freeze_blocks: false,
+        tokens_path: None,
+        mask_path: None,
+        tokenizer_path: Some(tok_path.to_string_lossy().into_owned()),
+        out_path: model_path.to_string_lossy().into_owned(),
+        resume_path: None,
+        start_cursor: 0,
+        max_tokens: None,
+        steps: 3,
+        batch: 2,
+        seq_len: 64,
+        lr: 0.0020,
+        eval_every: 10,
+        turn_aligned: false,
+        clip_norm: 1e30,
+        warmup_frac: 0.0,
+        router_ema: false,
+        log_every: 10,
+        diag_every: 0,
+        stop_at_step: 3,
+        save_steps: Vec::new(),
+        grad_compare: false,
+        grad_compare_steps: 1,
+        weight_code: 7,
+        v10_run: Some("p2d-all5-smoke".into()),
+        v10_data: Some("synth".into()),
+        carrier_exact_bwd: true,
+        norm_true_scale: true,
+        mid_norm_penalty: 4.0,
+        conv_gain_max: 1.20,
+        w_sh_out_init_q10: 2048,
+        mem_mode: 10,
+        num_blocks_override: Some(2),
+        stage3a_split_block: 0,
+        stage3a_target_frac: 1.0,
+        stage3a_random: false,
+        stage3b_layout: None,
+        stage3b_stride: 4,
+        tc_trunk: true,
+        s3_harmonics_native: true,
+        s3_primary: true,
+        s3_bandlimit: 8,
+        s3_null: S3NullMode::None,
+        s3_grad_route: S3GradRoute::All,
+        s3_grow_sched: HarmonicGrowthSchedule { steps: [1, 2, 3], sobolev: true },
+        s3_sobolev: true,
+        hopf_fibre_mode: 0,
+        uor_addr_tiles: 32,
+        uor_addr4_cb_lr_mult: 24.0,
+        uor_addr4_cb_wd: 0.05,
+        moe_2i2i: true,
+        moe_2i2i_grow_sched: MoE2I2IGrowthSchedule { delta_start: 1, delta_ramp: 2 },
+        moe_2i2i_lr_mult: 1.4,
+        surprise_bwd_keep: 1.0,
+        surprise_bwd_win: 64,
+        surprise_bwd_random: false,
+        surprise_force_compact: false,
+        chunk_bwd_scan: false,
+        opt_low_state: true,
+    };
+    run_gate1(train_cfg.clone())?;
+
+    let m_orig = UorlV10Model::load_file(model_path.to_str().unwrap())?;
+    let p_orig = m_orig.parity_probe();
+    assert_eq!(m_orig.base.header.parity_checksum, p_orig);
+    assert!(m_orig.tile4_up.is_some() && m_orig.base.moe_2i2i.is_some() && m_orig.base.s3_primary.is_some());
+
+    // 0-step --resume from disk
+    train_cfg.resume_path = Some(model_path.to_string_lossy().into_owned());
+    train_cfg.out_path = resume_out.to_string_lossy().into_owned();
+    train_cfg.steps = 0;
+    train_cfg.stop_at_step = 0;
+    train_cfg.w_sh_out_init_q10 = 0;
+    train_cfg.s3_grow_sched = HarmonicGrowthSchedule::disabled();
+    run_gate1(train_cfg)?;
+
+    let m_resumed = UorlV10Model::load_file(resume_out.to_str().unwrap())?;
+    let p_resumed = m_resumed.parity_probe();
+    assert_eq!(p_resumed, p_orig, "0-step resume parity mismatch: 0x{p_resumed:016x} vs 0x{p_orig:016x}");
+    assert_eq!(m_resumed.tile4_codebooks, m_orig.tile4_codebooks);
+    assert_eq!(m_resumed.tile4_up, m_orig.tile4_up);
+    assert_eq!(m_resumed.tile4_down, m_orig.tile4_down);
+    assert_eq!(m_resumed.base.moe_2i2i, m_orig.base.moe_2i2i);
+    assert_eq!(m_resumed.base.s3_primary, m_orig.base.s3_primary);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    println!(
+        "  [G-P2D-ROUNDTRIP-ALL5] weight_code=4 (tile4+moe_2i2i+s3_primary+mem_mode=10) export -> disk reload -> 0-step resume parity=0x{p_orig:016x} (0 mismatches) | PASS"
+    );
+    Ok(())
 }

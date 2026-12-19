@@ -10,11 +10,21 @@ use crate::hopf2i::{
     HOPF2I_HAM_GROUP_BLOCKS, HOPF2I_HAM_ZERO_SENTINEL,
 };
 use crate::model::{
-    forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State, ASSOC_MODES_V11B,
-    HEADER_BYTES_V2,
+    forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State,
+    ASSOC_MODES_V11B, HEADER_BYTES_V2, UORL_V6_VERSION,
 };
-use crate::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams, NUM_2I_CLASSES};
+use crate::s3_harmonics::{
+    quats_q15_fnv1a32, S3PrimaryBlockParams, S3PrimaryParams, S3PrimaryTables, NUM_2I_CLASSES,
+};
 use crate::stage3::Stage3BParams;
+use crate::stage3c::{
+    moe_2i2i_route_q12, MoE2I2IBlockParams, MoE2I2IExact, MoE2I2IParams, MOE_2I2I_ACTIVE_K,
+    MOE_2I_SIZE, MOE_QUATS_Q15_FNV1A32,
+};
+use crate::tilebank::{
+    decode_tile_4x4, pack_slot_4x4, unpack_slot_4x4, UorAddrTile4Matrix, B4_PERM_COUNT,
+    B4_TABLES_FNV1A32, DEFAULT_TILE4_CODEBOOK_K, TILE4_ELEMS, TILE4_Q_DENOM,
+};
 use crate::weight_codes::{Hopf2ICodebook, HOPF_2I_COUNT, PHI_Q15};
 use crate::{HopfFiberPointQ30, SpeakerPhase};
 use std::fmt;
@@ -25,13 +35,17 @@ pub const V10_EXT_BYTES: usize = 64;
 pub const V10_MANIFEST_OFFSET: usize = HEADER_BYTES_V2 + V10_EXT_BYTES;
 pub const V10_WEIGHT_CODE_E8: u32 = 1;
 pub const V10_WEIGHT_CODE_HOPF2I_HAM2: u32 = 3;
+pub const V10_WEIGHT_CODE_UOR_ADDR_TILE4: u32 = 4;
 pub const V10_GROUP_SIZE: usize = 64;
 pub const V10_HAM_GROUP_SIZE: usize = 256;
+pub const V10_TILE4_GROUP_SIZE: usize = 256;
 pub const V10_GSCALE_SHIFT: u32 = 17;
 pub const V10_G_MAX: u16 = 32_767;
 pub const V10_ZERO_INDEX: u8 = 240;
 pub const V10_FLAG_TRAINED: u32 = 1;
 pub const V10_FLAG_TOKENIZER_EMBEDDED: u32 = 2;
+/// The file appends the Stage 3C Product-Key `2I × 2I` pure-integer router trailer to the body.
+pub const V10_FLAG_MOE_2I2I: u32 = 1 << 4;
 /// The file appends the Pillar 3 `--s3-primary` trailer (after Stage 3B if present) to the body.
 pub const V10_FLAG_S3_PRIMARY: u32 = 1 << 5;
 /// The file appends the Stage 3B temporal `R4-on-R4` header & `w_up_inj_q10` trailer to the body.
@@ -47,6 +61,7 @@ pub const V10_MEM_MODE_MAX: u8 = 10;
 pub const V10_PARITY_SEED: u64 = 0x554F_524C_000A_0000;
 pub const V10_WEIGHT_CODE_NAME: &str = "e8-2level-sharehalf-g64";
 pub const V10_WEIGHT_CODE_HAM2_NAME: &str = "hopf2i-ham2-l21-g256";
+pub const V10_WEIGHT_CODE_TILE4_NAME: &str = "uor-addr-tile4-b4-g256";
 
 /// `align4096(x) = (x + 4095) & !4095`: an aligned `x` maps to itself.
 pub const fn align4096(x: u64) -> u64 {
@@ -536,6 +551,255 @@ impl Hopf2IHam2ExpertMatrix {
 }
 
 // ---------------------------------------------------------------------------------------------
+// One Stage 3C UOR-ADDR 4x4 B_4 (1.125 bpw) matrix + codebook trailer
+// ---------------------------------------------------------------------------------------------
+
+/// One routed-expert matrix in Stage 3C `4×4 B_4` (`384`-sym, `1.125 bpw`) format:
+/// `4×64 = 256` weights (`16` slots) per group, `36` bytes/group (`32B` idx + `2B` q_hi + `2B` g_u16).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UorAddrTile4ExpertMatrix {
+    pub rows: usize,
+    pub cols: usize,
+    /// `32` bytes per group: `16 × u16 LE` holding `tid[0..5) | perm_id[5..10) | sign_mask[10..14) | q_lo[14..16)`.
+    pub idx: Vec<u8>,
+    /// `2` bytes per group (`u16 LE` bitmask): bit `s` = `(q_tile >> 2) & 1` for slot `s ∈ 0..16`.
+    pub q: Vec<u8>,
+    /// `1` group scale `g_u16 ∈ 0..=32767` per group.
+    pub g: Vec<u16>,
+}
+
+impl UorAddrTile4ExpertMatrix {
+    pub fn zeros(rows: usize, cols: usize) -> Self {
+        let n = (rows / 4) * (cols / 64);
+        Self {
+            rows,
+            cols,
+            idx: vec![0u8; 32 * n],
+            q: vec![0u8; 2 * n],
+            g: vec![0u16; n],
+        }
+    }
+
+    pub fn groups_per_row(&self) -> usize {
+        self.cols / 64
+    }
+
+    pub fn num_groups(&self) -> usize {
+        (self.rows / 4) * self.groups_per_row()
+    }
+
+    #[inline]
+    pub fn slot_u32(&self, group: usize, s: usize) -> u32 {
+        let io = 32 * group + 2 * s;
+        let lo = u16::from_le_bytes([self.idx[io], self.idx[io + 1]]) as u32;
+        let qmask = u16::from_le_bytes([self.q[2 * group], self.q[2 * group + 1]]);
+        let q_hi = ((qmask >> s) & 1) as u32;
+        lo | (q_hi << 16)
+    }
+
+    #[inline]
+    pub fn unpack_slot(&self, group: usize, s: usize) -> (u8, u8, u8, u8) {
+        unpack_slot_4x4(self.slot_u32(group, s))
+    }
+
+    pub fn check_group(&self, group: usize, k_tiles: usize) -> Result<(), CanonicalFault> {
+        let g = self.g[group];
+        if g > V10_G_MAX {
+            return Err(CanonicalFault::GTooLarge { g });
+        }
+        let mut first_nz: Option<u8> = None;
+        for s in 0..16 {
+            let (tid, perm_id, sign_mask, q_tile) = self.unpack_slot(group, s);
+            if (tid as usize) >= k_tiles {
+                return Err(CanonicalFault::IndexOutOfRange {
+                    block: s as u8,
+                    value: tid,
+                });
+            }
+            if (perm_id as usize) >= B4_PERM_COUNT {
+                return Err(CanonicalFault::IndexOutOfRange {
+                    block: s as u8,
+                    value: perm_id,
+                });
+            }
+            if q_tile == 0 {
+                if tid != 0 || perm_id != 0 || sign_mask != 0 {
+                    return Err(CanonicalFault::NonCanonicalZeroBlock { block: s as u8 });
+                }
+            } else if first_nz.is_none() {
+                first_nz = Some(s as u8);
+            }
+        }
+        match (g, first_nz) {
+            (0, Some(block)) => Err(CanonicalFault::GZeroWithNonzeroBlock { block }),
+            (g, None) if g > 0 => Err(CanonicalFault::GPositiveAllZero),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn validate_canonical(&self, k_tiles: usize) -> Result<(), (usize, CanonicalFault)> {
+        for n in 0..self.num_groups() {
+            self.check_group(n, k_tiles).map_err(|f| (n, f))?;
+        }
+        Ok(())
+    }
+
+    pub fn check_shape(&self, rows: usize, cols: usize, what: &str) -> Result<(), V10Error> {
+        if rows % 4 != 0 || cols % 64 != 0 {
+            return Err(V10Error::ShapeMismatch(format!(
+                "{what}: Tile4 requires rows % 4 == 0 and cols % 64 == 0, got {rows}x{cols}"
+            )));
+        }
+        let n = (rows / 4) * (cols / 64);
+        if self.rows != rows
+            || self.cols != cols
+            || self.idx.len() != 32 * n
+            || self.q.len() != 2 * n
+            || self.g.len() != n
+        {
+            return Err(V10Error::ShapeMismatch(format!(
+                "{what}: expected {rows}x{cols} ({n} groups), found {}x{} with planes {}/{}/{}",
+                self.rows,
+                self.cols,
+                self.idx.len(),
+                self.q.len(),
+                self.g.len()
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn from_tile4_matrix(mat: &UorAddrTile4Matrix, k_tiles: usize) -> Result<Self, V10Error> {
+        if k_tiles == 0 || k_tiles > DEFAULT_TILE4_CODEBOOK_K {
+            return Err(V10Error::BadExtField {
+                field: "k_tiles",
+                value: k_tiles as u64,
+            });
+        }
+        if mat.rows % 4 != 0 || mat.cols % 64 != 0 {
+            return Err(V10Error::ShapeMismatch(format!(
+                "Tile4 requires rows % 4 == 0 and cols % 64 == 0, got {}x{}",
+                mat.rows, mat.cols
+            )));
+        }
+        let n = mat.tiles_y * mat.ngr;
+        let mut idx = vec![0u8; 32 * n];
+        let mut q = vec![0u8; 2 * n];
+        let mut g = vec![0u16; n];
+        for ty in 0..mat.tiles_y {
+            for kc in 0..mat.ngr {
+                let gi = ty * mat.ngr + kc;
+                let mut qmask = 0u16;
+                for s in 0..16 {
+                    let slot = ty * mat.tiles_x + (kc << 4) + s;
+                    let raw = mat.packed_slots[slot];
+                    let (tid, perm_id, sign_mask, q_tile) = unpack_slot_4x4(raw);
+                    if (tid as usize) >= k_tiles || (perm_id as usize) >= B4_PERM_COUNT {
+                        return Err(V10Error::NonCanonical {
+                            block: 0,
+                            expert: 0,
+                            matrix: Matrix::Up,
+                            group: gi,
+                            fault: CanonicalFault::IndexOutOfRange {
+                                block: s as u8,
+                                value: if (tid as usize) >= k_tiles { tid } else { perm_id },
+                            },
+                        });
+                    }
+                    let lo = (raw & 0xFFFF) as u16;
+                    let io = 32 * gi + 2 * s;
+                    idx[io..io + 2].copy_from_slice(&lo.to_le_bytes());
+                    if (q_tile >> 2) & 1 != 0 {
+                        qmask |= 1u16 << s;
+                    }
+                    let _ = sign_mask;
+                }
+                q[2 * gi..2 * gi + 2].copy_from_slice(&qmask.to_le_bytes());
+                g[gi] = mat.g_plane[gi];
+            }
+        }
+        Ok(Self {
+            rows: mat.rows,
+            cols: mat.cols,
+            idx,
+            q,
+            g,
+        })
+    }
+
+    pub fn to_tile4_matrix(&self) -> UorAddrTile4Matrix {
+        let tiles_y = self.rows / 4;
+        let tiles_x = self.cols / 4;
+        let ngr = self.cols / 64;
+        let mut packed_slots = vec![0u32; tiles_y * tiles_x];
+        let mut g_plane = vec![0u16; tiles_y * ngr];
+        for ty in 0..tiles_y {
+            for kc in 0..ngr {
+                let gi = ty * ngr + kc;
+                g_plane[gi] = self.g[gi];
+                for s in 0..16 {
+                    let (tid, perm_id, sign_mask, q_tile) = self.unpack_slot(gi, s);
+                    let slot = ty * tiles_x + (kc << 4) + s;
+                    packed_slots[slot] = pack_slot_4x4(tid, perm_id, sign_mask, q_tile);
+                }
+            }
+        }
+        UorAddrTile4Matrix {
+            rows: self.rows,
+            cols: self.cols,
+            tiles_y,
+            tiles_x,
+            ngr,
+            packed_slots,
+            g_plane,
+        }
+    }
+}
+
+/// Per-block `4×4 B_4` `INT8` canonical codebooks trailer (`weight_code = 4`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UorAddrTile4Codebooks {
+    pub version: u32,
+    pub k_tiles: u32,
+    pub up_cb_i8: Vec<Vec<[i8; TILE4_ELEMS]>>,
+    pub down_cb_i8: Vec<Vec<[i8; TILE4_ELEMS]>>,
+}
+
+impl UorAddrTile4Codebooks {
+    pub const fn trailer_bytes(num_blocks: usize, k_tiles: usize) -> u64 {
+        12u64 + (num_blocks as u64) * 2u64 * (k_tiles as u64) * (TILE4_ELEMS as u64)
+    }
+
+    pub fn validate(&self, num_blocks: usize) -> Result<(), String> {
+        if self.version != 1 {
+            return Err(format!("tile4_codebooks unsupported version {}", self.version));
+        }
+        let kt = self.k_tiles as usize;
+        if kt == 0 || kt > DEFAULT_TILE4_CODEBOOK_K {
+            return Err(format!("tile4_codebooks k_tiles={kt} must be in 1..={DEFAULT_TILE4_CODEBOOK_K}"));
+        }
+        if self.up_cb_i8.len() != num_blocks || self.down_cb_i8.len() != num_blocks {
+            return Err(format!(
+                "tile4_codebooks block count ({}/{}) != {num_blocks}",
+                self.up_cb_i8.len(),
+                self.down_cb_i8.len()
+            ));
+        }
+        for b in 0..num_blocks {
+            if self.up_cb_i8[b].len() != kt || self.down_cb_i8[b].len() != kt {
+                return Err(format!("tile4_codebooks block {b}: tile count != {kt}"));
+            }
+            for t in self.up_cb_i8[b].iter().chain(self.down_cb_i8[b].iter()) {
+                if t.iter().any(|&v| v == i8::MIN) {
+                    return Err(format!("tile4_codebooks block {b}: -128 forbidden in i8 codebook"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Extension header and layout (spec §2, §3, §4.2)
 // ---------------------------------------------------------------------------------------------
 
@@ -641,10 +905,10 @@ pub fn v10_layout_for(
     body_bytes: u64,
     total_groups: u64,
 ) -> V10Layout {
-    let (i_per, q_per) = if weight_code == V10_WEIGHT_CODE_HOPF2I_HAM2 {
-        (48u64, 16u64)
-    } else {
-        (16u64, 4u64)
+    let (i_per, q_per) = match weight_code {
+        V10_WEIGHT_CODE_UOR_ADDR_TILE4 => (32u64, 2u64),
+        V10_WEIGHT_CODE_HOPF2I_HAM2 => (48u64, 16u64),
+        _ => (16u64, 4u64),
     };
     let body_offset = align4096(V10_MANIFEST_OFFSET as u64 + manifest_bytes + tokenizer_bytes);
     let expert_offset = align4096(body_offset + body_bytes);
@@ -674,7 +938,7 @@ pub fn v10_total_groups(h: &UorlV2Header) -> Option<u64> {
     v10_total_groups_for(h, V10_WEIGHT_CODE_E8)
 }
 
-/// Groups in all routed-expert matrices for `weight_code` (`64` weights/group for E8, `256` for Ham2).
+/// Groups in all routed-expert matrices for `weight_code` (`64` weights/group for E8, `256` for Ham2 / Tile4).
 /// `None` when the count does not fit in `u64` (only a hostile header can do that).
 pub fn v10_total_groups_for(h: &UorlV2Header, weight_code: u32) -> Option<u64> {
     let (nb, ne, d, inter) = (
@@ -683,10 +947,9 @@ pub fn v10_total_groups_for(h: &UorlV2Header, weight_code: u32) -> Option<u64> {
         h.d_model as u64,
         h.expert_inter as u64,
     );
-    let group_weights = if weight_code == V10_WEIGHT_CODE_HOPF2I_HAM2 {
-        V10_HAM_GROUP_SIZE as u64
-    } else {
-        V10_GROUP_SIZE as u64
+    let group_weights = match weight_code {
+        V10_WEIGHT_CODE_HOPF2I_HAM2 | V10_WEIGHT_CODE_UOR_ADDR_TILE4 => V10_TILE4_GROUP_SIZE as u64,
+        _ => V10_GROUP_SIZE as u64,
     };
     (inter.checked_mul(d)? / group_weights)
         .checked_mul(2)?
@@ -773,6 +1036,7 @@ impl V10Manifest {
         let (wc_name, wc_bpw) = match weight_code {
             V10_WEIGHT_CODE_E8 => (V10_WEIGHT_CODE_NAME, "2.75"),
             V10_WEIGHT_CODE_HOPF2I_HAM2 => (V10_WEIGHT_CODE_HAM2_NAME, "2.0625"),
+            V10_WEIGHT_CODE_UOR_ADDR_TILE4 => (V10_WEIGHT_CODE_TILE4_NAME, "1.125"),
             _ => {
                 return Err(V10Error::BadExtField {
                     field: "weight_code",
@@ -969,6 +1233,12 @@ pub struct UorlV10Model {
     pub ham2_up: Option<Vec<Vec<Hopf2IHam2ExpertMatrix>>>,
     /// `[block][expert]`, each `d_model × expert_inter` (Stage 2B `weight_code = 3`).
     pub ham2_down: Option<Vec<Vec<Hopf2IHam2ExpertMatrix>>>,
+    /// Per-block `4×4 B_4` `INT8` canonical codebooks trailer (`weight_code = 4`).
+    pub tile4_codebooks: Option<UorAddrTile4Codebooks>,
+    /// `[block][expert]`, each `expert_inter × d_model` (Stage 3C `weight_code = 4`).
+    pub tile4_up: Option<Vec<Vec<UorAddrTile4ExpertMatrix>>>,
+    /// `[block][expert]`, each `d_model × expert_inter` (Stage 3C `weight_code = 4`).
+    pub tile4_down: Option<Vec<Vec<UorAddrTile4ExpertMatrix>>>,
     /// Whether the file records `base.mem_mode` (flags bit 7). The trainer always sets it; a file from before the bit
     /// loads with `false` and `base.mem_mode` 0, and is written back byte for byte.
     pub mem_mode_recorded: bool,
@@ -993,7 +1263,9 @@ fn check_zero(bytes: &[u8], from: u64, to: u64) -> Result<(), V10Error> {
 impl UorlV10Model {
     #[inline]
     pub fn weight_code(&self) -> u32 {
-        if self.ham2_up.is_some() {
+        if self.tile4_up.is_some() {
+            V10_WEIGHT_CODE_UOR_ADDR_TILE4
+        } else if self.ham2_up.is_some() {
             V10_WEIGHT_CODE_HOPF2I_HAM2
         } else {
             V10_WEIGHT_CODE_E8
@@ -1012,11 +1284,66 @@ impl UorlV10Model {
                 "ham2_up and ham2_down must both be Some or both None".into(),
             ));
         }
+        if self.tile4_up.is_some() != self.tile4_down.is_some()
+            || self.tile4_up.is_some() != self.tile4_codebooks.is_some()
+        {
+            return Err(V10Error::ShapeMismatch(
+                "tile4_up, tile4_down, and tile4_codebooks must all be Some or all None".into(),
+            ));
+        }
+        if self.tile4_up.is_some() && self.ham2_up.is_some() {
+            return Err(V10Error::ShapeMismatch(
+                "model cannot hold both tile4 and ham2 experts".into(),
+            ));
+        }
         let wc = self.weight_code();
         if self.base.blocks.len() != nb {
             return Err(V10Error::ShapeMismatch("block count".into()));
         }
-        if let (Some(ref hu), Some(ref hd)) = (&self.ham2_up, &self.ham2_down) {
+        if let (Some(ref cb), Some(ref tu), Some(ref td)) =
+            (&self.tile4_codebooks, &self.tile4_up, &self.tile4_down)
+        {
+            if !self.e8_up.is_empty() || !self.e8_down.is_empty() {
+                return Err(V10Error::ShapeMismatch(
+                    "tile4 model must have empty e8_up and e8_down".into(),
+                ));
+            }
+            cb.validate(nb).map_err(V10Error::ShapeMismatch)?;
+            let kt = cb.k_tiles as usize;
+            if tu.len() != nb || td.len() != nb {
+                return Err(V10Error::ShapeMismatch("tile4 block count".into()));
+            }
+            for b in 0..nb {
+                if tu[b].len() != ne || td[b].len() != ne {
+                    return Err(V10Error::ShapeMismatch(format!(
+                        "tile4 expert count in block {b}"
+                    )));
+                }
+                if !self.base.blocks[b].experts_up.is_empty()
+                    || !self.base.blocks[b].experts_down.is_empty()
+                {
+                    return Err(V10Error::ShapeMismatch(format!(
+                        "block {b}: base must not hold v8 routed experts"
+                    )));
+                }
+                for e in 0..ne {
+                    for (m, mat, rows, cols) in [
+                        (Matrix::Up, &tu[b][e], inter, d),
+                        (Matrix::Down, &td[b][e], d, inter),
+                    ] {
+                        mat.check_shape(rows, cols, &format!("block {b} expert {e} {m:?}"))?;
+                        mat.validate_canonical(kt)
+                            .map_err(|(group, fault)| V10Error::NonCanonical {
+                                block: b,
+                                expert: e,
+                                matrix: m,
+                                group,
+                                fault,
+                            })?;
+                    }
+                }
+            }
+        } else if let (Some(ref hu), Some(ref hd)) = (&self.ham2_up, &self.ham2_down) {
             if !self.e8_up.is_empty() || !self.e8_down.is_empty() {
                 return Err(V10Error::ShapeMismatch(
                     "ham2 model must have empty e8_up and e8_down".into(),
@@ -1151,6 +1478,56 @@ impl UorlV10Model {
                 }
             }
         }
+        if let Some(ref cb) = self.tile4_codebooks {
+            cb.validate(nb).map_err(V10Error::ShapeMismatch)?;
+            for &v in &[cb.version, cb.k_tiles, B4_TABLES_FNV1A32] {
+                body.extend_from_slice(&v.to_le_bytes());
+            }
+            for b in 0..nb {
+                for t in &cb.up_cb_i8[b] {
+                    for &v in t {
+                        body.push(v as u8);
+                    }
+                }
+                for t in &cb.down_cb_i8[b] {
+                    for &v in t {
+                        body.push(v as u8);
+                    }
+                }
+            }
+        }
+        if let Some(ref m2) = self.base.moe_2i2i {
+            m2.validate(nb, inter).map_err(V10Error::ShapeMismatch)?;
+            if ne != 2 * MOE_2I_SIZE {
+                return Err(V10Error::ShapeMismatch(format!(
+                    "moe_2i2i requires num_experts == 240, got {ne}"
+                )));
+            }
+            for &v in &[
+                m2.version,
+                m2.ro_dim,
+                m2.micro_inter,
+                m2.c_base_q15,
+                m2.c_delta_q15,
+                MOE_QUATS_Q15_FNV1A32,
+            ] {
+                body.extend_from_slice(&v.to_le_bytes());
+            }
+            for blk in &m2.blocks {
+                for &w in &blk.w_r1_q12 {
+                    body.extend_from_slice(&w.to_le_bytes());
+                }
+                for &w in &blk.w_r2_q12 {
+                    body.extend_from_slice(&w.to_le_bytes());
+                }
+                for &w in &blk.b1_q12 {
+                    body.extend_from_slice(&w.to_le_bytes());
+                }
+                for &w in &blk.b2_q12 {
+                    body.extend_from_slice(&w.to_le_bytes());
+                }
+            }
+        }
         let total = v10_total_groups_for(h, wc).ok_or(V10Error::UnsupportedShape {
             what: "routed-expert group count",
             value: u64::MAX,
@@ -1172,14 +1549,15 @@ impl UorlV10Model {
         );
         let flags = (man.trained as u32) * V10_FLAG_TRAINED
             + (self.tokenizer.is_some() as u32) * V10_FLAG_TOKENIZER_EMBEDDED
+            + (self.base.moe_2i2i.is_some() as u32) * V10_FLAG_MOE_2I2I
             + (self.base.s3_primary.is_some() as u32) * V10_FLAG_S3_PRIMARY
             + (self.base.stage3b.is_some() as u32) * V10_FLAG_STAGE3B
             + (self.mem_mode_recorded as u32)
                 * (V10_FLAG_MEM_MODE | (self.base.mem_mode as u32) << V10_MEM_MODE_SHIFT);
-        let group_size = if wc == V10_WEIGHT_CODE_HOPF2I_HAM2 {
-            V10_HAM_GROUP_SIZE as u32
-        } else {
-            V10_GROUP_SIZE as u32
+        let group_size = match wc {
+            V10_WEIGHT_CODE_UOR_ADDR_TILE4 => V10_TILE4_GROUP_SIZE as u32,
+            V10_WEIGHT_CODE_HOPF2I_HAM2 => V10_HAM_GROUP_SIZE as u32,
+            _ => V10_GROUP_SIZE as u32,
         };
         let ext = UorlV10Ext {
             ext_bytes: V10_EXT_BYTES as u32,
@@ -1207,7 +1585,32 @@ impl UorlV10Model {
         }
         pad_to(&mut out, lay.body_offset);
         out.extend_from_slice(&body);
-        if let (Some(ref hu), Some(ref hd)) = (&self.ham2_up, &self.ham2_down) {
+        if let (Some(ref tu), Some(ref td)) = (&self.tile4_up, &self.tile4_down) {
+            pad_to(&mut out, lay.i_offset);
+            for b in 0..nb {
+                for e in 0..ne {
+                    out.extend_from_slice(&tu[b][e].idx);
+                    out.extend_from_slice(&td[b][e].idx);
+                }
+            }
+            pad_to(&mut out, lay.q_offset);
+            for b in 0..nb {
+                for e in 0..ne {
+                    out.extend_from_slice(&tu[b][e].q);
+                    out.extend_from_slice(&td[b][e].q);
+                }
+            }
+            pad_to(&mut out, lay.g_offset);
+            for b in 0..nb {
+                for e in 0..ne {
+                    for m in [&tu[b][e], &td[b][e]] {
+                        for &g in &m.g {
+                            out.extend_from_slice(&g.to_le_bytes());
+                        }
+                    }
+                }
+            }
+        } else if let (Some(ref hu), Some(ref hd)) = (&self.ham2_up, &self.ham2_down) {
             pad_to(&mut out, lay.i_offset);
             for b in 0..nb {
                 for e in 0..ne {
@@ -1286,6 +1689,7 @@ impl UorlV10Model {
         let want_group_size = match ext.weight_code {
             V10_WEIGHT_CODE_E8 => V10_GROUP_SIZE as u32,
             V10_WEIGHT_CODE_HOPF2I_HAM2 => V10_HAM_GROUP_SIZE as u32,
+            V10_WEIGHT_CODE_UOR_ADDR_TILE4 => V10_TILE4_GROUP_SIZE as u32,
             other => {
                 return Err(V10Error::BadExtField {
                     field: "weight_code",
@@ -1307,6 +1711,7 @@ impl UorlV10Model {
         }
         let known = V10_FLAG_TRAINED
             | V10_FLAG_TOKENIZER_EMBEDDED
+            | V10_FLAG_MOE_2I2I
             | V10_FLAG_S3_PRIMARY
             | V10_FLAG_STAGE3B
             | V10_FLAG_MEM_MODE
@@ -1329,7 +1734,9 @@ impl UorlV10Model {
         } else {
             0
         };
-        let total_trailer_bytes = s3b_trailer_bytes.saturating_add(s3p_trailer_bytes);
+        let has_tile4 = ext.weight_code == V10_WEIGHT_CODE_UOR_ADDR_TILE4;
+        let has_moe_2i2i = ext.flags & V10_FLAG_MOE_2I2I != 0;
+        let fixed_trailer_bytes = s3b_trailer_bytes.saturating_add(s3p_trailer_bytes);
         let mem_mode_recorded = ext.flags & V10_FLAG_MEM_MODE != 0;
         let mem_mode = ((ext.flags & V10_MEM_MODE_MASK) >> V10_MEM_MODE_SHIFT) as u8;
         if mem_mode > V10_MEM_MODE_MAX || (!mem_mode_recorded && mem_mode != 0) {
@@ -1348,16 +1755,16 @@ impl UorlV10Model {
 
         // Every offset below is a sum of these terms; bounding each by the file length first keeps
         // the arithmetic far from u64 overflow on hostile headers.
-        if ext.body_bytes > len || ext.body_bytes < total_trailer_bytes {
+        if ext.body_bytes > len || ext.body_bytes < fixed_trailer_bytes {
             return Err(V10Error::BadExtField {
                 field: "body_bytes",
                 value: ext.body_bytes,
             });
         }
-        let bytes_per_group = if ext.weight_code == V10_WEIGHT_CODE_HOPF2I_HAM2 {
-            66u64
-        } else {
-            22u64
+        let bytes_per_group = match ext.weight_code {
+            V10_WEIGHT_CODE_UOR_ADDR_TILE4 => 36u64,
+            V10_WEIGHT_CODE_HOPF2I_HAM2 => 66u64,
+            _ => 22u64,
         };
         let total = v10_total_groups_for(&header, ext.weight_code)
             .filter(|&t| t.checked_mul(bytes_per_group).is_some_and(|b| b <= len))
@@ -1406,8 +1813,174 @@ impl UorlV10Model {
         check_zero(bytes, lay.i_offset + lay.i_bytes, lay.q_offset)?;
         check_zero(bytes, lay.q_offset + lay.q_bytes, lay.g_offset)?;
 
-        let core_body_end = body_end - total_trailer_bytes;
+        let (core_body_end, tile4_start, moe_start) = if !has_tile4 && !has_moe_2i2i {
+            let core_end = body_end - fixed_trailer_bytes;
+            (core_end, body_end, body_end)
+        } else {
+            let nb = header.num_blocks as usize;
+            let nh = header.num_heads as usize;
+            let shm = header.sh_modes as usize;
+            let is_v6 = header.version >= UORL_V6_VERSION;
+            let candidates: Vec<usize> = if !is_v6 || shm != ASSOC_MODES_V11B {
+                vec![nh * shm]
+            } else if has_s3p {
+                vec![nh * shm]
+            } else if mem_mode_recorded {
+                vec![if mem_mode == 6 { 0 } else { nh }]
+            } else {
+                vec![nh, 0]
+            };
+            let r_u32_at = |off: u64| -> u32 {
+                let p = off as usize;
+                u32::from_le_bytes([bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]])
+            };
+            let mut resolved: Option<(u64, u64, u64)> = None;
+            let mut last_err: Option<V10Error> = None;
+            for gate_rows in candidates {
+                let core_len = UorlV2Model::core_body_byte_len(&header, false, gate_rows) as u64;
+                let core_end = lay.body_offset + core_len;
+                let mut cur = core_end + fixed_trailer_bytes;
+                if cur > body_end {
+                    last_err = Some(V10Error::BadExtField {
+                        field: "body_bytes",
+                        value: ext.body_bytes,
+                    });
+                    continue;
+                }
+                let t4_off = cur;
+                if has_tile4 {
+                    if cur + 12 > body_end {
+                        last_err = Some(V10Error::Truncated {
+                            need: cur + 12,
+                            have: body_end,
+                        });
+                        continue;
+                    }
+                    let ver = r_u32_at(cur);
+                    let k_tiles = r_u32_at(cur + 4);
+                    let b4_fnv = r_u32_at(cur + 8);
+                    if ver != 1 {
+                        last_err = Some(V10Error::BadExtField {
+                            field: "tile4.version",
+                            value: ver as u64,
+                        });
+                        continue;
+                    }
+                    if k_tiles == 0 || k_tiles as usize > DEFAULT_TILE4_CODEBOOK_K {
+                        last_err = Some(V10Error::BadExtField {
+                            field: "tile4.k_tiles",
+                            value: k_tiles as u64,
+                        });
+                        continue;
+                    }
+                    if b4_fnv != B4_TABLES_FNV1A32 {
+                        last_err = Some(V10Error::BadExtField {
+                            field: "tile4.b4_fnv1a32",
+                            value: b4_fnv as u64,
+                        });
+                        continue;
+                    }
+                    let tb = UorAddrTile4Codebooks::trailer_bytes(nb, k_tiles as usize);
+                    if cur + tb > body_end {
+                        last_err = Some(V10Error::Truncated {
+                            need: cur + tb,
+                            have: body_end,
+                        });
+                        continue;
+                    }
+                    cur += tb;
+                }
+                let m2_off = cur;
+                if has_moe_2i2i {
+                    if cur + 24 > body_end {
+                        last_err = Some(V10Error::Truncated {
+                            need: cur + 24,
+                            have: body_end,
+                        });
+                        continue;
+                    }
+                    let ver = r_u32_at(cur);
+                    let ro_dim = r_u32_at(cur + 4);
+                    let micro_inter = r_u32_at(cur + 8);
+                    let cbq = r_u32_at(cur + 12);
+                    let cdq = r_u32_at(cur + 16);
+                    let qfnv = r_u32_at(cur + 20);
+                    if ver != 1 {
+                        last_err = Some(V10Error::BadExtField {
+                            field: "moe_2i2i.version",
+                            value: ver as u64,
+                        });
+                        continue;
+                    }
+                    if ro_dim == 0 || ro_dim % 2 != 0 {
+                        last_err = Some(V10Error::BadExtField {
+                            field: "moe_2i2i.ro_dim",
+                            value: ro_dim as u64,
+                        });
+                        continue;
+                    }
+                    if micro_inter != header.expert_inter || micro_inter % 4 != 0 {
+                        last_err = Some(V10Error::BadExtField {
+                            field: "moe_2i2i.micro_inter",
+                            value: micro_inter as u64,
+                        });
+                        continue;
+                    }
+                    if cbq > 32_768 || cdq > 32_768 {
+                        last_err = Some(V10Error::BadExtField {
+                            field: "moe_2i2i.c_q15",
+                            value: cbq.max(cdq) as u64,
+                        });
+                        continue;
+                    }
+                    if qfnv != MOE_QUATS_Q15_FNV1A32 {
+                        last_err = Some(V10Error::BadExtField {
+                            field: "moe_2i2i.quats_fnv1a32",
+                            value: qfnv as u64,
+                        });
+                        continue;
+                    }
+                    if header.num_experts as usize != 2 * MOE_2I_SIZE {
+                        last_err = Some(V10Error::UnsupportedShape {
+                            what: "moe_2i2i requires num_experts == 240",
+                            value: header.num_experts as u64,
+                        });
+                        continue;
+                    }
+                    let mb = MoE2I2IParams::trailer_bytes(nb, ro_dim as usize);
+                    if cur + mb > body_end {
+                        last_err = Some(V10Error::Truncated {
+                            need: cur + mb,
+                            have: body_end,
+                        });
+                        continue;
+                    }
+                    cur += mb;
+                }
+                if cur != body_end {
+                    last_err = Some(V10Error::OffsetMismatch {
+                        what: "body_bytes",
+                        expected: cur - lay.body_offset,
+                        found: lay.body_bytes,
+                    });
+                    continue;
+                }
+                resolved = Some((core_end, t4_off, m2_off));
+                break;
+            }
+            match resolved {
+                Some(r) => r,
+                None => {
+                    return Err(last_err.unwrap_or(V10Error::BadExtField {
+                        field: "body_bytes",
+                        value: ext.body_bytes,
+                    }))
+                }
+            }
+        };
         let s3b_end = core_body_end + s3b_trailer_bytes;
+        let s3p_end = s3b_end + s3p_trailer_bytes;
+        let total_trailer_bytes = body_end - core_body_end;
         let mut pos = lay.body_offset as usize;
         let mut base = UorlV2Model::read_body(header, &bytes[..core_body_end as usize], &mut pos, false)
             .map_err(V10Error::Body)?;
@@ -1442,7 +2015,7 @@ impl UorlV10Model {
             base.stage3b = Some(s3b);
         }
         if has_s3p {
-            let t = &bytes[s3b_end as usize..body_end as usize];
+            let t = &bytes[s3b_end as usize..s3p_end as usize];
             let r_u32 = |off: usize| u32::from_le_bytes(t[off..off + 4].try_into().unwrap());
             let version = r_u32(0);
             let window = r_u32(4);
@@ -1483,6 +2056,98 @@ impl UorlV10Model {
             check_s3_primary_shape(&base, &s3p)?;
             base.s3_primary = Some(s3p);
         }
+        let tile4_codebooks = if has_tile4 {
+            let t = &bytes[tile4_start as usize..moe_start as usize];
+            let r_u32 = |off: usize| u32::from_le_bytes(t[off..off + 4].try_into().unwrap());
+            let version = r_u32(0);
+            let k_tiles = r_u32(4);
+            let nb = base.header.num_blocks as usize;
+            let kt = k_tiles as usize;
+            let mut off = 12usize;
+            let mut read_cb = || -> Vec<[i8; TILE4_ELEMS]> {
+                let mut tiles = Vec::with_capacity(kt);
+                for _ in 0..kt {
+                    let mut tile = [0i8; TILE4_ELEMS];
+                    for c in 0..TILE4_ELEMS {
+                        tile[c] = t[off + c] as i8;
+                    }
+                    off += TILE4_ELEMS;
+                    tiles.push(tile);
+                }
+                tiles
+            };
+            let mut up_cb_i8 = Vec::with_capacity(nb);
+            let mut down_cb_i8 = Vec::with_capacity(nb);
+            for _ in 0..nb {
+                up_cb_i8.push(read_cb());
+                down_cb_i8.push(read_cb());
+            }
+            let cb = UorAddrTile4Codebooks {
+                version,
+                k_tiles,
+                up_cb_i8,
+                down_cb_i8,
+            };
+            cb.validate(nb).map_err(V10Error::ShapeMismatch)?;
+            Some(cb)
+        } else {
+            None
+        };
+        if has_moe_2i2i {
+            let t = &bytes[moe_start as usize..body_end as usize];
+            let r_u32 = |off: usize| u32::from_le_bytes(t[off..off + 4].try_into().unwrap());
+            let version = r_u32(0);
+            let ro_dim = r_u32(4);
+            let micro_inter = r_u32(8);
+            let c_base_q15 = r_u32(12);
+            let c_delta_q15 = r_u32(16);
+            let nb = base.header.num_blocks as usize;
+            let half = (ro_dim as usize) / 2;
+            let mut off = 24usize;
+            let read_i16s = |off: &mut usize, count: usize| -> Vec<i16> {
+                let end = *off + count * 2;
+                let v: Vec<i16> = t[*off..end]
+                    .chunks_exact(2)
+                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                *off = end;
+                v
+            };
+            let read_i32s = |off: &mut usize, count: usize| -> Vec<i32> {
+                let end = *off + count * 4;
+                let v: Vec<i32> = t[*off..end]
+                    .chunks_exact(4)
+                    .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                    .collect();
+                *off = end;
+                v
+            };
+            let mut blocks = Vec::with_capacity(nb);
+            for _ in 0..nb {
+                let w_r1_q12 = read_i16s(&mut off, MOE_2I_SIZE * half);
+                let w_r2_q12 = read_i16s(&mut off, MOE_2I_SIZE * half);
+                let b1_q12 = read_i32s(&mut off, MOE_2I_SIZE);
+                let b2_q12 = read_i32s(&mut off, MOE_2I_SIZE);
+                blocks.push(MoE2I2IBlockParams {
+                    ro_dim: ro_dim as usize,
+                    w_r1_q12,
+                    w_r2_q12,
+                    b1_q12,
+                    b2_q12,
+                });
+            }
+            let m2 = MoE2I2IParams {
+                version,
+                ro_dim,
+                micro_inter,
+                c_base_q15,
+                c_delta_q15,
+                blocks,
+            };
+            m2.validate(nb, base.header.expert_inter as usize)
+                .map_err(V10Error::ShapeMismatch)?;
+            base.moe_2i2i = Some(m2);
+        }
         if mem_mode_recorded {
             check_mem_mode(&base, mem_mode)?;
             base.mem_mode = mem_mode;
@@ -1496,89 +2161,132 @@ impl UorlV10Model {
             lay.q_offset as usize,
             lay.g_offset as usize,
         );
-        let (e8_up, e8_down, ham2_up, ham2_down) = if ext.weight_code == V10_WEIGHT_CODE_HOPF2I_HAM2 {
-            let mut hu = Vec::with_capacity(nb);
-            let mut hd = Vec::with_capacity(nb);
-            for b in 0..nb {
-                let mut ups = Vec::with_capacity(ne);
-                let mut downs = Vec::with_capacity(ne);
-                for e in 0..ne {
-                    for (m, rows, cols) in [(Matrix::Up, inter, d), (Matrix::Down, d, inter)] {
-                        let n = (rows / 4) * (cols / 64);
-                        let mat = Hopf2IHam2ExpertMatrix {
-                            rows,
-                            cols,
-                            idx: bytes[ip..ip + 48 * n].to_vec(),
-                            q: bytes[qp..qp + 16 * n].to_vec(),
-                            g: bytes[gp..gp + 2 * n]
-                                .chunks_exact(2)
-                                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                                .collect(),
-                        };
-                        ip += 48 * n;
-                        qp += 16 * n;
-                        gp += 2 * n;
-                        mat.validate_canonical()
-                            .map_err(|(group, fault)| V10Error::NonCanonical {
-                                block: b,
-                                expert: e,
-                                matrix: m,
-                                group,
-                                fault,
-                            })?;
-                        if m == Matrix::Up {
-                            ups.push(mat);
-                        } else {
-                            downs.push(mat);
+        let (e8_up, e8_down, ham2_up, ham2_down, tile4_up, tile4_down) =
+            if ext.weight_code == V10_WEIGHT_CODE_UOR_ADDR_TILE4 {
+                let kt = tile4_codebooks.as_ref().unwrap().k_tiles as usize;
+                let mut tu = Vec::with_capacity(nb);
+                let mut td = Vec::with_capacity(nb);
+                for b in 0..nb {
+                    let mut ups = Vec::with_capacity(ne);
+                    let mut downs = Vec::with_capacity(ne);
+                    for e in 0..ne {
+                        for (m, rows, cols) in [(Matrix::Up, inter, d), (Matrix::Down, d, inter)] {
+                            let n = (rows / 4) * (cols / 64);
+                            let mat = UorAddrTile4ExpertMatrix {
+                                rows,
+                                cols,
+                                idx: bytes[ip..ip + 32 * n].to_vec(),
+                                q: bytes[qp..qp + 2 * n].to_vec(),
+                                g: bytes[gp..gp + 2 * n]
+                                    .chunks_exact(2)
+                                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                                    .collect(),
+                            };
+                            ip += 32 * n;
+                            qp += 2 * n;
+                            gp += 2 * n;
+                            mat.validate_canonical(kt)
+                                .map_err(|(group, fault)| V10Error::NonCanonical {
+                                    block: b,
+                                    expert: e,
+                                    matrix: m,
+                                    group,
+                                    fault,
+                                })?;
+                            if m == Matrix::Up {
+                                ups.push(mat);
+                            } else {
+                                downs.push(mat);
+                            }
                         }
                     }
+                    tu.push(ups);
+                    td.push(downs);
                 }
-                hu.push(ups);
-                hd.push(downs);
-            }
-            (Vec::new(), Vec::new(), Some(hu), Some(hd))
-        } else {
-            let mut e8_up = Vec::with_capacity(nb);
-            let mut e8_down = Vec::with_capacity(nb);
-            for b in 0..nb {
-                let mut ups = Vec::with_capacity(ne);
-                let mut downs = Vec::with_capacity(ne);
-                for e in 0..ne {
-                    for (m, rows, cols) in [(Matrix::Up, inter, d), (Matrix::Down, d, inter)] {
-                        let n = rows * (cols / V10_GROUP_SIZE);
-                        let mat = E8ExpertMatrix {
-                            rows,
-                            cols,
-                            idx: bytes[ip..ip + 16 * n].to_vec(),
-                            q: bytes[qp..qp + 4 * n].to_vec(),
-                            g: bytes[gp..gp + 2 * n]
-                                .chunks_exact(2)
-                                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                                .collect(),
-                        };
-                        ip += 16 * n;
-                        qp += 4 * n;
-                        gp += 2 * n;
-                        mat.validate_canonical()
-                            .map_err(|(group, fault)| V10Error::NonCanonical {
-                                block: b,
-                                expert: e,
-                                matrix: m,
-                                group,
-                                fault,
-                            })?;
-                        if m == Matrix::Up {
-                            ups.push(mat);
-                        } else {
-                            downs.push(mat);
+                (Vec::new(), Vec::new(), None, None, Some(tu), Some(td))
+            } else if ext.weight_code == V10_WEIGHT_CODE_HOPF2I_HAM2 {
+                let mut hu = Vec::with_capacity(nb);
+                let mut hd = Vec::with_capacity(nb);
+                for b in 0..nb {
+                    let mut ups = Vec::with_capacity(ne);
+                    let mut downs = Vec::with_capacity(ne);
+                    for e in 0..ne {
+                        for (m, rows, cols) in [(Matrix::Up, inter, d), (Matrix::Down, d, inter)] {
+                            let n = (rows / 4) * (cols / 64);
+                            let mat = Hopf2IHam2ExpertMatrix {
+                                rows,
+                                cols,
+                                idx: bytes[ip..ip + 48 * n].to_vec(),
+                                q: bytes[qp..qp + 16 * n].to_vec(),
+                                g: bytes[gp..gp + 2 * n]
+                                    .chunks_exact(2)
+                                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                                    .collect(),
+                            };
+                            ip += 48 * n;
+                            qp += 16 * n;
+                            gp += 2 * n;
+                            mat.validate_canonical()
+                                .map_err(|(group, fault)| V10Error::NonCanonical {
+                                    block: b,
+                                    expert: e,
+                                    matrix: m,
+                                    group,
+                                    fault,
+                                })?;
+                            if m == Matrix::Up {
+                                ups.push(mat);
+                            } else {
+                                downs.push(mat);
+                            }
                         }
                     }
+                    hu.push(ups);
+                    hd.push(downs);
                 }
-                e8_up.push(ups);
-                e8_down.push(downs);
-            }
-            (e8_up, e8_down, None, None)
-        };
+                (Vec::new(), Vec::new(), Some(hu), Some(hd), None, None)
+            } else {
+                let mut e8_up = Vec::with_capacity(nb);
+                let mut e8_down = Vec::with_capacity(nb);
+                for b in 0..nb {
+                    let mut ups = Vec::with_capacity(ne);
+                    let mut downs = Vec::with_capacity(ne);
+                    for e in 0..ne {
+                        for (m, rows, cols) in [(Matrix::Up, inter, d), (Matrix::Down, d, inter)] {
+                            let n = rows * (cols / V10_GROUP_SIZE);
+                            let mat = E8ExpertMatrix {
+                                rows,
+                                cols,
+                                idx: bytes[ip..ip + 16 * n].to_vec(),
+                                q: bytes[qp..qp + 4 * n].to_vec(),
+                                g: bytes[gp..gp + 2 * n]
+                                    .chunks_exact(2)
+                                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                                    .collect(),
+                            };
+                            ip += 16 * n;
+                            qp += 4 * n;
+                            gp += 2 * n;
+                            mat.validate_canonical()
+                                .map_err(|(group, fault)| V10Error::NonCanonical {
+                                    block: b,
+                                    expert: e,
+                                    matrix: m,
+                                    group,
+                                    fault,
+                                })?;
+                            if m == Matrix::Up {
+                                ups.push(mat);
+                            } else {
+                                downs.push(mat);
+                            }
+                        }
+                    }
+                    e8_up.push(ups);
+                    e8_down.push(downs);
+                }
+                (e8_up, e8_down, None, None, None, None)
+            };
 
         let manifest = V10Manifest::parse_for(&bytes[V10_MANIFEST_OFFSET..man_end as usize], ext.weight_code)?;
         if manifest.steps != h.train_steps {
@@ -1611,6 +2319,9 @@ impl UorlV10Model {
             e8_down,
             ham2_up,
             ham2_down,
+            tile4_codebooks,
+            tile4_up,
+            tile4_down,
             mem_mode_recorded,
         })
     }
@@ -1959,12 +2670,142 @@ pub fn ham2_matvec_down_accum(
     }
 }
 
+/// Stage 3C `Tile4 B_4` pure-integer row-tile accumulator (`4` rows × `64` cols per group).
+#[inline]
+fn tile4_rowtile_acc(
+    cb: &[[i8; TILE4_ELEMS]],
+    m: &UorAddrTile4ExpertMatrix,
+    ty: usize,
+    x: &[i32],
+) -> [i64; 4] {
+    let ngr = m.cols >> 6;
+    let mut acc4 = [0i64; 4];
+    for kc in 0..ngr {
+        let gi = ty * ngr + kc;
+        let g = m.g[gi] as i64;
+        if g == 0 {
+            continue;
+        }
+        let mut sum4 = [0i64; 4];
+        for s in 0..16 {
+            let (tid, perm_id, sign_mask, q_tile) = m.unpack_slot(gi, s);
+            if q_tile == 0 {
+                continue;
+            }
+            let dec = decode_tile_4x4(&cb[tid as usize], perm_id, sign_mask);
+            let q = q_tile as i32;
+            let c0 = (kc << 6) + (s << 2);
+            for lr in 0..4 {
+                let off = lr * 4;
+                let mut dot = 0i32;
+                for lc in 0..4 {
+                    let w8 = (q * (dec[off + lc] as i32)) / TILE4_Q_DENOM;
+                    dot += w8 * x[c0 + lc];
+                }
+                sum4[lr] += dot as i64;
+            }
+        }
+        for lr in 0..4 {
+            acc4[lr] += sum4[lr] * g;
+        }
+    }
+    acc4
+}
+
+/// Pure-integer `Tile4 B_4` matrix-vector accumulator (`acc_out[0..m.rows]`).
+pub fn tile4_matvec_acc(
+    cb: &[[i8; TILE4_ELEMS]],
+    m: &UorAddrTile4ExpertMatrix,
+    x: &[i32],
+    acc_out: &mut [i64],
+) {
+    let tiles_y = m.rows >> 2;
+    for ty in 0..tiles_y {
+        let r0 = ty << 2;
+        let acc4 = tile4_rowtile_acc(cb, m, ty, x);
+        acc_out[r0..r0 + 4].copy_from_slice(&acc4);
+    }
+}
+
+/// Stage 3C `Tile4 B_4` standalone up projection: `hidden[r] = acc > 0 ? min(acc >> 16, 4096) : 0`.
+pub fn tile4_matvec_up(
+    cb: &[[i8; TILE4_ELEMS]],
+    m: &UorAddrTile4ExpertMatrix,
+    a: &[i32],
+    hidden: &mut [i32],
+) {
+    let tiles_y = m.rows >> 2;
+    for ty in 0..tiles_y {
+        let r0 = ty << 2;
+        let acc4 = tile4_rowtile_acc(cb, m, ty, a);
+        for dr in 0..4 {
+            let v = acc4[dr];
+            hidden[r0 + dr] = if v > 0 {
+                (v >> 16).min(4096) as i32
+            } else {
+                0
+            };
+        }
+    }
+}
+
+/// Stage 3C `Tile4 B_4` down projection into `i32` output: `out[i] += ((acc >> 18) · w_q15) >> 15`.
+pub fn tile4_matvec_down_accum(
+    cb: &[[i8; TILE4_ELEMS]],
+    m: &UorAddrTile4ExpertMatrix,
+    h: &[i32],
+    w_q15: i64,
+    out: &mut [i32],
+) {
+    let tiles_y = m.rows >> 2;
+    for ty in 0..tiles_y {
+        let r0 = ty << 2;
+        let acc4 = tile4_rowtile_acc(cb, m, ty, h);
+        for dr in 0..4 {
+            let scaled = acc4[dr] >> 18;
+            out[r0 + dr] += ((scaled * w_q15) >> 15) as i32;
+        }
+    }
+}
+
+/// Stage 3C `Tile4 B_4` down projection into `i64` buffer (`moe_2i2i` combine accumulation).
+#[inline]
+fn tile4_matvec_down_accum_i64(
+    cb: &[[i8; TILE4_ELEMS]],
+    m: &UorAddrTile4ExpertMatrix,
+    h: &[i32],
+    w_q15: i64,
+    out: &mut [i64],
+) {
+    let tiles_y = m.rows >> 2;
+    for ty in 0..tiles_y {
+        let r0 = ty << 2;
+        let acc4 = tile4_rowtile_acc(cb, m, ty, h);
+        for dr in 0..4 {
+            let scaled = acc4[dr] >> 18;
+            out[r0 + dr] += (scaled * w_q15) >> 15;
+        }
+    }
+}
+
+#[inline]
+fn moe_quats_q15() -> &'static [[i32; 4]; HOPF_2I_COUNT] {
+    static QUATS: OnceLock<[[i32; 4]; HOPF_2I_COUNT]> = OnceLock::new();
+    QUATS.get_or_init(|| {
+        let q = S3PrimaryTables::build().quats_q15;
+        debug_assert_eq!(quats_q15_fnv1a32(&q), MOE_QUATS_Q15_FNV1A32);
+        q
+    })
+}
+
 /// A v10 file's routed experts as the expert source of the exact integer forward.
 pub struct V10RoutedExperts<'a>(pub &'a UorlV10Model);
 
 impl RoutedExperts for V10RoutedExperts<'_> {
     fn num_experts(&self, block: usize) -> usize {
-        if let Some(ref hu) = self.0.ham2_up {
+        if let Some(ref tu) = self.0.tile4_up {
+            tu[block].len()
+        } else if let Some(ref hu) = self.0.ham2_up {
             hu[block].len()
         } else {
             self.0.e8_up[block].len()
@@ -1972,7 +2813,20 @@ impl RoutedExperts for V10RoutedExperts<'_> {
     }
 
     fn apply(&self, block: usize, eid: usize, w_q15: i64, state: &mut UorlV2State) {
-        if let (Some(ref hu), Some(ref hd)) = (&self.0.ham2_up, &self.0.ham2_down) {
+        if let (Some(ref cb), Some(ref tu), Some(ref td)) =
+            (&self.0.tile4_codebooks, &self.0.tile4_up, &self.0.tile4_down)
+        {
+            let up = &tu[block][eid];
+            let down = &td[block][eid];
+            let mut a = vec![0i32; up.cols];
+            int4_from_planes(&state.act_pos, &state.act_neg, &mut a);
+            tile4_matvec_up(&cb.up_cb_i8[block], up, &a, &mut state.hidden[..up.rows]);
+            let h: Vec<i32> = state.hidden[..up.rows]
+                .iter()
+                .map(|&v| hidden_magnitude(v))
+                .collect();
+            tile4_matvec_down_accum(&cb.down_cb_i8[block], down, &h, w_q15, &mut state.expert_out);
+        } else if let (Some(ref hu), Some(ref hd)) = (&self.0.ham2_up, &self.0.ham2_down) {
             let up = &hu[block][eid];
             let down = &hd[block][eid];
             let mut a = vec![0i32; up.cols];
@@ -1994,6 +2848,115 @@ impl RoutedExperts for V10RoutedExperts<'_> {
                 .map(|&v| hidden_magnitude(v))
                 .collect();
             e8_matvec_down_accum(down, &h, w_q15, &mut state.expert_out);
+        }
+    }
+
+    fn apply_moe_2i2i(&self, block: usize, moe: &MoE2I2IParams, state: &mut UorlV2State) {
+        let d = state.carrier.len();
+        let inter = moe.micro_inter as usize;
+        let ro_dim = moe.ro_dim as usize;
+        let mut a = vec![0i32; d];
+        int4_from_planes(&state.act_pos, &state.act_neg, &mut a);
+        let h_i8: Vec<i8> = a[..ro_dim].iter().map(|&v| v as i8).collect();
+        let route = moe_2i2i_route_q12(&moe.blocks[block], &h_i8);
+        let quats = moe_quats_q15();
+
+        let cb_q15 = moe.c_base_q15 as i64;
+        let cd_q15 = moe.c_delta_q15 as i64;
+        let mut u_base = vec![0i64; inter];
+        let mut u_delta = vec![0i64; inter];
+        let mut r_base = vec![0i64; d];
+        let mut r_delta = vec![0i64; d];
+
+        for k in 0..MOE_2I2I_ACTIVE_K {
+            let (i1, i2) = route.pairs[k];
+            let w_q15 = route.weights_q15[k] as i64;
+
+            if let (Some(ref cb), Some(ref tu), Some(ref td)) =
+                (&self.0.tile4_codebooks, &self.0.tile4_up, &self.0.tile4_down)
+            {
+                tile4_matvec_acc(&cb.up_cb_i8[block], &tu[block][i1], &a, &mut u_base);
+                if cd_q15 != 0 {
+                    tile4_matvec_acc(&cb.up_cb_i8[block], &tu[block][120 + i2], &a, &mut u_delta);
+                } else {
+                    u_delta.fill(0);
+                }
+                let (_, hqb, hqd) =
+                    MoE2I2IExact::rot_up_q15_scaled(quats[i2], &u_base, &u_delta, cb_q15, cd_q15);
+                let hqb_i32: Vec<i32> = hqb.iter().map(|&v| v as i32).collect();
+                tile4_matvec_down_accum_i64(
+                    &cb.down_cb_i8[block],
+                    &td[block][i1],
+                    &hqb_i32,
+                    w_q15,
+                    &mut r_base,
+                );
+                if cd_q15 != 0 {
+                    let hqd_i32: Vec<i32> = hqd.iter().map(|&v| v as i32).collect();
+                    tile4_matvec_down_accum_i64(
+                        &cb.down_cb_i8[block],
+                        &td[block][120 + i2],
+                        &hqd_i32,
+                        w_q15,
+                        &mut r_delta,
+                    );
+                }
+            } else if let (Some(ref hu), Some(ref hd)) = (&self.0.ham2_up, &self.0.ham2_down) {
+                ham2_matvec_acc_zphi(&hu[block][i1], &a, &mut u_base);
+                if cd_q15 != 0 {
+                    ham2_matvec_acc_zphi(&hu[block][120 + i2], &a, &mut u_delta);
+                } else {
+                    u_delta.fill(0);
+                }
+                let (_, hqb, hqd) =
+                    MoE2I2IExact::rot_up_q15_scaled(quats[i2], &u_base, &u_delta, cb_q15, cd_q15);
+                let hqb_i32: Vec<i32> = hqb.iter().map(|&v| v as i32).collect();
+                let t = ham2_fast_tables();
+                for rg in 0..(d >> 2) {
+                    let r0 = rg << 2;
+                    let acc4 = ham2_rowtile_acc_zphi(t, &hd[block][i1], rg, &hqb_i32);
+                    for dr in 0..4 {
+                        r_base[r0 + dr] += ((acc4[dr] >> 18) * w_q15) >> 15;
+                    }
+                }
+                if cd_q15 != 0 {
+                    let hqd_i32: Vec<i32> = hqd.iter().map(|&v| v as i32).collect();
+                    for rg in 0..(d >> 2) {
+                        let r0 = rg << 2;
+                        let acc4 = ham2_rowtile_acc_zphi(t, &hd[block][120 + i2], rg, &hqd_i32);
+                        for dr in 0..4 {
+                            r_delta[r0 + dr] += ((acc4[dr] >> 18) * w_q15) >> 15;
+                        }
+                    }
+                }
+            } else {
+                for r in 0..inter {
+                    u_base[r] = e8_row_acc(&self.0.e8_up[block][i1], r, &a);
+                    u_delta[r] = if cd_q15 != 0 {
+                        e8_row_acc(&self.0.e8_up[block][120 + i2], r, &a)
+                    } else {
+                        0
+                    };
+                }
+                let (_, hqb, hqd) =
+                    MoE2I2IExact::rot_up_q15_scaled(quats[i2], &u_base, &u_delta, cb_q15, cd_q15);
+                let hqb_i32: Vec<i32> = hqb.iter().map(|&v| v as i32).collect();
+                for i in 0..d {
+                    let sb = e8_row_acc(&self.0.e8_down[block][i1], i, &hqb_i32) >> 18;
+                    r_base[i] += (sb * w_q15) >> 15;
+                }
+                if cd_q15 != 0 {
+                    let hqd_i32: Vec<i32> = hqd.iter().map(|&v| v as i32).collect();
+                    for i in 0..d {
+                        let sd = e8_row_acc(&self.0.e8_down[block][120 + i2], i, &hqd_i32) >> 18;
+                        r_delta[i] += (sd * w_q15) >> 15;
+                    }
+                }
+            }
+        }
+
+        for i in 0..d {
+            state.expert_out[i] += ((r_base[i] * cb_q15 + r_delta[i] * cd_q15) >> 15) as i32;
         }
     }
 }
@@ -2059,22 +3022,39 @@ const SHA256_K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-pub fn sha256(data: &[u8]) -> [u8; 32] {
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let mut msg = data.to_vec();
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
+/// Streaming FIPS 180-4 SHA-256 hasher (`O(1)` RAM for multi-GB `.uort` shards).
+#[derive(Clone)]
+pub struct Sha256Hasher {
+    state: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_bytes: u64,
+}
+
+impl Default for Sha256Hasher {
+    fn default() -> Self {
+        Self::new()
     }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in msg.chunks_exact(64) {
+}
+
+impl Sha256Hasher {
+    pub fn new() -> Self {
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
+            ],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_bytes: 0,
+        }
+    }
+
+    #[inline]
+    fn compress_block(h: &mut [u32; 8], block: &[u8; 64]) {
         let mut w = [0u32; 64];
         for t in 0..16 {
-            w[t] = u32::from_be_bytes(chunk[4 * t..4 * t + 4].try_into().unwrap());
+            w[t] = u32::from_be_bytes(block[4 * t..4 * t + 4].try_into().unwrap());
         }
         for t in 16..64 {
             let s0 = w[t - 15].rotate_right(7) ^ w[t - 15].rotate_right(18) ^ (w[t - 15] >> 3);
@@ -2084,7 +3064,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
                 .wrapping_add(w[t - 7])
                 .wrapping_add(s1);
         }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
         for t in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ (!e & g);
@@ -2109,11 +3089,65 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
             h[i] = h[i].wrapping_add(*v);
         }
     }
-    let mut out = [0u8; 32];
-    for i in 0..8 {
-        out[4 * i..4 * i + 4].copy_from_slice(&h[i].to_be_bytes());
+
+    pub fn update(&mut self, mut data: &[u8]) {
+        self.total_bytes = self.total_bytes.wrapping_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                let blk = self.buf;
+                Self::compress_block(&mut self.state, &blk);
+                self.buf_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let blk: &[u8; 64] = data[..64].try_into().unwrap();
+            Self::compress_block(&mut self.state, blk);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
     }
-    out
+
+    pub fn finalize(mut self) -> [u8; 32] {
+        let bit_len = self.total_bytes.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            for b in &mut self.buf[self.buf_len..64] {
+                *b = 0;
+            }
+            let blk = self.buf;
+            Self::compress_block(&mut self.state, &blk);
+            self.buf_len = 0;
+        }
+        for b in &mut self.buf[self.buf_len..56] {
+            *b = 0;
+        }
+        self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let blk = self.buf;
+        Self::compress_block(&mut self.state, &blk);
+        let mut out = [0u8; 32];
+        for i in 0..8 {
+            out[4 * i..4 * i + 4].copy_from_slice(&self.state[i].to_be_bytes());
+        }
+        out
+    }
+
+    pub fn digest(data: &[u8]) -> [u8; 32] {
+        let mut h = Self::new();
+        h.update(data);
+        h.finalize()
+    }
+}
+
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    Sha256Hasher::digest(data)
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {

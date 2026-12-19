@@ -8,7 +8,7 @@
 
 use crate::s3_harmonics::S3PrimaryTables;
 use crate::weight_codes::Hopf2ICodebook;
-use crate::Q15_ONE;
+use crate::{isqrt_u64, Q15_ONE};
 
 pub const MOE_2I_SIZE: usize = 120;
 pub const MOE_2I2I_COUNT: usize = MOE_2I_SIZE * MOE_2I_SIZE; // 14,400
@@ -19,6 +19,7 @@ pub const MOE_2I2I_MICRO_INTER: usize = 64;
 pub const MOE_ROUTER_BIAS_CLAMP: f32 = 512.0;
 pub const INV_SQRT2_F32: f32 = std::f32::consts::FRAC_1_SQRT_2;
 pub const INV_SQRT2_Q15: i64 = 23_170;
+pub const MOE_QUATS_Q15_FNV1A32: u32 = 0x3926_a7ed;
 
 /// Exact addressable routed-MoE parameter count across `num_blocks`:
 /// `num_blocks × 14,400 × (micro_inter × d_model × 2)`.
@@ -545,12 +546,14 @@ impl MoE2I2IExact {
         y
     }
 
-    /// Integer `moe_2i2i_rot_up_kernel` match (`INV_SQRT2_Q15 = 23170`, `>> 31`):
+    /// Integer `moe_2i2i_rot_up_kernel` match (`c_base_q15`, `c_delta_q15`, `>> 31`, `c_delta_q15 == 0` skips rotation):
     /// returns `(saved_hidden, hq_base_i8, hq_delta_i8)`.
-    pub fn rot_up_q15(
+    pub fn rot_up_q15_scaled(
         q_q15: [i32; 4],
         u_base_i64: &[i64],
         u_delta_i64: &[i64],
+        c_base_q15: i64,
+        c_delta_q15: i64,
     ) -> (Vec<i32>, Vec<i8>, Vec<i8>) {
         let len = u_base_i64.len();
         assert_eq!(len, u_delta_i64.len());
@@ -578,21 +581,25 @@ impl MoE2I2IExact {
         let mut hq_delta = vec![0i8; len];
         for b in 0..(len / 4) {
             let o = b * 4;
-            let [u0, u1, u2, u3] = [
-                u_delta_i64[o],
-                u_delta_i64[o + 1],
-                u_delta_i64[o + 2],
-                u_delta_i64[o + 3],
-            ];
-            let r = [
-                (q0 * u0 - q1 * u1 - q2 * u2 - q3 * u3) >> 15,
-                (q1 * u0 + q0 * u1 - q3 * u2 + q2 * u3) >> 15,
-                (q2 * u0 + q3 * u1 + q0 * u2 - q1 * u3) >> 15,
-                (q3 * u0 - q2 * u1 + q1 * u2 + q0 * u3) >> 15,
-            ];
+            let r = if c_delta_q15 != 0 {
+                let [u0, u1, u2, u3] = [
+                    u_delta_i64[o],
+                    u_delta_i64[o + 1],
+                    u_delta_i64[o + 2],
+                    u_delta_i64[o + 3],
+                ];
+                [
+                    (q0 * u0 - q1 * u1 - q2 * u2 - q3 * u3) >> 15,
+                    (q1 * u0 + q0 * u1 - q3 * u2 + q2 * u3) >> 15,
+                    (q2 * u0 + q3 * u1 + q0 * u2 - q1 * u3) >> 15,
+                    (q3 * u0 - q2 * u1 + q1 * u2 + q0 * u3) >> 15,
+                ]
+            } else {
+                [0i64; 4]
+            };
             let mut hs = [0i64; 4];
             for j in 0..4 {
-                let ps = ((u_base_i64[o + j] + r[j]) * INV_SQRT2_Q15) >> 31;
+                let ps = (u_base_i64[o + j] * c_base_q15 + r[j] * c_delta_q15) >> 31;
                 let h = if ps > 0 { ps.min(4096) as i32 } else { 0 };
                 saved_hidden[o + j] = h;
                 hq_base[o + j] = q_pos(h);
@@ -610,6 +617,16 @@ impl MoE2I2IExact {
             }
         }
         (saved_hidden, hq_base, hq_delta)
+    }
+
+    /// Integer `moe_2i2i_rot_up_kernel` match (`INV_SQRT2_Q15 = 23170`, `>> 31`):
+    /// returns `(saved_hidden, hq_base_i8, hq_delta_i8)`.
+    pub fn rot_up_q15(
+        q_q15: [i32; 4],
+        u_base_i64: &[i64],
+        u_delta_i64: &[i64],
+    ) -> (Vec<i32>, Vec<i8>, Vec<i8>) {
+        Self::rot_up_q15_scaled(q_q15, u_base_i64, u_delta_i64, INV_SQRT2_Q15, INV_SQRT2_Q15)
     }
 
     /// Pure-integer Q15 routed-MoE forward matching `moe_2i2i_rot_up_kernel` (`INV_SQRT2_Q15`, `>> 31`)
@@ -1199,5 +1216,299 @@ mod tests {
             assert_eq!(h[k], expected);
             assert_eq!(hqb[k], hqd[k]);
         }
+
+        // Base-only mode (c_delta_q15 == 0) must ignore u_delta completely
+        let ud_wild = vec![1i64 << 28; 8];
+        let (hb_only, _, _) = MoE2I2IExact::rot_up_q15_scaled(moe.quats_q15[17], &ub, &ud_wild, 32_768, 0);
+        for k in 0..8 {
+            let expected = ((ub[k] * 32_768) >> 31) as i32;
+            assert_eq!(hb_only[k], expected);
+        }
+    }
+
+    #[test]
+    fn stage3c_moe_2i2i_route_q12_determinism_ties_and_rational_bounds() {
+        let ro_dim = 64usize;
+        let half = ro_dim / 2;
+        let mut rng = Lcg(0x0212_1012_2026);
+        let w_r1: Vec<f32> = (0..MOE_2I_SIZE * half).map(|_| rng.next_f32() * 0.5).collect();
+        let w_r2: Vec<f32> = (0..MOE_2I_SIZE * half).map(|_| rng.next_f32() * 0.5).collect();
+        let b1: Vec<f32> = (0..MOE_2I_SIZE).map(|i| (i as f32 - 60.0) * 0.01).collect();
+        let b2: Vec<f32> = (0..MOE_2I_SIZE).map(|i| (60.0 - i as f32) * 0.01).collect();
+        let blk = MoE2I2IBlockParams::from_f32(ro_dim, &w_r1, &w_r2, &b1, &b2).unwrap();
+        let params = MoE2I2IParams {
+            version: 1,
+            ro_dim: ro_dim as u32,
+            micro_inter: 64,
+            c_base_q15: INV_SQRT2_Q15 as u32,
+            c_delta_q15: INV_SQRT2_Q15 as u32,
+            blocks: vec![blk.clone()],
+        };
+        assert!(params.validate(1, 64).is_ok());
+        assert_eq!(MoE2I2IParams::trailer_bytes(1, ro_dim), 24 + (240 * 64 + 960));
+
+        let h_i8: Vec<i8> = (0..ro_dim).map(|j| (((j as i32 * 7) % 15) - 7) as i8).collect();
+        let r1 = moe_2i2i_route_q12(&blk, &h_i8);
+        let r2 = moe_2i2i_route_q12(&blk, &h_i8);
+        assert_eq!(r1, r2);
+        let sum_w: i32 = r1.weights_q15.iter().sum();
+        assert!(sum_w > 0 && sum_w <= Q15_ONE);
+        assert!(r1.weights_q15.iter().all(|&w| w > 0 && w <= 16_384));
+
+        // Exact lowest-index tie-breaking when weights and biases are all zero
+        let zero_blk = MoE2I2IBlockParams::zeros(ro_dim).unwrap();
+        let r_tie = moe_2i2i_route_q12(&zero_blk, &h_i8);
+        assert_eq!(
+            r_tie.pairs,
+            [(0, 0), (0, 1), (0, 2), (0, 3), (1, 0), (1, 1)]
+        );
+    }
+}
+
+/// Pure-integer per-block parameters for Product-Key `2I × 2I` routing (`Q12` weights & biases, zero floats).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoE2I2IBlockParams {
+    pub ro_dim: usize,
+    pub w_r1_q12: Vec<i16>, // [120 * (ro_dim / 2)]
+    pub w_r2_q12: Vec<i16>, // [120 * (ro_dim / 2)]
+    pub b1_q12: Vec<i32>,   // [120]
+    pub b2_q12: Vec<i32>,   // [120]
+}
+
+impl MoE2I2IBlockParams {
+    pub fn zeros(ro_dim: usize) -> Result<Self, String> {
+        if ro_dim == 0 || ro_dim % 2 != 0 {
+            return Err(format!("MoE2I2IBlockParams ro_dim ({ro_dim}) must be non-zero even"));
+        }
+        let half = ro_dim / 2;
+        Ok(Self {
+            ro_dim,
+            w_r1_q12: vec![0i16; MOE_2I_SIZE * half],
+            w_r2_q12: vec![0i16; MOE_2I_SIZE * half],
+            b1_q12: vec![0i32; MOE_2I_SIZE],
+            b2_q12: vec![0i32; MOE_2I_SIZE],
+        })
+    }
+
+    pub fn from_f32(
+        ro_dim: usize,
+        w_r1: &[f32],
+        w_r2: &[f32],
+        b1: &[f32],
+        b2: &[f32],
+    ) -> Result<Self, String> {
+        if ro_dim == 0 || ro_dim % 2 != 0 {
+            return Err(format!("MoE2I2IBlockParams ro_dim ({ro_dim}) must be non-zero even"));
+        }
+        let half = ro_dim / 2;
+        if w_r1.len() != MOE_2I_SIZE * half || w_r2.len() != MOE_2I_SIZE * half {
+            return Err("MoE2I2IBlockParams::from_f32 router weight len mismatch".to_string());
+        }
+        if b1.len() != MOE_2I_SIZE || b2.len() != MOE_2I_SIZE {
+            return Err("MoE2I2IBlockParams::from_f32 router bias len mismatch".to_string());
+        }
+        let q12_i16 = |v: f32| -> i16 {
+            ((v as f64) * 4096.0).round().clamp(-32_767.0, 32_767.0) as i16
+        };
+        let q12_i32 = |v: f32| -> i32 {
+            ((v as f64) * 4096.0)
+                .round()
+                .clamp(i32::MIN as f64, i32::MAX as f64) as i32
+        };
+        Ok(Self {
+            ro_dim,
+            w_r1_q12: w_r1.iter().map(|&v| q12_i16(v)).collect(),
+            w_r2_q12: w_r2.iter().map(|&v| q12_i16(v)).collect(),
+            b1_q12: b1.iter().map(|&v| q12_i32(v)).collect(),
+            b2_q12: b2.iter().map(|&v| q12_i32(v)).collect(),
+        })
+    }
+
+    pub fn validate(&self, block_idx: usize) -> Result<(), String> {
+        if self.ro_dim == 0 || self.ro_dim % 2 != 0 {
+            return Err(format!(
+                "moe_2i2i block {block_idx}: ro_dim ({}) must be non-zero even",
+                self.ro_dim
+            ));
+        }
+        let half = self.ro_dim / 2;
+        if self.w_r1_q12.len() != MOE_2I_SIZE * half || self.w_r2_q12.len() != MOE_2I_SIZE * half {
+            return Err(format!("moe_2i2i block {block_idx}: w_r1/w_r2 length mismatch"));
+        }
+        if self.b1_q12.len() != MOE_2I_SIZE || self.b2_q12.len() != MOE_2I_SIZE {
+            return Err(format!("moe_2i2i block {block_idx}: b1/b2 length mismatch"));
+        }
+        Ok(())
+    }
+}
+
+/// Container-level pure-integer parameters for `--moe-2i2i` (`UORL v10` trailer).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoE2I2IParams {
+    pub version: u32,
+    pub ro_dim: u32,
+    pub micro_inter: u32,
+    pub c_base_q15: u32,
+    pub c_delta_q15: u32,
+    pub blocks: Vec<MoE2I2IBlockParams>,
+}
+
+impl MoE2I2IParams {
+    pub const fn trailer_bytes(num_blocks: usize, ro_dim: usize) -> u64 {
+        24u64 + (num_blocks as u64) * (240u64 * (ro_dim as u64) + 960u64)
+    }
+
+    pub fn validate(&self, num_blocks: usize, expert_inter: usize) -> Result<(), String> {
+        if self.version != 1 {
+            return Err(format!("moe_2i2i unsupported version {}", self.version));
+        }
+        if self.ro_dim == 0 || self.ro_dim % 2 != 0 {
+            return Err(format!("moe_2i2i bad ro_dim {}", self.ro_dim));
+        }
+        if self.micro_inter as usize != expert_inter
+            || self.micro_inter == 0
+            || self.micro_inter % 4 != 0
+        {
+            return Err(format!(
+                "moe_2i2i micro_inter {} != expert_inter {expert_inter}",
+                self.micro_inter
+            ));
+        }
+        if self.c_base_q15 > 32_768 || self.c_delta_q15 > 32_768 {
+            return Err(format!(
+                "moe_2i2i c_base_q15={} / c_delta_q15={} > 32768",
+                self.c_base_q15, self.c_delta_q15
+            ));
+        }
+        if self.blocks.len() != num_blocks {
+            return Err(format!(
+                "moe_2i2i blocks {} != num_blocks {num_blocks}",
+                self.blocks.len()
+            ));
+        }
+        for (b, blk) in self.blocks.iter().enumerate() {
+            if blk.ro_dim != self.ro_dim as usize {
+                return Err(format!(
+                    "moe_2i2i block {b}: ro_dim {} != {}",
+                    blk.ro_dim, self.ro_dim
+                ));
+            }
+            blk.validate(b)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoE2I2IRouteQ12 {
+    pub pairs: [(usize, usize); MOE_2I2I_ACTIVE_K],
+    pub sel_q12: [i64; MOE_2I2I_ACTIVE_K],
+    pub aff_q12: [i64; MOE_2I2I_ACTIVE_K],
+    pub weights_q15: [i32; MOE_2I2I_ACTIVE_K],
+}
+
+#[inline]
+fn select_top4_i64(scores: &[i64; MOE_2I_SIZE]) -> [(usize, i64); MOE_2I2I_TOP_K1] {
+    let mut best = [(usize::MAX, i64::MIN); MOE_2I2I_TOP_K1];
+    for (idx, &sc) in scores.iter().enumerate() {
+        for slot in 0..MOE_2I2I_TOP_K1 {
+            if sc > best[slot].1 || (sc == best[slot].1 && idx < best[slot].0) {
+                for j in (slot + 1..MOE_2I2I_TOP_K1).rev() {
+                    best[j] = best[j - 1];
+                }
+                best[slot] = (idx, sc);
+                break;
+            }
+        }
+    }
+    best
+}
+
+/// Pure-integer Product-Key `2I × 2I` router (zero floats!):
+/// `sqrt_half_q8 = isqrt_u64((half as u64) << 16)`, `denom = 3 * sqrt_half_q8`,
+/// `raw_q12[side][i] = (dot_i64 << 8) / denom`, `sel_q12 = raw_q12 + b_q12`,
+/// top-`4 × 4` -> top-`6`, pure-integer rational Q15 weights.
+pub fn moe_2i2i_route_q12(blk: &MoE2I2IBlockParams, h_i8: &[i8]) -> MoE2I2IRouteQ12 {
+    let ro_dim = blk.ro_dim;
+    let half = ro_dim / 2;
+    assert!(h_i8.len() >= ro_dim, "h_i8 len {} < ro_dim {ro_dim}", h_i8.len());
+    let sqrt_half_q8 = isqrt_u64((half as u64) << 16) as i64;
+    let denom = 3 * sqrt_half_q8.max(1);
+
+    let mut raw0 = [0i64; MOE_2I_SIZE];
+    let mut raw1 = [0i64; MOE_2I_SIZE];
+    let mut sel0 = [0i64; MOE_2I_SIZE];
+    let mut sel1 = [0i64; MOE_2I_SIZE];
+
+    let h0 = &h_i8[..half];
+    let h1 = &h_i8[half..ro_dim];
+    for i in 0..MOE_2I_SIZE {
+        let off = i * half;
+        let mut d0 = 0i64;
+        let mut d1 = 0i64;
+        for j in 0..half {
+            d0 += (blk.w_r1_q12[off + j] as i64) * (h0[j] as i64);
+            d1 += (blk.w_r2_q12[off + j] as i64) * (h1[j] as i64);
+        }
+        raw0[i] = (d0 << 8) / denom;
+        raw1[i] = (d1 << 8) / denom;
+        sel0[i] = raw0[i] + (blk.b1_q12[i] as i64);
+        sel1[i] = raw1[i] + (blk.b2_q12[i] as i64);
+    }
+
+    let top0 = select_top4_i64(&sel0);
+    let top1 = select_top4_i64(&sel1);
+
+    let mut best_pairs = [((usize::MAX, usize::MAX), i64::MIN); MOE_2I2I_ACTIVE_K];
+    for &(i1, s1) in &top0 {
+        for &(i2, s2) in &top1 {
+            let sc = s1 + s2;
+            let pair = (i1, i2);
+            for slot in 0..MOE_2I2I_ACTIVE_K {
+                if sc > best_pairs[slot].1
+                    || (sc == best_pairs[slot].1 && pair < best_pairs[slot].0)
+                {
+                    for j in (slot + 1..MOE_2I2I_ACTIVE_K).rev() {
+                        best_pairs[j] = best_pairs[j - 1];
+                    }
+                    best_pairs[slot] = (pair, sc);
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut pairs = [(0usize, 0usize); MOE_2I2I_ACTIVE_K];
+    let mut sel_q12 = [0i64; MOE_2I2I_ACTIVE_K];
+    let mut aff_q12 = [0i64; MOE_2I2I_ACTIVE_K];
+    let mut aff_sum = 0i64;
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        let (i1, i2) = best_pairs[k].0;
+        pairs[k] = (i1, i2);
+        sel_q12[k] = best_pairs[k].1;
+        let aff = raw0[i1] + raw1[i2];
+        aff_q12[k] = aff;
+        aff_sum += aff;
+    }
+
+    let mean_q12 = aff_sum / (MOE_2I2I_ACTIVE_K as i64);
+    let mut u_q16 = [0i64; MOE_2I2I_ACTIVE_K];
+    let mut sum_u_q16 = 0i64;
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        let z_q8 = ((aff_q12[k] - mean_q12) >> 4).clamp(-512, 512);
+        let uk = (4i64 << 16) + (z_q8 << 9) + ((z_q8 * z_q8) >> 1);
+        u_q16[k] = uk;
+        sum_u_q16 += uk;
+    }
+    let mut weights_q15 = [0i32; MOE_2I2I_ACTIVE_K];
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        weights_q15[k] = ((u_q16[k] * (Q15_ONE as i64)) / sum_u_q16) as i32;
+    }
+
+    MoE2I2IRouteQ12 {
+        pairs,
+        sel_q12,
+        aff_q12,
+        weights_q15,
     }
 }

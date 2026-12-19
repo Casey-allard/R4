@@ -10,7 +10,16 @@
 
 import { getHopf2ICodebook } from './geometricWeightCodes.ts';
 import { float16BitsToFloat32, float32ToFloat16Bits } from './incrementalDecoder.ts';
-import { sha256HexSyncV10 } from './uorlV10E8.ts';
+import {
+  B4_PERM_COUNT,
+  B4_TABLES_FNV1A32,
+  DEFAULT_TILE4_CODEBOOK_K,
+  E8_MAX_GROUP_SCALE,
+  TILE4_ELEMS,
+  TILE4_GROUP_SLOTS,
+  sha256HexSyncV10,
+  unpackSlot4x4,
+} from './uorlV10E8.ts';
 import {
   DEFAULT_HOT_CACHE_BUDGET_BYTES,
   OpfsChunkPager,
@@ -30,6 +39,8 @@ export const UOR_TILE_ELEMENTS = UOR_TILE_DIM * UOR_TILE_DIM; // 64 weights/tile
 export const UOR_ADDR_MAX_TILES = 65536;
 export const UOR_ADDR_CONTAINER_MAGIC = 0x554f5254; // 'UORT'
 export const UOR_ADDR_CONTAINER_VERSION = 1;
+export const UORT_V2_VERSION = 2;
+export const UORT_V2_HEADER_BYTES = 40;
 
 // ============================================================================
 // 1. EXACT 2I ⊂ S³ CAYLEY WORD-DISTANCE TABLE (120 × 120, DIAMETER 5)
@@ -774,4 +785,240 @@ export async function loadTileBankFromOpfs(
 ): Promise<UorAddrTileBank> {
   const { bank } = await loadTileBankWithStatsFromOpfs(packageId, opts);
   return bank;
+}
+
+// ============================================================================
+// 3. `UORT v2` (4x4 B_4, 1.125 bpw) NVMe SHARD VERIFIER & OPFS PAGER LOADER
+// ============================================================================
+
+export interface UorAddrV2Header {
+  readonly domainId: number;
+  readonly numBlocks: number;
+  readonly dModel: number;
+  readonly microInter: number;
+  readonly kTiles: number;
+  readonly nExperts: number;
+  readonly b4Fnv1a32: number;
+  readonly flags: number;
+}
+
+export interface UorAddrV2Shard {
+  readonly header: UorAddrV2Header;
+  readonly groupsPerMatrix: number;
+  readonly totalMatrices: number;
+  readonly totalGroups: number;
+  readonly nonzeroSlots: number;
+  readonly sha256Hex: string;
+  readonly upCbI8: Int8Array[];
+  readonly downCbI8: Int8Array[];
+  /** Raw planes view pointing into the input buffer (`byteLength = totalMatrices * groupsPerMatrix * 36`). */
+  readonly planesOffset: number;
+  readonly planesBytes: number;
+  readonly rawBytes: Uint8Array;
+}
+
+/** Fast magic + version sniff for `UORT v2` (`4x4 B_4`) NVMe shards. */
+export function isUorAddrTileBankV2Buffer(rawBytes: Uint8Array): boolean {
+  if (rawBytes.byteLength < UORT_V2_HEADER_BYTES + 32) return false;
+  const dv = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  return (
+    dv.getUint32(0, true) === UOR_ADDR_CONTAINER_MAGIC &&
+    dv.getUint32(4, true) === UORT_V2_VERSION
+  );
+}
+
+/**
+ * Parses and verifies a `UORT v2` (`4x4 B_4`, `1.125 bpw`) shard matching
+ * `uor_r4_core::p2d_nvme_bank::verify_uort_v2_shard` bit-for-bit:
+ *  - 40-byte LE header (`magic='UORT', version=2, b4_fnv1a32=0x93c9ad25, flags=0`)
+ *  - Exact byte length `40 + nb * 2 * kTiles * 16 + nb * nExperts * 2 * gpm * 36 + 32`
+ *  - No `-128` in any codebook byte
+ *  - Every group `g <= 32767`, every slot `tid < kTiles && perm_id < 24`, canonical zeros
+ *  - Trailing 32-byte binary SHA-256 over all preceding bytes.
+ */
+export function parseAndVerifyUorAddrV2Buffer(rawBytes: Uint8Array): UorAddrV2Shard {
+  const fileLen = rawBytes.byteLength;
+  if (fileLen < UORT_V2_HEADER_BYTES + 32) {
+    throw new Error(`Truncated UORT v2 shard (${fileLen} bytes)`);
+  }
+
+  const dv = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  const magic = dv.getUint32(0, true);
+  const version = dv.getUint32(4, true);
+  const domainId = dv.getUint32(8, true);
+  const numBlocks = dv.getUint32(12, true);
+  const dModel = dv.getUint32(16, true);
+  const microInter = dv.getUint32(20, true);
+  const kTiles = dv.getUint32(24, true);
+  const nExperts = dv.getUint32(28, true);
+  const b4Fnv1a32 = dv.getUint32(32, true);
+  const flags = dv.getUint32(36, true);
+
+  if (magic !== UOR_ADDR_CONTAINER_MAGIC || version !== UORT_V2_VERSION) {
+    throw new Error(`Invalid UORT v2 magic/version (0x${magic.toString(16)} v${version})`);
+  }
+  if (b4Fnv1a32 !== B4_TABLES_FNV1A32) {
+    throw new Error(
+      `UORT v2 b4_fnv1a32 mismatch: got 0x${b4Fnv1a32.toString(16)}, want 0x${B4_TABLES_FNV1A32.toString(16)}`
+    );
+  }
+  if (flags !== 0) {
+    throw new Error(`Unknown UORT v2 flags 0x${flags.toString(16)}`);
+  }
+  if (kTiles < 1 || kTiles > DEFAULT_TILE4_CODEBOOK_K) {
+    throw new Error(`Invalid UORT v2 k_tiles=${kTiles}`);
+  }
+  if (
+    numBlocks === 0 ||
+    nExperts === 0 ||
+    dModel === 0 ||
+    microInter === 0 ||
+    dModel % 64 !== 0 ||
+    microInter % 64 !== 0
+  ) {
+    throw new Error(
+      `Invalid UORT v2 shape nb=${numBlocks} ne=${nExperts} d=${dModel} inter=${microInter}`
+    );
+  }
+
+  const groupsPerMatrix = (microInter >>> 2) * (dModel >>> 6);
+  const totalMatrices = numBlocks * nExperts * 2;
+  const totalGroups = totalMatrices * groupsPerMatrix;
+  const cbTileBytes = kTiles * TILE4_ELEMS;
+  const cbBytes = numBlocks * 2 * cbTileBytes;
+  const planesBytes = totalGroups * 36;
+  const expectedLen = UORT_V2_HEADER_BYTES + cbBytes + planesBytes + 32;
+  if (fileLen !== expectedLen) {
+    throw new Error(`UORT v2 shard size ${fileLen} != expected ${expectedLen}`);
+  }
+
+  const payloadEnd = fileLen - 32;
+  const expectedSha = sha256HexSyncV10(rawBytes.subarray(0, payloadEnd));
+  let actualSha = '';
+  for (let i = 0; i < 32; i++) {
+    actualSha += rawBytes[payloadEnd + i].toString(16).padStart(2, '0');
+  }
+  if (actualSha !== expectedSha) {
+    throw new Error(`UORT v2 shard SHA-256 mismatch (expected ${expectedSha}, got ${actualSha})`);
+  }
+
+  // Codebooks
+  const upCbI8: Int8Array[] = [];
+  const downCbI8: Int8Array[] = [];
+  let cursor = UORT_V2_HEADER_BYTES;
+  for (let b = 0; b < numBlocks; b++) {
+    const up = new Int8Array(rawBytes.slice(cursor, cursor + cbTileBytes).buffer);
+    cursor += cbTileBytes;
+    const dn = new Int8Array(rawBytes.slice(cursor, cursor + cbTileBytes).buffer);
+    cursor += cbTileBytes;
+    for (let i = 0; i < cbTileBytes; i++) {
+      if (up[i] === -128 || dn[i] === -128) {
+        throw new Error(`UORT v2 codebook block ${b}: forbidden -128 entry`);
+      }
+    }
+    upCbI8.push(up);
+    downCbI8.push(dn);
+  }
+
+  // Planes canonical check: per matrix, idx[32*n], q[2*n], g[2*n]
+  const planesOffset = cursor;
+  const n = groupsPerMatrix;
+  let nonzeroSlots = 0;
+  for (let mIdx = 0; mIdx < totalMatrices; mIdx++) {
+    const idxOff = cursor;
+    const qOff = idxOff + 32 * n;
+    const gOff = qOff + 2 * n;
+    cursor = gOff + 2 * n;
+    for (let gi = 0; gi < n; gi++) {
+      const gVal = dv.getUint16(gOff + 2 * gi, true);
+      if (gVal > E8_MAX_GROUP_SCALE) {
+        throw new Error(`UORT v2 matrix ${mIdx} group ${gi}: g=${gVal} > ${E8_MAX_GROUP_SCALE}`);
+      }
+      const qMask = dv.getUint16(qOff + 2 * gi, true);
+      let anyNz = false;
+      for (let s = 0; s < TILE4_GROUP_SLOTS; s++) {
+        const lo = dv.getUint16(idxOff + 32 * gi + 2 * s, true);
+        const qHi = (qMask >>> s) & 1;
+        const [tid, permId, signMask, qTile] = unpackSlot4x4(lo | (qHi << 16));
+        if (tid >= kTiles || permId >= B4_PERM_COUNT) {
+          throw new Error(
+            `UORT v2 matrix ${mIdx} group ${gi} slot ${s}: tid=${tid} perm=${permId} out of range`
+          );
+        }
+        if (qTile === 0) {
+          if (tid !== 0 || permId !== 0 || signMask !== 0) {
+            throw new Error(
+              `UORT v2 matrix ${mIdx} group ${gi} slot ${s}: non-canonical zero slot`
+            );
+          }
+        } else {
+          anyNz = true;
+          nonzeroSlots++;
+        }
+      }
+      if ((gVal === 0) !== !anyNz) {
+        throw new Error(
+          `UORT v2 matrix ${mIdx} group ${gi}: inconsistent g=${gVal} vs anyNz=${anyNz}`
+        );
+      }
+    }
+  }
+
+  return {
+    header: {
+      domainId,
+      numBlocks,
+      dModel,
+      microInter,
+      kTiles,
+      nExperts,
+      b4Fnv1a32,
+      flags,
+    },
+    groupsPerMatrix,
+    totalMatrices,
+    totalGroups,
+    nonzeroSlots,
+    sha256Hex: expectedSha,
+    upCbI8,
+    downCbI8,
+    planesOffset,
+    planesBytes,
+    rawBytes,
+  };
+}
+
+/**
+ * Loads and verifies either a `UORT v2` (`4x4 B_4`) shard from OPFS via `OpfsChunkPager`.
+ */
+export async function loadUorAddrV2ShardFromOpfs(
+  packageId: string,
+  opts?: { backend?: OpfsBackendAdapter; maxHotBytes?: number; pager?: OpfsChunkPager }
+): Promise<{
+  shard: UorAddrV2Shard;
+  pkg: OpfsStoredPackage;
+  pagerStats: OpfsChunkPagerStats;
+  verifyMs: number;
+}> {
+  const t0 = performance.now();
+  const pager =
+    opts?.pager ??
+    new OpfsChunkPager({
+      backend: opts?.backend,
+      maxHotBytes: opts?.maxHotBytes ?? DEFAULT_HOT_CACHE_BUDGET_BYTES,
+      verifyHashes: true,
+    });
+  const { pkg, bytes, pagerStats } = await loadPackageBytesFromOpfs(packageId, {
+    backend: opts?.backend,
+    verifyHashes: true,
+    pager,
+  });
+  const shard = parseAndVerifyUorAddrV2Buffer(bytes);
+  const verifyMs = Number(Math.max(0.01, performance.now() - t0).toFixed(2));
+  return {
+    shard,
+    pkg,
+    pagerStats: pagerStats ?? pager.getStats(),
+    verifyMs,
+  };
 }
