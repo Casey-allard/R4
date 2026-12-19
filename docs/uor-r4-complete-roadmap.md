@@ -184,8 +184,11 @@ The browser's `2–4 GB` WASM/WebGPU limit is a **RAM/buffer cap**, not a storag
    - Gate backward passes with the cubic rational gate so predictable tokens already solved by the `L=1` trunk skip 70–80% of backward work, combined with top-K teacher logit/state distillation (**10×–30×** token efficiency over raw pretraining).
 
 ### Phase 2 Gate Progression (Receipt Required Before Locking Each Lever)
-- **P2-A:** Surprise-gated sparse backprop achieves matched held-out BPB & recall vs locked AdamW baseline with **≥ 2.5× wall-clock speedup** on `wick`.
-- **P2-B:** Function-preserving Lie/harmonic growth (`L=1 → 2 → 4`) beats full-from-step-0 AdamW at equal 4090 GPU-hours.
+- **P2-A [`VERIFIED — PARTIAL vs 2.5× TIME-TO-BPB BAR` (`aa8028d`, [REPORT.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/experiments/wick-logs/p2a-surprise/REPORT.md))]:**
+  - SMEM `uor_addr4_codebook_bwd_accum` (**`29.5 → 1.37 ms/step`, `21.5×`**) + 16-tok tiled `moe_2i2i_route` (**`28.6 → 10.6 ms/step`, `2.7×`**) + window-compacted sparse backprop (`0` NaN, `0/0/0/0` fuses, `0` P13 spills, `0` FP ops in PTX across 17 serving kernels, `--verify-p2a` `PASS`).
+  - **Raw throughput & equal-wall-clock Val:** `H2-S3P keep=0.333` **`92.1k–92.6k tok/s` (`1.84×–1.85×`)**, **`Val=3.2344`** (`-0.0577` vs `3.2921` in `466.9s` vs `491.5s`); `S3C-Full-v2 keep=0.25` **`70.2k tok/s` (`2.28×`)**, **`Val=3.2930`** (`-0.0576` vs `3.3506` in `788.2s` vs `799.2s` — beats `E8 v10` `3.3009` in `0.0188` eff bpw!).
+  - **Honest gate outcome:** Real time-to-baseline-NLL speedup is **`1.18×–1.19×`** (short of `≥ 2.5×`), and equal-compute **`RandomNull` beat `TopSurprise` on EVERY matched checkpoint** (`H2@3500`: `3.2344` vs `3.2393`; `S3C@2000`: `3.6048` vs `3.6777`) — unbiased random-window subsampling wins early pretraining while `TopSurprise` stays available for low-loss refinement.
+- **P2-B:** Function-preserving Lie/harmonic growth (`L=1 → 2 → 4 → 8`) beats full-from-step-0 AdamW at equal 4090 GPU-hours.
 - **P2-C:** Chunkwise-parallel + discrete Cayley-hop / low-state optimizer replaces FP32 AdamW shadows within target BPB parity and cuts optimizer VRAM by **≥ 4×**.
 - **P2-D:** One-pass `UOR-ADDR` NVMe manifold population + core reasoning fine-tuning reaches multi-billion / 1T-addressable domain coverage inside **≤ 24 hours on a single RTX 4090**, verified bit-exact in Studio's OPFS streaming runtime.
 

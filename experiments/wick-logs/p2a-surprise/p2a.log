@@ -1,0 +1,26 @@
+=== 2026-12-19T06:36:40Z P2-A 4-Arm Equal-Wall-Clock Bake-Off start | head=aa8028d
+--- 2026-12-19T06:36:40Z Launching arm P2A-H2-Keep33-Surprise (stop=3500 | --weight-code hopf2i-ham2 --s3-primary --s3-bandlimit 1 --tc-trunk --surprise-bwd-keep 0.333 --surprise-bwd-win 512)
+  arm P2A-H2-Keep33-Surprise DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 3500 steps (43.01M tokens, next_cursor=43008000) in 464.7s (92552 train tok/s) | train NLL 8.4419 -> 2.7840 | val NLL 8.4395 -> 3.2393
+  [VAL   step=2000/20000] NLL=3.5017 | BPT=5.052 | est_BPB=2.720 (vs Uni=-1.989, Bi=-0.397) | Serve_Top1=33.67% (n=64926)
+  [VAL   step=3500/20000] NLL=3.2393 | BPT=4.673 | est_BPB=2.516 (vs Uni=-2.193, Bi=-0.601) | Serve_Top1=37.09% (n=64926)
+  
+--- 2026-12-19T06:44:40Z Launching arm P2A-H2-Keep33-Random (stop=3500 | --weight-code hopf2i-ham2 --s3-primary --s3-bandlimit 1 --tc-trunk --surprise-bwd-keep 0.333 --surprise-bwd-win 512 --surprise-bwd-random)
+  arm P2A-H2-Keep33-Random DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 3500 steps (43.01M tokens, next_cursor=43008000) in 466.9s (92104 train tok/s) | train NLL 8.4419 -> 2.5105 | val NLL 8.4395 -> 3.2344
+  [VAL   step=2000/20000] NLL=3.4851 | BPT=5.028 | est_BPB=2.707 (vs Uni=-2.002, Bi=-0.410) | Serve_Top1=34.34% (n=64926)
+  [VAL   step=3500/20000] NLL=3.2344 | BPT=4.666 | est_BPB=2.513 (vs Uni=-2.197, Bi=-0.605) | Serve_Top1=37.79% (n=64926)
+  
+--- 2026-12-19T06:52:41Z Launching arm P2A-S3C-Keep25-Surprise (stop=4500 | --weight-code uor-addr-tile4 --moe-2i2i --s3-primary --s3-bandlimit 1 --tc-trunk --surprise-bwd-keep 0.25 --surprise-bwd-win 512)
+  arm P2A-S3C-Keep25-Surprise DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 4500 steps (55.30M tokens, next_cursor=55296000) in 788.2s (70153 train tok/s) | train NLL 8.4421 -> 3.0398 | val NLL 8.4401 -> 3.2930
+  [VAL   step=2000/20000] NLL=3.6777 | BPT=5.306 | est_BPB=2.857 (vs Uni=-1.853, Bi=-0.260) | Serve_Top1=31.15% (n=64926)
+  [VAL   step=4500/20000] NLL=3.2930 | BPT=4.751 | est_BPB=2.558 (vs Uni=-2.152, Bi=-0.559) | Serve_Top1=36.26% (n=64926)
+  
+--- 2026-12-19T07:06:11Z Launching arm P2A-S3C-Keep25-Random (stop=2000 | --weight-code uor-addr-tile4 --moe-2i2i --s3-primary --s3-bandlimit 1 --tc-trunk --surprise-bwd-keep 0.25 --surprise-bwd-win 512 --surprise-bwd-random)
+  arm P2A-S3C-Keep25-Random DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 356.9s (68852 train tok/s) | train NLL 8.4421 -> 3.2165 | val NLL 8.4401 -> 3.6048
+  [VAL   step=2000/20000] NLL=3.6048 | BPT=5.201 | est_BPB=2.800 (vs Uni=-1.909, Bi=-0.317) | Serve_Top1=32.73% (n=64926)
+  [VAL   step=2000/20000] NLL=3.6048 | BPT=5.201 | est_BPB=2.800 (vs Uni=-1.909, Bi=-0.317) | Serve_Top1=32.73% (n=64926)
+  
+=== 2026-12-19T07:12:41Z P2A_BAKEOFF_DONE ===
