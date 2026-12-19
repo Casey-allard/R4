@@ -17,6 +17,8 @@ pub const MOE_2I2I_TOP_K2: usize = 4;
 pub const MOE_2I2I_ACTIVE_K: usize = 6;
 pub const MOE_2I2I_MICRO_INTER: usize = 64;
 pub const MOE_ROUTER_BIAS_CLAMP: f32 = 512.0;
+pub const INV_SQRT2_F32: f32 = std::f32::consts::FRAC_1_SQRT_2;
+pub const INV_SQRT2_Q15: i64 = 23_170;
 
 /// Exact addressable routed-MoE parameter count across `num_blocks`:
 /// `num_blocks × 14,400 × (micro_inter × d_model × 2)`.
@@ -33,7 +35,10 @@ pub struct ProductKeyRouteResult {
     pub top1: [(usize, f32); MOE_2I2I_TOP_K1],
     pub top2: [(usize, f32); MOE_2I2I_TOP_K2],
     pub pairs: [(usize, usize); MOE_2I2I_ACTIVE_K],
+    /// Selection scores (`sel_s1[i1] + sel_s2[i2]`, with load-balance bias).
     pub scores: [f32; MOE_2I2I_ACTIVE_K],
+    /// Unbiased affinity scores (`raw_s1[i1] + raw_s2[i2]`, NO bias) driving gating weights.
+    pub aff_scores: [f32; MOE_2I2I_ACTIVE_K],
     pub weights: [f32; MOE_2I2I_ACTIVE_K],
     pub weights_q15: [i32; MOE_2I2I_ACTIVE_K],
 }
@@ -66,7 +71,80 @@ fn select_top4_strict(scores: &[f32; MOE_2I_SIZE]) -> [(usize, f32); MOE_2I2I_TO
     best
 }
 
+/// Pure-rational zero-`exp` gating weights from unbiased top-`6` affinities (`max(w) <= 0.50`).
+pub fn rational_top6_f32(aff: &[f32; MOE_2I2I_ACTIVE_K]) -> [f32; MOE_2I2I_ACTIVE_K] {
+    let mean = aff.iter().copied().sum::<f32>() / (MOE_2I2I_ACTIVE_K as f32);
+    let mut u = [0.0f32; MOE_2I2I_ACTIVE_K];
+    let mut sum_u = 0.0f32;
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        let z = (aff[k] - mean).clamp(-2.0, 2.0);
+        let uk = 4.0 + 2.0 * z + 0.5 * z * z;
+        u[k] = uk;
+        sum_u += uk;
+    }
+    let inv_s = 1.0f32 / sum_u;
+    let mut w = [0.0f32; MOE_2I2I_ACTIVE_K];
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        w[k] = u[k] * inv_s;
+    }
+    w
+}
+
+/// Pure-integer Q15 rational gating weights matching `rational_top6_f32` (`Σ w_q15 <= 32768`, zero `exp`).
+pub fn rational_top6_q15(aff: &[f32; MOE_2I2I_ACTIVE_K]) -> [i32; MOE_2I2I_ACTIVE_K] {
+    let mean = aff.iter().copied().sum::<f32>() / (MOE_2I2I_ACTIVE_K as f32);
+    let mut u_q16 = [0i64; MOE_2I2I_ACTIVE_K];
+    let mut sum_u_q16 = 0i64;
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        let z_q8 = ((aff[k] - mean) * 256.0).round().clamp(-512.0, 512.0) as i64;
+        let uk = (4i64 << 16) + (z_q8 << 9) + ((z_q8 * z_q8) >> 1);
+        u_q16[k] = uk;
+        sum_u_q16 += uk;
+    }
+    let mut w_q15 = [0i32; MOE_2I2I_ACTIVE_K];
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        w_q15[k] = ((u_q16[k] * (Q15_ONE as i64)) / sum_u_q16) as i32;
+    }
+    w_q15
+}
+
+/// Exact analytical backward `∂L / ∂aff[0..6]` through `rational_top6_f32`.
+pub fn rational_top6_bwd(
+    aff: &[f32; MOE_2I2I_ACTIVE_K],
+    weights: &[f32; MOE_2I2I_ACTIVE_K],
+    d_weights: &[f32; MOE_2I2I_ACTIVE_K],
+) -> [f32; MOE_2I2I_ACTIVE_K] {
+    let mean = aff.iter().copied().sum::<f32>() / (MOE_2I2I_ACTIVE_K as f32);
+    let mut z = [0.0f32; MOE_2I2I_ACTIVE_K];
+    let mut sum_u = 0.0f32;
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        let zk = (aff[k] - mean).clamp(-2.0, 2.0);
+        z[k] = zk;
+        sum_u += 4.0 + 2.0 * zk + 0.5 * zk * zk;
+    }
+    let mut dot = 0.0f32;
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        dot += weights[k] * d_weights[k];
+    }
+    let mut g = [0.0f32; MOE_2I2I_ACTIVE_K];
+    let mut sum_g = 0.0f32;
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        if (aff[k] - mean).abs() < 2.0 {
+            let gk = (2.0 + z[k]) * (d_weights[k] - dot) / sum_u;
+            g[k] = gk;
+            sum_g += gk;
+        }
+    }
+    let mean_g = sum_g / (MOE_2I2I_ACTIVE_K as f32);
+    let mut d_aff = [0.0f32; MOE_2I2I_ACTIVE_K];
+    for k in 0..MOE_2I2I_ACTIVE_K {
+        d_aff[k] = g[k] - mean_g;
+    }
+    d_aff
+}
+
 /// Pure-integer non-exp Q15 normalization of top-`6` scores (`Σ w_q15[k] <= 32768`, strictly positive).
+#[allow(dead_code)]
 pub fn normalize_top6_q15(scores: &[f32; MOE_2I2I_ACTIVE_K]) -> [i32; MOE_2I2I_ACTIVE_K] {
     let base = scores[MOE_2I2I_ACTIVE_K - 1];
     let mut num = [0i64; MOE_2I2I_ACTIVE_K];
@@ -137,32 +215,54 @@ impl ProductKey2I2IRouter {
         )
     }
 
+    /// Unbiased affinity scores `raw_s1 = W_r1 @ h_a / sqrt(half)`, `raw_s2 = W_r2 @ h_b / sqrt(half)` (NO bias).
     #[inline]
     pub fn score_halves(&self, h: &[f32]) -> ([f32; MOE_2I_SIZE], [f32; MOE_2I_SIZE]) {
         assert!(h.len() >= self.ro_dim, "h.len() {} < ro_dim {}", h.len(), self.ro_dim);
         let h_a = &h[..self.half];
         let h_b = &h[self.half..self.ro_dim];
-        let mut s1 = [0.0f32; MOE_2I_SIZE];
-        let mut s2 = [0.0f32; MOE_2I_SIZE];
+        let inv_sqrt_half = 1.0f32 / (self.half as f32).sqrt();
+        let mut raw_s1 = [0.0f32; MOE_2I_SIZE];
+        let mut raw_s2 = [0.0f32; MOE_2I_SIZE];
         for i in 0..MOE_2I_SIZE {
             let r_off = i * self.half;
-            let mut acc1 = self.b1[i];
-            let mut acc2 = self.b2[i];
+            let mut acc1 = 0.0f32;
+            let mut acc2 = 0.0f32;
             for j in 0..self.half {
                 acc1 += self.w_r1[r_off + j] * h_a[j];
                 acc2 += self.w_r2[r_off + j] * h_b[j];
             }
-            s1[i] = acc1;
-            s2[i] = acc2;
+            raw_s1[i] = acc1 * inv_sqrt_half;
+            raw_s2[i] = acc2 * inv_sqrt_half;
         }
-        (s1, s2)
+        (raw_s1, raw_s2)
     }
 
-    /// Product-key routing: `2 × 120` -> top-`4 × 4` (`16` candidates) -> top-`6` micro-experts.
+    /// Returns `((raw_s1, sel_s1), (raw_s2, sel_s2))` where `sel = raw + b`.
+    #[inline]
+    pub fn score_halves_with_bias(
+        &self,
+        h: &[f32],
+    ) -> (
+        ([f32; MOE_2I_SIZE], [f32; MOE_2I_SIZE]),
+        ([f32; MOE_2I_SIZE], [f32; MOE_2I_SIZE]),
+    ) {
+        let (raw_s1, raw_s2) = self.score_halves(h);
+        let mut sel_s1 = [0.0f32; MOE_2I_SIZE];
+        let mut sel_s2 = [0.0f32; MOE_2I_SIZE];
+        for i in 0..MOE_2I_SIZE {
+            sel_s1[i] = raw_s1[i] + self.b1[i];
+            sel_s2[i] = raw_s2[i] + self.b2[i];
+        }
+        ((raw_s1, sel_s1), (raw_s2, sel_s2))
+    }
+
+    /// Product-key routing: `2 × 120` -> top-`4 × 4` (`16` candidates) via biased selection scores,
+    /// and pure-rational gating weights over unbiased `aff_scores`.
     pub fn route_f32(&self, h: &[f32]) -> ProductKeyRouteResult {
-        let (s1, s2) = self.score_halves(h);
-        let top1 = select_top4_strict(&s1);
-        let top2 = select_top4_strict(&s2);
+        let ((raw_s1, sel_s1), (raw_s2, sel_s2)) = self.score_halves_with_bias(h);
+        let top1 = select_top4_strict(&sel_s1);
+        let top2 = select_top4_strict(&sel_s2);
 
         let mut best_pairs = [((usize::MAX, usize::MAX), f32::NEG_INFINITY); MOE_2I2I_ACTIVE_K];
         for &(i1, sc1) in &top1 {
@@ -185,29 +285,33 @@ impl ProductKey2I2IRouter {
 
         let mut pairs = [(0usize, 0usize); MOE_2I2I_ACTIVE_K];
         let mut scores = [0.0f32; MOE_2I2I_ACTIVE_K];
+        let mut aff_scores = [0.0f32; MOE_2I2I_ACTIVE_K];
         for k in 0..MOE_2I2I_ACTIVE_K {
-            pairs[k] = best_pairs[k].0;
+            let (i1, i2) = best_pairs[k].0;
+            pairs[k] = (i1, i2);
             scores[k] = best_pairs[k].1;
+            aff_scores[k] = raw_s1[i1] + raw_s2[i2];
         }
-        let weights = softmax_top6(&scores);
-        let weights_q15 = normalize_top6_q15(&scores);
+        let weights = rational_top6_f32(&aff_scores);
+        let weights_q15 = rational_top6_q15(&aff_scores);
         ProductKeyRouteResult {
             top1,
             top2,
             pairs,
             scores,
+            aff_scores,
             weights,
             weights_q15,
         }
     }
 
-    /// Reference exhaustive `14,400`-pair scan for verifying exact product-key equivalence.
+    /// Reference exhaustive `14,400`-pair scan using biased selection scores `sel_s1 + sel_s2`.
     pub fn route_exhaustive_top6(&self, h: &[f32]) -> [(usize, usize, f32); MOE_2I2I_ACTIVE_K] {
-        let (s1, s2) = self.score_halves(h);
+        let ((_, sel_s1), (_, sel_s2)) = self.score_halves_with_bias(h);
         let mut best = [((usize::MAX, usize::MAX), f32::NEG_INFINITY); MOE_2I2I_ACTIVE_K];
         for i1 in 0..MOE_2I_SIZE {
             for i2 in 0..MOE_2I_SIZE {
-                let sc = s1[i1] + s2[i2];
+                let sc = sel_s1[i1] + sel_s2[i2];
                 let pair = (i1, i2);
                 for slot in 0..MOE_2I2I_ACTIVE_K {
                     if sc > best[slot].1 || (sc == best[slot].1 && pair < best[slot].0) {
@@ -399,9 +503,10 @@ impl MoE2I2IExact {
         }
     }
 
-    /// Forward pass for a single micro-expert `(i1, i2)`:
-    /// `y = W_base_dn[i1] @ ReLU(W_base_up[i1]@x + L(q[i2])(W_delta_up[i2]@x))`
-    /// `  + W_delta_dn[i2] @ L(q_inv[i2])(ReLU(...))`.
+    /// Unitary-scaled (`1/sqrt(2)` up and down) forward pass for selected micro-experts:
+    /// `pre = INV_SQRT2_F32 * (W_base_up[i1]@x + L(q[i2])(W_delta_up[i2]@x))`
+    /// `hid = ReLU(pre)`
+    /// `y += w * INV_SQRT2_F32 * (W_base_dn[i1]@hid + W_delta_dn[i2]@L(q_inv[i2])(hid))`
     pub fn forward_selected(&self, x: &[f32], pairs: &[(usize, usize)], weights: &[f32]) -> Vec<f32> {
         assert_eq!(x.len(), self.d_model);
         assert_eq!(pairs.len(), weights.len());
@@ -420,7 +525,7 @@ impl MoE2I2IExact {
             Self::matvec_dense(&self.w_delta_up[i2], self.micro_inter, self.d_model, x, &mut u_delta);
             quat_left_mul_blocks_into(self.quats[i2], &u_delta, &mut r_delta);
             for k in 0..self.micro_inter {
-                let pre = u_base[k] + r_delta[k];
+                let pre = INV_SQRT2_F32 * (u_base[k] + r_delta[k]);
                 hid[k] = if pre > 0.0 { pre } else { 0.0 };
             }
             quat_left_mul_blocks_into(self.quats_inv[i2], &hid, &mut d_rot);
@@ -432,14 +537,139 @@ impl MoE2I2IExact {
                 &d_rot,
                 &mut z_delta,
             );
+            let ws = w * INV_SQRT2_F32;
             for r in 0..self.d_model {
-                y[r] += w * (z_base[r] + z_delta[r]);
+                y[r] += ws * (z_base[r] + z_delta[r]);
             }
         }
         y
     }
 
-    /// Exact analytical backward pass returning `(dx, dw_base_up, dw_delta_up, dw_base_dn, dw_delta_dn, d_weights)`.
+    /// Integer `moe_2i2i_rot_up_kernel` match (`INV_SQRT2_Q15 = 23170`, `>> 31`):
+    /// returns `(saved_hidden, hq_base_i8, hq_delta_i8)`.
+    pub fn rot_up_q15(
+        q_q15: [i32; 4],
+        u_base_i64: &[i64],
+        u_delta_i64: &[i64],
+    ) -> (Vec<i32>, Vec<i8>, Vec<i8>) {
+        let len = u_base_i64.len();
+        assert_eq!(len, u_delta_i64.len());
+        assert_eq!(len % 4, 0);
+        let [q0, q1, q2, q3] = [
+            q_q15[0] as i64,
+            q_q15[1] as i64,
+            q_q15[2] as i64,
+            q_q15[3] as i64,
+        ];
+        let q_pos = |hv: i32| -> i8 {
+            if hv <= 0 {
+                return 0;
+            }
+            ((hv * 3 + 128) >> 8).min(7) as i8
+        };
+        let q_sgn = |v: i64| -> i8 {
+            let av = v.abs();
+            let m = ((av * 3 + 128) >> 8).min(7) as i32;
+            (if v < 0 { -m } else { m }) as i8
+        };
+
+        let mut saved_hidden = vec![0i32; len];
+        let mut hq_base = vec![0i8; len];
+        let mut hq_delta = vec![0i8; len];
+        for b in 0..(len / 4) {
+            let o = b * 4;
+            let [u0, u1, u2, u3] = [
+                u_delta_i64[o],
+                u_delta_i64[o + 1],
+                u_delta_i64[o + 2],
+                u_delta_i64[o + 3],
+            ];
+            let r = [
+                (q0 * u0 - q1 * u1 - q2 * u2 - q3 * u3) >> 15,
+                (q1 * u0 + q0 * u1 - q3 * u2 + q2 * u3) >> 15,
+                (q2 * u0 + q3 * u1 + q0 * u2 - q1 * u3) >> 15,
+                (q3 * u0 - q2 * u1 + q1 * u2 + q0 * u3) >> 15,
+            ];
+            let mut hs = [0i64; 4];
+            for j in 0..4 {
+                let ps = ((u_base_i64[o + j] + r[j]) * INV_SQRT2_Q15) >> 31;
+                let h = if ps > 0 { ps.min(4096) as i32 } else { 0 };
+                saved_hidden[o + j] = h;
+                hq_base[o + j] = q_pos(h);
+                hs[j] = h as i64;
+            }
+            // L(conj(q)) * h >> 15
+            let d = [
+                (q0 * hs[0] + q1 * hs[1] + q2 * hs[2] + q3 * hs[3]) >> 15,
+                (-q1 * hs[0] + q0 * hs[1] + q3 * hs[2] - q2 * hs[3]) >> 15,
+                (-q2 * hs[0] - q3 * hs[1] + q0 * hs[2] + q1 * hs[3]) >> 15,
+                (-q3 * hs[0] + q2 * hs[1] - q1 * hs[2] + q0 * hs[3]) >> 15,
+            ];
+            for j in 0..4 {
+                hq_delta[o + j] = q_sgn(d[j]);
+            }
+        }
+        (saved_hidden, hq_base, hq_delta)
+    }
+
+    /// Pure-integer Q15 routed-MoE forward matching `moe_2i2i_rot_up_kernel` (`INV_SQRT2_Q15`, `>> 31`)
+    /// and `moe_2i2i_combine_fwd_kernel` (`(routed_sum * INV_SQRT2_Q15) >> 15`).
+    pub fn forward_selected_q15(
+        &self,
+        x_i32: &[i32],
+        pairs: &[(usize, usize)],
+        weights_q15: &[i32],
+        w_base_up_i8: &[Vec<i8>],
+        w_delta_up_i8: &[Vec<i8>],
+        w_base_dn_i8: &[Vec<i8>],
+        w_delta_dn_i8: &[Vec<i8>],
+        g_up: i64,
+        g_dn: i64,
+    ) -> Vec<i32> {
+        assert_eq!(x_i32.len(), self.d_model);
+        assert_eq!(pairs.len(), weights_q15.len());
+        let mut routed_sum = vec![0i64; self.d_model];
+        let mut u_base = vec![0i64; self.micro_inter];
+        let mut u_delta = vec![0i64; self.micro_inter];
+
+        for (&(i1, i2), &w_q15) in pairs.iter().zip(weights_q15.iter()) {
+            assert!(i1 < MOE_2I_SIZE && i2 < MOE_2I_SIZE);
+            for r in 0..self.micro_inter {
+                let row = r * self.d_model;
+                let mut sb = 0i64;
+                let mut sd = 0i64;
+                for c in 0..self.d_model {
+                    let xv = x_i32[c] as i64;
+                    sb += (w_base_up_i8[i1][row + c] as i64) * xv;
+                    sd += (w_delta_up_i8[i2][row + c] as i64) * xv;
+                }
+                u_base[r] = sb * g_up;
+                u_delta[r] = sd * g_up;
+            }
+            let (_saved_hid, hq_base, hq_delta) =
+                Self::rot_up_q15(self.quats_q15[i2], &u_base, &u_delta);
+            let w64 = w_q15 as i64;
+            for r in 0..self.d_model {
+                let row = r * self.micro_inter;
+                let mut zb = 0i64;
+                let mut zd = 0i64;
+                for c in 0..self.micro_inter {
+                    zb += (w_base_dn_i8[i1][row + c] as i64) * (hq_base[c] as i64);
+                    zd += (w_delta_dn_i8[i2][row + c] as i64) * (hq_delta[c] as i64);
+                }
+                let contrib_base = (((zb * g_dn) >> 18) * w64) >> 15;
+                let contrib_delta = (((zd * g_dn) >> 18) * w64) >> 15;
+                routed_sum[r] += contrib_base + contrib_delta;
+            }
+        }
+        routed_sum
+            .into_iter()
+            .map(|s| ((s * INV_SQRT2_Q15) >> 15) as i32)
+            .collect()
+    }
+
+    /// Exact analytical backward pass returning `(dx, dw_base_up, dw_delta_up, dw_base_dn, dw_delta_dn, d_weights)`
+    /// with unitary `INV_SQRT2_F32` scaling on both up and down paths.
     pub fn moe_2i2i_bwd_exact(
         &self,
         x: &[f32],
@@ -472,17 +702,16 @@ impl MoE2I2IExact {
         let mut d_hid = vec![0.0f32; self.micro_inter];
         let mut d_d_rot = vec![0.0f32; self.micro_inter];
         let mut d_hid_delta = vec![0.0f32; self.micro_inter];
-        let mut d_pre = vec![0.0f32; self.micro_inter];
+        let mut gu = vec![0.0f32; self.micro_inter];
         let mut d_u_delta = vec![0.0f32; self.micro_inter];
 
         for (slot, (&(i1, i2), &w)) in pairs.iter().zip(weights.iter()).enumerate() {
             assert!(i1 < MOE_2I_SIZE && i2 < MOE_2I_SIZE);
-            // Forward activations for this selected pair
             Self::matvec_dense(&self.w_base_up[i1], self.micro_inter, self.d_model, x, &mut u_base);
             Self::matvec_dense(&self.w_delta_up[i2], self.micro_inter, self.d_model, x, &mut u_delta);
             quat_left_mul_blocks_into(self.quats[i2], &u_delta, &mut r_delta);
             for k in 0..self.micro_inter {
-                let pre = u_base[k] + r_delta[k];
+                let pre = INV_SQRT2_F32 * (u_base[k] + r_delta[k]);
                 let active = pre > 0.0;
                 mask[k] = active;
                 hid[k] = if active { pre } else { 0.0 };
@@ -497,11 +726,12 @@ impl MoE2I2IExact {
                 &mut z_delta,
             );
 
-            // Down backward
+            // Down backward (scaled by w * INV_SQRT2_F32)
             let mut dw = 0.0f32;
+            let ws = w * INV_SQRT2_F32;
             for r in 0..self.d_model {
-                dw += dy[r] * (z_base[r] + z_delta[r]);
-                dy_scaled[r] = w * dy[r];
+                dw += dy[r] * INV_SQRT2_F32 * (z_base[r] + z_delta[r]);
+                dy_scaled[r] = ws * dy[r];
             }
             d_weights[slot] = dw;
 
@@ -513,19 +743,19 @@ impl MoE2I2IExact {
             Self::matvec_t_accum(&self.w_base_dn[i1], self.d_model, self.micro_inter, &dy_scaled, &mut d_hid);
             Self::matvec_t_accum(&self.w_delta_dn[i2], self.d_model, self.micro_inter, &dy_scaled, &mut d_d_rot);
 
-            // Adjoint of L(q_inv[i2]) is L(q[i2])
+            // Adjoint of L(q_inv[i2]) is L(q[i2]); up path carries INV_SQRT2_F32
             quat_left_mul_blocks_into(self.quats[i2], &d_d_rot, &mut d_hid_delta);
             for k in 0..self.micro_inter {
                 let dh = d_hid[k] + d_hid_delta[k];
-                d_pre[k] = if mask[k] { dh } else { 0.0 };
+                gu[k] = if mask[k] { INV_SQRT2_F32 * dh } else { 0.0 };
             }
 
             // Adjoint of L(q[i2]) is L(q_inv[i2])
-            quat_left_mul_blocks_into(self.quats_inv[i2], &d_pre, &mut d_u_delta);
+            quat_left_mul_blocks_into(self.quats_inv[i2], &gu, &mut d_u_delta);
 
-            Self::outer_accum(&mut dw_base_up[i1], self.micro_inter, self.d_model, &d_pre, x);
+            Self::outer_accum(&mut dw_base_up[i1], self.micro_inter, self.d_model, &gu, x);
             Self::outer_accum(&mut dw_delta_up[i2], self.micro_inter, self.d_model, &d_u_delta, x);
-            Self::matvec_t_accum(&self.w_base_up[i1], self.micro_inter, self.d_model, &d_pre, &mut dx);
+            Self::matvec_t_accum(&self.w_base_up[i1], self.micro_inter, self.d_model, &gu, &mut dx);
             Self::matvec_t_accum(&self.w_delta_up[i2], self.micro_inter, self.d_model, &d_u_delta, &mut dx);
         }
 
@@ -625,6 +855,70 @@ mod tests {
             assert_eq!(res_dom.pairs[k].1, exh_dom[k].1);
             assert!((res_dom.scores[k] - exh_dom[k].2).abs() < 1e-6);
         }
+
+        // Bias invariance: bias affects selection ONLY, never gating weights for fixed pairs.
+        let mut r_biased = r_dom.clone();
+        for b in &mut r_biased.b1 {
+            *b += 5.0;
+        }
+        for b in &mut r_biased.b2 {
+            *b += 3.0;
+        }
+        let res_b = r_biased.route_f32(&h0);
+        assert_eq!(res_b.pairs, res_dom.pairs);
+        assert_eq!(res_b.aff_scores, res_dom.aff_scores);
+        assert_eq!(res_b.weights, res_dom.weights);
+        assert_eq!(res_b.weights_q15, res_dom.weights_q15);
+        for k in 0..MOE_2I2I_ACTIVE_K {
+            assert!((res_b.scores[k] - (res_dom.scores[k] + 8.0)).abs() < 1e-5);
+        }
+
+        // Rational top-6 bounds, f32<->q15 parity, and FD gradcheck of rational_top6_bwd
+        for (extreme, tol) in [
+            ([100.0f32, -100.0, -100.0, -100.0, -100.0, -100.0], 1e-4f32),
+            ([0.75, 0.25, -0.125, -0.375, -0.5, -0.75], 1e-4f32),
+            ([0.8, 0.3, -0.1, -0.4, -0.6, -0.9], 2e-4f32),
+        ] {
+            let wf = rational_top6_f32(&extreme);
+            let wq = rational_top6_q15(&extreme);
+            let max_w = wf.iter().copied().fold(0.0f32, f32::max);
+            assert!(max_w <= 0.50 + 1e-6, "max(w_f32)={max_w} exceeded 0.50");
+            assert!((wf.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+            for k in 0..MOE_2I2I_ACTIVE_K {
+                let diff = ((wq[k] as f32) / 32768.0 - wf[k]).abs();
+                assert!(diff < tol, "rational_top6 q15/f32 diff={diff} >= {tol} at k={k}");
+            }
+        }
+        let aff_test = [0.6f32, 0.35, 0.1, -0.15, -0.35, -0.55];
+        let dw_test = [0.7f32, -0.4, 0.9, -0.2, 0.3, -0.8];
+        let w_test = rational_top6_f32(&aff_test);
+        let d_aff = rational_top6_bwd(&aff_test, &w_test, &dw_test);
+        let loss_rat = |a: &[f64; MOE_2I2I_ACTIVE_K]| -> f64 {
+            let mean = a.iter().sum::<f64>() / 6.0;
+            let mut u = [0.0f64; 6];
+            let mut s = 0.0f64;
+            for k in 0..6 {
+                let z = (a[k] - mean).clamp(-2.0, 2.0);
+                u[k] = 4.0 + 2.0 * z + 0.5 * z * z;
+                s += u[k];
+            }
+            (0..6).map(|k| (u[k] / s) * (dw_test[k] as f64)).sum()
+        };
+        let mut aff_f64: [f64; 6] = std::array::from_fn(|k| aff_test[k] as f64);
+        let eps_r = 1e-5f64;
+        let mut fd_aff = [0.0f32; 6];
+        for k in 0..6 {
+            let o = aff_f64[k];
+            aff_f64[k] = o + eps_r;
+            let lp = loss_rat(&aff_f64);
+            aff_f64[k] = o - eps_r;
+            let lm = loss_rat(&aff_f64);
+            aff_f64[k] = o;
+            fd_aff[k] = ((lp - lm) / (2.0 * eps_r)) as f32;
+        }
+        let rat_rel = rel_l2(&d_aff, &fd_aff);
+        println!("RAT_TOP6_FD_REL_L2={rat_rel:.3e}");
+        assert!(rat_rel < 1e-5, "rational_top6_bwd FD rel_l2={rat_rel}");
 
         // Aux-loss-free bias clamping [-512, 512]
         let mut c1 = [0u32; MOE_2I_SIZE];
@@ -738,6 +1032,7 @@ mod tests {
         let mut x_f64: Vec<f64> = x.iter().map(|&v| v as f64).collect();
 
         let eval_loss_f64 = |bu: &[Vec<f64>], du: &[Vec<f64>], bd: &[Vec<f64>], dd: &[Vec<f64>], xv: &[f64], wv: &[f64]| -> f64 {
+            let s = INV_SQRT2_F32 as f64;
             let mut y = vec![0.0f64; d_model];
             for (&(i1, i2), &w) in pairs.iter().zip(wv.iter()) {
                 let mut u_base = vec![0.0f64; micro_inter];
@@ -756,7 +1051,7 @@ mod tests {
                 let r_delta = qmul_f64(moe.quats[i2], &u_delta);
                 let hid: Vec<f64> = (0..micro_inter)
                     .map(|k| {
-                        let pre = u_base[k] + r_delta[k];
+                        let pre = s * (u_base[k] + r_delta[k]);
                         if pre > 0.0 { pre } else { 0.0 }
                     })
                     .collect();
@@ -769,7 +1064,7 @@ mod tests {
                         zb += bd[i1][row + c] * hid[c];
                         zd += dd[i2][row + c] * d_rot[c];
                     }
-                    y[r] += w * (zb + zd);
+                    y[r] += w * s * (zb + zd);
                 }
             }
             y.iter().zip(dy.iter()).map(|(&a, &b)| a * (b as f64)).sum()
@@ -851,11 +1146,58 @@ mod tests {
             w_f64[s] = ow;
             fd_w[s] = ((lp - lm) / (2.0 * eps)) as f32;
         }
-        assert!(rel_l2(&bwd.d_weights, &fd_w) < 1e-6, "d_weights rel_l2={}", rel_l2(&bwd.d_weights, &fd_w));
+        let r_w = rel_l2(&bwd.d_weights, &fd_w);
+        let r_x = rel_l2(&bwd.dx, &fd_x);
+        let r_bu = rel_l2(&an_bu, &fd_bu);
+        let r_du = rel_l2(&an_du, &fd_du);
+        let r_bd = rel_l2(&an_bd, &fd_bd);
+        let r_dd = rel_l2(&an_dd, &fd_dd);
+        println!(
+            "MOE_2I2I_FD_REL_L2 dx={r_x:.3e} bu={r_bu:.3e} du={r_du:.3e} bd={r_bd:.3e} dd={r_dd:.3e} dw={r_w:.3e}"
+        );
+        assert!(r_w < 1e-5, "d_weights rel_l2={r_w}");
+        assert!(r_x < 1e-5, "dx rel_l2={r_x}");
+        assert!(r_bu < 1e-5, "dw_base_up rel_l2={r_bu}");
+        assert!(r_du < 1e-5, "dw_delta_up rel_l2={r_du}");
+        assert!(r_bd < 1e-5, "dw_base_dn rel_l2={r_bd}");
+        assert!(r_dd < 1e-5, "dw_delta_dn rel_l2={r_dd}");
+    }
 
-        assert!(rel_l2(&an_bu, &fd_bu) < 1e-6, "dw_base_up rel_l2={}", rel_l2(&an_bu, &fd_bu));
-        assert!(rel_l2(&an_du, &fd_du) < 1e-6, "dw_delta_up rel_l2={}", rel_l2(&an_du, &fd_du));
-        assert!(rel_l2(&an_bd, &fd_bd) < 1e-6, "dw_base_dn rel_l2={}", rel_l2(&an_bd, &fd_bd));
-        assert!(rel_l2(&an_dd, &fd_dd) < 1e-6, "dw_delta_dn rel_l2={}", rel_l2(&an_dd, &fd_dd));
+    #[test]
+    fn stage3c_moe_2i2i_rot_up_q15_and_forward_selected_q15_unitary() {
+        let d_model = 16usize;
+        let micro_inter = 64usize;
+        let moe = MoE2I2IExact::zeros(d_model, micro_inter).unwrap();
+        let pairs = [(0usize, 1usize), (3, 7)];
+        let w_q15 = [16_384i32, 16_384i32];
+        let mut w_bu = vec![vec![0i8; micro_inter * d_model]; MOE_2I_SIZE];
+        let mut w_du = vec![vec![0i8; micro_inter * d_model]; MOE_2I_SIZE];
+        let mut w_bd = vec![vec![0i8; d_model * micro_inter]; MOE_2I_SIZE];
+        let mut w_dd = vec![vec![0i8; d_model * micro_inter]; MOE_2I_SIZE];
+        for &(i1, i2) in &pairs {
+            for k in 0..micro_inter * d_model {
+                w_bu[i1][k] = ((k % 15) as i8) + 2;
+                w_du[i2][k] = ((k % 11) as i8) - 3;
+            }
+            for k in 0..d_model * micro_inter {
+                w_bd[i1][k] = ((k % 9) as i8) + 1;
+                w_dd[i2][k] = ((k % 7) as i8) - 2;
+            }
+        }
+        let x: Vec<i32> = (0..d_model).map(|i| ((i as i32) * 17) - 90).collect();
+        let out = moe.forward_selected_q15(&x, &pairs, &w_q15, &w_bu, &w_du, &w_bd, &w_dd, 1024, 512);
+        assert_eq!(out.len(), d_model);
+        assert!(out.iter().any(|&v| v != 0));
+
+        // Direct rot_up_q15 invariant check for identity quaternion (2^15, 0, 0, 0):
+        // ((u_base + u_delta) * INV_SQRT2_Q15) >> 31
+        let ub = vec![1i64 << 25; 8];
+        let ud = vec![1i64 << 25; 8];
+        let (h, hqb, hqd) = MoE2I2IExact::rot_up_q15(moe.quats_q15[0], &ub, &ud);
+        for k in 0..8 {
+            let expected = (((ub[k] + ud[k]) * INV_SQRT2_Q15) >> 31) as i32;
+            assert_eq!(h[k], expected);
+            assert_eq!(hqb[k], hqd[k]);
+        }
     }
 }

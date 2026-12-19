@@ -741,7 +741,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "hopf2i-ham1" => 4,
                     "hopf2i-ham2" => 5,
                     "uor-addr" => 6,
-                    other => panic!("--weight-code takes ternary, e8, hopf, e8v10, hopf2i-ham1, hopf2i-ham2 or uor-addr (got {other})"),
+                    "uor-addr-tile4" => 7,
+                    other => panic!("--weight-code takes ternary, e8, hopf, e8v10, hopf2i-ham1, hopf2i-ham2, uor-addr or uor-addr-tile4 (got {other})"),
                 };
                 i += 2;
             }
@@ -864,9 +865,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 i += 1;
             }
             "--uor-addr-tiles" if i + 1 < args.len() => {
-                let k: usize = args[i + 1].parse().expect("--uor-addr-tiles takes an integer in 16..=65536");
-                uor_addr_tiles = k.clamp(16, 65_536);
+                let k: usize = args[i + 1].parse().expect("--uor-addr-tiles takes an integer in 1..=65536");
+                uor_addr_tiles = k.clamp(1, 65_536);
                 i += 2;
+            }
+            "--uor-addr-tile4" => {
+                weight_code = 7;
+                i += 1;
+            }
+            "--hopf2i-ham" => {
+                weight_code = 5;
+                i += 1;
             }
             "--moe-2i2i" => {
                 moe_2i2i = true;
@@ -887,7 +896,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tc_trunk = true;
                 i += 1;
             }
-            "--s3-bandlimit" if i + 1 < args.len() => {
+            "--s3-bandlimit" | "--s3-lmax" if i + 1 < args.len() => {
                 let bl: usize = args[i + 1].parse().expect("--s3-bandlimit takes 1, 2, 4, or 8");
                 assert!(matches!(bl, 1 | 2 | 4 | 8), "--s3-bandlimit must be 1, 2, 4, or 8 (got {bl})");
                 s3_bandlimit = bl;

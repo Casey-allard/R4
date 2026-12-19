@@ -4,7 +4,10 @@
 //! - `src/engine/uorAddrCodebook.ts` (`UorAddrTileBank`, `canonicalizeTile8x8`, `createCanonicalStage3CTileBankFixture`)
 //! - `src/engine/incrementalDecoder.ts` (`float32ToFloat16Bits`, `float16BitsToFloat32`)
 
-use crate::s3_harmonics::{fnv1a_32_bytes, fnv1a_64_bytes};
+use crate::s3_harmonics::{
+    fnv1a_32_bytes, fnv1a_64_bytes, FNV1A_32_OFFSET, FNV1A_32_PRIME, FNV1A_64_OFFSET,
+    FNV1A_64_PRIME,
+};
 use crate::v10::{sha256, sha256_hex};
 use crate::v9::Cl06Group;
 use std::collections::HashMap;
@@ -1102,6 +1105,554 @@ impl UorAddrCodebookQat {
     }
 }
 
+// ============================================================================
+// Stage 3C Tightening: 4×4 B_4 (384-Symmetry) UOR-ADDR Tile Codebook (1.125 bpw)
+// ============================================================================
+
+pub const TILE4_SIDE: usize = 4;
+pub const TILE4_ELEMS: usize = TILE4_SIDE * TILE4_SIDE; // 16
+pub const B4_PERM_COUNT: usize = 24;
+pub const B4_SIGN_COUNT: usize = 16;
+pub const B4_SYM_COUNT: usize = B4_PERM_COUNT * B4_SIGN_COUNT; // 384
+pub const TILE4_GROUP_SLOTS: usize = 16; // 4×64 = 256 weights per g_u16
+pub const TILE4_Q_MAX: u8 = 7;
+pub const TILE4_Q_DENOM: i32 = 8;
+pub const DEFAULT_TILE4_CODEBOOK_K: usize = 32;
+pub const TILE4_GSCALE_SHIFT: f32 = 524_288.0; // 2^19
+
+/// Exact lexicographic table of all `24` `S_4` column permutations.
+pub const B4_PERM: [[u8; 4]; B4_PERM_COUNT] = [
+    [0, 1, 2, 3],
+    [0, 1, 3, 2],
+    [0, 2, 1, 3],
+    [0, 2, 3, 1],
+    [0, 3, 1, 2],
+    [0, 3, 2, 1],
+    [1, 0, 2, 3],
+    [1, 0, 3, 2],
+    [1, 2, 0, 3],
+    [1, 2, 3, 0],
+    [1, 3, 0, 2],
+    [1, 3, 2, 0],
+    [2, 0, 1, 3],
+    [2, 0, 3, 1],
+    [2, 1, 0, 3],
+    [2, 1, 3, 0],
+    [2, 3, 0, 1],
+    [2, 3, 1, 0],
+    [3, 0, 1, 2],
+    [3, 0, 2, 1],
+    [3, 1, 0, 2],
+    [3, 1, 2, 0],
+    [3, 2, 0, 1],
+    [3, 2, 1, 0],
+];
+
+const fn compute_b4_inv_perm() -> [[u8; 4]; B4_PERM_COUNT] {
+    let mut inv = [[0u8; 4]; B4_PERM_COUNT];
+    let mut p = 0;
+    while p < B4_PERM_COUNT {
+        let mut c = 0;
+        while c < 4 {
+            inv[p][B4_PERM[p][c] as usize] = c as u8;
+            c += 1;
+        }
+        p += 1;
+    }
+    inv
+}
+
+/// Exact inverse permutation table `B4_INV_PERM[p][B4_PERM[p][c]] == c`.
+pub const B4_INV_PERM: [[u8; 4]; B4_PERM_COUNT] = compute_b4_inv_perm();
+
+/// Canonical `192`-byte serialization of `B_4` permutation tables:
+/// - bytes `0..96`: `B4_PERM[24][4]` row-major `u8`
+/// - bytes `96..192`: `B4_INV_PERM[24][4]` row-major `u8`
+pub const fn b4_tables_bytes() -> [u8; 192] {
+    let mut out = [0u8; 192];
+    let mut p = 0;
+    while p < B4_PERM_COUNT {
+        let mut c = 0;
+        while c < 4 {
+            out[p * 4 + c] = B4_PERM[p][c];
+            out[96 + p * 4 + c] = B4_INV_PERM[p][c];
+            c += 1;
+        }
+        p += 1;
+    }
+    out
+}
+
+const fn b4_fnv1a64_const() -> u64 {
+    let bytes = b4_tables_bytes();
+    let mut h = FNV1A_64_OFFSET;
+    let mut i = 0;
+    while i < bytes.len() {
+        h = (h ^ (bytes[i] as u64)).wrapping_mul(FNV1A_64_PRIME);
+        i += 1;
+    }
+    h
+}
+
+const fn b4_fnv1a32_const() -> u32 {
+    let bytes = b4_tables_bytes();
+    let mut h = FNV1A_32_OFFSET;
+    let mut i = 0;
+    while i < bytes.len() {
+        h = (h ^ (bytes[i] as u32)).wrapping_mul(FNV1A_32_PRIME);
+        i += 1;
+    }
+    h
+}
+
+pub const B4_TABLES_FNV1A64: u64 = b4_fnv1a64_const();
+pub const B4_TABLES_FNV1A32: u32 = b4_fnv1a32_const();
+
+pub fn b4_tables_fnv1a64() -> u64 {
+    fnv1a_64_bytes(&b4_tables_bytes())
+}
+
+pub fn b4_tables_fnv1a32() -> u32 {
+    fnv1a_32_bytes(&b4_tables_bytes())
+}
+
+/// Packs `(tile_id: 0..31, perm_id: 0..23, sign_mask: 0..15, q_tile: 0..7)` into `17` bits of `u32`:
+/// `tile_id[0..5) | perm_id[5..10) | sign_mask[10..14) | q_tile[14..17)`.
+#[inline]
+pub const fn pack_slot_4x4(tile_id: u8, perm_id: u8, sign_mask: u8, q_tile: u8) -> u32 {
+    ((tile_id as u32) & 0x1F)
+        | (((perm_id as u32) & 0x1F) << 5)
+        | (((sign_mask as u32) & 0x0F) << 10)
+        | (((q_tile as u32) & 0x07) << 14)
+}
+
+/// Unpacks `(tile_id, perm_id, sign_mask, q_tile)` from a `pack_slot_4x4` `u32`.
+#[inline]
+pub const fn unpack_slot_4x4(packed: u32) -> (u8, u8, u8, u8) {
+    (
+        (packed & 0x1F) as u8,
+        ((packed >> 5) & 0x1F) as u8,
+        ((packed >> 10) & 0x0F) as u8,
+        ((packed >> 14) & 0x07) as u8,
+    )
+}
+
+/// Applies `B_4` symmetry `(perm_id ∈ 0..24, sign_mask ∈ 0..16)` on a `4×4` `i8` tile:
+/// `out[r, c] = s_c * cb_tile[r, B4_PERM[perm_id][c]]` where `s_c = (-1)^((sign_mask >> c) & 1)`.
+#[inline]
+pub fn decode_tile_4x4(
+    cb_tile: &[i8; TILE4_ELEMS],
+    perm_id: u8,
+    sign_mask: u8,
+) -> [i8; TILE4_ELEMS] {
+    assert!((perm_id as usize) < B4_PERM_COUNT, "perm_id {perm_id} >= 24");
+    let p = &B4_PERM[perm_id as usize];
+    let mut out = [0i8; TILE4_ELEMS];
+    for r in 0..TILE4_SIDE {
+        let row = r * TILE4_SIDE;
+        for c in 0..TILE4_SIDE {
+            let s_c = if ((sign_mask >> c) & 1) != 0 { -1i32 } else { 1i32 };
+            out[row + c] = (s_c * (cb_tile[row + p[c] as usize] as i32)).clamp(-127, 127) as i8;
+        }
+    }
+    out
+}
+
+/// Float-space `B_4` decode helper matching `decode_tile_4x4` for QAT FD gradchecks.
+#[inline]
+pub fn decode_tile_4x4_f32(
+    cb_tile: &[f32; TILE4_ELEMS],
+    perm_id: u8,
+    sign_mask: u8,
+) -> [f32; TILE4_ELEMS] {
+    assert!((perm_id as usize) < B4_PERM_COUNT, "perm_id {perm_id} >= 24");
+    let p = &B4_PERM[perm_id as usize];
+    let mut out = [0.0f32; TILE4_ELEMS];
+    for r in 0..TILE4_SIDE {
+        let row = r * TILE4_SIDE;
+        for c in 0..TILE4_SIDE {
+            let s_c = if ((sign_mask >> c) & 1) != 0 { -1.0f32 } else { 1.0f32 };
+            out[row + c] = s_c * cb_tile[row + p[c] as usize];
+        }
+    }
+    out
+}
+
+#[inline]
+fn splitmix64_next(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+#[inline]
+fn splitmix64_unit_f64(state: &mut u64) -> f64 {
+    let u = splitmix64_next(state) >> 11;
+    ((u as f64) + 0.5) * (1.0 / ((1u64 << 53) as f64))
+}
+
+/// One packed `4×4 B_4` (`384`-sym, `1.125 bpw`) matrix (`rows % 4 == 0`, `cols % 64 == 0`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UorAddrTile4Matrix {
+    pub rows: usize,
+    pub cols: usize,
+    pub tiles_y: usize,
+    pub tiles_x: usize,
+    pub ngr: usize, // cols / 64
+    pub packed_slots: Vec<u32>,
+    pub g_plane: Vec<u16>,
+}
+
+impl UorAddrTile4Matrix {
+    #[inline]
+    pub fn bit_count(&self) -> usize {
+        self.packed_slots.len() * 17 + self.g_plane.len() * 16
+    }
+
+    #[inline]
+    pub fn raw_bpw(&self) -> f64 {
+        (self.bit_count() as f64) / ((self.rows * self.cols) as f64)
+    }
+
+    #[inline]
+    pub fn decode_slot_i8(&self, cb: &[[i8; TILE4_ELEMS]], slot: usize) -> [i8; TILE4_ELEMS] {
+        let (tid, perm_id, sign_mask, q_tile) = unpack_slot_4x4(self.packed_slots[slot]);
+        if q_tile == 0 {
+            return [0i8; TILE4_ELEMS];
+        }
+        let dec = decode_tile_4x4(&cb[tid as usize], perm_id, sign_mask);
+        let q = q_tile as i32;
+        let mut w8 = [0i8; TILE4_ELEMS];
+        for k in 0..TILE4_ELEMS {
+            w8[k] = ((q * (dec[k] as i32)) / TILE4_Q_DENOM) as i8;
+        }
+        w8
+    }
+
+    pub fn expand_matrix_i8(&self, cb: &[[i8; TILE4_ELEMS]]) -> Vec<i8> {
+        let mut out = vec![0i8; self.rows * self.cols];
+        for ty in 0..self.tiles_y {
+            let r0 = ty * TILE4_SIDE;
+            for tx in 0..self.tiles_x {
+                let c0 = tx * TILE4_SIDE;
+                let w8 = self.decode_slot_i8(cb, ty * self.tiles_x + tx);
+                for lr in 0..TILE4_SIDE {
+                    let dst = (r0 + lr) * self.cols + c0;
+                    let src = lr * TILE4_SIDE;
+                    out[dst..dst + TILE4_SIDE].copy_from_slice(&w8[src..src + TILE4_SIDE]);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn dequant_f32(&self, cb: &[[i8; TILE4_ELEMS]]) -> Vec<f32> {
+        let mut out = vec![0.0f32; self.rows * self.cols];
+        for ty in 0..self.tiles_y {
+            let r0 = ty * TILE4_SIDE;
+            for tx in 0..self.tiles_x {
+                let g_val = self.g_plane[ty * self.ngr + (tx >> 4)];
+                if g_val == 0 {
+                    continue;
+                }
+                let gs = (g_val as f32) / TILE4_GSCALE_SHIFT;
+                let w8 = self.decode_slot_i8(cb, ty * self.tiles_x + tx);
+                let c0 = tx * TILE4_SIDE;
+                for lr in 0..TILE4_SIDE {
+                    let dst = (r0 + lr) * self.cols + c0;
+                    let src = lr * TILE4_SIDE;
+                    for lc in 0..TILE4_SIDE {
+                        out[dst + lc] = (w8[src + lc] as f32) * gs;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Pure-integer exact matvec accumulating `(Σ_{cols in 4×64 group} act_i8[c] * w8[r, c]) * g_plane[ty * ngr + kc]`.
+    pub fn matvec_uor_addr4_exact(&self, cb: &[[i8; TILE4_ELEMS]], act_i8: &[i8]) -> Vec<i64> {
+        assert!(act_i8.len() >= self.cols);
+        let mut out = vec![0i64; self.rows];
+        for ty in 0..self.tiles_y {
+            let r0 = ty * TILE4_SIDE;
+            for kc in 0..self.ngr {
+                let g = self.g_plane[ty * self.ngr + kc] as i64;
+                if g == 0 {
+                    continue;
+                }
+                let mut sum4 = [0i64; TILE4_SIDE];
+                let tx0 = kc << 4;
+                for stx in 0..TILE4_GROUP_SLOTS {
+                    let tx = tx0 + stx;
+                    let w8 = self.decode_slot_i8(cb, ty * self.tiles_x + tx);
+                    let c0 = tx * TILE4_SIDE;
+                    for lr in 0..TILE4_SIDE {
+                        let off = lr * TILE4_SIDE;
+                        let mut acc = 0i32;
+                        for lc in 0..TILE4_SIDE {
+                            acc += (act_i8[c0 + lc] as i32) * (w8[off + lc] as i32);
+                        }
+                        sum4[lr] += acc as i64;
+                    }
+                }
+                for lr in 0..TILE4_SIDE {
+                    out[r0 + lr] += sum4[lr] * g;
+                }
+            }
+        }
+        out
+    }
+
+    /// Float QAT forward reference matching `uor_addr4_codebook_bwd_accum` for FD gradchecks.
+    pub fn forward_f32(&self, codebook_f32: &[[f32; TILE4_ELEMS]], act: &[f32]) -> Vec<f32> {
+        assert!(act.len() >= self.cols);
+        let mut out = vec![0.0f32; self.rows];
+        for ty in 0..self.tiles_y {
+            let r0 = ty * TILE4_SIDE;
+            for tx in 0..self.tiles_x {
+                let (tid, perm_id, sign_mask, q_tile) =
+                    unpack_slot_4x4(self.packed_slots[ty * self.tiles_x + tx]);
+                let g = (self.g_plane[ty * self.ngr + (tx >> 4)] as f32) / TILE4_GSCALE_SHIFT;
+                let eff_scale = g * ((q_tile as f32) / (TILE4_Q_DENOM as f32));
+                if eff_scale == 0.0 {
+                    continue;
+                }
+                let dec = decode_tile_4x4_f32(&codebook_f32[tid as usize], perm_id, sign_mask);
+                let c0 = tx * TILE4_SIDE;
+                for lr in 0..TILE4_SIDE {
+                    let off = lr * TILE4_SIDE;
+                    let mut sum = 0.0f32;
+                    for lc in 0..TILE4_SIDE {
+                        sum += dec[off + lc] * act[c0 + lc];
+                    }
+                    out[r0 + lr] += sum * eff_scale;
+                }
+            }
+        }
+        out
+    }
+
+    /// Exact backward codebook accumulation:
+    /// `dC[tid][r, p[c]] += s_c * dW[r, c] * eff_scale`,
+    /// where `eff_scale = (g_u16 / 524288.0) * (q_tile / 8.0)`.
+    pub fn uor_addr4_codebook_bwd_accum(
+        &self,
+        dw: &[f32],
+        d_codebook: &mut [[f32; TILE4_ELEMS]],
+    ) {
+        assert!(dw.len() >= self.rows * self.cols);
+        for ty in 0..self.tiles_y {
+            let r0 = ty * TILE4_SIDE;
+            for tx in 0..self.tiles_x {
+                let (tid, perm_id, sign_mask, q_tile) =
+                    unpack_slot_4x4(self.packed_slots[ty * self.tiles_x + tx]);
+                let g = (self.g_plane[ty * self.ngr + (tx >> 4)] as f32) / TILE4_GSCALE_SHIFT;
+                let eff_scale = g * ((q_tile as f32) / (TILE4_Q_DENOM as f32));
+                if eff_scale == 0.0 {
+                    continue;
+                }
+                let p = &B4_PERM[perm_id as usize];
+                let c0 = tx * TILE4_SIDE;
+                let d_tile = &mut d_codebook[tid as usize];
+                for lr in 0..TILE4_SIDE {
+                    let dw_row = (r0 + lr) * self.cols + c0;
+                    let cb_row = lr * TILE4_SIDE;
+                    for lc in 0..TILE4_SIDE {
+                        let s_c = if ((sign_mask >> lc) & 1) != 0 { -1.0f32 } else { 1.0f32 };
+                        d_tile[cb_row + p[lc] as usize] += s_c * dw[dw_row + lc] * eff_scale;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Codebook QAT manager for `4×4 B_4` (`384`-sym, `1.125 bpw`) `UOR-ADDR` tiles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UorAddrTile4CodebookQat {
+    pub codebook: Vec<[i8; TILE4_ELEMS]>,
+}
+
+impl UorAddrTile4CodebookQat {
+    pub fn init_codebook(k: usize, seed: u64) -> Self {
+        assert!((1..=DEFAULT_TILE4_CODEBOOK_K).contains(&k), "k={k} must be in 1..=32");
+        let mut st = seed ^ 0xB438_4000_0000_0001;
+        let mut codebook = Vec::with_capacity(k);
+        for _ in 0..k {
+            let mut vals = [0.0f64; TILE4_ELEMS];
+            for pair in 0..(TILE4_ELEMS / 2) {
+                let u1 = splitmix64_unit_f64(&mut st).max(1e-12);
+                let u2 = splitmix64_unit_f64(&mut st);
+                let r = (-2.0 * u1.ln()).sqrt();
+                let theta = std::f64::consts::TAU * u2;
+                vals[pair * 2] = r * theta.cos();
+                vals[pair * 2 + 1] = r * theta.sin();
+            }
+            let max_abs = vals.iter().fold(0.0f64, |m, &v| m.max(v.abs())).max(1e-9);
+            let scale = 120.0 / max_abs;
+            let mut tile = [0i8; TILE4_ELEMS];
+            for i in 0..TILE4_ELEMS {
+                tile[i] = (vals[i] * scale).round().clamp(-127.0, 127.0) as i8;
+            }
+            codebook.push(tile);
+        }
+        Self { codebook }
+    }
+
+    /// Exact closed-form `abs(col_dot)` search over all `K × 24 × 16` `B_4` symmetries.
+    pub fn quantize_matrix_4x4(
+        &self,
+        weights: &[f32],
+        rows: usize,
+        cols: usize,
+    ) -> Result<UorAddrTile4Matrix, String> {
+        if rows == 0 || cols == 0 || rows % TILE4_SIDE != 0 || cols % 64 != 0 {
+            return Err(format!(
+                "quantize_matrix_4x4 shape ({rows}x{cols}) must satisfy rows % 4 == 0 and cols % 64 == 0"
+            ));
+        }
+        if weights.len() < rows * cols {
+            return Err("weights slice shorter than rows * cols".to_string());
+        }
+        let k_len = self.codebook.len();
+        let tiles_y = rows / TILE4_SIDE;
+        let tiles_x = cols / TILE4_SIDE;
+        let ngr = cols / 64;
+
+        let mut cb_f32 = vec![[0.0f32; TILE4_ELEMS]; k_len];
+        let mut norm2_c = vec![0.0f32; k_len];
+        let mut inv_norm = vec![0.0f32; k_len];
+        for k in 0..k_len {
+            let mut n2 = 0.0f32;
+            for i in 0..TILE4_ELEMS {
+                let v = self.codebook[k][i] as f32;
+                cb_f32[k][i] = v;
+                n2 += v * v;
+            }
+            norm2_c[k] = n2;
+            inv_norm[k] = if n2 > 0.0 { 1.0 / n2.sqrt() } else { 0.0 };
+        }
+
+        let total_slots = tiles_y * tiles_x;
+        let mut best_tid = vec![0u8; total_slots];
+        let mut best_perm = vec![0u8; total_slots];
+        let mut best_sign = vec![0u8; total_slots];
+        let mut alpha_opt = vec![0.0f32; total_slots];
+
+        for ty in 0..tiles_y {
+            let r0 = ty * TILE4_SIDE;
+            for tx in 0..tiles_x {
+                let c0 = tx * TILE4_SIDE;
+                let mut t = [[0.0f32; TILE4_SIDE]; TILE4_SIDE];
+                for r in 0..TILE4_SIDE {
+                    for c in 0..TILE4_SIDE {
+                        t[r][c] = weights[(r0 + r) * cols + (c0 + c)];
+                    }
+                }
+                let mut b_k = 0usize;
+                let mut b_pi = 0usize;
+                let mut b_sc = -1.0f32;
+                let mut b_tot = 0.0f32;
+                let mut b_cols = [0.0f32; 4];
+
+                for k in 0..k_len {
+                    let cb = &cb_f32[k];
+                    let mut m = [[0.0f32; 4]; 4];
+                    for a in 0..4 {
+                        for b in 0..4 {
+                            m[a][b] = t[0][a] * cb[b]
+                                + t[1][a] * cb[4 + b]
+                                + t[2][a] * cb[8 + b]
+                                + t[3][a] * cb[12 + b];
+                        }
+                    }
+                    let invn = inv_norm[k];
+                    for (pi, p) in B4_PERM.iter().enumerate() {
+                        let d0 = m[0][p[0] as usize];
+                        let d1 = m[1][p[1] as usize];
+                        let d2 = m[2][p[2] as usize];
+                        let d3 = m[3][p[3] as usize];
+                        let tot = d0.abs() + d1.abs() + d2.abs() + d3.abs();
+                        let sc = tot * invn;
+                        if sc > b_sc {
+                            b_sc = sc;
+                            b_k = k;
+                            b_pi = pi;
+                            b_tot = tot;
+                            b_cols = [d0, d1, d2, d3];
+                        }
+                    }
+                }
+
+                let mut sm = 0u8;
+                for c in 0..4 {
+                    if b_cols[c] < 0.0 {
+                        sm |= 1 << c;
+                    }
+                }
+                let slot = ty * tiles_x + tx;
+                best_tid[slot] = b_k as u8;
+                best_perm[slot] = b_pi as u8;
+                best_sign[slot] = sm;
+                alpha_opt[slot] = if norm2_c[b_k] > 0.0 {
+                    b_tot / norm2_c[b_k]
+                } else {
+                    0.0
+                };
+            }
+        }
+
+        let mut packed_slots = vec![0u32; total_slots];
+        let mut g_plane = vec![0u16; tiles_y * ngr];
+        for ty in 0..tiles_y {
+            for kc in 0..ngr {
+                let mut mg = 0.0f32;
+                let tx0 = kc << 4;
+                for stx in 0..TILE4_GROUP_SLOTS {
+                    let slot = ty * tiles_x + tx0 + stx;
+                    mg = mg.max(alpha_opt[slot]);
+                }
+                let g_u16 = (mg * ((TILE4_Q_DENOM as f32) / (TILE4_Q_MAX as f32)) * TILE4_GSCALE_SHIFT)
+                    .round()
+                    .clamp(0.0, 32767.0) as u16;
+                let gs = (g_u16 as f32) / TILE4_GSCALE_SHIFT;
+                let mut any_nz = false;
+                for stx in 0..TILE4_GROUP_SLOTS {
+                    let slot = ty * tiles_x + tx0 + stx;
+                    let q_tile = if gs > 0.0 {
+                        ((alpha_opt[slot] * (TILE4_Q_DENOM as f32)) / gs)
+                            .round()
+                            .clamp(0.0, TILE4_Q_MAX as f32) as u8
+                    } else {
+                        0
+                    };
+                    if q_tile > 0 {
+                        any_nz = true;
+                        packed_slots[slot] =
+                            pack_slot_4x4(best_tid[slot], best_perm[slot], best_sign[slot], q_tile);
+                    } else {
+                        packed_slots[slot] = 0;
+                    }
+                }
+                g_plane[ty * ngr + kc] = if any_nz { g_u16 } else { 0 };
+            }
+        }
+
+        Ok(UorAddrTile4Matrix {
+            rows,
+            cols,
+            tiles_y,
+            tiles_x,
+            ngr,
+            packed_slots,
+            g_plane,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1431,5 +1982,169 @@ mod tests {
         }
         let rel_l2 = (diff_sq / num_sq.max(1e-30)).sqrt();
         assert!(rel_l2 < 1e-6, "uor_addr_codebook_bwd_accum rel_l2={rel_l2}");
+    }
+
+    #[test]
+    fn stage3c_b4_384_sym_axioms_checksum_and_slot_pack() {
+        assert_eq!(b4_tables_fnv1a64(), B4_TABLES_FNV1A64);
+        assert_eq!(b4_tables_fnv1a32(), B4_TABLES_FNV1A32);
+        println!(
+            "B4_TABLES_FNV1A64=0x{:016x} FNV1A32=0x{:08x}",
+            B4_TABLES_FNV1A64, B4_TABLES_FNV1A32
+        );
+
+        // Verify all 24 permutations are distinct and B4_INV_PERM inverts cleanly
+        let mut seen = B4_PERM.to_vec();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), B4_PERM_COUNT);
+        for p in 0..B4_PERM_COUNT {
+            for c in 0..4usize {
+                assert_eq!(B4_INV_PERM[p][B4_PERM[p][c] as usize], c as u8);
+                assert_eq!(B4_PERM[p][B4_INV_PERM[p][c] as usize], c as u8);
+            }
+        }
+
+        // Exact boundary roundtrip of pack_slot_4x4 / unpack_slot_4x4
+        for &tid in &[0u8, 1, 15, 31] {
+            for &perm in &[0u8, 1, 11, 23] {
+                for &sign in &[0u8, 1, 5, 15] {
+                    for &q in &[0u8, 1, 4, 7] {
+                        let packed = pack_slot_4x4(tid, perm, sign, q);
+                        assert!(packed < (1 << 17));
+                        assert_eq!(unpack_slot_4x4(packed), (tid, perm, sign, q));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stage3c_uor_addr4_gaussian_rel_sq_err_matvec_and_fd_gradcheck() {
+        let qat = UorAddrTile4CodebookQat::init_codebook(DEFAULT_TILE4_CODEBOOK_K, 0x3C44_2026);
+        let (rows, cols) = (128usize, 128usize);
+
+        // Deterministic Box-Muller N(0, 0.03) Gaussian 128x128 matrix
+        let mut st = 0x5151_9999_1234_5678u64;
+        let mut weights = vec![0.0f32; rows * cols];
+        for pair in 0..(rows * cols / 2) {
+            let u1 = splitmix64_unit_f64(&mut st).max(1e-12);
+            let u2 = splitmix64_unit_f64(&mut st);
+            let r = (-2.0 * u1.ln()).sqrt();
+            let theta = std::f64::consts::TAU * u2;
+            weights[pair * 2] = (r * theta.cos() * 0.03) as f32;
+            weights[pair * 2 + 1] = (r * theta.sin() * 0.03) as f32;
+        }
+
+        let mat = qat.quantize_matrix_4x4(&weights, rows, cols).unwrap();
+        assert!((mat.raw_bpw() - 1.125).abs() < 1e-12);
+
+        let w8 = mat.expand_matrix_i8(&qat.codebook);
+        for &v in &w8 {
+            assert!(v.abs() <= 111, "|w8|={v} exceeded 111");
+        }
+        assert!(mat.g_plane.iter().all(|&g| g <= 32767));
+
+        let deq = mat.dequant_f32(&qat.codebook);
+        let mut err_sq = 0.0f64;
+        let mut norm_sq = 0.0f64;
+        for (&w, &d) in weights.iter().zip(deq.iter()) {
+            let diff = (w as f64) - (d as f64);
+            err_sq += diff * diff;
+            norm_sq += (w as f64) * (w as f64);
+        }
+        let rel_sq_err = err_sq / norm_sq.max(1e-30);
+        println!("TILE4_GAUSSIAN_128x128_REL_SQ_ERR={rel_sq_err:.6}");
+        assert!(
+            rel_sq_err < 0.42,
+            "128x128 Gaussian rel_sq_err={rel_sq_err} >= 0.42"
+        );
+
+        // Exact pure-integer matvec parity vs dense w8 x g_plane
+        let act_i8: Vec<i8> = (0..cols).map(|i| (((i as i32 * 13) % 25) - 12) as i8).collect();
+        let y_exact = mat.matvec_uor_addr4_exact(&qat.codebook, &act_i8);
+        for r in 0..rows {
+            let ty = r / 4;
+            let mut y_ref = 0i64;
+            for kc in 0..mat.ngr {
+                let g = mat.g_plane[ty * mat.ngr + kc] as i64;
+                let mut sum = 0i64;
+                for c in (kc * 64)..((kc + 1) * 64) {
+                    sum += (w8[r * cols + c] as i64) * (act_i8[c] as i64);
+                }
+                y_ref += sum * g;
+            }
+            assert_eq!(y_exact[r], y_ref, "matvec_uor_addr4_exact mismatch at row {r}");
+        }
+
+        // FD gradcheck of uor_addr4_codebook_bwd_accum
+        let cb_f32: Vec<[f32; TILE4_ELEMS]> = qat
+            .codebook
+            .iter()
+            .map(|t| std::array::from_fn(|k| (t[k] as f32) * 0.01))
+            .collect();
+        let x_f32: Vec<f32> = (0..cols).map(|i| ((i as f32) * 0.19).sin()).collect();
+        let dy: Vec<f32> = (0..rows).map(|r| ((r as f32) * 0.29).cos()).collect();
+        let _y = mat.forward_f32(&cb_f32, &x_f32);
+        let mut dw = vec![0.0f32; rows * cols];
+        for r in 0..rows {
+            for c in 0..cols {
+                dw[r * cols + c] = dy[r] * x_f32[c];
+            }
+        }
+        let mut d_cb = vec![[0.0f32; TILE4_ELEMS]; cb_f32.len()];
+        mat.uor_addr4_codebook_bwd_accum(&dw, &mut d_cb);
+
+        let loss_f64 = |cb_arr: &[[f64; TILE4_ELEMS]]| -> f64 {
+            let mut acc = 0.0f64;
+            for ty in 0..mat.tiles_y {
+                let r0 = ty * 4;
+                for tx in 0..mat.tiles_x {
+                    let (tid, perm_id, sign_mask, q_tile) =
+                        unpack_slot_4x4(mat.packed_slots[ty * mat.tiles_x + tx]);
+                    let g = (mat.g_plane[ty * mat.ngr + (tx >> 4)] as f64) / (TILE4_GSCALE_SHIFT as f64);
+                    let eff = g * ((q_tile as f64) / (TILE4_Q_DENOM as f64));
+                    if eff == 0.0 {
+                        continue;
+                    }
+                    let p = &B4_PERM[perm_id as usize];
+                    let c0 = tx * 4;
+                    for lr in 0..4 {
+                        let dy_r = dy[r0 + lr] as f64;
+                        let off = lr * 4;
+                        for lc in 0..4 {
+                            let s_c = if ((sign_mask >> lc) & 1) != 0 { -1.0f64 } else { 1.0f64 };
+                            let w = s_c * cb_arr[tid as usize][off + p[lc] as usize] * eff;
+                            acc += dy_r * w * (x_f32[c0 + lc] as f64);
+                        }
+                    }
+                }
+            }
+            acc
+        };
+        let mut cb_pert: Vec<[f64; TILE4_ELEMS]> = cb_f32
+            .iter()
+            .map(|t| std::array::from_fn(|k| t[k] as f64))
+            .collect();
+        let eps = 1e-5f64;
+        let mut num_sq = 0.0f64;
+        let mut diff_sq = 0.0f64;
+        for tid in 0..cb_pert.len() {
+            for k in (0..TILE4_ELEMS).step_by(3) {
+                let orig = cb_pert[tid][k];
+                cb_pert[tid][k] = orig + eps;
+                let lp = loss_f64(&cb_pert);
+                cb_pert[tid][k] = orig - eps;
+                let lm = loss_f64(&cb_pert);
+                cb_pert[tid][k] = orig;
+                let fd = (lp - lm) / (2.0 * eps);
+                let an = d_cb[tid][k] as f64;
+                num_sq += an * an;
+                diff_sq += (an - fd) * (an - fd);
+            }
+        }
+        let rel_l2 = (diff_sq / num_sq.max(1e-30)).sqrt();
+        println!("TILE4_CODEBOOK_FD_REL_L2={rel_l2:.3e}");
+        assert!(rel_l2 < 1e-5, "uor_addr4_codebook_bwd_accum rel_l2={rel_l2}");
     }
 }
