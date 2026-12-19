@@ -1,0 +1,15 @@
+--- PROSE ---
+User: Explain why prime numbers are important in cryptography.
+Assistant: <|thought>
+We need answer. Need parse: "What is a single line of the same line of the same line of the same line of the same line of the same line of the same line of the same line of the same line of the same line of the line of the line of the line of the
+--- PYTHON ---
+def binary_search(arr, target):
+- **C/2/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/3/
+--- RUST ---
+pub fn sum_squares(xs: &[i64]) -> i64 {
+
+Need maybe mention "1:1" -> "1" -> "1" -> "1" -> "1" -> "1" -> "1" -> "1" -> "1" -> "1" -> "1" -> "1" -> "1" -> "1" -> "1
+--- JS/TS ---
+export function uniqueItems(arr) {
+
+Need maybe mention "the function body" maybe "the function body" maybe "the function body" maybe "the function body" maybe "the definition" maybe "the function body" maybe "the function body" maybe "the function body" maybe "the function body" maybe "the function body" maybe "

@@ -1,0 +1,19 @@
+model v10 vocab 32768 | parity_probe=0x49172b5d7c4c122a header_parity=0x49172b5d7c4c122a
+case 0: prompt_ids=[779, 4379, 5226, 10682]
+  reply(per-piece)=" to be a real-like a real-like a real-like a real-like a real-like a real-like a real-like a real"
+  joint_decode_equal_prefix=true
+case 1: prompt_ids=[870, 29, 2078, 349, 298, 4204, 336, 11751, 34, 202, 896, 29]
+  reply(per-piece)=" <|thought>\nWe need answer. Need parse. Need parse. \"A: \"A: A: B: B: B: B: B: B: B: B: B: B: B: B: B:"
+  joint_decode_equal_prefix=true
+case 2: prompt_ids=[870, 29, 6224, 298, 23809, 16903, 1125, 17, 202, 896, 29]
+  reply(per-piece)=" <|thought>\nWe need answer. Need parse: \"What is a single line of the line of the line of the line of the line of the line of the line of the line of the line of the line of the line of"
+  joint_decode_equal_prefix=true
+case 3: prompt_ids=[870, 29, 2053, 262, 1757, 9528, 958, 298, 5633, 17, 202, 896, 29]
+  reply(per-piece)=" <|thought>\nWe need answer. Need parse: \"What is a short-step question: \"What is a short-step\" maybe \"What is a short-step\" maybe \"What is a short-by-by-"
+  joint_decode_equal_prefix=true
+case 4: prompt_ids=[870, 29, 423, 526, 423, 319, 202, 896, 29]
+  reply(per-piece)=" <|thought>\nWe need answer. Need parse: \"A: \"A"
+  joint_decode_equal_prefix=true
+val slice: tail offsets 2143..2376 (233 tokens, 975 chars); trainer re-encode equal=false first_diff=Some(51) reenc_len=232
+--- val slice text (first 300 chars) ---
+<|bos|>User: Write a news-style post for a Telegram channel, tailored for a Ukrainian audience. Format the text in Markdown and use appropriate emojis to make it engaging and lively. Answer in Ukrainian. If the text does not contain information about ("хризантеми" OR "chrysanthemums"), return only t

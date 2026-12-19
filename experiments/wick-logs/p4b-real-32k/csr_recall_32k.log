@@ -1,0 +1,7 @@
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p4b-real-32k/P4B-All5-32K-MTP4-CSR.uor-lut V=32768 topk=4 cells=256 trailer=149524 B built in 1.253s
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p4b-real-32k/P4B-All5-32K-MTP4-CSR.uor-lut V=32768 topk=8 cells=256 trailer=149524 B built in 1.248s
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p4b-real-32k/P4B-All5-32K-MTP4-CSR.uor-lut V=32768 topk=16 cells=256 trailer=149524 B built in 1.262s
+[CSR-EVAL BASE] model=/mnt/nvme2tb/claude/uor-native/runs/p4b-real-32k/P4B-All5-32K-MTP4-CSR.uor-lut V=32768 tokens=12288 active=10678 | full_val_NLL=4.5418 full_Top1=28.09% | full_readout_time=15.72ms (0.78M tok/s)
+[CSR-EVAL EVAL topk= 4] argmax_agree_vs_full=81.50% | csr_Top1=23.56% (vs full 28.09%) | csr_time=0.44ms (27.67M tok/s) | readout_speedup=35.39x
+[CSR-EVAL EVAL topk= 8] argmax_agree_vs_full=90.57% | csr_Top1=25.66% (vs full 28.09%) | csr_time=0.73ms (16.89M tok/s) | readout_speedup=21.60x
+[CSR-EVAL EVAL topk=16] argmax_agree_vs_full=97.27% | csr_Top1=27.39% (vs full 28.09%) | csr_time=1.32ms (9.32M tok/s) | readout_speedup=11.92x
