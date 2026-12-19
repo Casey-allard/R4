@@ -1,0 +1,30 @@
+[DATA] Loaded UORT v1 stream: 749085238 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 1.83s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=GATE 2E RESUME | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=128 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=6 x Seq=2048 (12288 tok/step) | Steps=0 | EvalEvery=100 | Peak AdamW LR=0.0080 | Out=/tmp/p4a_18k_cd_chk.uor-lut
+============================================================================
+[SPLIT] Train=747085238 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.14s, n=1281839) Uniform: NLL=8.318 BPB=6.462 | Unigram: NLL=6.063 BPB=4.710 | Bigram: NLL=4.013 BPB=3.117 Top1=21.01%
+[RESUME] Loaded UORL v10 /mnt/nvme2tb/claude/uor-native/runs/p4a-frontier-core/P4A-All5-18k-Frontier.uor-lut (mem_mode 10, weight_code tile4, moe_2i2i=true, run P4A-All5-18k-Frontier, data mixcur-phaselock-v2-106k, prev_steps=18000, val_nll=3.0251, parity=0x60c59bf71e3ab07a, start_cursor=0) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded Tile4 planes); AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps 0; router EMA starts fresh
+[RESUME] routed experts: the file's Tile4 B_4 v10 planes (packed_slots/g/codebooks) are the live planes; w8/deq expanded directly (no starting quantization)
+[MTP] Multi-Token Prediction training ON: num_heads=3 (gamma=4) | ro_dim=256 d_model=512
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=8 (grow=[0, 0, 0] sobolev=false) | null=none | grad_route=all | tc_trunk=true
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (11.32B addressable) | RESUMED q12 router + SO(2)=(23170,23170)
+[P2B] grow_steps=[0, 0, 0] sobolev=false | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=0 ramp=200 lr_mult=1.00 step0_q15=(23170,23170)
+[VAL step=   0] NLL=3.0254 (Uniform=8.318) | BPT=4.365 | est_BPB=2.350 | Serve_Top1=41.92%
+[XRAY  step=   0] embed_rms=131.5 | carrier_rms=245.5 | carrier_mean=-6.9
+[P1] carrier_exact_bwd=true | norm_true_scale=false
+[D97] mid_norm_penalty lambda=0 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=0 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=0 (0 = model default, commit bound 2048)
+[P0] turn_aligned=false | clip_norm=0 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=100
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0963/0.0632/0.0444/0.0311 | b1 0.0817/0.0577/0.0401/0.0261 | b2 0.0601/0.0534/0.0360/0.0243 | b3 0.0458/0.0529/0.0349/0.0275 | b4 0.0454/0.0541/0.0351/0.0287 | b5 0.0498/0.0574/0.0381/0.0292 | b6 0.0576/0.0613/0.0388/0.0303 | b7 0.0639/0.0637/0.0398/0.0295 | b8 0.0764/0.0677/0.0422/0.0334 | b9 0.0812/0.0656/0.0409/0.0342 | b10 0.0849/0.0655/0.0408/0.0337 | b11 0.0904/0.0676/0.0472/0.0384
+[DONE TRAIN] 0 steps (0.00M tokens, next_cursor=0) in 0.0s (0 train tok/s) | train NLL 3.0254 -> 3.0254 | val NLL 3.0254 -> 3.0254
+[P13-SPEED] steps=0 | 0.30 ms/step | 0 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-PLANES] /tmp/p4a_18k_cd_chk.uor-lut | groups: 737280 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /tmp/p4a_18k_cd_chk.uor-lut | 35741696 bytes | weight_code=tile4 | steps=18000 val_nll=3.0254 val_bpb=2.3503 | GPU==CPU parity=0x60c59bf71e3ab07a | disk reload parity=0x60c59bf71e3ab07a | overflow_groups=0 | trainer_commit=7bf76f1dfd93c712b3226ab2b5099e2f4f296373 | mem_mode=10 (from the file) | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=8) | mtp(gamma=4)
+[MTP-EVAL TF] model=/tmp/p4a_18k_cd_chk.uor-lut gamma=4 held_out_tokens=9259 | primary_Top1=37.51% | k1=18.56% k2=13.47% k3=11.90% | tf_mean_accept=0.287 (mean_tok_per_cycle=1.287)
+[MTP-EVAL AR] spec==AR 192/192 exact tokens (0 mismatches, 71 cycles) | ar_mean_accept=1.070 (mean_tok_per_cycle=2.070)

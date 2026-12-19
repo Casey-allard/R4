@@ -1,0 +1,5 @@
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p4a-frontier-core/P4A-All5-18k-Frontier.uor-lut V=4096 topk=4 cells=256 trailer=34836 B built in 0.184s
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p4a-frontier-core/P4A-All5-18k-Frontier.uor-lut V=4096 topk=8 cells=256 trailer=34836 B built in 0.182s
+[CSR-EVAL BASE] model=/mnt/nvme2tb/claude/uor-native/runs/p4a-frontier-core/P4A-All5-18k-Frontier.uor-lut V=4096 tokens=12288 active=6728 | full_val_NLL=2.7626 full_Top1=43.15% | full_readout_time=1.17ms (10.46M tok/s)
+[CSR-EVAL EVAL topk= 4] argmax_agree_vs_full=82.24% | csr_Top1=40.12% (vs full 43.15%) | csr_time=0.39ms (31.54M tok/s) | readout_speedup=3.02x
+[CSR-EVAL EVAL topk= 8] argmax_agree_vs_full=90.49% | csr_Top1=41.63% (vs full 43.15%) | csr_time=0.61ms (20.20M tok/s) | readout_speedup=1.93x

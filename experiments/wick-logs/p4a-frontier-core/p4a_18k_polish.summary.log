@@ -1,0 +1,59 @@
+[DATA] Loaded UORT v1 stream: 174980360 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 0.44s
+Mode=GATE 2E RESUME | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=128 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+[SPLIT] Train=172980360 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[RESUME] Loaded UORL v10 /mnt/nvme2tb/claude/uor-native/runs/p4a-frontier-core/P4A-All5-15k-Distill.uor-lut (mem_mode 10, weight_code tile4, moe_2i2i=true, run P4A-All5-15k-Distill, data clean_direct, prev_steps=15000, val_nll=2.8111, parity=0xa1ef61dced67ed83, start_cursor=0) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded Tile4 planes); AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps 3000; router EMA starts fresh
+[RESUME] routed experts: the file's Tile4 B_4 v10 planes (packed_slots/g/codebooks) are the live planes; w8/deq expanded directly (no starting quantization)
+[P2C-OPT] --opt-low-state ON (uor-addr-tile4) | w_q15+m_i4+row_rms=452.8 MiB vs FP32 AdamW=2160.0 MiB (4.77x compression)
+[P2C-SCAN] --chunk-bwd-scan ON | W=256 C=8 (2-pass exact V11-F parallel backward scan)
+[MTP] Multi-Token Prediction training ON: num_heads=3 (gamma=4) | ro_dim=256 d_model=512
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=8 (grow=[0, 0, 0] sobolev=false) | null=none | grad_route=all | tc_trunk=true
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (11.32B addressable) | RESUMED q12 router + SO(2)=(23170,23170)
+[P2B] grow_steps=[0, 0, 0] sobolev=false | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=0 ramp=200 lr_mult=1.40 step0_q15=(23170,23170)
+[VAL step=   0] NLL=2.8105 (Uniform=8.318) | BPT=4.055 | est_BPB=2.183 | Serve_Top1=44.05%
+[MTP   step=   1/3000] k1:nll=4.289/top1=23.69% | k2:nll=4.840/top1=16.17% | k3:nll=5.070/top1=13.43%
+[TRAIN step=   1/3000] NLL=2.5210 | BPT=3.637 | Top1=47.33% | H4_alive=240.0/240 | lr=0.00000 | 45589 tok/s
+[S3-P13 step=   1] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.528e-2 grad_c=7.620e-3 grad_rotor=2.152e-2 (oh=1.025e-2 wrot=1.892e-2 om_blk0=2.255e-3) grad_gate=1.209e-2
+[MTP   step= 500/3000] k1:nll=4.143/top1=24.39% | k2:nll=4.614/top1=17.92% | k3:nll=4.828/top1=14.80%
+[TRAIN step= 500/3000] NLL=2.4481 | BPT=3.532 | Top1=47.77% | H4_alive=239.9/240 | lr=0.00048 | 44072 tok/s
+[S3-P13 step= 500] s3_primary=true L_max=8 null=none grad_route=all | grad_g=8.356e-3 grad_c=3.209e-3 grad_rotor=1.228e-2 (oh=4.166e-3 wrot=1.156e-2 om_blk0=6.286e-4) grad_gate=6.860e-3
+[VAL   step= 500/3000] NLL=3.1086 | BPT=4.485 | est_BPB=2.415 (vs Uni=-2.293, Bi=-0.715) | Serve_Top1=40.80% (n=64926)
+[V10] step=500 overflow_groups=0 (cumulative since start)
+[BEST  step= 500/3000] New best val NLL=3.1086 (est_BPB=2.415) | weight code 7 (no export)
+[MTP   step=1000/3000] k1:nll=7.814/top1=0.32% | k2:nll=7.703/top1=0.00% | k3:nll=7.496/top1=0.32%
+[TRAIN step=1000/3000] NLL=7.3843 | BPT=10.653 | Top1=3.51% | H4_alive=240.0/240 | lr=0.00040 | 44357 tok/s
+[S3-P13 step=1000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=3.354e-2 grad_c=1.099e-2 grad_rotor=1.369e-1 (oh=6.372e-2 wrot=1.212e-1 om_blk0=8.279e-3) grad_gate=2.013e-2
+[VAL   step=1000/3000] NLL=3.0529 | BPT=4.404 | est_BPB=2.372 (vs Uni=-2.337, Bi=-0.759) | Serve_Top1=41.59% (n=64926)
+[V10] step=1000 overflow_groups=0 (cumulative since start)
+[BEST  step=1000/3000] New best val NLL=3.0529 (est_BPB=2.372) | weight code 7 (no export)
+[MTP   step=1500/3000] k1:nll=4.951/top1=16.01% | k2:nll=5.387/top1=11.03% | k3:nll=5.532/top1=9.46%
+[TRAIN step=1500/3000] NLL=3.1581 | BPT=4.556 | Top1=37.90% | H4_alive=239.2/240 | lr=0.00028 | 44226 tok/s
+[S3-P13 step=1500] s3_primary=true L_max=8 null=none grad_route=all | grad_g=6.268e-3 grad_c=2.148e-3 grad_rotor=2.014e-2 (oh=9.055e-3 wrot=1.799e-2 om_blk0=1.314e-3) grad_gate=4.905e-3
+[VAL   step=1500/3000] NLL=3.0404 | BPT=4.386 | est_BPB=2.362 (vs Uni=-2.346, Bi=-0.768) | Serve_Top1=41.83% (n=64926)
+[V10] step=1500 overflow_groups=0 (cumulative since start)
+[BEST  step=1500/3000] New best val NLL=3.0404 (est_BPB=2.362) | weight code 7 (no export)
+[MTP   step=2000/3000] k1:nll=4.713/top1=18.77% | k2:nll=5.212/top1=12.24% | k3:nll=5.400/top1=10.16%
+[TRAIN step=2000/3000] NLL=2.8330 | BPT=4.087 | Top1=42.04% | H4_alive=240.0/240 | lr=0.00015 | 44357 tok/s
+[S3-P13 step=2000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=6.110e-3 grad_c=2.069e-3 grad_rotor=1.877e-2 (oh=6.924e-3 wrot=1.745e-2 om_blk0=1.368e-3) grad_gate=3.461e-3
+[VAL   step=2000/3000] NLL=3.0253 | BPT=4.365 | est_BPB=2.350 (vs Uni=-2.358, Bi=-0.780) | Serve_Top1=41.92% (n=64926)
+[V10] step=2000 overflow_groups=0 (cumulative since start)
+[BEST  step=2000/3000] New best val NLL=3.0253 (est_BPB=2.350) | weight code 7 (no export)
+[MTP   step=2500/3000] k1:nll=4.793/top1=18.42% | k2:nll=5.291/top1=12.67% | k3:nll=5.503/top1=9.98%
+[TRAIN step=2500/3000] NLL=2.9018 | BPT=4.186 | Top1=42.64% | H4_alive=239.9/240 | lr=0.00005 | 44333 tok/s
+[S3-P13 step=2500] s3_primary=true L_max=8 null=none grad_route=all | grad_g=8.177e-3 grad_c=2.321e-3 grad_rotor=2.503e-2 (oh=9.927e-3 wrot=2.298e-2 om_blk0=2.004e-3) grad_gate=4.563e-3
+[VAL   step=2500/3000] NLL=3.0236 | BPT=4.362 | est_BPB=2.349 (vs Uni=-2.359, Bi=-0.781) | Serve_Top1=41.93% (n=64926)
+[V10] step=2500 overflow_groups=0 (cumulative since start)
+[BEST  step=2500/3000] New best val NLL=3.0236 (est_BPB=2.349) | weight code 7 (no export)
+[MTP   step=3000/3000] k1:nll=4.372/top1=21.97% | k2:nll=4.811/top1=16.65% | k3:nll=4.985/top1=13.83%
+[TRAIN step=3000/3000] NLL=2.7292 | BPT=3.937 | Top1=44.53% | H4_alive=239.9/240 | lr=0.00002 | 44306 tok/s
+[S3-P13 step=3000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=5.234e-3 grad_c=1.851e-3 grad_rotor=1.870e-2 (oh=7.757e-3 wrot=1.702e-2 om_blk0=1.399e-3) grad_gate=3.860e-3
+[VAL   step=3000/3000] NLL=3.0251 | BPT=4.364 | est_BPB=2.350 (vs Uni=-2.358, Bi=-0.780) | Serve_Top1=41.98% (n=64926)
+[V10] step=3000 overflow_groups=0 (cumulative since start)
+[DONE TRAIN] 3000 steps (36.86M tokens, next_cursor=36864000) in 838.6s (43959 train tok/s) | train NLL 2.5210 -> 2.7292 | val NLL 2.8105 -> 3.0251
+[P13-SPEED] steps=3000 | 279.53 ms/step | 43959 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p4a-frontier-core/P4A-All5-18k-Frontier.uor-lut | groups: 737280 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[CSR-SUPERVISED] V=4096 topk=8 samples=4096 | cell_recall=80.00% -> 98.88% (delta=+18.87%)
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p4a-frontier-core/P4A-All5-18k-Frontier.uor-lut | 35741696 bytes | weight_code=tile4 | steps=18000 val_nll=3.0251 val_bpb=2.3501 | GPU==CPU parity=0x60c59bf71e3ab07a | disk reload parity=0x60c59bf71e3ab07a | overflow_groups=0 | trainer_commit=7bf76f1dfd93c712b3226ab2b5099e2f4f296373 | mem_mode=10 (from the file) | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=8) | mtp(gamma=4)
+[MTP-EVAL TF] model=/mnt/nvme2tb/claude/uor-native/runs/p4a-frontier-core/P4A-All5-18k-Frontier.uor-lut gamma=4 held_out_tokens=9259 | primary_Top1=37.43% | k1=18.82% k2=13.46% k3=11.84% | tf_mean_accept=0.292 (mean_tok_per_cycle=1.292)
+[MTP-EVAL AR] spec==AR 192/192 exact tokens (0 mismatches, 71 cycles) | ar_mean_accept=1.070 (mean_tok_per_cycle=2.070)

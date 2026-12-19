@@ -1,0 +1,25 @@
+model v10 vocab 4096 | parity_probe=0x60c59bf71e3ab07a header_parity=0x60c59bf71e3ab07a
+case 0: prompt_ids=[413, 1416, 1730, 1710]
+  reply(per-piece)="-forcements, and the same-forcements are not a proforcements.\n\n**Sc"
+  joint_decode_equal_prefix=true
+case 1: prompt_ids=[55, 2728, 28, 1601, 435, 265, 2743, 3695, 372, 3704, 1651, 33, 201, 921, 85, 652, 714, 28]
+  reply(per-piece)=" The **“Analysis** is the **“Analysis** is the **“Analysis** is the **“A"
+  joint_decode_equal_prefix=true
+case 2: prompt_ids=[55, 2728, 28, 737, 90, 805, 487, 265, 310, 529, 72, 815, 1986, 1511, 16, 201, 921, 85, 652, 714, 28]
+  reply(per-piece)=" ### 1. **Charattps:** 1. **Charattps:** 1. **Charattp"
+  joint_decode_equal_prefix=true
+case 3: prompt_ids=[55, 2728, 28, 534, 321, 3997, 261, 3680, 3521, 666, 265, 1582, 16, 201, 921, 85, 652, 714, 28]
+  reply(per-piece)=" **Chara (Character)**  \n**Character:**  \n**Character:**  \n**C"
+  joint_decode_equal_prefix=true
+case 4: prompt_ids=[55, 2728, 28, 223, 20, 223, 13, 223, 20, 223, 31, 201, 921, 85, 652, 714, 28]
+  reply(per-piece)=" **Pres + 2 + 2 +"
+  joint_decode_equal_prefix=true
+val slice: tail offsets 1233..3631 (2398 tokens, 4619 chars); trainer re-encode equal=true first_diff=None reenc_len=2398
+--- val slice text (first 300 chars) ---
+User: (In the school literature clubroom…)
+
+Monika: “There! Everything’s all set up for today’s meeting. Now we just need Natsuki.”
+
+Sayori: “I’ll go get her. She’s probably in the manga section of the library again.”
+
+Monika: “Thanks, Sayori. It’s great to see everyone so enthusiastic about our dis

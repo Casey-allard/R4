@@ -1,0 +1,9 @@
+[RECALLPROBE] mem_mode=10 (0 = v10 memory, 1 = D1, 2 = D2)
+[RECALLPROBE] model=/mnt/nvme2tb/claude/uor-native/runs/p4a-frontier-core/P4A-All5-18k-Frontier.uor-lut vocab=4096 blocks=12 mean|w_sh_out| (Q10)=1916.0 trials=64 lengths=[16, 64, 128, 256, 512] (User phase, Clifford store OFF)
+[RECALLPROBE] mean w_attn_v row scale (Q15/512 = 1.0) = 81.4
+[RECALL L=   16] hit%: M= 17.2 M0(no mem)=  3.1 alt(v unseen)=  1.6 | median rank of v: shown=16 alt=361 nomem=221 | P(shown<alt)=0.95 P(shown<nomem)=0.95 | mean log2-rank gain vs alt=+2.92 vs nomem=+2.52
+[RECALL L=   64] hit%: M=  7.8 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=88 alt=330 nomem=279 | P(shown<alt)=0.98 P(shown<nomem)=0.78 | mean log2-rank gain vs alt=+2.04 vs nomem=+1.58
+[RECALL L=  128] hit%: M=  3.1 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=144 alt=297 nomem=285 | P(shown<alt)=0.84 P(shown<nomem)=0.78 | mean log2-rank gain vs alt=+1.13 vs nomem=+1.11
+[RECALL L=  256] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=356 alt=445 nomem=388 | P(shown<alt)=0.67 P(shown<nomem)=0.56 | mean log2-rank gain vs alt=+0.29 vs nomem=+0.11
+[RECALL L=  512] hit%: M=  1.6 M0(no mem)=  1.6 alt(v unseen)=  1.6 | median rank of v: shown=300 alt=349 nomem=298 | P(shown<alt)=0.53 P(shown<nomem)=0.34 | mean log2-rank gain vs alt=+0.01 vs nomem=-0.20
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 214 runs (must be 0)
