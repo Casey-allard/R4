@@ -3,6 +3,9 @@ import test from 'node:test';
 import {
   E8_MAX_GROUP_SCALE,
   E8_ZERO_SENTINEL,
+  HOPF2I_HAM_ZERO_SENTINEL,
+  HOPF2I_ZPHI_TABLES_FNV1A32,
+  HOPF2I_ZPHI_TABLES_FNV1A64,
   S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
   S3_PRIMARY_NUM_2I_CLASSES,
   S3_PRIMARY_Q30_ONE,
@@ -16,9 +19,14 @@ import {
   UORL_V10_FLAG_S3_PRIMARY,
   UORL_V10_FLAG_STAGE3B,
   UORL_V10_FLAG_TOKENIZER_EMBEDDED,
+  UORL_V10_HAM_GROUP_SIZE,
   UORL_V10_MEM_MODE_SHIFT,
   UORL_V10_PARITY_SEED,
   UORL_V10_VERSION,
+  UORL_V10_WEIGHT_CODE_E8,
+  UORL_V10_WEIGHT_CODE_E8_NAME,
+  UORL_V10_WEIGHT_CODE_HAM2_NAME,
+  UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
   type UorlS3PrimaryBlockConfig,
   type UorlS3PrimaryConfig,
   type UorlStage3BConfig,
@@ -26,6 +34,7 @@ import {
   type UorlV10Manifest,
   WasmSimd128E8Engine,
   align4096,
+  buildHopf2IZPhiTables,
   buildS3PrimaryTables,
   computeV10ExpertPlaneOffsets,
   createS3PrimaryBlockState,
@@ -33,7 +42,12 @@ import {
   e8MatvecUpScalarI64,
   formatCanonicalV10ManifestJson,
   getE8DoubledRootTable241,
+  getHopf2IZPhiTables,
   getS3PrimaryTables,
+  ham2MatvecDownAccumScalarI64,
+  ham2MatvecUpScalarI64,
+  hopf2iZPhiTablesFnv1a32,
+  hopf2iZPhiTablesFnv1a64,
   quantizeE8Group64V10,
   quatsQ15Fnv1a32,
   quatsQ15Fnv1a64,
@@ -44,6 +58,7 @@ import {
   s3PrimaryTrailerBytes,
   sha256HexSyncV10,
   validateCanonicalE8Planes,
+  validateCanonicalHam2Planes,
 } from './uorlV10E8.ts';
 import { WasmS3PrimaryStandaloneRunner } from './uorlWasmSimd128Full.ts';
 import {
@@ -121,6 +136,7 @@ function buildSyntheticV10ModelBytes(opts?: {
   s3Primary?: boolean;
   couplingKQ15?: number;
   lMax?: number;
+  weightCode?: number;
 }): {
   bytes: Uint8Array;
   tokenizerJson: string;
@@ -129,6 +145,8 @@ function buildSyntheticV10ModelBytes(opts?: {
   const embedTokenizer = opts?.embedTokenizer ?? true;
   const isS3b = opts?.stage3b ?? false;
   const isS3p = opts?.s3Primary ?? false;
+  const weightCode = opts?.weightCode ?? UORL_V10_WEIGHT_CODE_E8;
+  const isHam2 = weightCode === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
   const rng = makeRng(0x554f520a);
   const numBlocks = isS3b ? 3 : 2;
   const dModel = 64;
@@ -151,30 +169,67 @@ function buildSyntheticV10ModelBytes(opts?: {
   const tokenizerJson = JSON.stringify({ model: { type: 'BPE', vocab: vocabObj, merges: [] } });
   const tokSha256 = sha256HexSyncV10(new TextEncoder().encode(tokenizerJson));
 
-  const groupsPerMatrix = (expertInter * dModel) / 64;
+  const groupWeights = isHam2 ? UORL_V10_HAM_GROUP_SIZE : 64;
+  const groupsPerMatrix = (expertInter * dModel) / groupWeights;
   const totalGroups = numBlocks * numExperts * 2 * groupsPerMatrix;
-  const planeI = new Uint8Array(totalGroups * 16);
-  const planeQ = new Uint8Array(totalGroups * 4);
-  const planeG = new Uint16Array(totalGroups);
+  let planeI: Uint8Array;
+  let planeQ: Uint8Array;
+  let planeG: Uint16Array;
 
-  const wBuf = new Float32Array(64);
-  for (let g = 0; g < totalGroups; g++) {
-    if (g % 19 === 0) {
-      // Include genuine zero-scale groups to exercise canonical zero handling end-to-end
-      wBuf.fill(0);
-    } else {
-      for (let j = 0; j < 64; j++) {
-        wBuf[j] = (rng() * 2 - 1) * 0.22;
+  if (isHam2) {
+    planeI = new Uint8Array(totalGroups * 48).fill(HOPF2I_HAM_ZERO_SENTINEL);
+    planeQ = new Uint8Array(totalGroups * 16);
+    planeG = new Uint16Array(totalGroups);
+    for (let g = 0; g < totalGroups; g++) {
+      if (g % 13 === 0) {
+        // Canonical all-zero group
+        continue;
       }
+      let anyNz = false;
+      const iBase = g * 48;
+      const qBase = g * 16;
+      for (let b = 0; b < 16; b++) {
+        // Mix active, single-plane-zero, and sentinel-idx2 blocks
+        const q0 = b % 5 === 0 ? 0 : 1 + Math.floor(rng() * 15);
+        const q1 = b % 3 === 0 ? 0 : 1 + Math.floor(rng() * 7);
+        if (q0 > 0) {
+          planeI[iBase + b] = Math.floor(rng() * 120);
+          planeI[iBase + 16 + b] = b % 4 === 1 ? HOPF2I_HAM_ZERO_SENTINEL : Math.floor(rng() * 120);
+          anyNz = true;
+        }
+        if (q1 > 0) {
+          planeI[iBase + 32 + b] = Math.floor(rng() * 120);
+          anyNz = true;
+        }
+        planeQ[qBase + b] = (q0 & 0x0f) | ((q1 & 0x07) << 4);
+      }
+      planeG[g] = anyNz ? 512 + Math.floor(rng() * 16000) : 0;
     }
-    const enc = quantizeE8Group64V10(wBuf, 0);
-    assert.equal(enc.overflow, false);
-    packQuantizedGroup(planeI, planeQ, planeG, g, enc);
+    validateCanonicalHam2Planes(planeI, planeQ, planeG, totalGroups);
+  } else {
+    planeI = new Uint8Array(totalGroups * 16);
+    planeQ = new Uint8Array(totalGroups * 4);
+    planeG = new Uint16Array(totalGroups);
+    const wBuf = new Float32Array(64);
+    for (let g = 0; g < totalGroups; g++) {
+      if (g % 19 === 0) {
+        // Include genuine zero-scale groups to exercise canonical zero handling end-to-end
+        wBuf.fill(0);
+      } else {
+        for (let j = 0; j < 64; j++) {
+          wBuf[j] = (rng() * 2 - 1) * 0.22;
+        }
+      }
+      const enc = quantizeE8Group64V10(wBuf, 0);
+      assert.equal(enc.overflow, false);
+      packQuantizedGroup(planeI, planeQ, planeG, g, enc);
+    }
+    validateCanonicalE8Planes(planeI, planeQ, planeG, totalGroups);
   }
-  validateCanonicalE8Planes(planeI, planeQ, planeG, totalGroups);
 
-  const planes = computeV10ExpertPlaneOffsets(0, totalGroups);
+  const planes = computeV10ExpertPlaneOffsets(0, totalGroups, weightCode);
   const experts: UorlV10ExpertSection = {
+    weightCode,
     numBlocks,
     numExperts,
     dModel,
@@ -216,8 +271,8 @@ function buildSyntheticV10ModelBytes(opts?: {
     steps: 0,
     val_nll: 0,
     val_bpb: 0,
-    weight_code: 'e8-2level-sharehalf-g64',
-    expert_bpw: 2.75,
+    weight_code: isHam2 ? UORL_V10_WEIGHT_CODE_HAM2_NAME : UORL_V10_WEIGHT_CODE_E8_NAME,
+    expert_bpw: isHam2 ? 2.0625 : 2.75,
     other_tensors: 'uorl-v8-hopf-lut',
     trainer: 'uor-r4-studio-test',
     trainer_commit: '0000000',
@@ -300,8 +355,8 @@ function buildSyntheticV10ModelBytes(opts?: {
     vocabBiasQ8: makeI16(vocabSize, 120, rng),
     v10Ext: {
       extBytes: 64,
-      weightCode: 1,
-      groupSize: 64,
+      weightCode,
+      groupSize: groupWeights,
       gscaleShift: 17,
       flags,
       trained: false,
@@ -1271,5 +1326,219 @@ test('S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 
     'truncated trailer body_bytes',
     (c) => new DataView(c.buffer).setBigUint64(104, BigInt(tLen - 4), true),
     /body_bytes too small|invalid expert_offset/
+  );
+});
+
+test('HOPF2I_HAM2 (weight_code=3): 2I Z[phi] 1,080B checksums, 6m plane size, and direct WASM==BigInt', () => {
+  const zt = buildHopf2IZPhiTables();
+  assert.equal(zt.zPhiA.length, 480);
+  assert.equal(zt.zPhiB.length, 480);
+  assert.equal(zt.fiberIdx.length, 120);
+  assert.equal(hopf2iZPhiTablesFnv1a64(zt), HOPF2I_ZPHI_TABLES_FNV1A64);
+  assert.equal(hopf2iZPhiTablesFnv1a32(zt), HOPF2I_ZPHI_TABLES_FNV1A32);
+  assert.equal(hopf2iZPhiTablesFnv1a64(getHopf2IZPhiTables()), 0x4b21_d432_a518_a4bdn);
+  assert.equal(hopf2iZPhiTablesFnv1a32(getHopf2IZPhiTables()), 0xfb58_7cdd);
+
+  // 6m tier Ham2 plane size: 12 * 120 * 2 * (192 * 512 / 256) = 1,105,920 groups * 66 B = 72,990,720 B
+  const totalGroups6m = 12 * 120 * 2 * ((192 * 512) / 256);
+  assert.equal(totalGroups6m, 1_105_920);
+  const planes6m = computeV10ExpertPlaneOffsets(0x10000, totalGroups6m, UORL_V10_WEIGHT_CODE_HOPF2I_HAM2);
+  assert.equal(planes6m.iBytes, 53_084_160);
+  assert.equal(planes6m.qBytes, 17_694_720);
+  assert.equal(planes6m.gBytes, 2_211_840);
+  assert.equal(planes6m.padItoQ, 0);
+  assert.equal(planes6m.padQtoG, 0);
+  assert.equal(planes6m.expertBytes, 72_990_720);
+
+  // Direct WASM vs scalar BigInt check on Ham2 matvec up & down (including max G=32767 & sentinel 240)
+  const { model } = buildSyntheticV10ModelBytes({
+    embedTokenizer: true,
+    weightCode: UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
+  });
+  const eng = model.fullWasmEngine!;
+  assert.ok(eng);
+  assert.equal(model.v10Experts!.wasmEngine, undefined, 'E8 adapter must NOT mount on Ham2 model');
+  assert.throws(() => eng.createE8Adapter(), /HOPF2I_HAM2/);
+
+  const exp = model.v10Experts!;
+  const rng = makeRng(0x2b2b_2062);
+  const act = new Int16Array(exp.dModel);
+  const hidScalar = new Int32Array(exp.expertInter);
+  const hidWasm = new Int32Array(exp.expertInter);
+  const outScalar = new Int32Array(exp.dModel);
+  const outWasm = new Int32Array(exp.dModel);
+
+  const i32 = new Int32Array(eng.memory.buffer);
+  const md = eng.modelDescPtr >>> 2;
+  const sd = eng.stateDescPtr >>> 2;
+  const zaPtr = i32[md + 42];
+  const zbPtr = i32[md + 43];
+  const iBasePtr = i32[md + 21];
+  const qBasePtr = i32[md + 22];
+  const gBasePtr = i32[md + 23];
+  const actPtr = i32[sd + 21];
+  const hidPtr = i32[sd + 6];
+  const expOutPtr = i32[sd + 8];
+  const actView = new Int16Array(eng.memory.buffer, actPtr, exp.dModel);
+  const hidView = new Int32Array(eng.memory.buffer, hidPtr, exp.expertInter);
+  const outView = new Int32Array(eng.memory.buffer, expOutPtr, exp.dModel);
+
+  for (let trial = 0; trial < 8; trial++) {
+    for (let c = 0; c < exp.dModel; c++) act[c] = Math.floor(rng() * 15) - 7;
+    ham2MatvecUpScalarI64(exp, 0, exp.expertInter, exp.dModel, act, hidScalar);
+    actView.set(act);
+    eng.exports.ham2_matvec_up_wasm(zaPtr, zbPtr, iBasePtr, qBasePtr, gBasePtr, actPtr, hidPtr, exp.expertInter, exp.dModel >>> 6);
+    hidWasm.set(hidView);
+    assert.deepEqual(Array.from(hidWasm), Array.from(hidScalar), `ham2 up mismatch trial ${trial}`);
+
+    for (let r = 0; r < exp.dModel; r++) {
+      const init = trial * 19 - 40 + r;
+      outScalar[r] = init;
+      outWasm[r] = init;
+    }
+    const wQ15 = 12345 + trial * 1111;
+    const dnOff = exp.groupsPerMatrix;
+    ham2MatvecDownAccumScalarI64(exp, dnOff, exp.dModel, exp.expertInter, act, wQ15, outScalar);
+    outView.set(outWasm);
+    eng.exports.ham2_matvec_down_accum_wasm(
+      zaPtr, zbPtr,
+      iBasePtr + dnOff * 48,
+      qBasePtr + dnOff * 16,
+      gBasePtr + dnOff * 2,
+      actPtr, expOutPtr,
+      exp.dModel, exp.expertInter >>> 6, wQ15
+    );
+    outWasm.set(outView);
+    assert.deepEqual(Array.from(outWasm), Array.from(outScalar), `ham2 down mismatch trial ${trial}`);
+  }
+});
+
+test('HOPF2I_HAM2 v10: standalone, +S3Primary, +Stage3B+S3Primary 140-tok parity & canonical fault rejection', () => {
+  const cases = [
+    { name: 'Ham2 standalone', stage3b: false, s3Primary: false },
+    { name: 'Ham2 + S3Primary', stage3b: false, s3Primary: true },
+    { name: 'Ham2 + S3Primary + Stage3B', stage3b: true, s3Primary: true },
+  ];
+
+  for (const tc of cases) {
+    const { bytes, model } = buildSyntheticV10ModelBytes({
+      embedTokenizer: true,
+      weightCode: UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
+      stage3b: tc.stage3b,
+      s3Primary: tc.s3Primary,
+    });
+    assert.equal(model.v10Ext?.weightCode, UORL_V10_WEIGHT_CODE_HOPF2I_HAM2);
+    assert.equal(model.v10Ext?.groupSize, UORL_V10_HAM_GROUP_SIZE);
+    assert.equal(model.v10Manifest?.weight_code, UORL_V10_WEIGHT_CODE_HAM2_NAME);
+    assert.equal(model.v10Manifest?.expert_bpw, 2.0625);
+    assert.ok(model.fullWasmEngine, `${tc.name}: fullWasmEngine must instantiate`);
+    assert.deepEqual(serializeUorlV10Model(model), bytes, `${tc.name}: roundtrip failed`);
+    assert.equal(verifyLoadedUorlV2Model(model, 'ham2.uor-lut').parityMatchesGpuHeader, true);
+
+    const stW = new UorlV2RuntimeState(model.header);
+    const stS = new UorlV2RuntimeState(model.header);
+    let tW = 1;
+    let tS = 1;
+    for (let step = 0; step < 140; step++) {
+      tW = forwardStepExactUorlV2(model, stW, tW, (step & 1) === 1, false);
+      tS = forwardStepExactUorlV2(model, stS, tS, (step & 1) === 1, true);
+      assert.equal(tW, tS, `${tc.name}: pred mismatch at step ${step}`);
+      assert.deepEqual(Array.from(stW.carrier), Array.from(stS.carrier), `${tc.name}: carrier mismatch at step ${step}`);
+    }
+    if (tc.stage3b && tc.s3Primary) {
+      assert.equal(stS.s3PrimaryStates?.[0].tokPos, 140);
+      assert.equal(stS.s3PrimaryStates?.[1].tokPos, 35);
+      assert.equal(stS.s3PrimaryStates?.[2].tokPos, 140);
+    }
+  }
+
+  // Canonical & header fault rejections
+  const { bytes, model } = buildSyntheticV10ModelBytes({
+    embedTokenizer: true,
+    weightCode: UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
+  });
+  const ext = model.v10Ext!;
+  const exp = model.v10Experts!;
+  const planes = computeV10ExpertPlaneOffsets(ext.expertOffset, exp.totalGroups, UORL_V10_WEIGHT_CODE_HOPF2I_HAM2);
+
+  let gNz = -1;
+  let gZ = -1;
+  let bNz0 = -1;
+  let bNz1 = -1;
+  for (let g = 0; g < exp.totalGroups; g++) {
+    if (exp.planeG[g] === 0 && gZ === -1) gZ = g;
+    if (exp.planeG[g] > 0 && gNz === -1) {
+      for (let b = 0; b < 16; b++) {
+        const qb = exp.planeQ[g * 16 + b];
+        if ((qb & 0x0f) > 0 && bNz0 === -1) bNz0 = b;
+        if (((qb >>> 4) & 0x07) > 0 && bNz1 === -1) bNz1 = b;
+      }
+      if (bNz0 >= 0 && bNz1 >= 0) gNz = g;
+    }
+  }
+  assert.ok(gNz >= 0 && gZ >= 0 && bNz0 >= 0 && bNz1 >= 0);
+
+  const expectReject = (label: string, mutate: (c: Uint8Array) => void, pat: RegExp) => {
+    const copy = new Uint8Array(bytes);
+    mutate(copy);
+    assert.throws(() => parseUorlV2Model(copy), pat, `Defect "${label}" was not rejected!`);
+  };
+
+  expectReject('idx=120 out of range', (c) => { c[planes.iOffset + gNz * 48 + bNz0] = 120; }, /out-of-range index/);
+  expectReject('idx=241 out of range', (c) => { c[planes.iOffset + gNz * 48 + 32 + bNz1] = 241; }, /out-of-range index/);
+  expectReject('q1=8 bit-7 set', (c) => { c[planes.qOffset + gNz * 16 + bNz1] |= 0x80; }, /q1 > 7/);
+  expectReject(
+    'Plane 0 q0=0 with idx0_1!=240',
+    (c) => { c[planes.qOffset + gNz * 16 + bNz0] &= 0xf0; },
+    /Plane 0 zero block/
+  );
+  expectReject(
+    'Plane 0 idx0_1=240 with q0!=0',
+    (c) => { c[planes.iOffset + gNz * 48 + bNz0] = HOPF2I_HAM_ZERO_SENTINEL; },
+    /Plane 0 zero block/
+  );
+  expectReject(
+    'Plane 0 q0=0 with idx0_2!=240',
+    (c) => {
+      c[planes.qOffset + gNz * 16 + bNz0] &= 0xf0;
+      c[planes.iOffset + gNz * 48 + bNz0] = HOPF2I_HAM_ZERO_SENTINEL;
+      c[planes.iOffset + gNz * 48 + 16 + bNz0] = 7;
+    },
+    /Plane 0 zero block/
+  );
+  expectReject(
+    'Plane 1 q1=0 with idx1_1!=240',
+    (c) => { c[planes.qOffset + gNz * 16 + bNz1] &= 0x0f; },
+    /Plane 1 zero block/
+  );
+  expectReject(
+    'Plane 1 idx1_1=240 with q1!=0',
+    (c) => { c[planes.iOffset + gNz * 48 + 32 + bNz1] = HOPF2I_HAM_ZERO_SENTINEL; },
+    /Plane 1 zero block/
+  );
+  expectReject(
+    'g=40000 > 32767',
+    (c) => new DataView(c.buffer).setUint16(planes.gOffset + gNz * 2, 40000, true),
+    /exceeds 32767/
+  );
+  expectReject(
+    'g=0 with non-zero block',
+    (c) => new DataView(c.buffer).setUint16(planes.gOffset + gNz * 2, 0, true),
+    /G=0 with non-zero block/
+  );
+  expectReject(
+    'g>0 on all-zero group',
+    (c) => new DataView(c.buffer).setUint16(planes.gOffset + gZ * 2, 123, true),
+    /all-zero group/
+  );
+  expectReject(
+    'wrong group_size=64 for Ham2',
+    (c) => new DataView(c.buffer).setUint32(72, 64, true),
+    /invalid group_size=64/
+  );
+  expectReject(
+    'unknown weight_code=2',
+    (c) => new DataView(c.buffer).setUint32(68, 2, true),
+    /unsupported weight_code=2/
   );
 });

@@ -12,7 +12,8 @@
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUstream, CudaDriver, DeviceBuf};
 use crate::p13_native::{
     commit_s3_native_adamw, launch_hopf2i_ham_commit_matrix, launch_hopf2i_ham_init_matrix,
-    launch_s3_native_bwd, launch_s3_native_fwd, launch_s3_primary_bwd, launch_s3_primary_fwd,
+    launch_hopf2i_ham_quantize_scratch, launch_hopf2i_ham_resume_expand, launch_s3_native_bwd,
+    launch_s3_native_fwd, launch_s3_primary_bwd, launch_s3_primary_fwd,
     launch_s3_primary_serving_fwd, Hopf2IHamBlock, Hopf2IHamTables, P13Kernels, S3GradRoute,
     S3NativeBlock, S3NativeScratch, S3NativeTables, S3NullMode,
 };
@@ -33,8 +34,10 @@ use uor_r4_core::model::{
 use uor_r4_core::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams};
 use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3BParams};
 use uor_r4_core::v10::{
-    sha256_hex, E8ExpertMatrix, UorlV10Model, V10Manifest, V10_GROUP_SIZE, V10_PARITY_SEED,
+    sha256_hex, E8ExpertMatrix, Hopf2IHam2ExpertMatrix, UorlV10Model, V10Manifest, V10_GROUP_SIZE,
+    V10_HAM_GROUP_SIZE, V10_PARITY_SEED,
 };
+use uor_r4_core::weight_codes::Hopf2ICodebook;
 use uor_r4_core::{SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, E8_CELLS, SPHERICAL_HARMONICS_L4};
 
 pub(crate) const GATE1_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_gate1.ptx"));
@@ -1940,6 +1943,7 @@ fn verify_full_model_gpu_cpu_parity(
     cpu_v10: Option<&UorlV10Model>,
     mut s3b_gpu: Option<(&Stage3BParams, &mut DeviceBuf<'_, i16>)>,
     mut s3p_gpu: Option<(&S3PrimaryParams, &P13Kernels, &mut S3NativeTables<'_>, &mut [S3NativeBlock<'_>])>,
+    mut hopf_gpu: Option<(&P13Kernels, &mut [Hopf2IHamBlock<'_>], &mut B1Bufs<'_>, &mut FwdI8Bufs<'_>)>,
 ) -> Result<u64, String> {
     let t_len = 32usize;
     let d = cfg.d_model;
@@ -1970,6 +1974,7 @@ fn verify_full_model_gpu_cpu_parity(
     let mut d_v_proj = drv.alloc_zeros::<i32>(t_len * d)?;
     let mut d_ap = drv.alloc_zeros::<u64>(t_len * ACT_PLANES * wpr_d)?;
     let mut d_an = drv.alloc_zeros::<u64>(t_len * ACT_PLANES * wpr_d)?;
+    let mut d_act_i8 = drv.alloc_zeros::<i8>(if hopf_gpu.is_some() { t_len * d } else { 1 })?;
     let mut d_ro_vec = drv.alloc_zeros::<i32>(t_len * ro_dim)?;
     let mut d_rap = drv.alloc_zeros::<u64>(t_len * ACT_PLANES * wpr_ro)?;
     let mut d_ran = drv.alloc_zeros::<u64>(t_len * ACT_PLANES * wpr_ro)?;
@@ -2116,7 +2121,7 @@ fn verify_full_model_gpu_cpu_parity(
             cur_car.as_param(),
             d_ap.as_param(),
             d_an.as_param(),
-            null_param(&null_ptr),
+            if hopf_gpu.is_some() { d_act_i8.as_param() } else { null_param(&null_ptr) },
             null_param(&null_ptr),
             arg_ptr(&mut ov_yes),
             arg_ptr(&mut n_blk_i32),
@@ -2169,7 +2174,17 @@ fn verify_full_model_gpu_cpu_parity(
             arg_ptr(&mut sinter_i32),
             arg_ptr(&mut inter_i32),
         ];
-        if k.code == 3 {
+        if let Some((pk, ref mut h_blks, ref mut b1_b, ref mut fi8_b)) = hopf_gpu.as_mut() {
+            let mut p2 = exp_params.to_vec();
+            p2.push(gb.up_deq.as_param());
+            p2.push(gb.down_deq.as_param());
+            unsafe {
+                launch_hopf2i_ham_fwd_i8(
+                    drv, k, pk, &p2, d_act_i8.as_param(), &mut h_blks[fbi],
+                    b1_b, fi8_b, t_blk, d, cfg.expert_inter, cfg.num_experts,
+                )?;
+            }
+        } else if k.code == 3 {
             let mut p2 = exp_params.to_vec();
             p2.push(gb.up_deq.as_param());
             p2.push(gb.down_deq.as_param());
@@ -2565,21 +2580,23 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
     let shm = kernels.shm;
     let qk_dim = nh * shm;
-    // A v10 resume (modes 7-10, weight code 3) loads a trained .uor-lut v10 file and keeps every learned weight,
-    // memory weights included; every other mem mode still needs a fresh init.
-    let v10_resume = gcfg.resume_path.is_some() && (7..=10).contains(&gcfg.mem_mode) && gcfg.weight_code == 3;
+    // A v10 resume (modes 7-10, weight code e8v10 or hopf2i-ham2 full) loads a trained .uor-lut v10 file
+    // and keeps every learned weight, memory weights included; every other mem mode still needs a fresh init.
+    let exportable_ham2 = gcfg.weight_code == 5 && gcfg.hopf_fibre_mode == 0;
+    let v10_exportable = gcfg.weight_code == 3 || exportable_ham2;
+    let v10_resume = gcfg.resume_path.is_some() && (7..=10).contains(&gcfg.mem_mode) && v10_exportable;
     if s3b_active && gcfg.resume_path.is_some() && !v10_resume {
-        return Err("Stage 3B --resume requires a UORL v10 checkpoint (--mem-mode v11c..v11f and --weight-code e8v10)".into());
+        return Err("Stage 3B --resume requires a UORL v10 checkpoint (--mem-mode v11c..v11f and --weight-code e8v10|hopf2i-ham2)".into());
     }
     if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || (gcfg.resume_path.is_some() && !v10_resume) || gcfg.mem_mode > 10) {
-        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f needs --carrier-exact-bwd and a fresh init (no --resume); --resume works with v11c|v11d|v11e|v11f and --weight-code e8v10 only".into());
+        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f needs --carrier-exact-bwd and a fresh init (no --resume); --resume works with v11c|v11d|v11e|v11f and --weight-code e8v10|hopf2i-ham2 only".into());
     }
     // The last step this run completes: --stop-at-step ends the loop early.
     let last_step = if gcfg.stop_at_step > 0 { gcfg.stop_at_step.min(gcfg.steps) } else { gcfg.steps };
     for &s in &gcfg.save_steps {
-        if gcfg.weight_code != 3 || s == 0 || s > last_step || gcfg.eval_every == 0 || s % gcfg.eval_every != 0 {
+        if !v10_exportable || s == 0 || s > last_step || gcfg.eval_every == 0 || s % gcfg.eval_every != 0 {
             return Err(format!(
-                "--save-every/--save-at step {s}: save points need --weight-code e8v10 and steps in 1..={} (the last step this run completes) that are multiples of --eval-every {}",
+                "--save-every/--save-at step {s}: save points need --weight-code e8v10|hopf2i-ham2 (fibre=full) and steps in 1..={} (the last step this run completes) that are multiples of --eval-every {}",
                 last_step, gcfg.eval_every
             ).into());
         }
@@ -2593,9 +2610,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     if !(gcfg.conv_gain_max == 0.0 || (gcfg.conv_gain_max >= 1.0 && gcfg.conv_gain_max.is_finite())) {
         return Err("--conv-gain-max must be 0 (off) or a finite value >= 1.0 (zero taps have gain 1.0)".into());
     }
-    // v10 resume: the file's E8 expert planes, `[block][expert]`, uploaded as the live planes instead of the
+    // v10 resume: the file's E8 or Ham2 expert planes, `[block][expert]`, uploaded as the live planes instead of the
     // starting quantization (see the bake-off block below).
     let mut resume_e8: Option<(Vec<Vec<E8ExpertMatrix>>, Vec<Vec<E8ExpertMatrix>>)> = None;
+    let mut resume_ham2: Option<(Vec<Vec<Hopf2IHam2ExpertMatrix>>, Vec<Vec<Hopf2IHam2ExpertMatrix>>)> = None;
     let mut resume_w_up_inj: Option<Vec<i16>> = None;
     let mut resume_s3_primary: Option<S3PrimaryParams> = None;
     let (mut init_model, prev_steps) = if v10_resume {
@@ -2605,6 +2623,16 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!(
                 "RESUME: {rpath} records mem_mode {} (recorded={}), but this run asks for --mem-mode {}",
                 loaded.base.mem_mode, loaded.mem_mode_recorded, gcfg.mem_mode
+            ).into());
+        }
+        if gcfg.weight_code == 3 && loaded.ham2_up.is_some() {
+            return Err(format!(
+                "RESUME: {rpath} uses weight_code=ham2 (`--weight-code hopf2i-ham2`), but this run requested --weight-code e8v10"
+            ).into());
+        }
+        if exportable_ham2 && loaded.ham2_up.is_none() {
+            return Err(format!(
+                "RESUME: {rpath} uses weight_code=e8 (`--weight-code e8v10`), but this run requested --weight-code hopf2i-ham2"
             ).into());
         }
         match (&loaded.base.stage3b, gcfg.stage3b_layout) {
@@ -2686,8 +2714,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        let UorlV10Model { mut base, manifest, e8_up, e8_down, .. } = loaded;
-        if let Some(diff) = v10_resume_shape_diff(&skeleton, &base, &e8_up, &e8_down) {
+        let UorlV10Model { mut base, manifest, e8_up, e8_down, ham2_up, ham2_down, .. } = loaded;
+        if let Some(diff) = v10_resume_shape_diff(&skeleton, &base, &e8_up, &e8_down, ham2_up.as_deref(), ham2_down.as_deref()) {
             return Err(format!("RESUME SHAPE MISMATCH: {rpath}: {diff}").into());
         }
         for (blk, sk) in base.blocks.iter_mut().zip(skeleton.blocks.into_iter()) {
@@ -2696,13 +2724,20 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         }
         let ps = base.header.train_steps as usize;
         println!(
-            "[RESUME] Loaded UORL v10 {} (mem_mode {}, run {}, data {}, prev_steps={}, val_nll={:.4}, parity=0x{:016x}, start_cursor={}) | \
-             every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded E8 planes); \
+            "[RESUME] Loaded UORL v10 {} (mem_mode {}, weight_code {}, run {}, data {}, prev_steps={}, val_nll={:.4}, parity=0x{:016x}, start_cursor={}) | \
+             every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded {} planes); \
              AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps {}; router EMA starts fresh",
-            rpath, gcfg.mem_mode, manifest.run, manifest.data, ps, manifest.val_nll_x10000 as f64 / 10000.0,
-            base.header.parity_checksum, gcfg.start_cursor, gcfg.steps
+            rpath, gcfg.mem_mode, if exportable_ham2 { "ham2" } else { "e8" }, manifest.run, manifest.data, ps,
+            manifest.val_nll_x10000 as f64 / 10000.0,
+            base.header.parity_checksum, gcfg.start_cursor,
+            if exportable_ham2 { "Ham2" } else { "E8" },
+            gcfg.steps
         );
-        resume_e8 = Some((e8_up, e8_down));
+        if exportable_ham2 {
+            resume_ham2 = Some((ham2_up.unwrap(), ham2_down.unwrap()));
+        } else {
+            resume_e8 = Some((e8_up, e8_down));
+        }
         (base, ps)
     } else if let Some(ref rpath) = gcfg.resume_path {
         let loaded = UorlV2Model::load_file(rpath)?;
@@ -2956,47 +2991,96 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         let pk = p13_kernels.as_ref().expect("p13_kernels loaded for Stage 2B");
         let mut h_tbl = Hopf2IHamTables::build(&drv, hopf_r as i32, gcfg.hopf_fibre_mode)?;
         let mut h_blks = Vec::with_capacity(nb);
-        let mut d_tmp_sh = drv.alloc_zeros::<f32>((ne * inter * d).max(ne * d * inter))?;
         let mut d_init_bad = drv.alloc_zeros::<i32>(1)?;
         let mut d_recon = drv.alloc_zeros::<f32>(2)?;
-        for (bi, blk) in init_model.blocks.iter().enumerate() {
-            let (_, _, _, up_sh) = flatten_experts_bitplane(&blk.experts_up);
-            let (_, _, _, dn_sh) = flatten_experts_bitplane(&blk.experts_down);
-            let mut hb = Hopf2IHamBlock::alloc(&drv, ne, inter, d, hopf_r, hopf_permuted)?;
-            drv.htod_copy_into(&up_sh, &mut d_tmp_sh)?;
-            unsafe {
-                launch_hopf2i_ham_init_matrix(
-                    &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut hb.up_q_shadow,
-                    &mut gpu_blocks[bi].up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
-                    &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, ne * inter, d,
-                )?;
+        if let Some((ref h2_up, ref h2_down)) = resume_ham2 {
+            for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
+                let mut hb = Hopf2IHamBlock::alloc(&drv, ne, inter, d, hopf_r, hopf_permuted)?;
+                for which in 0..2 {
+                    let (mats, rows, cols) = if which == 0 { (&h2_up[bi], ne * inter, d) } else { (&h2_down[bi], ne * d, inter) };
+                    let (idx, q, g) = flatten_ham2_planes(mats);
+                    if which == 0 {
+                        drv.htod_copy_into(&idx, &mut hb.up_idx)?;
+                        drv.htod_copy_into(&q, &mut hb.up_q)?;
+                        drv.htod_copy_into(&g, &mut hb.up_g)?;
+                        unsafe {
+                            launch_hopf2i_ham_resume_expand(
+                                &drv, pk, &mut h_tbl, &mut hb.up_idx, &mut hb.up_q, &mut hb.up_g,
+                                &mut hb.up_q_shadow, &mut gb.up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b,
+                                &mut d_init_bad, rows, cols,
+                            )?;
+                        }
+                    } else {
+                        drv.htod_copy_into(&idx, &mut hb.down_idx)?;
+                        drv.htod_copy_into(&q, &mut hb.down_q)?;
+                        drv.htod_copy_into(&g, &mut hb.down_g)?;
+                        unsafe {
+                            launch_hopf2i_ham_resume_expand(
+                                &drv, pk, &mut h_tbl, &mut hb.down_idx, &mut hb.down_q, &mut hb.down_g,
+                                &mut hb.down_q_shadow, &mut gb.down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b,
+                                &mut d_init_bad, rows, cols,
+                            )?;
+                        }
+                    }
+                }
+                h_blks.push(hb);
             }
-            drv.htod_copy_into(&dn_sh, &mut d_tmp_sh)?;
-            unsafe {
-                launch_hopf2i_ham_init_matrix(
-                    &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut hb.down_q_shadow,
-                    &mut gpu_blocks[bi].down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
-                    &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, ne * d, inter,
-                )?;
+            drv.synchronize()?;
+            if drv.dtoh_copy(&d_init_bad)?[0] != 0 {
+                return Err("Stage 2B resume exceeded |w8_a|<=118 or |w8_b|<=59 bound".into());
             }
-            h_blks.push(hb);
+            println!("[RESUME] routed experts: the file's Ham2 v10 planes (idx/q/g) are the live planes; q_shadow/w8_a/w8_b/deq expanded directly (no starting quantization)");
+        } else {
+            let mut d_tmp_sh = drv.alloc_zeros::<f32>((ne * inter * d).max(ne * d * inter))?;
+            for (bi, blk) in init_model.blocks.iter().enumerate() {
+                let (_, _, _, up_sh) = flatten_experts_bitplane(&blk.experts_up);
+                let (_, _, _, dn_sh) = flatten_experts_bitplane(&blk.experts_down);
+                let mut hb = Hopf2IHamBlock::alloc(&drv, ne, inter, d, hopf_r, hopf_permuted)?;
+                drv.htod_copy_into(&up_sh, &mut d_tmp_sh)?;
+                unsafe {
+                    let (idx_opt, q_opt) = if exportable_ham2 {
+                        (Some(&mut hb.up_idx), Some(&mut hb.up_q))
+                    } else {
+                        (None, None)
+                    };
+                    launch_hopf2i_ham_init_matrix(
+                        &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut hb.up_q_shadow,
+                        &mut gpu_blocks[bi].up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
+                        idx_opt, q_opt, &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, ne * inter, d,
+                    )?;
+                }
+                drv.htod_copy_into(&dn_sh, &mut d_tmp_sh)?;
+                unsafe {
+                    let (idx_opt, q_opt) = if exportable_ham2 {
+                        (Some(&mut hb.down_idx), Some(&mut hb.down_q))
+                    } else {
+                        (None, None)
+                    };
+                    launch_hopf2i_ham_init_matrix(
+                        &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut hb.down_q_shadow,
+                        &mut gpu_blocks[bi].down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
+                        idx_opt, q_opt, &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, ne * d, inter,
+                    )?;
+                }
+                h_blks.push(hb);
+            }
+            drv.synchronize()?;
+            if drv.dtoh_copy(&d_init_bad)?[0] != 0 {
+                return Err("Stage 2B init exceeded |w8_a|<=118 or |w8_b|<=59 bound".into());
+            }
+            let rec_h = drv.dtoh_copy(&d_recon)?;
+            let recon_err = (rec_h[0] as f64) / (rec_h[1] as f64).max(1e-30);
+            let dense_bytes = nb * (ne * inter * d + ne * d * inter) * 3 * 4;
+            let q_bytes = nb * ((ne * inter / 4) * (d / 4) + (ne * d / 4) * (inter / 4)) * hopf_r * 4 * 3 * 4;
+            let saved_pct = 100.0 * (1.0 - (q_bytes as f64) / (dense_bytes as f64));
+            let fstr = match gcfg.hopf_fibre_mode { 1 => "base-only", 2 => "permuted", _ => "full" };
+            let bpw = if hopf_r == 1 { 1.3125 } else { 2.0625 };
+            println!(
+                "[BAKEOFF-STAGE2B] weight_code={} (hopf2i-ham{}, bpw={:.4}, fibre={}) | compact q_shadow/m/v={:.1} MiB vs dense={:.1} MiB (-{:.0}% optimizer VRAM) | step-0 recon_rel_sq_err={:.4}",
+                gcfg.weight_code, hopf_r, bpw, fstr,
+                (q_bytes as f64) / (1024.0 * 1024.0), (dense_bytes as f64) / (1024.0 * 1024.0), saved_pct, recon_err
+            );
         }
-        drv.synchronize()?;
-        if drv.dtoh_copy(&d_init_bad)?[0] != 0 {
-            return Err("Stage 2B init exceeded |w8_a|<=118 or |w8_b|<=59 bound".into());
-        }
-        let rec_h = drv.dtoh_copy(&d_recon)?;
-        let recon_err = (rec_h[0] as f64) / (rec_h[1] as f64).max(1e-30);
-        let dense_bytes = nb * (ne * inter * d + ne * d * inter) * 3 * 4;
-        let q_bytes = nb * ((ne * inter / 4) * (d / 4) + (ne * d / 4) * (inter / 4)) * hopf_r * 4 * 3 * 4;
-        let saved_pct = 100.0 * (1.0 - (q_bytes as f64) / (dense_bytes as f64));
-        let fstr = match gcfg.hopf_fibre_mode { 1 => "base-only", 2 => "permuted", _ => "full" };
-        let bpw = if hopf_r == 1 { 1.3125 } else { 2.0625 };
-        println!(
-            "[BAKEOFF-STAGE2B] weight_code={} (hopf2i-ham{}, bpw={:.4}, fibre={}) | compact q_shadow/m/v={:.1} MiB vs dense={:.1} MiB (-{:.0}% optimizer VRAM) | step-0 recon_rel_sq_err={:.4}",
-            gcfg.weight_code, hopf_r, bpw, fstr,
-            (q_bytes as f64) / (1024.0 * 1024.0), (dense_bytes as f64) / (1024.0 * 1024.0), saved_pct, recon_err
-        );
         hopf_state = Some((h_tbl, h_blks, d_recon));
     } else if gcfg.weight_code != 0 {
         // Bake-off: quantize the starting shadows once so step 1 already trains through the code.
@@ -5645,11 +5729,18 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 if kernels.code >= 4 {
                     if let (Some(pk), Some((ref mut h_tbl, ref mut h_blks, _))) = (&p13_kernels, &mut hopf_state) {
                         let hb = &mut h_blks[bi];
+                        let pass_planes = kernels.code == 5 && !hopf_permuted;
                         unsafe {
+                            let (idx_opt, q_opt) = if pass_planes {
+                                (Some(&mut hb.up_idx), Some(&mut hb.up_q))
+                            } else {
+                                (None, None)
+                            };
                             launch_hopf2i_ham_commit_matrix(
                                 &drv, pk, h_tbl, &mut hb.up_q_shadow, &mut hb.up_q_m, &mut hb.up_q_v,
                                 d_grad_up.as_param(), &mut hb.up_rg_touched, &mut gb.up_deq,
                                 &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
+                                idx_opt, q_opt,
                                 &mut d_v10_ovf, &mut fwd_i8.bad, None,
                                 up_total_rows as usize, d, lr_block_arg, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
                             )?;
@@ -5709,11 +5800,18 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 if kernels.code >= 4 {
                     if let (Some(pk), Some((ref mut h_tbl, ref mut h_blks, _))) = (&p13_kernels, &mut hopf_state) {
                         let hb = &mut h_blks[bi];
+                        let pass_planes = kernels.code == 5 && !hopf_permuted;
                         unsafe {
+                            let (idx_opt, q_opt) = if pass_planes {
+                                (Some(&mut hb.down_idx), Some(&mut hb.down_q))
+                            } else {
+                                (None, None)
+                            };
                             launch_hopf2i_ham_commit_matrix(
                                 &drv, pk, h_tbl, &mut hb.down_q_shadow, &mut hb.down_q_m, &mut hb.down_q_v,
                                 d_grad_down.as_param(), &mut hb.down_rg_touched, &mut gb.down_deq,
                                 &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
+                                idx_opt, q_opt,
                                 &mut d_v10_ovf, &mut fwd_i8.bad, None,
                                 down_total_rows as usize, inter, lr_block_arg, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
                             )?;
@@ -6346,7 +6444,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let ovf = drv.dtoh_copy(&d_v10_ovf)?[0];
                 println!(
                     "[{}] step={} overflow_groups={} (cumulative since start)",
-                    if gcfg.weight_code == 3 { "V10" } else { "STAGE2B" },
+                    if v10_exportable { "V10" } else { "STAGE2B" },
                     step, ovf
                 );
             }
@@ -6371,7 +6469,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let cand_chk = verify_full_model_gpu_cpu_parity(
                     &drv, &kernels, cfg, s_inter, ro_dim, &cand, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                    None, None, None,
+                    None, None, None, None,
                 )?;
                 cand.header.parity_checksum = cand_chk;
                 println!(
@@ -6391,12 +6489,19 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 _ => None,
             };
+            let hopf_exp = match (&p13_kernels, &mut hopf_state) {
+                (Some(pk), Some((ref mut h_tbl, ref mut h_blks, _))) if exportable_ham2 => {
+                    Some((pk, h_tbl, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8))
+                }
+                _ => None,
+            };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &sp, (prev_steps + step) as u32, &last_val,
-                avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
+                avg_bytes_per_tok, resume_e8.as_ref(), resume_ham2.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
                 s3b_exp,
                 s3p_exp,
+                hopf_exp,
             )?;
         }
         if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
@@ -6424,7 +6529,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         steps_done, ms_per_step, avg_train_tps, gcfg.tc_trunk, gcfg.s3_harmonics_native, gcfg.s3_primary, gcfg.s3_bandlimit, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str()
     );
 
-    if gcfg.weight_code == 3 {
+    if v10_exportable {
         if s3a_active || (gcfg.s3_harmonics_native && !gcfg.s3_primary) {
             println!("[STAGE3] Skipping UORL v10 export (custom native topology)");
         } else {
@@ -6435,12 +6540,19 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 _ => None,
             };
+            let hopf_exp = match (&p13_kernels, &mut hopf_state) {
+                (Some(pk), Some((ref mut h_tbl, ref mut h_blks, _))) if exportable_ham2 => {
+                    Some((pk, h_tbl, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8))
+                }
+                _ => None,
+            };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &gcfg.out_path, (prev_steps + steps_done) as u32, &last_val,
-                avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
+                avg_bytes_per_tok, resume_e8.as_ref(), resume_ham2.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
                 s3b_exp,
                 s3p_exp,
+                hopf_exp,
             )?;
         }
         return Ok(());
@@ -6593,7 +6705,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             let parity_checksum = verify_full_model_gpu_cpu_parity(
                 &drv, &kernels, cfg, s_inter, ro_dim, &reloaded, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                None, None, None,
+                None, None, None, None,
             )?;
             exported.header.parity_checksum = parity_checksum;
             let final_bytes = exported.save_file(&gcfg.out_path)?;
@@ -6835,6 +6947,7 @@ fn export_v10(
     last_val: &EvalMetrics,
     avg_bytes_per_tok: f64,
     resume_e8: Option<&(Vec<Vec<E8ExpertMatrix>>, Vec<Vec<E8ExpertMatrix>>)>,
+    resume_ham2: Option<&(Vec<Vec<Hopf2IHam2ExpertMatrix>>, Vec<Vec<Hopf2IHam2ExpertMatrix>>)>,
     d_embed_q8: &mut DeviceBuf<'_, i16>,
     gpu_blocks: &mut [GpuBlock<'_>],
     d_ro_pos: &mut DeviceBuf<'_, u64>,
@@ -6846,92 +6959,232 @@ fn export_v10(
     d_voc_bias: &mut DeviceBuf<'_, i16>,
     s3b_export: Option<((usize, usize, usize), usize, &mut DeviceBuf<'_, i16>)>,
     mut s3p_export: Option<(&P13Kernels, &mut S3NativeTables<'_>, &mut [S3NativeBlock<'_>])>,
+    mut hopf_export: Option<(&P13Kernels, &mut Hopf2IHamTables<'_>, &mut [Hopf2IHamBlock<'_>], &mut B1Bufs<'_>, &mut FwdI8Bufs<'_>)>,
 ) -> Result<u64, Box<dyn std::error::Error>> {
     let (d, inter, ne, nb) = (cfg.d_model, cfg.expert_inter, cfg.num_experts, gpu_blocks.len());
     let n_w = ne * inter * d;
-    let mut s_deq = drv.alloc_zeros::<f32>(n_w)?;
-    let mut s_idx = drv.alloc_zeros::<u8>(n_w / 4)?;
-    let mut s_q = drv.alloc_zeros::<u8>(n_w / 16)?;
-    let mut s_g = drv.alloc_zeros::<u16>(n_w / 64)?;
-    let mut s_ovf = drv.alloc_zeros::<i32>(1)?;
-    let (mut e8_up, mut e8_down) = (Vec::with_capacity(nb), Vec::with_capacity(nb));
+    let (mut e8_up, mut e8_down) = (Vec::new(), Vec::new());
+    let (mut ham2_up_opt, mut ham2_down_opt) = (None, None);
     let (mut from_shadow, mut from_file, mut stray) = (0usize, 0usize, 0usize);
     let (mut ovf_exported, mut ovf_file_only) = (0i32, 0i32);
-    let mut s_shadow: Option<DeviceBuf<'_, f32>> = None;
-    for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
-        for which in 0..2 {
-            let (rows, cols) = if which == 0 { (inter, d) } else { (d, inter) };
-            let (sh, mm, vv) = if which == 0 {
-                (gb.up_shadow.as_param(), gb.up_m.as_param(), gb.up_v.as_param())
-            } else {
-                (gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param())
-            };
-            drv.zero_buf(&mut s_ovf)?;
-            unsafe {
-                requant_v10_into(drv, kernels, [sh, mm, vv], [s_deq.as_param(), s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param()], ne * rows, cols)?;
-            }
-            let scratch = split_e8_planes(&drv.dtoh_copy(&s_idx)?, &drv.dtoh_copy(&s_q)?, &drv.dtoh_copy(&s_g)?, ne, rows, cols);
-            let live = if which == 0 {
-                split_e8_planes(&drv.dtoh_copy(&gb.up_idx)?, &drv.dtoh_copy(&gb.up_q)?, &drv.dtoh_copy(&gb.up_g)?, ne, rows, cols)
-            } else {
-                split_e8_planes(&drv.dtoh_copy(&gb.down_idx)?, &drv.dtoh_copy(&gb.down_q)?, &drv.dtoh_copy(&gb.down_g)?, ne, rows, cols)
-            };
-            let file = resume_e8.map(|(u, dn)| if which == 0 { &u[bi] } else { &dn[bi] });
-            // (expert, group, offset in weights) of the live groups equal to the resumed file's group.
-            let mut file_groups: Vec<(usize, usize, usize)> = Vec::new();
-            for (e, (lm, sm)) in live.iter().zip(scratch.iter()).enumerate() {
-                for n in 0..lm.num_groups() {
-                    let in_file = file.is_some_and(|f| e8_group_eq(lm, &f[e], n));
-                    if in_file {
-                        file_groups.push((e, n, e * rows * cols + n * V10_GROUP_SIZE));
+    let cb = Hopf2ICodebook::build();
+    if let Some((pk, h_tbl, ref mut h_blks, _, _)) = hopf_export.as_mut() {
+        let n_g = n_w / V10_HAM_GROUP_SIZE;
+        let mut s_deq = drv.alloc_zeros::<f32>(n_w)?;
+        let mut s_wa = drv.alloc_zeros::<i8>(n_w)?;
+        let mut s_wb = drv.alloc_zeros::<i8>(n_w)?;
+        let mut s_idx = drv.alloc_zeros::<u8>(n_g * 48)?;
+        let mut s_q = drv.alloc_zeros::<u8>(n_g * 16)?;
+        let mut s_g = drv.alloc_zeros::<u16>(n_g)?;
+        let mut s_ovf = drv.alloc_zeros::<i32>(1)?;
+        let mut s_bad = drv.alloc_zeros::<i32>(1)?;
+        let mut s_q_sh: Option<DeviceBuf<'_, f32>> = None;
+        let (mut h2_up, mut h2_down) = (Vec::with_capacity(nb), Vec::with_capacity(nb));
+        for (bi, hb) in h_blks.iter_mut().enumerate() {
+            for which in 0..2 {
+                let (rows, cols) = if which == 0 { (inter, d) } else { (d, inter) };
+                drv.zero_buf(&mut s_ovf)?;
+                drv.zero_buf(&mut s_bad)?;
+                {
+                    let q_sh = if which == 0 { &mut hb.up_q_shadow } else { &mut hb.down_q_shadow };
+                    unsafe {
+                        launch_hopf2i_ham_quantize_scratch(
+                            drv, pk, h_tbl, q_sh, &mut s_deq, &mut s_wa, &mut s_wb,
+                            &mut s_g, &mut s_idx, &mut s_q, &mut s_ovf, &mut s_bad, ne * rows, cols,
+                        )?;
                     }
-                    if e8_group_eq(lm, sm, n) {
-                        from_shadow += 1;
-                    } else if in_file {
-                        from_file += 1;
-                    } else {
-                        stray += 1;
-                    }
+                    drv.synchronize()?;
                 }
-            }
-            // Raw-G overflow is counted on every group training changed. A group this run never trained keeps the file's
-            // planes and its shadow still holds, bit for bit, the weights decoded from them (G·W̃·2^-19, as at resume): its
-            // overflow belongs to the file, not to this run, and it is exported as the file's own planes. When this matrix
-            // has overflows, it is re-quantized once more with those untrained groups' shadows zeroed (a zero group codes as
-            // G = 0 and cannot overflow; groups are quantized independently). A trained group counts even when its clamped
-            // re-quantization lands back on the file's planes.
-            let delta = drv.dtoh_copy(&s_ovf)?[0];
-            let mut untrained = 0usize;
-            let mut masked = Vec::new();
-            if let (true, Some(f)) = (delta > 0 && !file_groups.is_empty(), file) {
-                masked = drv.dtoh_copy(if which == 0 { &gb.up_shadow } else { &gb.down_shadow })?;
-                for &(e, n, o) in &file_groups {
-                    let gs = f[e].g[n] as f32;
-                    let same = f[e].w_tilde_group(n).iter().zip(&masked[o..o + V10_GROUP_SIZE])
-                        .all(|(&w, &s)| (gs * w as f32 / 524_288.0).to_bits() == s.to_bits());
-                    if same {
-                        masked[o..o + V10_GROUP_SIZE].fill(0.0);
-                        untrained += 1;
+                if drv.dtoh_copy(&s_bad)?[0] != 0 {
+                    return Err("HAM2 EXPORT: scratch re-quantization exceeded |w8_a|<=118 or |w8_b|<=59".into());
+                }
+                let scratch = split_ham2_planes(&drv.dtoh_copy(&s_idx)?, &drv.dtoh_copy(&s_q)?, &drv.dtoh_copy(&s_g)?, ne, rows, cols);
+                let live = if which == 0 {
+                    split_ham2_planes(&drv.dtoh_copy(&hb.up_idx)?, &drv.dtoh_copy(&hb.up_q)?, &drv.dtoh_copy(&hb.up_g)?, ne, rows, cols)
+                } else {
+                    split_ham2_planes(&drv.dtoh_copy(&hb.down_idx)?, &drv.dtoh_copy(&hb.down_q)?, &drv.dtoh_copy(&hb.down_g)?, ne, rows, cols)
+                };
+                for (e, lm) in live.iter().enumerate() {
+                    if let Err((gn, fault)) = lm.validate_canonical() {
+                        return Err(format!("HAM2 EXPORT: block {bi} expert {e} group {gn} non-canonical: {fault:?}").into());
                     }
                 }
-            }
-            if untrained > 0 {
-                if s_shadow.is_none() {
-                    s_shadow = Some(drv.alloc_zeros::<f32>(n_w)?);
+                let file = resume_ham2.map(|(u, dn)| if which == 0 { &u[bi] } else { &dn[bi] });
+                let mut file_groups: Vec<(usize, usize)> = Vec::new();
+                for (e, (lm, sm)) in live.iter().zip(scratch.iter()).enumerate() {
+                    for n in 0..lm.num_groups() {
+                        let in_file = file.is_some_and(|f| ham2_group_eq(lm, &f[e], n));
+                        if in_file {
+                            file_groups.push((e, n));
+                        }
+                        if ham2_group_eq(lm, sm, n) {
+                            from_shadow += 1;
+                        } else if in_file {
+                            from_file += 1;
+                        } else {
+                            stray += 1;
+                        }
+                    }
                 }
-                let msh = s_shadow.as_mut().unwrap();
-                drv.htod_copy_into(&masked, msh)?;
+                let delta = drv.dtoh_copy(&s_ovf)?[0];
+                let mut untrained = 0usize;
+                let mut masked_q = Vec::new();
+                if let (true, Some(f)) = (delta > 0 && !file_groups.is_empty(), file) {
+                    let q_sh = if which == 0 { &hb.up_q_shadow } else { &hb.down_q_shadow };
+                    masked_q = drv.dtoh_copy(q_sh)?;
+                    let g_cols = cols / 64;
+                    let cols4 = cols / 4;
+                    let rows4 = rows / 4;
+                    for &(e, n) in &file_groups {
+                        let grp = f[e].to_ham_group(n);
+                        let rg_e = n / g_cols;
+                        let cg = n % g_cols;
+                        let gs = grp.g_u16 as f32 / 131_072.0;
+                        let mut same = true;
+                        for b in 0..16usize {
+                            let blk = (e * rows4 + rg_e) * cols4 + (cg * 16 + b);
+                            let qoff = blk * 8;
+                            let mut exp_q = [0.0f32; 8];
+                            if grp.g_u16 != 0 && grp.q0[b] != 0 && (grp.idx0_1[b] as usize) < 120 {
+                                let g2 = 0.5f32 * (grp.q0[b] as f32) * gs;
+                                let u1 = cb.quats_f32[grp.idx0_1[b] as usize];
+                                let u2 = if (grp.idx0_2[b] as usize) < 120 { cb.quats_f32[grp.idx0_2[b] as usize] } else { [0.0; 4] };
+                                for k in 0..4 {
+                                    exp_q[k] = g2 * (2.0f32 * u1[k] + u2[k]);
+                                }
+                            }
+                            if grp.g_u16 != 0 && grp.q1[b] != 0 && (grp.idx1_1[b] as usize) < 120 {
+                                let g1s = (grp.q1[b] as f32) * gs;
+                                let u1 = cb.quats_f32[grp.idx1_1[b] as usize];
+                                for k in 0..4 {
+                                    exp_q[4 + k] = g1s * u1[k];
+                                }
+                            }
+                            if !exp_q.iter().zip(&masked_q[qoff..qoff + 8]).all(|(a, b)| a.to_bits() == b.to_bits()) {
+                                same = false;
+                                break;
+                            }
+                        }
+                        if same {
+                            for b in 0..16usize {
+                                let blk = (e * rows4 + rg_e) * cols4 + (cg * 16 + b);
+                                let qoff = blk * 8;
+                                masked_q[qoff..qoff + 8].fill(0.0);
+                            }
+                            untrained += 1;
+                        }
+                    }
+                }
+                if untrained > 0 {
+                    if s_q_sh.is_none() {
+                        s_q_sh = Some(drv.alloc_zeros::<f32>(masked_q.len())?);
+                    }
+                    let msh = s_q_sh.as_mut().unwrap();
+                    drv.htod_copy_into(&masked_q, msh)?;
+                    drv.zero_buf(&mut s_ovf)?;
+                    drv.zero_buf(&mut s_bad)?;
+                    unsafe {
+                        launch_hopf2i_ham_quantize_scratch(
+                            drv, pk, h_tbl, msh, &mut s_deq, &mut s_wa, &mut s_wb,
+                            &mut s_g, &mut s_idx, &mut s_q, &mut s_ovf, &mut s_bad, ne * rows, cols,
+                        )?;
+                    }
+                    drv.synchronize()?;
+                    let exported = drv.dtoh_copy(&s_ovf)?[0];
+                    ovf_exported += exported;
+                    ovf_file_only += delta - exported;
+                } else {
+                    ovf_exported += delta;
+                }
+                if which == 0 { h2_up.push(live) } else { h2_down.push(live) }
+            }
+        }
+        ham2_up_opt = Some(h2_up);
+        ham2_down_opt = Some(h2_down);
+    } else {
+        let mut s_deq = drv.alloc_zeros::<f32>(n_w)?;
+        let mut s_idx = drv.alloc_zeros::<u8>(n_w / 4)?;
+        let mut s_q = drv.alloc_zeros::<u8>(n_w / 16)?;
+        let mut s_g = drv.alloc_zeros::<u16>(n_w / 64)?;
+        let mut s_ovf = drv.alloc_zeros::<i32>(1)?;
+        let mut s_shadow: Option<DeviceBuf<'_, f32>> = None;
+        e8_up = Vec::with_capacity(nb);
+        e8_down = Vec::with_capacity(nb);
+        for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
+            for which in 0..2 {
+                let (rows, cols) = if which == 0 { (inter, d) } else { (d, inter) };
+                let (sh, mm, vv) = if which == 0 {
+                    (gb.up_shadow.as_param(), gb.up_m.as_param(), gb.up_v.as_param())
+                } else {
+                    (gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param())
+                };
                 drv.zero_buf(&mut s_ovf)?;
                 unsafe {
-                    requant_v10_into(drv, kernels, [msh.as_param(), mm, vv], [s_deq.as_param(), s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param()], ne * rows, cols)?;
+                    requant_v10_into(drv, kernels, [sh, mm, vv], [s_deq.as_param(), s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param()], ne * rows, cols)?;
                 }
-                let exported = drv.dtoh_copy(&s_ovf)?[0];
-                ovf_exported += exported;
-                ovf_file_only += delta - exported;
-            } else {
-                ovf_exported += delta;
+                let scratch = split_e8_planes(&drv.dtoh_copy(&s_idx)?, &drv.dtoh_copy(&s_q)?, &drv.dtoh_copy(&s_g)?, ne, rows, cols);
+                let live = if which == 0 {
+                    split_e8_planes(&drv.dtoh_copy(&gb.up_idx)?, &drv.dtoh_copy(&gb.up_q)?, &drv.dtoh_copy(&gb.up_g)?, ne, rows, cols)
+                } else {
+                    split_e8_planes(&drv.dtoh_copy(&gb.down_idx)?, &drv.dtoh_copy(&gb.down_q)?, &drv.dtoh_copy(&gb.down_g)?, ne, rows, cols)
+                };
+                let file = resume_e8.map(|(u, dn)| if which == 0 { &u[bi] } else { &dn[bi] });
+                // (expert, group, offset in weights) of the live groups equal to the resumed file's group.
+                let mut file_groups: Vec<(usize, usize, usize)> = Vec::new();
+                for (e, (lm, sm)) in live.iter().zip(scratch.iter()).enumerate() {
+                    for n in 0..lm.num_groups() {
+                        let in_file = file.is_some_and(|f| e8_group_eq(lm, &f[e], n));
+                        if in_file {
+                            file_groups.push((e, n, e * rows * cols + n * V10_GROUP_SIZE));
+                        }
+                        if e8_group_eq(lm, sm, n) {
+                            from_shadow += 1;
+                        } else if in_file {
+                            from_file += 1;
+                        } else {
+                            stray += 1;
+                        }
+                    }
+                }
+                // Raw-G overflow is counted on every group training changed. A group this run never trained keeps the file's
+                // planes and its shadow still holds, bit for bit, the weights decoded from them (G·W̃·2^-19, as at resume): its
+                // overflow belongs to the file, not to this run, and it is exported as the file's own planes. When this matrix
+                // has overflows, it is re-quantized once more with those untrained groups' shadows zeroed (a zero group codes as
+                // G = 0 and cannot overflow; groups are quantized independently). A trained group counts even when its clamped
+                // re-quantization lands back on the file's planes.
+                let delta = drv.dtoh_copy(&s_ovf)?[0];
+                let mut untrained = 0usize;
+                let mut masked = Vec::new();
+                if let (true, Some(f)) = (delta > 0 && !file_groups.is_empty(), file) {
+                    masked = drv.dtoh_copy(if which == 0 { &gb.up_shadow } else { &gb.down_shadow })?;
+                    for &(e, n, o) in &file_groups {
+                        let gs = f[e].g[n] as f32;
+                        let same = f[e].w_tilde_group(n).iter().zip(&masked[o..o + V10_GROUP_SIZE])
+                            .all(|(&w, &s)| (gs * w as f32 / 524_288.0).to_bits() == s.to_bits());
+                        if same {
+                            masked[o..o + V10_GROUP_SIZE].fill(0.0);
+                            untrained += 1;
+                        }
+                    }
+                }
+                if untrained > 0 {
+                    if s_shadow.is_none() {
+                        s_shadow = Some(drv.alloc_zeros::<f32>(n_w)?);
+                    }
+                    let msh = s_shadow.as_mut().unwrap();
+                    drv.htod_copy_into(&masked, msh)?;
+                    drv.zero_buf(&mut s_ovf)?;
+                    unsafe {
+                        requant_v10_into(drv, kernels, [msh.as_param(), mm, vv], [s_deq.as_param(), s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param()], ne * rows, cols)?;
+                    }
+                    let exported = drv.dtoh_copy(&s_ovf)?[0];
+                    ovf_exported += exported;
+                    ovf_file_only += delta - exported;
+                } else {
+                    ovf_exported += delta;
+                }
+                if which == 0 { e8_up.push(live) } else { e8_down.push(live) }
             }
-            if which == 0 { e8_up.push(live) } else { e8_down.push(live) }
         }
     }
     if ovf_exported != 0 {
@@ -7005,8 +7258,15 @@ fn export_v10(
     let (mut v2_mismatch, mut v2_noncanon) = (0usize, 0usize);
     for bi in [0, nb_last] {
         let gb = &gpu_blocks[bi];
-        let (m1, c1) = v10_v2_check(&e8_up[bi], &drv.dtoh_copy(&gb.up_deq)?);
-        let (m2, c2) = v10_v2_check(&e8_down[bi], &drv.dtoh_copy(&gb.down_deq)?);
+        let (m1, c1, m2, c2) = if let (Some(ref h2u), Some(ref h2d)) = (&ham2_up_opt, &ham2_down_opt) {
+            let (m1, c1) = v10_v2_ham2_check(&h2u[bi], &drv.dtoh_copy(&gb.up_deq)?, &cb);
+            let (m2, c2) = v10_v2_ham2_check(&h2d[bi], &drv.dtoh_copy(&gb.down_deq)?, &cb);
+            (m1, c1, m2, c2)
+        } else {
+            let (m1, c1) = v10_v2_check(&e8_up[bi], &drv.dtoh_copy(&gb.up_deq)?);
+            let (m2, c2) = v10_v2_check(&e8_down[bi], &drv.dtoh_copy(&gb.down_deq)?);
+            (m1, c1, m2, c2)
+        };
         println!("[V10-V2] block {bi}: deq-vs-plane weight mismatches up={m1} down={m2} | non-canonical groups up={c1} down={c2}");
         v2_mismatch += m1 + m2;
         v2_noncanon += c1 + c2;
@@ -7029,18 +7289,30 @@ fn export_v10(
         tokenizer_sha256: sha256_hex(&tok_bytes),
         created_utc: utc_now_iso8601(),
     };
-    let mut model = UorlV10Model { base, manifest, tokenizer: None, e8_up, e8_down, mem_mode_recorded: true };
+    let wc_tag = if ham2_up_opt.is_some() { "ham2" } else { "e8" };
+    let mut model = UorlV10Model {
+        base,
+        manifest,
+        tokenizer: None,
+        e8_up,
+        e8_down,
+        ham2_up: ham2_up_opt,
+        ham2_down: ham2_down_opt,
+        mem_mode_recorded: true,
+    };
     let s3b_parity_ref = s3b_export.and_then(|(_, _, buf)| model.base.stage3b.as_ref().map(|p| (p, buf)));
     let s3p_parity_ref = match (s3p_export.as_mut(), model.base.s3_primary.as_ref()) {
         (Some((pk, tbl, blks)), Some(p)) => Some((p, *pk, &mut **tbl, &mut **blks)),
         _ => None,
     };
+    let hopf_parity_ref = hopf_export.map(|(pk, _, blks, b1, fi8)| (pk, blks, b1, fi8));
     let chk = verify_full_model_gpu_cpu_parity(
         drv, kernels, cfg, s_inter, ro_dim, &model.base, d_embed_q8, gpu_blocks,
         d_ro_pos, d_ro_neg, d_ro_scale, d_voc_pos, d_voc_neg, d_voc_scale, d_voc_bias,
         Some(&model),
         s3b_parity_ref,
         s3p_parity_ref,
+        hopf_parity_ref,
     )?;
     model.base.header.parity_checksum = chk;
     let bytes = model.save_file(out_path)?;
@@ -7068,8 +7340,8 @@ fn export_v10(
         None => String::new(),
     };
     println!(
-        "[V10-EXPORT] {} | {} bytes | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}",
-        out_path, bytes, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
+        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}",
+        out_path, bytes, wc_tag, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
         chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag
     );
     Ok(chk)
@@ -7122,12 +7394,14 @@ fn flatten_e8_planes(mats: &[E8ExpertMatrix]) -> (Vec<u8>, Vec<u8>, Vec<u16>, Ve
 }
 
 /// Shape check for a v10 resume: the loaded model against the fresh init of the same mode (header shape fields and
-/// the length of every tensor), and the E8 expert planes against the expert shape. None = the shapes agree.
+/// the length of every tensor), and the E8 or Ham2 expert planes against the expert shape. None = the shapes agree.
 fn v10_resume_shape_diff(
     fresh: &UorlV2Model,
     loaded: &UorlV2Model,
     e8_up: &[Vec<E8ExpertMatrix>],
     e8_down: &[Vec<E8ExpertMatrix>],
+    ham2_up: Option<&[Vec<Hopf2IHam2ExpertMatrix>]>,
+    ham2_down: Option<&[Vec<Hopf2IHam2ExpertMatrix>]>,
 ) -> Option<String> {
     let (a, b) = (&fresh.header, &loaded.header);
     let ha = [a.num_blocks, a.d_model, a.num_heads, a.sh_modes, a.shared_inter, a.expert_inter, a.num_experts, a.ro_dim, a.vocab_size];
@@ -7155,12 +7429,71 @@ fn v10_resume_shape_diff(
             return Some(format!("block {i}: [conv rotor sh_k sh_q sh_out router] {ll:?} vs {lf:?}; [q k v gate shared_up shared_down] {ml:?} vs {mf:?}"));
         }
         let (inter, d, ne) = (fresh.header.expert_inter as usize, fresh.header.d_model as usize, fresh.header.num_experts as usize);
-        let ok = |ms: &Vec<E8ExpertMatrix>, r: usize, c: usize| ms.len() == ne && ms.iter().all(|m| m.rows == r && m.cols == c);
-        if e8_up.len() <= i || e8_down.len() <= i || !ok(&e8_up[i], inter, d) || !ok(&e8_down[i], d, inter) {
-            return Some(format!("block {i}: E8 expert planes are not {ne} x ({inter}x{d} up, {d}x{inter} down)"));
+        if let (Some(hu), Some(hd)) = (ham2_up, ham2_down) {
+            let ok = |ms: &Vec<Hopf2IHam2ExpertMatrix>, r: usize, c: usize| ms.len() == ne && ms.iter().all(|m| m.rows == r && m.cols == c);
+            if hu.len() <= i || hd.len() <= i || !ok(&hu[i], inter, d) || !ok(&hd[i], d, inter) {
+                return Some(format!("block {i}: Ham2 expert planes are not {ne} x ({inter}x{d} up, {d}x{inter} down)"));
+            }
+        } else {
+            let ok = |ms: &Vec<E8ExpertMatrix>, r: usize, c: usize| ms.len() == ne && ms.iter().all(|m| m.rows == r && m.cols == c);
+            if e8_up.len() <= i || e8_down.len() <= i || !ok(&e8_up[i], inter, d) || !ok(&e8_down[i], d, inter) {
+                return Some(format!("block {i}: E8 expert planes are not {ne} x ({inter}x{d} up, {d}x{inter} down)"));
+            }
         }
     }
     None
+}
+
+fn split_ham2_planes(idx: &[u8], q: &[u8], g: &[u16], ne: usize, rows: usize, cols: usize) -> Vec<Hopf2IHam2ExpertMatrix> {
+    let gpe = (rows / 4) * (cols / 64);
+    (0..ne)
+        .map(|e| {
+            let mut m = Hopf2IHam2ExpertMatrix::zeros(rows, cols);
+            m.idx.copy_from_slice(&idx[e * gpe * 48..(e + 1) * gpe * 48]);
+            m.q.copy_from_slice(&q[e * gpe * 16..(e + 1) * gpe * 16]);
+            m.g.copy_from_slice(&g[e * gpe..(e + 1) * gpe]);
+            m
+        })
+        .collect()
+}
+
+fn flatten_ham2_planes(mats: &[Hopf2IHam2ExpertMatrix]) -> (Vec<u8>, Vec<u8>, Vec<u16>) {
+    let (mut idx, mut q, mut g) = (Vec::new(), Vec::new(), Vec::new());
+    for m in mats {
+        idx.extend_from_slice(&m.idx);
+        q.extend_from_slice(&m.q);
+        g.extend_from_slice(&m.g);
+    }
+    (idx, q, g)
+}
+
+fn ham2_group_eq(a: &Hopf2IHam2ExpertMatrix, b: &Hopf2IHam2ExpertMatrix, n: usize) -> bool {
+    a.g[n] == b.g[n] && a.idx[48 * n..48 * n + 48] == b.idx[48 * n..48 * n + 48] && a.q[16 * n..16 * n + 16] == b.q[16 * n..16 * n + 16]
+}
+
+fn v10_v2_ham2_check(mats: &[Hopf2IHam2ExpertMatrix], deq: &[f32], cb: &Hopf2ICodebook) -> (usize, usize) {
+    let (mut mism, mut nonc, mut off) = (0usize, 0usize, 0usize);
+    for m in mats {
+        let g_cols = m.cols / 64;
+        for n in 0..m.num_groups() {
+            if m.check_group(n).is_err() {
+                nonc += 1;
+            }
+            let rg = n / g_cols;
+            let cg = n % g_cols;
+            let exp_deq = m.dequant_f32_planes(n, cb);
+            for rr in 0..4usize {
+                let row_off = off + (rg * 4 + rr) * m.cols + cg * 64;
+                for cc in 0..64usize {
+                    if deq[row_off + cc].to_bits() != exp_deq[rr * 64 + cc].to_bits() {
+                        mism += 1;
+                    }
+                }
+            }
+        }
+        off += m.rows * m.cols;
+    }
+    (mism, nonc)
 }
 
 fn split_e8_planes(idx: &[u8], q: &[u8], g: &[u16], ne: usize, rows: usize, cols: usize) -> Vec<E8ExpertMatrix> {

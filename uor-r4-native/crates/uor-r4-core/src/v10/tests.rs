@@ -120,6 +120,8 @@ fn fixture(cfg: TierConfig, seed: u64, trained: bool, tokenizer: Option<&[u8]>) 
         tokenizer: tokenizer.map(|t| t.to_vec()),
         e8_up,
         e8_down,
+        ham2_up: None,
+        ham2_down: None,
         mem_mode_recorded: false,
     }
 }
@@ -129,6 +131,8 @@ fn assert_same(a: &UorlV10Model, b: &UorlV10Model) {
     assert_eq!(a.tokenizer, b.tokenizer);
     assert_eq!(a.e8_up, b.e8_up);
     assert_eq!(a.e8_down, b.e8_down);
+    assert_eq!(a.ham2_up, b.ham2_up);
+    assert_eq!(a.ham2_down, b.ham2_down);
     let (mut ba, mut bb) = (Vec::new(), Vec::new());
     a.base.write_body(&mut ba, false);
     b.base.write_body(&mut bb, false);
@@ -1185,4 +1189,305 @@ fn s3_primary_full_model_forward_and_stage3b_cadence_parity() {
     let r2 = forward_step_exact(&v2, &mut st_v2_2, 7, SpeakerPhase::User, false);
     assert_eq!(r1.0, r2.0);
     assert_eq!(r1.1, r2.1);
+}
+
+// ---- Stage 2B Phase B: V10_WEIGHT_CODE_HOPF2I_HAM2 = 3 (2.0625 bpw) ----
+
+fn gen_ham2_matrix(rows: usize, cols: usize, rng: &mut Rng) -> Hopf2IHam2ExpertMatrix {
+    use crate::hopf2i::{
+        hopf2i_ham_quantize_dense_matrix, Hopf2IFibreMode, Hopf2IHamMode,
+    };
+    use crate::weight_codes::Hopf2ICodebook;
+    let cb = Hopf2ICodebook::build();
+    let mut weights = vec![0.0f32; rows * cols];
+    for w in &mut weights {
+        *w = (((rng.next() >> 32) as i32) as f32 / (i32::MAX as f32)) * 0.15;
+    }
+    // Zero out group 0 to test zero-sentinel canonicalization
+    for r in 0..4 {
+        for c in 0..64 {
+            weights[r * cols + c] = 0.0;
+        }
+    }
+    let (hm, ovf) = hopf2i_ham_quantize_dense_matrix(
+        &cb,
+        &weights,
+        rows,
+        cols,
+        Hopf2IHamMode::Ham2L21,
+        Hopf2IFibreMode::Full,
+    );
+    assert_eq!(ovf, 0);
+    Hopf2IHam2ExpertMatrix::from_ham_matrix(&hm).unwrap()
+}
+
+fn ham2_fixture(mut m: UorlV10Model, seed: u64) -> UorlV10Model {
+    let nb = m.base.header.num_blocks as usize;
+    let ne = m.base.header.num_experts as usize;
+    let d = m.base.header.d_model as usize;
+    let inter = m.base.header.expert_inter as usize;
+    let mut rng = Rng(seed ^ 0x4841_4D32);
+    let mut hu = Vec::with_capacity(nb);
+    let mut hd = Vec::with_capacity(nb);
+    for _ in 0..nb {
+        hu.push((0..ne).map(|_| gen_ham2_matrix(inter, d, &mut rng)).collect());
+        hd.push((0..ne).map(|_| gen_ham2_matrix(d, inter, &mut rng)).collect());
+    }
+    m.e8_up.clear();
+    m.e8_down.clear();
+    m.ham2_up = Some(hu);
+    m.ham2_down = Some(hd);
+    m
+}
+
+#[test]
+fn v10_ham2_round_trips_standalone_and_joint_s3_primary_stage3b() {
+    // 1. Standalone Ham2 (mem_mode = 10)
+    let mut cfg = small_cfg();
+    cfg.num_experts = 4;
+    let mut base_e8 = fixture(cfg, 7, false, None);
+    base_e8.base.to_v11c(7);
+    base_e8.base.mem_mode = 10;
+    base_e8.mem_mode_recorded = true;
+    let e8_bytes = base_e8.to_bytes().unwrap();
+
+    let m_ham2 = ham2_fixture(base_e8, 101);
+    assert_eq!(m_ham2.weight_code(), V10_WEIGHT_CODE_HOPF2I_HAM2);
+    let ham2_bytes = m_ham2.to_bytes().unwrap();
+    assert!(
+        ham2_bytes.len() < e8_bytes.len(),
+        "Ham2 ({} B) must be smaller than E8 ({} B)",
+        ham2_bytes.len(),
+        e8_bytes.len()
+    );
+
+    let ext = UorlV10Ext::from_bytes(ham2_bytes[64..128].try_into().unwrap());
+    assert_eq!(ext.weight_code, V10_WEIGHT_CODE_HOPF2I_HAM2);
+    assert_eq!(ext.group_size, V10_HAM_GROUP_SIZE as u32);
+    assert_eq!(ext.gscale_shift, V10_GSCALE_SHIFT);
+    let total = v10_total_groups_for(&m_ham2.base.header, V10_WEIGHT_CODE_HOPF2I_HAM2).unwrap();
+    let lay = v10_layout_for(
+        V10_WEIGHT_CODE_HOPF2I_HAM2,
+        ext.manifest_bytes as u64,
+        ext.tokenizer_bytes as u64,
+        ext.body_bytes,
+        total,
+    );
+    assert_eq!(ham2_bytes.len() as u64, lay.file_bytes);
+    assert_eq!(lay.i_bytes, 48 * total);
+    assert_eq!(lay.q_bytes, 16 * total);
+    assert_eq!(lay.g_bytes, 2 * total);
+
+    let man_slice = &ham2_bytes[V10_MANIFEST_OFFSET..V10_MANIFEST_OFFSET + ext.manifest_bytes as usize];
+    let man_str = std::str::from_utf8(man_slice).unwrap();
+    assert!(man_str.contains("\"weight_code\":\"hopf2i-ham2-l21-g256\",\"expert_bpw\":2.0625"));
+
+    let back = UorlV10Model::from_bytes(&ham2_bytes).unwrap();
+    assert_eq!(back.weight_code(), V10_WEIGHT_CODE_HOPF2I_HAM2);
+    assert_same(&back, &m_ham2);
+    assert_eq!(back.to_bytes().unwrap(), ham2_bytes);
+    assert_eq!(back.parity_probe(), m_ham2.parity_probe());
+
+    // 2. Joint Ham2 + V10_FLAG_S3_PRIMARY + V10_FLAG_STAGE3B
+    let m_joint = ham2_fixture(s3_primary_fixture(3, 77, true), 77);
+    let joint_bytes = m_joint.to_bytes().unwrap();
+    assert_ne!(flags_of(&joint_bytes) & V10_FLAG_S3_PRIMARY, 0);
+    assert_ne!(flags_of(&joint_bytes) & V10_FLAG_STAGE3B, 0);
+    let back_joint = UorlV10Model::from_bytes(&joint_bytes).unwrap();
+    assert_same(&back_joint, &m_joint);
+    assert_eq!(back_joint.base.s3_primary, m_joint.base.s3_primary);
+    assert_eq!(back_joint.base.stage3b, m_joint.base.stage3b);
+    assert_eq!(back_joint.to_bytes().unwrap(), joint_bytes);
+    assert_eq!(back_joint.parity_probe(), m_joint.parity_probe());
+}
+
+#[test]
+fn v10_ham2_rejects_noncanonical_and_bad_ext_fields() {
+    let mut cfg = small_cfg();
+    cfg.num_blocks = 1;
+    cfg.num_experts = 2;
+    let mut base = fixture(cfg, 13, false, None);
+    base.base.to_v11c(13);
+    base.base.mem_mode = 10;
+    base.mem_mode_recorded = true;
+    let m = ham2_fixture(base, 313);
+    let bytes = m.to_bytes().unwrap();
+    let ext = UorlV10Ext::from_bytes(bytes[64..128].try_into().unwrap());
+    let total = v10_total_groups_for(&m.base.header, V10_WEIGHT_CODE_HOPF2I_HAM2).unwrap();
+    let lay = v10_layout_for(
+        V10_WEIGHT_CODE_HOPF2I_HAM2,
+        ext.manifest_bytes as u64,
+        ext.tokenizer_bytes as u64,
+        ext.body_bytes,
+        total,
+    );
+
+    // Find a nonzero group in block 0 expert 0 up
+    let nz_g = m.ham2_up.as_ref().unwrap()[0][0]
+        .g
+        .iter()
+        .position(|&g| g > 0)
+        .unwrap();
+    let z_g = m.ham2_up.as_ref().unwrap()[0][0]
+        .g
+        .iter()
+        .position(|&g| g == 0)
+        .unwrap();
+
+    let parse_fault = |b_mut: Vec<u8>| -> CanonicalFault {
+        match UorlV10Model::from_bytes(&b_mut) {
+            Err(V10Error::NonCanonical { fault, .. }) => fault,
+            other => panic!("expected NonCanonical, got {other:?}"),
+        }
+    };
+
+    // 1. Index in 120..=239 and 241..=255 rejected
+    for bad_idx in [120u8, 239u8, 241u8] {
+        let mut b2 = bytes.clone();
+        b2[lay.i_offset as usize + 48 * nz_g] = bad_idx;
+        assert_eq!(
+            parse_fault(b2),
+            CanonicalFault::IndexOutOfRange {
+                block: 0,
+                value: bad_idx
+            }
+        );
+    }
+
+    // 2. q1 > 7 / bit 7 set (0x80) rejected
+    let mut b_q = bytes.clone();
+    b_q[lay.q_offset as usize + 16 * nz_g] |= 0x80;
+    assert!(matches!(
+        parse_fault(b_q),
+        CanonicalFault::QOutOfRange { block: 0, .. }
+    ));
+
+    // 3. Non-canonical Plane 0 zero block (q0 = 0, idx0_1 != 240; q0 = 0, idx0_2 != 240; q0 > 0, idx0_1 = 240)
+    let mut b_p0a = bytes.clone();
+    b_p0a[lay.q_offset as usize + 16 * z_g] = 0;
+    b_p0a[lay.i_offset as usize + 48 * z_g] = 5;
+    assert_eq!(
+        parse_fault(b_p0a),
+        CanonicalFault::NonCanonicalZeroBlock { block: 0 }
+    );
+
+    let mut b_p0b = bytes.clone();
+    b_p0b[lay.i_offset as usize + 48 * z_g + 16] = 5;
+    assert_eq!(
+        parse_fault(b_p0b),
+        CanonicalFault::NonCanonicalZeroBlock { block: 0 }
+    );
+
+    let mut b_p0c = bytes.clone();
+    b_p0c[lay.q_offset as usize + 16 * z_g] = 3;
+    b_p0c[lay.i_offset as usize + 48 * z_g] = 240;
+    assert_eq!(
+        parse_fault(b_p0c),
+        CanonicalFault::NonCanonicalZeroBlock { block: 0 }
+    );
+
+    // 4. Non-canonical Plane 1 zero block (q1 = 0, idx1_1 != 240; q1 > 0, idx1_1 = 240)
+    let mut b_p1a = bytes.clone();
+    b_p1a[lay.i_offset as usize + 48 * z_g + 32] = 7;
+    assert_eq!(
+        parse_fault(b_p1a),
+        CanonicalFault::NonCanonicalZeroBlock { block: 0 }
+    );
+
+    let mut b_p1b = bytes.clone();
+    b_p1b[lay.q_offset as usize + 16 * z_g] = 0x10; // q1=1, q0=0
+    b_p1b[lay.i_offset as usize + 48 * z_g + 32] = 240;
+    assert_eq!(
+        parse_fault(b_p1b),
+        CanonicalFault::NonCanonicalZeroBlock { block: 0 }
+    );
+
+    // 5. G > 32767 rejected
+    let mut b_gmax = bytes.clone();
+    let gpos = lay.g_offset as usize + 2 * nz_g;
+    b_gmax[gpos..gpos + 2].copy_from_slice(&40_000u16.to_le_bytes());
+    assert_eq!(parse_fault(b_gmax), CanonicalFault::GTooLarge { g: 40_000 });
+
+    // 6. G == 0 with nonzero block rejected
+    let mut b_gz = bytes.clone();
+    b_gz[gpos..gpos + 2].copy_from_slice(&0u16.to_le_bytes());
+    assert!(matches!(
+        parse_fault(b_gz),
+        CanonicalFault::GZeroWithNonzeroBlock { .. }
+    ));
+
+    // 7. G > 0 with all-zero blocks rejected
+    let mut b_gallz = bytes.clone();
+    let zgpos = lay.g_offset as usize + 2 * z_g;
+    b_gallz[zgpos..zgpos + 2].copy_from_slice(&123u16.to_le_bytes());
+    assert_eq!(parse_fault(b_gallz), CanonicalFault::GPositiveAllZero);
+
+    // 8. group_size != 256 and unknown weight_code rejected
+    let mut b_gs = bytes.clone();
+    b_gs[72..76].copy_from_slice(&64u32.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_gs),
+        Err(V10Error::BadExtField { field: "group_size", value: 64 })
+    ));
+
+    let mut b_wc = bytes.clone();
+    b_wc[68..72].copy_from_slice(&99u32.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&b_wc),
+        Err(V10Error::BadExtField { field: "weight_code", value: 99 })
+    ));
+}
+
+#[test]
+fn v10_ham2_matvec_parity_vs_hopf2i_exact_and_i8_ref() {
+    use crate::hopf2i::{
+        hopf2i_ham_matvec_i8_ref, hopf2i_ham_matvec_zphi_exact, Hopf2IFibreMode,
+    };
+    use crate::weight_codes::Hopf2ICodebook;
+
+    let cb = Hopf2ICodebook::build();
+    let mut rng = Rng(0x2B2B_2026);
+    let up_v10 = gen_ham2_matrix(192, 512, &mut rng);
+    let down_v10 = gen_ham2_matrix(512, 192, &mut rng);
+
+    let up_ham = up_v10.to_ham_matrix(Hopf2IFibreMode::Full);
+    let down_ham = down_v10.to_ham_matrix(Hopf2IFibreMode::Full);
+
+    let a: Vec<i32> = (0..512).map(|i| ((i as i32 * 5) % 15) - 7).collect();
+    let acc_zphi = hopf2i_ham_matvec_zphi_exact(&cb, &up_ham, &a);
+    let acc_i8 = hopf2i_ham_matvec_i8_ref(&cb, &up_ham, &a);
+    assert_eq!(acc_zphi, acc_i8);
+
+    let mut hidden = vec![0i32; 192];
+    ham2_matvec_up(&up_v10, &a, &mut hidden);
+    for r in 0..192 {
+        let want = if acc_zphi[r] > 0 {
+            (acc_zphi[r] >> 16).min(4096) as i32
+        } else {
+            0
+        };
+        assert_eq!(hidden[r], want, "ham2_matvec_up mismatch at row {r}");
+    }
+
+    let h_mag: Vec<i32> = hidden.iter().map(|&v| hidden_magnitude(v)).collect();
+    let down_zphi = hopf2i_ham_matvec_zphi_exact(&cb, &down_ham, &h_mag);
+    let down_i8 = hopf2i_ham_matvec_i8_ref(&cb, &down_ham, &h_mag);
+    assert_eq!(down_zphi, down_i8);
+
+    let w_q15 = 21_000i64;
+    let mut out = vec![17i32; 512];
+    ham2_matvec_down_accum(&down_v10, &h_mag, w_q15, &mut out);
+    for i in 0..512 {
+        let want = 17 + (((down_zphi[i] >> 18) * w_q15) >> 15) as i32;
+        assert_eq!(out[i], want, "ham2_matvec_down_accum mismatch at row {i}");
+    }
+
+    // Verify expand_group_i8_zphi bounds on v10 matrix
+    for gi in 0..up_v10.num_groups() {
+        let (w8_a, w8_b) = up_v10.expand_group_i8_zphi(gi, &cb);
+        for k in 0..256 {
+            assert!(w8_a[k].abs() <= 118);
+            assert!(w8_b[k].abs() <= 59);
+        }
+    }
 }

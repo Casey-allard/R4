@@ -17,9 +17,18 @@
 export const UORL_V10_VERSION = 10;
 export const UORL_V10_EXT_HEADER_BYTES = 64;
 export const UORL_V10_WEIGHT_CODE_E8 = 1;
+export const UORL_V10_WEIGHT_CODE_HOPF2I_HAM2 = 3;
+export const UORL_V10_WEIGHT_CODE_E8_NAME = 'e8-2level-sharehalf-g64';
+export const UORL_V10_WEIGHT_CODE_HAM2_NAME = 'hopf2i-ham2-l21-g256';
 export const UORL_V10_GROUP_SIZE = 64;
+export const UORL_V10_HAM_GROUP_SIZE = 256;
 export const UORL_V10_GSCALE_SHIFT = 17;
 export const UORL_V10_PARITY_SEED = 0x554f_524c_000a_0000n;
+export const HOPF2I_HAM_ZERO_SENTINEL = 240;
+export const HOPF2I_HAM_GROUP_BLOCKS = 16;
+export const HOPF2I_ZPHI_PHI_Q15 = 53_020n;
+export const HOPF2I_ZPHI_TABLES_FNV1A64 = 0x4b21_d432_a518_a4bdn;
+export const HOPF2I_ZPHI_TABLES_FNV1A32 = 0xfb58_7cdd;
 
 export const UORL_V10_FLAG_TRAINED = 1 << 0;
 export const UORL_V10_FLAG_TOKENIZER_EMBEDDED = 1 << 1;
@@ -422,8 +431,8 @@ export interface UorlV10Manifest {
   readonly steps: number;
   readonly val_nll: number;
   readonly val_bpb: number;
-  readonly weight_code: 'e8-2level-sharehalf-g64';
-  readonly expert_bpw: 2.75;
+  readonly weight_code: 'e8-2level-sharehalf-g64' | 'hopf2i-ham2-l21-g256';
+  readonly expert_bpw: 2.75 | 2.0625;
   readonly other_tensors: 'uorl-v8-hopf-lut';
   readonly trainer: string;
   readonly trainer_commit: string;
@@ -452,15 +461,16 @@ export interface E8WasmSimdLike {
 }
 
 export interface UorlV10ExpertSection {
+  readonly weightCode?: number;
   readonly numBlocks: number;
   readonly numExperts: number;
   readonly dModel: number;
   readonly expertInter: number;
   readonly groupsPerMatrix: number;
   readonly totalGroups: number;
-  /** Packed Plane I: `totalGroups * 16` bytes (`idx1[0..8]`, `idx2[0..8]`). */
+  /** Packed Plane I: E8 `16 B/grp` or Ham2 `48 B/grp`. */
   readonly planeI: Uint8Array;
-  /** Packed Plane Q: `totalGroups * 4` bytes (low nibble even `k`, high nibble odd `k`). */
+  /** Packed Plane Q: E8 `4 B/grp` or Ham2 `16 B/grp`. */
   readonly planeQ: Uint8Array;
   /** Packed Plane G: `totalGroups` u16 values (`0..32767`). */
   readonly planeG: Uint16Array;
@@ -480,7 +490,8 @@ export interface UorlV10ParsedMetadata {
 
 export function computeV10ExpertPlaneOffsets(
   expertOffset: number,
-  totalGroups: number
+  totalGroups: number,
+  weightCode = UORL_V10_WEIGHT_CODE_E8
 ): {
   iOffset: number;
   iBytes: number;
@@ -492,11 +503,14 @@ export function computeV10ExpertPlaneOffsets(
   padQtoG: number;
   expertBytes: number;
 } {
+  const isHam2 = weightCode === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
+  const iPer = isHam2 ? 48 : 16;
+  const qPer = isHam2 ? 16 : 4;
   const iOffset = expertOffset;
-  const iBytes = totalGroups * 16;
+  const iBytes = totalGroups * iPer;
   const qOffset = align4096(iOffset + iBytes);
   const padItoQ = qOffset - (iOffset + iBytes);
-  const qBytes = totalGroups * 4;
+  const qBytes = totalGroups * qPer;
   const gOffset = align4096(qOffset + qBytes);
   const padQtoG = gOffset - (qOffset + qBytes);
   const gBytes = totalGroups * 2;
@@ -633,11 +647,15 @@ export function parseUorlV10Sections(
   if (extBytes !== UORL_V10_EXT_HEADER_BYTES) {
     throw new Error(`UORL v10 invalid ext_bytes=${extBytes} (expected 64)`);
   }
-  if (weightCode !== UORL_V10_WEIGHT_CODE_E8) {
-    throw new Error(`UORL v10 unsupported weight_code=${weightCode} (expected 1)`);
+  if (weightCode !== UORL_V10_WEIGHT_CODE_E8 && weightCode !== UORL_V10_WEIGHT_CODE_HOPF2I_HAM2) {
+    throw new Error(`UORL v10 unsupported weight_code=${weightCode} (expected 1 or 3)`);
   }
-  if (groupSize !== UORL_V10_GROUP_SIZE) {
-    throw new Error(`UORL v10 invalid group_size=${groupSize} (expected 64)`);
+  const isHam2 = weightCode === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
+  const expectedGroupSize = isHam2 ? UORL_V10_HAM_GROUP_SIZE : UORL_V10_GROUP_SIZE;
+  if (groupSize !== expectedGroupSize) {
+    throw new Error(
+      `UORL v10 invalid group_size=${groupSize} (expected ${expectedGroupSize} for weight_code=${weightCode})`
+    );
   }
   if (gscaleShift !== UORL_V10_GSCALE_SHIFT) {
     throw new Error(`UORL v10 invalid gscale_shift=${gscaleShift} (expected 17)`);
@@ -696,7 +714,9 @@ export function parseUorlV10Sections(
   if (manifest.format !== 'uorl' || manifest.version !== 10) {
     throw new Error(`UORL v10 manifest format/version mismatch (${manifest.format}/${manifest.version})`);
   }
-  if (manifest.weight_code !== 'e8-2level-sharehalf-g64' || manifest.expert_bpw !== 2.75) {
+  const wantWcName = isHam2 ? UORL_V10_WEIGHT_CODE_HAM2_NAME : UORL_V10_WEIGHT_CODE_E8_NAME;
+  const wantBpw = isHam2 ? 2.0625 : 2.75;
+  if (manifest.weight_code !== wantWcName || manifest.expert_bpw !== wantBpw) {
     throw new Error(`UORL v10 manifest weight_code/bpw mismatch (${manifest.weight_code}/${manifest.expert_bpw})`);
   }
   if (manifest.other_tensors !== 'uorl-v8-hopf-lut') {
@@ -739,10 +759,10 @@ export function parseUorlV10Sections(
     embeddedTokenizerJson = decoder.decode(tokSlice);
   }
 
-  // Validate §4.2 E8 plane sizes, zero pads, and §4.1 canonical form
-  const groupsPerMatrix = (header.expertInter * header.dModel) / 64;
+  // Validate expert plane sizes, zero pads, and canonical form (E8 g64 or Ham2 g256)
+  const groupsPerMatrix = (header.expertInter * header.dModel) / expectedGroupSize;
   const totalGroups = header.numBlocks * header.numExperts * 2 * groupsPerMatrix;
-  const planes = computeV10ExpertPlaneOffsets(expertOffset, totalGroups);
+  const planes = computeV10ExpertPlaneOffsets(expertOffset, totalGroups, weightCode);
   if (expertBytes !== planes.expertBytes) {
     throw new Error(
       `UORL v10 expert_bytes mismatch: header=${expertBytes}, expected ${planes.expertBytes}`
@@ -758,7 +778,11 @@ export function parseUorlV10Sections(
     planeG[g] = dv.getUint16(planes.gOffset + g * 2, true);
   }
 
-  validateCanonicalE8Planes(planeI, planeQ, planeG, totalGroups);
+  if (isHam2) {
+    validateCanonicalHam2Planes(planeI, planeQ, planeG, totalGroups);
+  } else {
+    validateCanonicalE8Planes(planeI, planeQ, planeG, totalGroups);
+  }
 
   const ext: UorlV10ExtHeader = {
     extBytes,
@@ -781,7 +805,7 @@ export function parseUorlV10Sections(
   };
 
   let wasmEngine: WasmSimd128E8Engine | undefined;
-  if (mountWasmSimd && totalGroups > 0) {
+  if (mountWasmSimd && !isHam2 && totalGroups > 0) {
     try {
       wasmEngine = new WasmSimd128E8Engine(planeI, planeQ, planeG, Math.max(header.dModel, header.expertInter));
     } catch {
@@ -795,6 +819,7 @@ export function parseUorlV10Sections(
     manifestJson,
     embeddedTokenizerJson,
     experts: {
+      weightCode,
       numBlocks: header.numBlocks,
       numExperts: header.numExperts,
       dModel: header.dModel,
@@ -1353,11 +1378,16 @@ export class WasmSimd128E8Engine {
 
 export function formatCanonicalV10ManifestJson(m: UorlV10Manifest): string {
   // Keys strictly in §6 normative order, exact decimal formatting, no trailing whitespace
+  const wcName =
+    m.weight_code === UORL_V10_WEIGHT_CODE_HAM2_NAME
+      ? UORL_V10_WEIGHT_CODE_HAM2_NAME
+      : UORL_V10_WEIGHT_CODE_E8_NAME;
+  const bpwStr = wcName === UORL_V10_WEIGHT_CODE_HAM2_NAME ? '2.0625' : '2.75';
   return (
     `{"format":"uorl","version":10,"trained":${m.trained ? 'true' : 'false'},` +
     `"steps":${Math.trunc(m.steps)},"val_nll":${m.val_nll.toFixed(4)},` +
-    `"val_bpb":${m.val_bpb.toFixed(4)},"weight_code":"e8-2level-sharehalf-g64",` +
-    `"expert_bpw":2.75,"other_tensors":"uorl-v8-hopf-lut",` +
+    `"val_bpb":${m.val_bpb.toFixed(4)},"weight_code":"${wcName}",` +
+    `"expert_bpw":${bpwStr},"other_tensors":"uorl-v8-hopf-lut",` +
     `"trainer":${JSON.stringify(m.trainer)},"trainer_commit":${JSON.stringify(m.trainer_commit)},` +
     `"run":${JSON.stringify(m.run)},"data":${JSON.stringify(m.data)},` +
     `"tokenizer_sha256":${JSON.stringify(m.tokenizer_sha256)},"created_utc":${JSON.stringify(m.created_utc)}}`
@@ -1365,7 +1395,7 @@ export function formatCanonicalV10ManifestJson(m: UorlV10Manifest): string {
 }
 
 /**
- * Packs a pre-built v8 body buffer (with routed experts omitted) + canonical E8 planes
+ * Packs a pre-built v8 body buffer (with routed experts omitted) + canonical E8 or Ham2 planes
  * + manifest + optional tokenizer into an exact normative `.uor-lut` v10 byte buffer.
  */
 export function assembleUorlV10Bytes(params: {
@@ -1380,12 +1410,26 @@ export function assembleUorlV10Bytes(params: {
   if (params.headerV8Bytes.byteLength !== 64) {
     throw new Error('assembleUorlV10Bytes requires a 64-byte base header');
   }
-  validateCanonicalE8Planes(
-    params.experts.planeI,
-    params.experts.planeQ,
-    params.experts.planeG,
-    params.experts.totalGroups
-  );
+  const weightCode = params.experts.weightCode ?? UORL_V10_WEIGHT_CODE_E8;
+  const isHam2 = weightCode === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
+  if (weightCode !== UORL_V10_WEIGHT_CODE_E8 && !isHam2) {
+    throw new Error(`assembleUorlV10Bytes unsupported weight_code=${weightCode}`);
+  }
+  if (isHam2) {
+    validateCanonicalHam2Planes(
+      params.experts.planeI,
+      params.experts.planeQ,
+      params.experts.planeG,
+      params.experts.totalGroups
+    );
+  } else {
+    validateCanonicalE8Planes(
+      params.experts.planeI,
+      params.experts.planeQ,
+      params.experts.planeG,
+      params.experts.totalGroups
+    );
+  }
 
   const enc = new TextEncoder();
   const manifestBuf = enc.encode(params.manifestJson);
@@ -1393,7 +1437,7 @@ export function assembleUorlV10Bytes(params: {
 
   const bodyOffset = align4096(128 + manifestBuf.byteLength + tokBuf.byteLength);
   const expertOffset = align4096(bodyOffset + params.bodyBytes.byteLength);
-  const planes = computeV10ExpertPlaneOffsets(expertOffset, params.experts.totalGroups);
+  const planes = computeV10ExpertPlaneOffsets(expertOffset, params.experts.totalGroups, weightCode);
   const totalBytes = expertOffset + planes.expertBytes;
 
   const out = new Uint8Array(totalBytes);
@@ -1404,8 +1448,8 @@ export function assembleUorlV10Bytes(params: {
 
   // 64-byte v10 extension header at offset 64
   dv.setUint32(64, UORL_V10_EXT_HEADER_BYTES, true);
-  dv.setUint32(68, UORL_V10_WEIGHT_CODE_E8, true);
-  dv.setUint32(72, UORL_V10_GROUP_SIZE, true);
+  dv.setUint32(68, weightCode, true);
+  dv.setUint32(72, isHam2 ? UORL_V10_HAM_GROUP_SIZE : UORL_V10_GROUP_SIZE, true);
   dv.setUint32(76, UORL_V10_GSCALE_SHIFT, true);
   dv.setUint32(80, params.extFlags >>> 0, true);
   dv.setUint32(84, params.valNllX10000 >>> 0, true);
@@ -2259,4 +2303,434 @@ export function s3PrimaryStepExact(
   }
 
   blkState.tokPos += 1;
+}
+
+// ============================================================================
+// 9. STAGE 2B `HOPF2I_HAM2` (2.0625 bpw, `weight_code = 3`) TABLES, VALIDATOR & SCALAR
+// ============================================================================
+
+export interface Hopf2IZPhiTables {
+  /** `[120][4]` row-major `i8` (`480` bytes). */
+  readonly zPhiA: Int8Array;
+  /** `[120][4]` row-major `i8` (`480` bytes). */
+  readonly zPhiB: Int8Array;
+  /** `[120]` `u8` C4 fiber index `0..3` (`120` bytes). */
+  readonly fiberIdx: Uint8Array;
+  /** Padded `[241][4]` row-major `i8` where rows `120..240` are all `0` (sentinel `240` branchless). */
+  readonly zPhiAPadded241: Int8Array;
+  /** Padded `[241][4]` row-major `i8` where rows `120..240` are all `0` (sentinel `240` branchless). */
+  readonly zPhiBPadded241: Int8Array;
+}
+
+function rightMulC4I8(
+  v: readonly [number, number, number, number],
+  phase: number
+): [number, number, number, number] {
+  const [w, x, y, z] = v;
+  switch (phase) {
+    case 0: return [w, x, y, z];
+    case 1: return [-x, w, z, -y];
+    case 2: return [-w, -x, -y, -z];
+    default: return [x, -w, -z, y];
+  }
+}
+
+/**
+ * Pure-integer builder for `Hopf2ICodebook` `z_phi_a[120][4]`, `z_phi_b[120][4]`, and
+ * `fiber_idx[120]` matching `uor_r4_core::weight_codes::Hopf2ICodebook::build()` bit-for-bit.
+ */
+export function buildHopf2IZPhiTables(): Hopf2IZPhiTables {
+  const N = S3_PRIMARY_HOPF_2I_COUNT;
+  const rowsA: [number, number, number, number][] = [];
+  const rowsB: [number, number, number, number][] = [];
+  const keyToIdx = new Map<string, number>();
+
+  const push = (
+    a: [number, number, number, number],
+    b: [number, number, number, number]
+  ): void => {
+    const key = `${a[0]},${a[1]},${a[2]},${a[3]}|${b[0]},${b[1]},${b[2]},${b[3]}`;
+    if (keyToIdx.has(key)) return;
+    keyToIdx.set(key, rowsA.length);
+    rowsA.push(a);
+    rowsB.push(b);
+  };
+
+  // 8 axis quaternions
+  for (let axis = 0; axis < 4; axis++) {
+    for (const s of [1, -1]) {
+      const a: [number, number, number, number] = [0, 0, 0, 0];
+      a[axis] = s * 2;
+      push(a, [0, 0, 0, 0]);
+    }
+  }
+  // 16 half-integer quaternions
+  for (let mask = 0; mask < 16; mask++) {
+    push(
+      [
+        (mask & 1) !== 0 ? -1 : 1,
+        (mask & 2) !== 0 ? -1 : 1,
+        (mask & 4) !== 0 ? -1 : 1,
+        (mask & 8) !== 0 ? -1 : 1,
+      ],
+      [0, 0, 0, 0]
+    );
+  }
+  // 96 golden quaternions
+  for (const perm of EVEN_PERMS_4_2I) {
+    for (let sm = 0; sm < 8; sm++) {
+      const s0 = (sm & 1) !== 0 ? -1 : 1;
+      const s1 = (sm & 2) !== 0 ? -1 : 1;
+      const s2 = (sm & 4) !== 0 ? -1 : 1;
+      const baseA = [0, s1, -s2, 0];
+      const baseB = [s0, 0, s2, 0];
+      const a: [number, number, number, number] = [0, 0, 0, 0];
+      const b: [number, number, number, number] = [0, 0, 0, 0];
+      for (let k = 0; k < 4; k++) {
+        a[perm[k]] = baseA[k];
+        b[perm[k]] = baseB[k];
+      }
+      push(a, b);
+    }
+  }
+  if (rowsA.length !== N) {
+    throw new Error(`Expected ${N} 2I elements, built ${rowsA.length}`);
+  }
+
+  const zPhiA = new Int8Array(N * 4);
+  const zPhiB = new Int8Array(N * 4);
+  const zPhiAPadded241 = new Int8Array(241 * 4);
+  const zPhiBPadded241 = new Int8Array(241 * 4);
+  for (let i = 0; i < N; i++) {
+    for (let c = 0; c < 4; c++) {
+      zPhiA[i * 4 + c] = rowsA[i][c];
+      zPhiB[i * 4 + c] = rowsB[i][c];
+      zPhiAPadded241[i * 4 + c] = rowsA[i][c];
+      zPhiBPadded241[i * 4 + c] = rowsB[i][c];
+    }
+  }
+
+  // Exact 30 x 4 C4 right-coset factorization
+  const visited = new Uint8Array(N);
+  const fiberIdx = new Uint8Array(N);
+  let nextBase = 0;
+  for (let i = 0; i < N; i++) {
+    if (visited[i]) continue;
+    nextBase += 1;
+    for (let ph = 0; ph < 4; ph++) {
+      const ar = rightMulC4I8(rowsA[i], ph);
+      const br = rightMulC4I8(rowsB[i], ph);
+      const key = `${ar[0]},${ar[1]},${ar[2]},${ar[3]}|${br[0]},${br[1]},${br[2]},${br[3]}`;
+      const target = keyToIdx.get(key);
+      if (target === undefined) {
+        throw new Error(`2I C4 right coset missing for element ${i} phase ${ph}`);
+      }
+      visited[target] = 1;
+      fiberIdx[target] = ph;
+    }
+  }
+  if (nextBase !== 30) {
+    throw new Error(`Expected 30 2I C4 cosets, got ${nextBase}`);
+  }
+
+  return { zPhiA, zPhiB, fiberIdx, zPhiAPadded241, zPhiBPadded241 };
+}
+
+/** Canonical `1,080`-byte serialization matching `uor_r4_core::hopf2i::hopf2i_zphi_tables_bytes`. */
+export function hopf2iZPhiTablesBytes(t: Hopf2IZPhiTables): Uint8Array {
+  const buf = new Uint8Array(1080);
+  buf.set(new Uint8Array(t.zPhiA.buffer, t.zPhiA.byteOffset, 480), 0);
+  buf.set(new Uint8Array(t.zPhiB.buffer, t.zPhiB.byteOffset, 480), 480);
+  buf.set(t.fiberIdx, 960);
+  return buf;
+}
+
+export function hopf2iZPhiTablesFnv1a64(t: Hopf2IZPhiTables): bigint {
+  return fnv1a64Bytes(hopf2iZPhiTablesBytes(t));
+}
+
+export function hopf2iZPhiTablesFnv1a32(t: Hopf2IZPhiTables): number {
+  return fnv1a32Bytes(hopf2iZPhiTablesBytes(t));
+}
+
+let cachedHopf2IZPhiTables: Hopf2IZPhiTables | null = null;
+
+/** Returns cached `Hopf2ICodebook` `ℤ[φ]` tables verified against locked FNV-1a checksums. */
+export function getHopf2IZPhiTables(): Hopf2IZPhiTables {
+  if (!cachedHopf2IZPhiTables) {
+    const built = buildHopf2IZPhiTables();
+    const h64 = hopf2iZPhiTablesFnv1a64(built);
+    const h32 = hopf2iZPhiTablesFnv1a32(built);
+    if (h64 !== HOPF2I_ZPHI_TABLES_FNV1A64 || h32 !== HOPF2I_ZPHI_TABLES_FNV1A32) {
+      throw new Error(
+        `Hopf2I Z[phi] table checksum mismatch: fnv64=0x${h64.toString(16)}, fnv32=0x${h32.toString(16)}`
+      );
+    }
+    cachedHopf2IZPhiTables = built;
+  }
+  return cachedHopf2IZPhiTables;
+}
+
+/**
+ * Validates canonical Stage 2B `HOPF2I_HAM2` (`2.0625 bpw`, `4×64` group = `256` weights) planes:
+ *  - Every index byte `< 120` or `== 240`.
+ *  - Every `q[b]` has `(q[b] >>> 4) <= 7` (bit 7 == `0`).
+ *  - `g <= 32767`.
+ *  - Plane 0 zero iff `q0 == 0 || idx0_1 == 240` -> `q0 == 0 && idx0_1 == 240 && idx0_2 == 240`.
+ *  - Plane 1 zero iff `q1 == 0 || idx1_1 == 240` -> `q1 == 0 && idx1_1 == 240`.
+ *  - `g == 0` iff all 16 blocks have both Plane 0 and Plane 1 zero.
+ */
+export function validateCanonicalHam2Planes(
+  planeI: Uint8Array,
+  planeQ: Uint8Array,
+  planeG: Uint16Array,
+  totalGroups: number
+): void {
+  if (planeI.byteLength !== totalGroups * 48) {
+    throw new Error(
+      `UORL v10 Ham2 Plane I size mismatch: got ${planeI.byteLength}, expected ${totalGroups * 48}`
+    );
+  }
+  if (planeQ.byteLength !== totalGroups * 16) {
+    throw new Error(
+      `UORL v10 Ham2 Plane Q size mismatch: got ${planeQ.byteLength}, expected ${totalGroups * 16}`
+    );
+  }
+  if (planeG.length !== totalGroups) {
+    throw new Error(
+      `UORL v10 Ham2 Plane G length mismatch: got ${planeG.length}, expected ${totalGroups}`
+    );
+  }
+
+  for (let g = 0; g < totalGroups; g++) {
+    const iBase = g * 48;
+    for (let pos = 0; pos < 48; pos++) {
+      const v = planeI[iBase + pos];
+      if (v >= S3_PRIMARY_HOPF_2I_COUNT && v !== HOPF2I_HAM_ZERO_SENTINEL) {
+        throw new Error(
+          `UORL v10 Ham2 canonical violation at group ${g} block ${pos & 15}: out-of-range index ${v}`
+        );
+      }
+    }
+    const qBase = g * 16;
+    for (let b = 0; b < HOPF2I_HAM_GROUP_BLOCKS; b++) {
+      const qv = planeQ[qBase + b];
+      if ((qv >>> 4) > 7) {
+        throw new Error(
+          `UORL v10 Ham2 canonical violation at group ${g} block ${b}: q byte 0x${qv.toString(16)} has q1 > 7`
+        );
+      }
+    }
+    const G = planeG[g];
+    if (G > E8_MAX_GROUP_SCALE) {
+      throw new Error(
+        `UORL v10 Ham2 canonical violation at group ${g}: G=${G} exceeds ${E8_MAX_GROUP_SCALE}`
+      );
+    }
+
+    let allZero = true;
+    for (let b = 0; b < HOPF2I_HAM_GROUP_BLOCKS; b++) {
+      const qv = planeQ[qBase + b];
+      const q0 = qv & 0x0f;
+      const q1 = (qv >>> 4) & 0x07;
+      const i01 = planeI[iBase + b];
+      const i02 = planeI[iBase + 16 + b];
+      const i11 = planeI[iBase + 32 + b];
+
+      if (q0 === 0 || i01 === HOPF2I_HAM_ZERO_SENTINEL) {
+        if (q0 !== 0 || i01 !== HOPF2I_HAM_ZERO_SENTINEL || i02 !== HOPF2I_HAM_ZERO_SENTINEL) {
+          throw new Error(
+            `UORL v10 Ham2 canonical violation at group ${g} block ${b}: non-canonical Plane 0 zero block (q0=${q0}, i0_1=${i01}, i0_2=${i02})`
+          );
+        }
+      } else {
+        allZero = false;
+      }
+
+      if (q1 === 0 || i11 === HOPF2I_HAM_ZERO_SENTINEL) {
+        if (q1 !== 0 || i11 !== HOPF2I_HAM_ZERO_SENTINEL) {
+          throw new Error(
+            `UORL v10 Ham2 canonical violation at group ${g} block ${b}: non-canonical Plane 1 zero block (q1=${q1}, i1_1=${i11})`
+          );
+        }
+      } else {
+        allZero = false;
+      }
+    }
+
+    if (G === 0 && !allZero) {
+      throw new Error(`UORL v10 Ham2 canonical violation at group ${g}: G=0 with non-zero block`);
+    }
+    if (G > 0 && allZero) {
+      throw new Error(`UORL v10 Ham2 canonical violation at group ${g}: G=${G} on an all-zero group`);
+    }
+  }
+}
+
+function ham2AccumGroupZPhi(
+  tbl: Hopf2IZPhiTables,
+  planeI: Uint8Array,
+  planeQ: Uint8Array,
+  groupIdx: number,
+  G: bigint,
+  actI16: Int16Array,
+  c0: number,
+  acc4: [bigint, bigint, bigint, bigint]
+): void {
+  const za = tbl.zPhiAPadded241;
+  const zb = tbl.zPhiBPadded241;
+  const iBase = groupIdx * 48;
+  const qBase = groupIdx * 16;
+
+  let sa0 = 0, sa1 = 0, sa2 = 0, sa3 = 0;
+  let sb0 = 0, sb1 = 0, sb2 = 0, sb3 = 0;
+
+  for (let b = 0; b < HOPF2I_HAM_GROUP_BLOCKS; b++) {
+    const xBase = c0 + (b << 2);
+    const x0 = actI16[xBase + 0];
+    const x1 = actI16[xBase + 1];
+    const x2 = actI16[xBase + 2];
+    const x3 = actI16[xBase + 3];
+    const qb = planeQ[qBase + b];
+    const q0 = qb & 0x0f;
+    const q1 = (qb >>> 4) & 0x07;
+
+    if (q0 !== 0) {
+      const i01 = planeI[iBase + b];
+      if (i01 < S3_PRIMARY_HOPF_2I_COUNT) {
+        const i02 = planeI[iBase + 16 + b];
+        const o1 = i01 << 2;
+        const o2 = i02 << 2;
+        const a10 = za[o1], a11 = za[o1 + 1], a12 = za[o1 + 2], a13 = za[o1 + 3];
+        const b10 = zb[o1], b11 = zb[o1 + 1], b12 = zb[o1 + 2], b13 = zb[o1 + 3];
+        const a20 = za[o2], a21 = za[o2 + 1], a22 = za[o2 + 2], a23 = za[o2 + 3];
+        const b20 = zb[o2], b21 = zb[o2 + 1], b22 = zb[o2 + 2], b23 = zb[o2 + 3];
+
+        // Row 0: [x0, -x1, -x2, -x3]
+        let p0 = x0, p1 = -x1, p2 = -x2, p3 = -x3;
+        sa0 += ((a10 * p0 + a11 * p1 + a12 * p2 + a13 * p3) * 2 + (a20 * p0 + a21 * p1 + a22 * p2 + a23 * p3)) * q0;
+        sb0 += ((b10 * p0 + b11 * p1 + b12 * p2 + b13 * p3) * 2 + (b20 * p0 + b21 * p1 + b22 * p2 + b23 * p3)) * q0;
+        // Row 1: [x1, x0, x3, -x2]
+        p0 = x1; p1 = x0; p2 = x3; p3 = -x2;
+        sa1 += ((a10 * p0 + a11 * p1 + a12 * p2 + a13 * p3) * 2 + (a20 * p0 + a21 * p1 + a22 * p2 + a23 * p3)) * q0;
+        sb1 += ((b10 * p0 + b11 * p1 + b12 * p2 + b13 * p3) * 2 + (b20 * p0 + b21 * p1 + b22 * p2 + b23 * p3)) * q0;
+        // Row 2: [x2, -x3, x0, x1]
+        p0 = x2; p1 = -x3; p2 = x0; p3 = x1;
+        sa2 += ((a10 * p0 + a11 * p1 + a12 * p2 + a13 * p3) * 2 + (a20 * p0 + a21 * p1 + a22 * p2 + a23 * p3)) * q0;
+        sb2 += ((b10 * p0 + b11 * p1 + b12 * p2 + b13 * p3) * 2 + (b20 * p0 + b21 * p1 + b22 * p2 + b23 * p3)) * q0;
+        // Row 3: [x3, x2, -x1, x0]
+        p0 = x3; p1 = x2; p2 = -x1; p3 = x0;
+        sa3 += ((a10 * p0 + a11 * p1 + a12 * p2 + a13 * p3) * 2 + (a20 * p0 + a21 * p1 + a22 * p2 + a23 * p3)) * q0;
+        sb3 += ((b10 * p0 + b11 * p1 + b12 * p2 + b13 * p3) * 2 + (b20 * p0 + b21 * p1 + b22 * p2 + b23 * p3)) * q0;
+      }
+    }
+
+    if (q1 !== 0) {
+      const i11 = planeI[iBase + 32 + b];
+      if (i11 < S3_PRIMARY_HOPF_2I_COUNT) {
+        const o1 = i11 << 2;
+        const a10 = za[o1], a11 = za[o1 + 1], a12 = za[o1 + 2], a13 = za[o1 + 3];
+        const b10 = zb[o1], b11 = zb[o1 + 1], b12 = zb[o1 + 2], b13 = zb[o1 + 3];
+        // D_1 = [+1, +1, -1, -1]
+        const dx0 = x0, dx1 = x1, dx2 = -x2, dx3 = -x3;
+        const q1x2 = q1 << 1;
+
+        let p0 = dx0, p1 = -dx1, p2 = -dx2, p3 = -dx3;
+        sa0 += (a10 * p0 + a11 * p1 + a12 * p2 + a13 * p3) * q1x2;
+        sb0 += (b10 * p0 + b11 * p1 + b12 * p2 + b13 * p3) * q1x2;
+
+        p0 = dx1; p1 = dx0; p2 = dx3; p3 = -dx2;
+        sa1 += (a10 * p0 + a11 * p1 + a12 * p2 + a13 * p3) * q1x2;
+        sb1 += (b10 * p0 + b11 * p1 + b12 * p2 + b13 * p3) * q1x2;
+
+        p0 = dx2; p1 = -dx3; p2 = dx0; p3 = dx1;
+        sa2 += (a10 * p0 + a11 * p1 + a12 * p2 + a13 * p3) * q1x2;
+        sb2 += (b10 * p0 + b11 * p1 + b12 * p2 + b13 * p3) * q1x2;
+
+        p0 = dx3; p1 = dx2; p2 = -dx1; p3 = dx0;
+        sa3 += (a10 * p0 + a11 * p1 + a12 * p2 + a13 * p3) * q1x2;
+        sb3 += (b10 * p0 + b11 * p1 + b12 * p2 + b13 * p3) * q1x2;
+      }
+    }
+  }
+
+  acc4[0] += (((BigInt(sa0) << 15n) + BigInt(sb0) * HOPF2I_ZPHI_PHI_Q15) * G) >> 15n;
+  acc4[1] += (((BigInt(sa1) << 15n) + BigInt(sb1) * HOPF2I_ZPHI_PHI_Q15) * G) >> 15n;
+  acc4[2] += (((BigInt(sa2) << 15n) + BigInt(sb2) * HOPF2I_ZPHI_PHI_Q15) * G) >> 15n;
+  acc4[3] += (((BigInt(sa3) << 15n) + BigInt(sb3) * HOPF2I_ZPHI_PHI_Q15) * G) >> 15n;
+}
+
+/**
+ * Exact pure-integer `ℤ[φ]` scalar reference for Stage 2B `HOPF2I_HAM2` routed expert `up`:
+ * `hidden[r] = tot[r] > 0 ? min(tot[r] >> 16, 4096) : 0`.
+ */
+export function ham2MatvecUpScalarI64(
+  experts: UorlV10ExpertSection,
+  matrixGroupOffset: number,
+  rows: number,
+  cols: number,
+  actI16: Int16Array,
+  outHidden: Int32Array
+): void {
+  const tbl = getHopf2IZPhiTables();
+  const { planeI, planeQ, planeG } = experts;
+  const gRows = rows >>> 2;
+  const gCols = cols >>> 6;
+
+  for (let rg = 0; rg < gRows; rg++) {
+    const acc4: [bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n];
+    const rowGrpBase = matrixGroupOffset + rg * gCols;
+    for (let kc = 0; kc < gCols; kc++) {
+      const grp = rowGrpBase + kc;
+      const gVal = planeG[grp];
+      if (gVal === 0) continue;
+      ham2AccumGroupZPhi(tbl, planeI, planeQ, grp, BigInt(gVal), actI16, kc << 6, acc4);
+    }
+    const r0 = rg << 2;
+    for (let r = 0; r < 4; r++) {
+      const v = acc4[r];
+      if (v > 0n) {
+        const shifted = v >> 16n;
+        outHidden[r0 + r] = shifted > 4096n ? 4096 : Number(shifted);
+      } else {
+        outHidden[r0 + r] = 0;
+      }
+    }
+  }
+}
+
+/**
+ * Exact pure-integer `ℤ[φ]` scalar reference for Stage 2B `HOPF2I_HAM2` routed expert `down`:
+ * `out[r] += ((tot[r] >> 18) * wQ15) >> 15`.
+ */
+export function ham2MatvecDownAccumScalarI64(
+  experts: UorlV10ExpertSection,
+  matrixGroupOffset: number,
+  rows: number,
+  cols: number,
+  hidI16: Int16Array,
+  wQ15: number,
+  outExpert: Int32Array
+): void {
+  const tbl = getHopf2IZPhiTables();
+  const { planeI, planeQ, planeG } = experts;
+  const gRows = rows >>> 2;
+  const gCols = cols >>> 6;
+  const wBig = BigInt(wQ15);
+
+  for (let rg = 0; rg < gRows; rg++) {
+    const acc4: [bigint, bigint, bigint, bigint] = [0n, 0n, 0n, 0n];
+    const rowGrpBase = matrixGroupOffset + rg * gCols;
+    for (let kc = 0; kc < gCols; kc++) {
+      const grp = rowGrpBase + kc;
+      const gVal = planeG[grp];
+      if (gVal === 0) continue;
+      ham2AccumGroupZPhi(tbl, planeI, planeQ, grp, BigInt(gVal), hidI16, kc << 6, acc4);
+    }
+    const r0 = rg << 2;
+    for (let r = 0; r < 4; r++) {
+      const scaled = acc4[r] >> 18n;
+      outExpert[r0 + r] += Number((scaled * wBig) >> 15n);
+    }
+  }
 }

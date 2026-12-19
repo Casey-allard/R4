@@ -988,6 +988,66 @@ fn hamilton_row_perm(x: [i32; 4], row: usize) -> [i32; 4] {
     }
 }
 
+/// Pure-integer multiplier-free add-only `ℤ[φ]` Hamilton LUT-GEMV for a single `4×64` group.
+/// Accumulates into `out_4` (`group_zphi_q15 * G >> 15`). Zero multiplications inside the block loop.
+#[inline]
+pub fn hopf2i_ham_group_matvec_zphi(
+    cb: &Hopf2ICodebook,
+    grp: &Hopf2IHamGroup,
+    mode: Hopf2IHamMode,
+    act_64: &[i32],
+    out_4: &mut [i64; 4],
+) {
+    if grp.g_u16 == 0 {
+        return;
+    }
+    let mut sum_a = [0i64; 4];
+    let mut sum_b = [0i64; 4];
+
+    for b in 0..HOPF2I_HAM_GROUP_BLOCKS {
+        let bc = b << 2;
+        let x = [act_64[bc], act_64[bc + 1], act_64[bc + 2], act_64[bc + 3]];
+
+        let q0 = grp.q0[b];
+        let i0_1 = grp.idx0_1[b] as usize;
+        let i0_2 = grp.idx0_2[b] as usize;
+        if q0 != 0 && i0_1 < HOPF_2I_COUNT {
+            let has_2 = i0_2 < HOPF_2I_COUNT;
+            for r in 0..4 {
+                let xp = hamilton_row_perm(x, r);
+                let (da1, db1) = cb.dot_2x_zphi_add_only(i0_1 as u8, &xp);
+                let (da2, db2) = if has_2 {
+                    cb.dot_2x_zphi_add_only(i0_2 as u8, &xp)
+                } else {
+                    (0, 0)
+                };
+                sum_a[r] += mul_u4_add_only((da1 << 1) + da2, q0);
+                sum_b[r] += mul_u4_add_only((db1 << 1) + db2, q0);
+            }
+        }
+
+        if mode == Hopf2IHamMode::Ham2L21 {
+            let q1 = grp.q1[b];
+            let i1_1 = grp.idx1_1[b] as usize;
+            if q1 != 0 && i1_1 < HOPF_2I_COUNT {
+                let x_d1 = [x[0], x[1], -x[2], -x[3]];
+                for r in 0..4 {
+                    let xp = hamilton_row_perm(x_d1, r);
+                    let (da1, db1) = cb.dot_2x_zphi_add_only(i1_1 as u8, &xp);
+                    sum_a[r] += mul_u4_add_only(da1 << 1, q1);
+                    sum_b[r] += mul_u4_add_only(db1 << 1, q1);
+                }
+            }
+        }
+    }
+
+    let g = grp.g_u16 as i64;
+    for r in 0..4 {
+        let group_zphi_q15 = (sum_a[r] << 15) + sum_b[r] * PHI_Q15;
+        out_4[r] += (group_zphi_q15 * g) >> 15;
+    }
+}
+
 /// Pure-integer multiplier-free add-only `ℤ[φ]` Hamilton LUT-GEMV (`sum_a`, `sum_b` computed with
 /// zero multiplications inside the group loop via `cb.dot_2x_zphi_add_only` and bit-shifts).
 /// Bit-exact with `hopf2i_ham_matvec_i8_ref` (`0` mismatches).
@@ -1003,58 +1063,13 @@ pub fn hopf2i_ham_matvec_zphi_exact(
 
     for rg in 0..g_rows {
         let r0 = rg << 2;
+        let mut acc4 = [0i64; 4];
         for kc in 0..g_cols {
             let grp = &mat.groups[rg * g_cols + kc];
-            if grp.g_u16 == 0 {
-                continue;
-            }
             let c0 = kc << 6;
-            let mut sum_a = [0i64; 4];
-            let mut sum_b = [0i64; 4];
-
-            for b in 0..HOPF2I_HAM_GROUP_BLOCKS {
-                let bc = c0 + (b << 2);
-                let x = [act[bc], act[bc + 1], act[bc + 2], act[bc + 3]];
-
-                let q0 = grp.q0[b];
-                let i0_1 = grp.idx0_1[b] as usize;
-                let i0_2 = grp.idx0_2[b] as usize;
-                if q0 != 0 && i0_1 < HOPF_2I_COUNT {
-                    let has_2 = i0_2 < HOPF_2I_COUNT;
-                    for r in 0..4 {
-                        let xp = hamilton_row_perm(x, r);
-                        let (da1, db1) = cb.dot_2x_zphi_add_only(i0_1 as u8, &xp);
-                        let (da2, db2) = if has_2 {
-                            cb.dot_2x_zphi_add_only(i0_2 as u8, &xp)
-                        } else {
-                            (0, 0)
-                        };
-                        sum_a[r] += mul_u4_add_only((da1 << 1) + da2, q0);
-                        sum_b[r] += mul_u4_add_only((db1 << 1) + db2, q0);
-                    }
-                }
-
-                if mat.mode == Hopf2IHamMode::Ham2L21 {
-                    let q1 = grp.q1[b];
-                    let i1_1 = grp.idx1_1[b] as usize;
-                    if q1 != 0 && i1_1 < HOPF_2I_COUNT {
-                        let x_d1 = [x[0], x[1], -x[2], -x[3]];
-                        for r in 0..4 {
-                            let xp = hamilton_row_perm(x_d1, r);
-                            let (da1, db1) = cb.dot_2x_zphi_add_only(i1_1 as u8, &xp);
-                            sum_a[r] += mul_u4_add_only(da1 << 1, q1);
-                            sum_b[r] += mul_u4_add_only(db1 << 1, q1);
-                        }
-                    }
-                }
-            }
-
-            let g = grp.g_u16 as i64;
-            for r in 0..4 {
-                let group_zphi_q15 = (sum_a[r] << 15) + sum_b[r] * PHI_Q15;
-                out[r0 + r] += (group_zphi_q15 * g) >> 15;
-            }
+            hopf2i_ham_group_matvec_zphi(cb, grp, mat.mode, &act[c0..c0 + 64], &mut acc4);
         }
+        out[r0..r0 + 4].copy_from_slice(&acc4);
     }
 
     out

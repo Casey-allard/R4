@@ -15,6 +15,7 @@ import {
   UORL_V10_FLAG_STAGE3B,
   UORL_V10_PARITY_SEED,
   UORL_V10_VERSION,
+  UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
   type UorlS3PrimaryConfig,
   type UorlStage3BConfig,
   type UorlV10ExpertSection,
@@ -27,6 +28,8 @@ import {
   e8MatvecUpScalarI64,
   getS3PrimaryTables,
   getV10MatrixGroupOffset,
+  ham2MatvecDownAccumScalarI64,
+  ham2MatvecUpScalarI64,
   parseS3PrimaryTrailer,
   parseUorlV10Sections,
   readRecordedMemMode,
@@ -668,11 +671,18 @@ export function parseUorlV2Model(
   if (canFullWasm) {
     try {
       model.fullWasmEngine = new WasmSimd128FullUorlEngine(model);
-      if (model.v10Experts) {
+      if (
+        model.v10Experts &&
+        model.v10Experts.weightCode !== UORL_V10_WEIGHT_CODE_HOPF2I_HAM2
+      ) {
         model.v10Experts.wasmEngine = model.fullWasmEngine.createE8Adapter();
       }
     } catch {
-      if (model.v10Experts && model.v10Experts.totalGroups > 0) {
+      if (
+        model.v10Experts &&
+        model.v10Experts.weightCode !== UORL_V10_WEIGHT_CODE_HOPF2I_HAM2 &&
+        model.v10Experts.totalGroups > 0
+      ) {
         try {
           model.v10Experts.wasmEngine = new WasmSimd128E8Engine(
             model.v10Experts.planeI,
@@ -685,7 +695,13 @@ export function parseUorlV2Model(
         }
       }
     }
-  } else if (wantWasm && model.v10Experts && model.v10Experts.totalGroups > 0 && !model.v10Experts.wasmEngine) {
+  } else if (
+    wantWasm &&
+    model.v10Experts &&
+    model.v10Experts.weightCode !== UORL_V10_WEIGHT_CODE_HOPF2I_HAM2 &&
+    model.v10Experts.totalGroups > 0 &&
+    !model.v10Experts.wasmEngine
+  ) {
     try {
       model.v10Experts.wasmEngine = new WasmSimd128E8Engine(
         model.v10Experts.planeI,
@@ -1622,18 +1638,21 @@ export function forwardStepExactUorlV2(
       }
       if (isV10 && model.v10Experts) {
         const v10Exp = model.v10Experts;
+        const isHam2 = v10Exp.weightCode === UORL_V10_WEIGHT_CODE_HOPF2I_HAM2;
         for (let i = 0; i < d; i++) {
           const v = state.normed[i];
           const absV = v < 0 ? -v : v;
           const mag = Math.min(7, (absV * 3 + 128) >> 8);
           state.actI16[i] = v < 0 ? -mag : mag;
         }
-        const useWasm = !forceScalarE8 && v10Exp.wasmEngine !== undefined;
+        const useWasm = !isHam2 && !forceScalarE8 && v10Exp.wasmEngine !== undefined;
         for (let k = 0; k < 2; k++) {
           const eid = eIds[k];
           const upOff = getV10MatrixGroupOffset(v10Exp, b, eid, false);
           const downOff = getV10MatrixGroupOffset(v10Exp, b, eid, true);
-          if (useWasm) {
+          if (isHam2) {
+            ham2MatvecUpScalarI64(v10Exp, upOff, expertInter, d, state.actI16, state.hidden);
+          } else if (useWasm) {
             v10Exp.wasmEngine!.matvecUp(upOff, expertInter, d, state.actI16, state.hidden);
           } else {
             e8MatvecUpScalarI64(v10Exp, upOff, expertInter, d, state.actI16, state.hidden);
@@ -1642,7 +1661,17 @@ export function forwardStepExactUorlV2(
             const hv = state.hidden[r];
             state.hidI16[r] = hv > 0 ? Math.min(7, (hv * 3 + 128) >> 8) : 0;
           }
-          if (useWasm) {
+          if (isHam2) {
+            ham2MatvecDownAccumScalarI64(
+              v10Exp,
+              downOff,
+              d,
+              expertInter,
+              state.hidI16,
+              eW[k],
+              state.expertOut
+            );
+          } else if (useWasm) {
             v10Exp.wasmEngine!.matvecDownAccum(
               downOff,
               d,

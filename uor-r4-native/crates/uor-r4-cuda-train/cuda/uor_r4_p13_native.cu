@@ -3893,6 +3893,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void hopf2i_ham_quantize_expand_
     int8_t* __restrict__ w8_a,             // [N, K] (ignored when fibre_mode==2)
     int8_t* __restrict__ w8_b,             // [N, K] (ignored when fibre_mode==2)
     uint16_t* __restrict__ g_plane,        // [(N/4)*(K/64)]
+    uint8_t* __restrict__ idx_plane,       // [(N/4)*(K/64)*48] optional (nullptr allowed)
+    uint8_t* __restrict__ q_plane,         // [(N/4)*(K/64)*16] optional (nullptr allowed)
     int32_t* __restrict__ overflow_count,  // [1]
     int32_t* __restrict__ bad_bound,       // [1]
     float* __restrict__ recon_accum,       // [2] optional (nullptr allowed)
@@ -4019,6 +4021,23 @@ extern "C" __global__ __launch_bounds__(256, 2) void hopf2i_ham_quantize_expand_
 
     if (b == 0) {
         g_plane[gidx] = g_u16;
+    }
+    if (g_u16 == 0 || q0_val == 0 || i0_1 >= 120) {
+        q0_val = 0;
+        i0_1 = 240;
+        i0_2 = 240;
+    }
+    if (g_u16 == 0 || r != 2 || q1_val == 0 || i1_1 >= 120) {
+        q1_val = 0;
+        i1_1 = 240;
+    }
+    if (idx_plane != nullptr && q_plane != nullptr) {
+        const size_t ig = static_cast<size_t>(gidx) * 48;
+        idx_plane[ig + b] = i0_1;
+        idx_plane[ig + 16 + b] = i0_2;
+        idx_plane[ig + 32 + b] = i1_1;
+        q_plane[static_cast<size_t>(gidx) * 16 + b] =
+            static_cast<uint8_t>((q0_val & 0x0F) | ((q1_val & 0x07) << 4));
     }
 
     const size_t r0 = static_cast<size_t>(rg) << 2;
@@ -4403,4 +4422,173 @@ extern "C" __global__ __launch_bounds__(128) void hopf2i_ham_fwd_i8_raw_kernel(
     int32_t K
 ) {
     hopf2i_ham_fwd_i8_body<2>(act_i8, w8_a, w8_b, g_plane, perm, starts, nullptr, nullptr, nullptr, nullptr, out_i64, N, K);
+}
+
+/// Reconstructs `q_shadow` (`r = 2`), exact `Z[phi]` `w8_a`/`w8_b`, and `deq` directly from uploaded
+/// canonical `idx_plane` (`48 B/group`), `q_plane` (`16 B/group`), and `g_plane` (`2 B/group`) for UORL v10 Ham2 `--resume`.
+/// Grid: (ceil(num_groups / 16), 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void hopf2i_ham_resume_expand_kernel(
+    const uint8_t* __restrict__ idx_plane, // [(N/4)*(K/64)*48]
+    const uint8_t* __restrict__ q_plane,   // [(N/4)*(K/64)*16]
+    const uint16_t* __restrict__ g_plane,  // [(N/4)*(K/64)]
+    const float* __restrict__ quats_f32,   // [120, 4]
+    const int8_t* __restrict__ z_phi_a,    // [120, 4]
+    const int8_t* __restrict__ z_phi_b,    // [120, 4]
+    float* __restrict__ q_shadow,          // [(N/4)*(K/4)*2*4]
+    float* __restrict__ deq,               // [N, K]
+    int8_t* __restrict__ w8_a,             // [N, K]
+    int8_t* __restrict__ w8_b,             // [N, K]
+    int32_t* __restrict__ bad_bound,       // [1]
+    int32_t N,
+    int32_t K
+) {
+    __shared__ float s_quats[120][4];
+    __shared__ int8_t s_za[120][4];
+    __shared__ int8_t s_zb[120][4];
+
+    for (int i = threadIdx.x; i < 480; i += blockDim.x) {
+        s_quats[0][i] = quats_f32[i];
+        s_za[0][i] = z_phi_a[i];
+        s_zb[0][i] = z_phi_b[i];
+    }
+    __syncthreads();
+
+    const int32_t gidx = static_cast<int32_t>(blockIdx.x) * 16 + (threadIdx.x >> 4);
+    const int b = threadIdx.x & 15;
+    const int32_t g_cols = K >> 6;
+    const int32_t num_groups = (N >> 2) * g_cols;
+    if (gidx >= num_groups) return;
+
+    const int32_t rg = gidx / g_cols;
+    const int32_t cg = gidx - rg * g_cols;
+
+    const uint16_t g_u16 = g_plane[gidx];
+    const uint8_t q_byte = q_plane[static_cast<size_t>(gidx) * 16 + b];
+    const size_t ig = static_cast<size_t>(gidx) * 48;
+    const uint8_t i0_1 = idx_plane[ig + b];
+    const uint8_t i0_2 = idx_plane[ig + 16 + b];
+    const uint8_t i1_1 = idx_plane[ig + 32 + b];
+    const int32_t q0_val = static_cast<int32_t>(q_byte & 0x0F);
+    const int32_t q1_val = static_cast<int32_t>((q_byte >> 4) & 0x07);
+
+    const float gs = static_cast<float>(g_u16) / 131072.0f;
+    float q0_rec[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (g_u16 != 0 && q0_val != 0 && i0_1 < 120) {
+        const float g2 = 0.5f * static_cast<float>(q0_val) * gs;
+        for (int k = 0; k < 4; ++k) {
+            q0_rec[k] = g2 * (2.0f * s_quats[i0_1][k] + ((i0_2 < 120) ? s_quats[i0_2][k] : 0.0f));
+        }
+    }
+    float q1_rec[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (g_u16 != 0 && q1_val != 0 && i1_1 < 120) {
+        const float g1s = static_cast<float>(q1_val) * gs;
+        for (int k = 0; k < 4; ++k) {
+            q1_rec[k] = g1s * s_quats[i1_1][k];
+        }
+    }
+
+    const size_t blk = static_cast<size_t>(gidx) * 16 + b;
+    const size_t qoff = blk * 8;
+    for (int k = 0; k < 4; ++k) {
+        q_shadow[qoff + k] = q0_rec[k];
+        q_shadow[qoff + 4 + k] = q1_rec[k];
+    }
+
+    const size_t r0 = static_cast<size_t>(rg) << 2;
+    const size_t c0 = (static_cast<size_t>(cg) << 6) + (b << 2);
+    if (g_u16 == 0) {
+        for (int rr = 0; rr < 4; ++rr) {
+            const size_t off = (r0 + rr) * K + c0;
+            *reinterpret_cast<float4*>(deq + off) = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+            *reinterpret_cast<int32_t*>(w8_a + off) = 0;
+            *reinterpret_cast<int32_t*>(w8_b + off) = 0;
+        }
+        return;
+    }
+
+    int32_t qa0[4] = {0, 0, 0, 0}, qb0[4] = {0, 0, 0, 0};
+    if (q0_val != 0 && i0_1 < 120) {
+        const int8_t* a1 = s_za[i0_1];
+        const int8_t* b1 = s_zb[i0_1];
+        const int8_t* a2 = (i0_2 < 120) ? s_za[i0_2] : nullptr;
+        const int8_t* b2 = (i0_2 < 120) ? s_zb[i0_2] : nullptr;
+        for (int k = 0; k < 4; ++k) {
+            qa0[k] = q0_val * (2 * static_cast<int32_t>(a1[k]) + (a2 ? static_cast<int32_t>(a2[k]) : 0));
+            qb0[k] = q0_val * (2 * static_cast<int32_t>(b1[k]) + (b2 ? static_cast<int32_t>(b2[k]) : 0));
+        }
+    }
+    int32_t qa1[4] = {0, 0, 0, 0}, qb1[4] = {0, 0, 0, 0};
+    if (q1_val != 0 && i1_1 < 120) {
+        const int8_t* a1 = s_za[i1_1];
+        const int8_t* b1 = s_zb[i1_1];
+        for (int k = 0; k < 4; ++k) {
+            qa1[k] = q1_val * (2 * static_cast<int32_t>(a1[k]));
+            qb1[k] = q1_val * (2 * static_cast<int32_t>(b1[k]));
+        }
+    }
+
+    const int32_t la0[4][4] = {
+        {qa0[0], -qa0[1], -qa0[2], -qa0[3]},
+        {qa0[1],  qa0[0], -qa0[3],  qa0[2]},
+        {qa0[2],  qa0[3],  qa0[0], -qa0[1]},
+        {qa0[3], -qa0[2],  qa0[1],  qa0[0]}
+    };
+    const int32_t lb0[4][4] = {
+        {qb0[0], -qb0[1], -qb0[2], -qb0[3]},
+        {qb0[1],  qb0[0], -qb0[3],  qb0[2]},
+        {qb0[2],  qb0[3],  qb0[0], -qb0[1]},
+        {qb0[3], -qb0[2],  qb0[1],  qb0[0]}
+    };
+    const int32_t la1[4][4] = {
+        {qa1[0], -qa1[1], -qa1[2], -qa1[3]},
+        {qa1[1],  qa1[0], -qa1[3],  qa1[2]},
+        {qa1[2],  qa1[3],  qa1[0], -qa1[1]},
+        {qa1[3], -qa1[2],  qa1[1],  qa1[0]}
+    };
+    const int32_t lb1[4][4] = {
+        {qb1[0], -qb1[1], -qb1[2], -qb1[3]},
+        {qb1[1],  qb1[0], -qb1[3],  qb1[2]},
+        {qb1[2],  qb1[3],  qb1[0], -qb1[1]},
+        {qb1[3], -qb1[2],  qb1[1],  qb1[0]}
+    };
+
+    const float g_f32 = static_cast<float>(g_u16);
+    const float phi_approx = 53020.0f / 32768.0f;
+    const float inv_524k = 1.0f / 524288.0f;
+    int over_b = 0;
+
+    for (int rr = 0; rr < 4; ++rr) {
+        const int32_t va0 = la0[rr][0] + la1[rr][0];
+        const int32_t va1 = la0[rr][1] + la1[rr][1];
+        const int32_t va2 = la0[rr][2] - la1[rr][2];
+        const int32_t va3 = la0[rr][3] - la1[rr][3];
+        const int32_t vb0 = lb0[rr][0] + lb1[rr][0];
+        const int32_t vb1 = lb0[rr][1] + lb1[rr][1];
+        const int32_t vb2 = lb0[rr][2] - lb1[rr][2];
+        const int32_t vb3 = lb0[rr][3] - lb1[rr][3];
+
+        if (abs(va0) > 118 || abs(va1) > 118 || abs(va2) > 118 || abs(va3) > 118
+            || abs(vb0) > 59 || abs(vb1) > 59 || abs(vb2) > 59 || abs(vb3) > 59) {
+            over_b = 1;
+        }
+
+        const size_t off = (r0 + rr) * K + c0;
+        const uint32_t pack_a = (static_cast<uint32_t>(static_cast<uint8_t>(static_cast<int8_t>(va0))))
+            | (static_cast<uint32_t>(static_cast<uint8_t>(static_cast<int8_t>(va1))) << 8)
+            | (static_cast<uint32_t>(static_cast<uint8_t>(static_cast<int8_t>(va2))) << 16)
+            | (static_cast<uint32_t>(static_cast<uint8_t>(static_cast<int8_t>(va3))) << 24);
+        const uint32_t pack_b = (static_cast<uint32_t>(static_cast<uint8_t>(static_cast<int8_t>(vb0))))
+            | (static_cast<uint32_t>(static_cast<uint8_t>(static_cast<int8_t>(vb1))) << 8)
+            | (static_cast<uint32_t>(static_cast<uint8_t>(static_cast<int8_t>(vb2))) << 16)
+            | (static_cast<uint32_t>(static_cast<uint8_t>(static_cast<int8_t>(vb3))) << 24);
+        *reinterpret_cast<uint32_t*>(w8_a + off) = pack_a;
+        *reinterpret_cast<uint32_t*>(w8_b + off) = pack_b;
+        deq[off]     = g_f32 * (static_cast<float>(va0) + phi_approx * static_cast<float>(vb0)) * inv_524k;
+        deq[off + 1] = g_f32 * (static_cast<float>(va1) + phi_approx * static_cast<float>(vb1)) * inv_524k;
+        deq[off + 2] = g_f32 * (static_cast<float>(va2) + phi_approx * static_cast<float>(vb2)) * inv_524k;
+        deq[off + 3] = g_f32 * (static_cast<float>(va3) + phi_approx * static_cast<float>(vb3)) * inv_524k;
+    }
+    if (over_b && bad_bound != nullptr) {
+        atomicOr(bad_bound, 1);
+    }
 }

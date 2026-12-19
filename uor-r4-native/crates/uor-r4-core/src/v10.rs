@@ -5,20 +5,28 @@
 //! canonical-form rules and the E8 root table. The integer expert forward lives with the
 //! serving code.
 
+use crate::hopf2i::{
+    hopf2i_ham_expand_i8_zphi, hopf2i_ham_group_matvec_zphi, Hopf2IFibreMode, Hopf2IHamGroup,
+    Hopf2IHamMatrix, Hopf2IHamMode, HOPF2I_HAM_GROUP_BLOCKS, HOPF2I_HAM_ZERO_SENTINEL,
+};
 use crate::model::{
     forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State, ASSOC_MODES_V11B,
     HEADER_BYTES_V2,
 };
 use crate::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams, NUM_2I_CLASSES};
 use crate::stage3::Stage3BParams;
+use crate::weight_codes::{Hopf2ICodebook, HOPF_2I_COUNT};
 use crate::{HopfFiberPointQ30, SpeakerPhase};
 use std::fmt;
+use std::sync::OnceLock;
 
 pub const UORL_V10_VERSION: u32 = 10;
 pub const V10_EXT_BYTES: usize = 64;
 pub const V10_MANIFEST_OFFSET: usize = HEADER_BYTES_V2 + V10_EXT_BYTES;
 pub const V10_WEIGHT_CODE_E8: u32 = 1;
+pub const V10_WEIGHT_CODE_HOPF2I_HAM2: u32 = 3;
 pub const V10_GROUP_SIZE: usize = 64;
+pub const V10_HAM_GROUP_SIZE: usize = 256;
 pub const V10_GSCALE_SHIFT: u32 = 17;
 pub const V10_G_MAX: u16 = 32_767;
 pub const V10_ZERO_INDEX: u8 = 240;
@@ -38,6 +46,7 @@ pub const V10_MEM_MODE_MAX: u8 = 10;
 /// Seed of the 32-token parity probe for v10 files (spec §7).
 pub const V10_PARITY_SEED: u64 = 0x554F_524C_000A_0000;
 pub const V10_WEIGHT_CODE_NAME: &str = "e8-2level-sharehalf-g64";
+pub const V10_WEIGHT_CODE_HAM2_NAME: &str = "hopf2i-ham2-l21-g256";
 
 /// `align4096(x) = (x + 4095) & !4095`: an aligned `x` maps to itself.
 pub const fn align4096(x: u64) -> u64 {
@@ -106,6 +115,7 @@ pub enum Matrix {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CanonicalFault {
     IndexOutOfRange { block: u8, value: u8 },
+    QOutOfRange { block: u8, value: u8 },
     NonCanonicalZeroBlock { block: u8 },
     GTooLarge { g: u16 },
     GPositiveAllZero,
@@ -299,6 +309,233 @@ impl E8ExpertMatrix {
 }
 
 // ---------------------------------------------------------------------------------------------
+// One Stage 2B Hopf2I Ham2 (2.0625 bpw) matrix
+// ---------------------------------------------------------------------------------------------
+
+/// One routed-expert matrix in the Stage 2B orthogonal Hamilton `2I` (`ℤ[φ]`) format (`Ham2L21`,
+/// `4×64 = 256` weights per group, `66` bytes/group = `2.0625 bpw`).
+/// Group `n = (row >> 2) * (cols >> 6) + (col >> 6)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hopf2IHam2ExpertMatrix {
+    pub rows: usize,
+    pub cols: usize,
+    /// `48` bytes per group: `[idx0_1[0..16], idx0_2[0..16], idx1_1[0..16]]`.
+    pub idx: Vec<u8>,
+    /// `16` bytes per group: `q[b] = (q0[b] & 0x0F) | ((q1[b] & 0x07) << 4)`, bit 7 == `0`.
+    pub q: Vec<u8>,
+    /// `1` group scale `G ∈ 0..=32767` per group (`g_u16`).
+    pub g: Vec<u16>,
+}
+
+impl Hopf2IHam2ExpertMatrix {
+    /// The canonical all-zero matrix (`G = 0`, every block zero sentinel `240`).
+    pub fn zeros(rows: usize, cols: usize) -> Self {
+        let n = (rows / 4) * (cols / 64);
+        Self {
+            rows,
+            cols,
+            idx: vec![HOPF2I_HAM_ZERO_SENTINEL; 48 * n],
+            q: vec![0; 16 * n],
+            g: vec![0; n],
+        }
+    }
+
+    #[inline]
+    pub fn groups_per_row(&self) -> usize {
+        self.cols / 64
+    }
+
+    #[inline]
+    pub fn num_groups(&self) -> usize {
+        (self.rows / 4) * self.groups_per_row()
+    }
+
+    #[inline]
+    pub fn q0(&self, group: usize, b: usize) -> u8 {
+        self.q[16 * group + b] & 0x0F
+    }
+
+    #[inline]
+    pub fn q1(&self, group: usize, b: usize) -> u8 {
+        (self.q[16 * group + b] >> 4) & 0x07
+    }
+
+    pub fn check_group(&self, group: usize) -> Result<(), CanonicalFault> {
+        let idx = &self.idx[48 * group..48 * group + 48];
+        for (pos, &v) in idx.iter().enumerate() {
+            if (v as usize) >= HOPF_2I_COUNT && v != HOPF2I_HAM_ZERO_SENTINEL {
+                return Err(CanonicalFault::IndexOutOfRange {
+                    block: (pos & 15) as u8,
+                    value: v,
+                });
+            }
+        }
+        let q_slice = &self.q[16 * group..16 * group + 16];
+        for (b, &qv) in q_slice.iter().enumerate() {
+            if (qv >> 4) > 7 {
+                return Err(CanonicalFault::QOutOfRange {
+                    block: b as u8,
+                    value: qv,
+                });
+            }
+        }
+        let g = self.g[group];
+        if g > V10_G_MAX {
+            return Err(CanonicalFault::GTooLarge { g });
+        }
+
+        let mut first_nonzero: Option<u8> = None;
+        for b in 0..HOPF2I_HAM_GROUP_BLOCKS {
+            let q0 = self.q0(group, b);
+            let q1 = self.q1(group, b);
+            let i0_1 = idx[b];
+            let i0_2 = idx[16 + b];
+            let i1_1 = idx[32 + b];
+
+            let zero0 = q0 == 0 || i0_1 == HOPF2I_HAM_ZERO_SENTINEL;
+            if zero0 {
+                if q0 != 0 || i0_1 != HOPF2I_HAM_ZERO_SENTINEL || i0_2 != HOPF2I_HAM_ZERO_SENTINEL {
+                    return Err(CanonicalFault::NonCanonicalZeroBlock { block: b as u8 });
+                }
+            } else if first_nonzero.is_none() {
+                first_nonzero = Some(b as u8);
+            }
+
+            let zero1 = q1 == 0 || i1_1 == HOPF2I_HAM_ZERO_SENTINEL;
+            if zero1 {
+                if q1 != 0 || i1_1 != HOPF2I_HAM_ZERO_SENTINEL {
+                    return Err(CanonicalFault::NonCanonicalZeroBlock { block: b as u8 });
+                }
+            } else if first_nonzero.is_none() {
+                first_nonzero = Some(b as u8);
+            }
+        }
+
+        match (g, first_nonzero) {
+            (0, Some(block)) => Err(CanonicalFault::GZeroWithNonzeroBlock { block }),
+            (g, None) if g > 0 => Err(CanonicalFault::GPositiveAllZero),
+            _ => Ok(()),
+        }
+    }
+
+    /// Checks every group; returns the first faulty group's index.
+    pub fn validate_canonical(&self) -> Result<(), (usize, CanonicalFault)> {
+        for n in 0..self.num_groups() {
+            self.check_group(n).map_err(|f| (n, f))?;
+        }
+        Ok(())
+    }
+
+    pub fn check_shape(&self, rows: usize, cols: usize, what: &str) -> Result<(), V10Error> {
+        if rows % 4 != 0 || cols % 64 != 0 {
+            return Err(V10Error::ShapeMismatch(format!(
+                "{what}: Ham2 requires rows % 4 == 0 and cols % 64 == 0, got {rows}x{cols}"
+            )));
+        }
+        let n = (rows / 4) * (cols / 64);
+        if self.rows != rows
+            || self.cols != cols
+            || self.idx.len() != 48 * n
+            || self.q.len() != 16 * n
+            || self.g.len() != n
+        {
+            return Err(V10Error::ShapeMismatch(format!(
+                "{what}: expected {rows}x{cols} ({n} groups), found {}x{} with planes {}/{}/{}",
+                self.rows,
+                self.cols,
+                self.idx.len(),
+                self.q.len(),
+                self.g.len()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Extracts one group into `Hopf2IHamGroup`.
+    pub fn to_ham_group(&self, group: usize) -> Hopf2IHamGroup {
+        let idx = &self.idx[48 * group..48 * group + 48];
+        let mut idx0_1 = [HOPF2I_HAM_ZERO_SENTINEL; HOPF2I_HAM_GROUP_BLOCKS];
+        let mut idx0_2 = [HOPF2I_HAM_ZERO_SENTINEL; HOPF2I_HAM_GROUP_BLOCKS];
+        let mut idx1_1 = [HOPF2I_HAM_ZERO_SENTINEL; HOPF2I_HAM_GROUP_BLOCKS];
+        let mut q0 = [0u8; HOPF2I_HAM_GROUP_BLOCKS];
+        let mut q1 = [0u8; HOPF2I_HAM_GROUP_BLOCKS];
+        idx0_1.copy_from_slice(&idx[0..16]);
+        idx0_2.copy_from_slice(&idx[16..32]);
+        idx1_1.copy_from_slice(&idx[32..48]);
+        for b in 0..HOPF2I_HAM_GROUP_BLOCKS {
+            q0[b] = self.q0(group, b);
+            q1[b] = self.q1(group, b);
+        }
+        Hopf2IHamGroup {
+            idx0_1,
+            idx0_2,
+            q0,
+            idx1_1,
+            q1,
+            g_u16: self.g[group],
+        }
+    }
+
+    /// Packs a `Hopf2IHamMatrix` (`Ham2L21`) into `Hopf2IHam2ExpertMatrix`.
+    pub fn from_ham_matrix(m: &Hopf2IHamMatrix) -> Result<Self, V10Error> {
+        if m.mode != Hopf2IHamMode::Ham2L21 {
+            return Err(V10Error::ShapeMismatch(format!(
+                "expected Ham2L21 matrix for V10_WEIGHT_CODE_HOPF2I_HAM2, got {:?}",
+                m.mode
+            )));
+        }
+        let n = m.groups.len();
+        let mut idx = vec![HOPF2I_HAM_ZERO_SENTINEL; 48 * n];
+        let mut q = vec![0u8; 16 * n];
+        let mut g = vec![0u16; n];
+        for (gi, grp) in m.groups.iter().enumerate() {
+            idx[48 * gi..48 * gi + 16].copy_from_slice(&grp.idx0_1);
+            idx[48 * gi + 16..48 * gi + 32].copy_from_slice(&grp.idx0_2);
+            idx[48 * gi + 32..48 * gi + 48].copy_from_slice(&grp.idx1_1);
+            for b in 0..HOPF2I_HAM_GROUP_BLOCKS {
+                q[16 * gi + b] = (grp.q0[b] & 0x0F) | ((grp.q1[b] & 0x07) << 4);
+            }
+            g[gi] = grp.g_u16;
+        }
+        Ok(Self {
+            rows: m.rows,
+            cols: m.cols,
+            idx,
+            q,
+            g,
+        })
+    }
+
+    /// Converts back to `Hopf2IHamMatrix` (`Ham2L21`) for `--resume` and cross-checks.
+    pub fn to_ham_matrix(&self, fibre_mode: Hopf2IFibreMode) -> Hopf2IHamMatrix {
+        let groups = (0..self.num_groups())
+            .map(|gi| self.to_ham_group(gi))
+            .collect();
+        Hopf2IHamMatrix {
+            rows: self.rows,
+            cols: self.cols,
+            mode: Hopf2IHamMode::Ham2L21,
+            fibre_mode,
+            groups,
+        }
+    }
+
+    /// Exact `ℤ[φ]` `i8` expansion `(w8_a, w8_b)` for one `4×64` group (`|w8_a| <= 118, |w8_b| <= 59`).
+    pub fn expand_group_i8_zphi(&self, group: usize, cb: &Hopf2ICodebook) -> ([i8; 256], [i8; 256]) {
+        let grp = self.to_ham_group(group);
+        let (w8_a, w8_b, _) = hopf2i_ham_expand_i8_zphi(cb, &grp, Hopf2IHamMode::Ham2L21);
+        (w8_a, w8_b)
+    }
+
+    /// Dequantized `f32` `4×64` group weights for `--resume` shadow reconstruction.
+    pub fn dequant_f32_planes(&self, group: usize, cb: &Hopf2ICodebook) -> [f32; 256] {
+        let grp = self.to_ham_group(group);
+        let (_, _, deq) = hopf2i_ham_expand_i8_zphi(cb, &grp, Hopf2IHamMode::Ham2L21);
+        deq
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Extension header and layout (spec §2, §3, §4.2)
 // ---------------------------------------------------------------------------------------------
 
@@ -388,12 +625,33 @@ pub fn v10_layout(
     body_bytes: u64,
     total_groups: u64,
 ) -> V10Layout {
+    v10_layout_for(
+        V10_WEIGHT_CODE_E8,
+        manifest_bytes,
+        tokenizer_bytes,
+        body_bytes,
+        total_groups,
+    )
+}
+
+pub fn v10_layout_for(
+    weight_code: u32,
+    manifest_bytes: u64,
+    tokenizer_bytes: u64,
+    body_bytes: u64,
+    total_groups: u64,
+) -> V10Layout {
+    let (i_per, q_per) = if weight_code == V10_WEIGHT_CODE_HOPF2I_HAM2 {
+        (48u64, 16u64)
+    } else {
+        (16u64, 4u64)
+    };
     let body_offset = align4096(V10_MANIFEST_OFFSET as u64 + manifest_bytes + tokenizer_bytes);
     let expert_offset = align4096(body_offset + body_bytes);
     let i_offset = expert_offset;
-    let i_bytes = 16 * total_groups;
+    let i_bytes = i_per * total_groups;
     let q_offset = align4096(i_offset + i_bytes);
-    let q_bytes = 4 * total_groups;
+    let q_bytes = q_per * total_groups;
     let g_offset = align4096(q_offset + q_bytes);
     let g_bytes = 2 * total_groups;
     V10Layout {
@@ -411,16 +669,26 @@ pub fn v10_layout(
     }
 }
 
-/// Groups in all routed-expert matrices: `nb · ne · (inter·d/64 + d·inter/64)`.
-/// `None` when the count does not fit in `u64` (only a hostile header can do that).
+/// Groups in all routed-expert matrices for E8 (`nb · ne · (inter·d/64 + d·inter/64)`).
 pub fn v10_total_groups(h: &UorlV2Header) -> Option<u64> {
+    v10_total_groups_for(h, V10_WEIGHT_CODE_E8)
+}
+
+/// Groups in all routed-expert matrices for `weight_code` (`64` weights/group for E8, `256` for Ham2).
+/// `None` when the count does not fit in `u64` (only a hostile header can do that).
+pub fn v10_total_groups_for(h: &UorlV2Header, weight_code: u32) -> Option<u64> {
     let (nb, ne, d, inter) = (
         h.num_blocks as u64,
         h.num_experts as u64,
         h.d_model as u64,
         h.expert_inter as u64,
     );
-    (inter.checked_mul(d)? / V10_GROUP_SIZE as u64)
+    let group_weights = if weight_code == V10_WEIGHT_CODE_HOPF2I_HAM2 {
+        V10_HAM_GROUP_SIZE as u64
+    } else {
+        V10_GROUP_SIZE as u64
+    };
+    (inter.checked_mul(d)? / group_weights)
         .checked_mul(2)?
         .checked_mul(ne)?
         .checked_mul(nb)
@@ -498,6 +766,20 @@ impl V10Manifest {
     }
 
     pub fn to_json(&self) -> Result<String, V10Error> {
+        self.to_json_for(V10_WEIGHT_CODE_E8)
+    }
+
+    pub fn to_json_for(&self, weight_code: u32) -> Result<String, V10Error> {
+        let (wc_name, wc_bpw) = match weight_code {
+            V10_WEIGHT_CODE_E8 => (V10_WEIGHT_CODE_NAME, "2.75"),
+            V10_WEIGHT_CODE_HOPF2I_HAM2 => (V10_WEIGHT_CODE_HAM2_NAME, "2.0625"),
+            _ => {
+                return Err(V10Error::BadExtField {
+                    field: "weight_code",
+                    value: weight_code as u64,
+                })
+            }
+        };
         for (f, s) in [
             ("trainer_commit", &self.trainer_commit),
             ("run", &self.run),
@@ -510,7 +792,7 @@ impl V10Manifest {
         Ok(format!(
             concat!(
                 "{{\"format\":\"uorl\",\"version\":10,\"trained\":{},\"steps\":{},",
-                "\"val_nll\":{},\"val_bpb\":{},\"weight_code\":\"{}\",\"expert_bpw\":2.75,",
+                "\"val_nll\":{},\"val_bpb\":{},\"weight_code\":\"{}\",\"expert_bpw\":{},",
                 "\"other_tensors\":\"uorl-v8-hopf-lut\",\"trainer\":\"uor-r4-cuda-train\",",
                 "\"trainer_commit\":\"{}\",\"run\":\"{}\",\"data\":\"{}\",",
                 "\"tokenizer_sha256\":\"{}\",\"created_utc\":\"{}\"}}"
@@ -519,7 +801,8 @@ impl V10Manifest {
             self.steps,
             fmt_fixed4(self.val_nll_x10000),
             fmt_fixed4(self.val_bpb_x10000),
-            V10_WEIGHT_CODE_NAME,
+            wc_name,
+            wc_bpw,
             self.trainer_commit,
             self.run,
             self.data,
@@ -528,8 +811,13 @@ impl V10Manifest {
         ))
     }
 
-    /// Parses a manifest and requires it to be byte-identical to its own canonical form.
+    /// Parses a manifest (E8 default) and requires it to be byte-identical to its own canonical form.
     pub fn parse(bytes: &[u8]) -> Result<Self, V10Error> {
+        Self::parse_for(bytes, V10_WEIGHT_CODE_E8)
+    }
+
+    /// Parses a manifest for `weight_code` and requires it to be byte-identical to its canonical form.
+    pub fn parse_for(bytes: &[u8], weight_code: u32) -> Result<Self, V10Error> {
         let bad = |m: String| V10Error::Manifest(m);
         let text = std::str::from_utf8(bytes).map_err(|_| bad("not UTF-8".into()))?;
         let fields = parse_flat_json(text).map_err(bad)?;
@@ -568,7 +856,7 @@ impl V10Manifest {
             tokenizer_sha256: string("tokenizer_sha256")?,
             created_utc: string("created_utc")?,
         };
-        if m.to_json()?.as_bytes() != bytes {
+        if m.to_json_for(weight_code)?.as_bytes() != bytes {
             return Err(bad("not in canonical form (spec §6)".into()));
         }
         Ok(m)
@@ -673,10 +961,14 @@ pub struct UorlV10Model {
     pub base: UorlV2Model,
     pub manifest: V10Manifest,
     pub tokenizer: Option<Vec<u8>>,
-    /// `[block][expert]`, each `expert_inter × d_model`.
+    /// `[block][expert]`, each `expert_inter × d_model` (E8 `weight_code = 1`; empty when `ham2_up` is `Some`).
     pub e8_up: Vec<Vec<E8ExpertMatrix>>,
-    /// `[block][expert]`, each `d_model × expert_inter`.
+    /// `[block][expert]`, each `d_model × expert_inter` (E8 `weight_code = 1`; empty when `ham2_down` is `Some`).
     pub e8_down: Vec<Vec<E8ExpertMatrix>>,
+    /// `[block][expert]`, each `expert_inter × d_model` (Stage 2B `weight_code = 3`).
+    pub ham2_up: Option<Vec<Vec<Hopf2IHam2ExpertMatrix>>>,
+    /// `[block][expert]`, each `d_model × expert_inter` (Stage 2B `weight_code = 3`).
+    pub ham2_down: Option<Vec<Vec<Hopf2IHam2ExpertMatrix>>>,
     /// Whether the file records `base.mem_mode` (flags bit 7). The trainer always sets it; a file from before the bit
     /// loads with `false` and `base.mem_mode` 0, and is written back byte for byte.
     pub mem_mode_recorded: bool,
@@ -699,6 +991,15 @@ fn check_zero(bytes: &[u8], from: u64, to: u64) -> Result<(), V10Error> {
 }
 
 impl UorlV10Model {
+    #[inline]
+    pub fn weight_code(&self) -> u32 {
+        if self.ham2_up.is_some() {
+            V10_WEIGHT_CODE_HOPF2I_HAM2
+        } else {
+            V10_WEIGHT_CODE_E8
+        }
+    }
+
     /// Serializes the file. The header's `train_steps` and `val_bpb_x1000` must already agree
     /// with the manifest; the version is written as 10.
     pub fn to_bytes(&self) -> Result<Vec<u8>, V10Error> {
@@ -706,36 +1007,86 @@ impl UorlV10Model {
         check_shape_header(h)?;
         let (nb, ne) = (h.num_blocks as usize, h.num_experts as usize);
         let (d, inter) = (h.d_model as usize, h.expert_inter as usize);
-        if self.e8_up.len() != nb || self.e8_down.len() != nb || self.base.blocks.len() != nb {
+        if self.ham2_up.is_some() != self.ham2_down.is_some() {
+            return Err(V10Error::ShapeMismatch(
+                "ham2_up and ham2_down must both be Some or both None".into(),
+            ));
+        }
+        let wc = self.weight_code();
+        if self.base.blocks.len() != nb {
             return Err(V10Error::ShapeMismatch("block count".into()));
         }
-        for b in 0..nb {
-            if self.e8_up[b].len() != ne || self.e8_down[b].len() != ne {
-                return Err(V10Error::ShapeMismatch(format!(
-                    "expert count in block {b}"
-                )));
+        if let (Some(ref hu), Some(ref hd)) = (&self.ham2_up, &self.ham2_down) {
+            if !self.e8_up.is_empty() || !self.e8_down.is_empty() {
+                return Err(V10Error::ShapeMismatch(
+                    "ham2 model must have empty e8_up and e8_down".into(),
+                ));
             }
-            if !self.base.blocks[b].experts_up.is_empty()
-                || !self.base.blocks[b].experts_down.is_empty()
-            {
-                return Err(V10Error::ShapeMismatch(format!(
-                    "block {b}: base must not hold v8 routed experts"
-                )));
+            if hu.len() != nb || hd.len() != nb {
+                return Err(V10Error::ShapeMismatch("ham2 block count".into()));
             }
-            for e in 0..ne {
-                for (m, mat, rows, cols) in [
-                    (Matrix::Up, &self.e8_up[b][e], inter, d),
-                    (Matrix::Down, &self.e8_down[b][e], d, inter),
-                ] {
-                    mat.check_shape(rows, cols, &format!("block {b} expert {e} {m:?}"))?;
-                    mat.validate_canonical()
-                        .map_err(|(group, fault)| V10Error::NonCanonical {
-                            block: b,
-                            expert: e,
-                            matrix: m,
-                            group,
-                            fault,
-                        })?;
+            for b in 0..nb {
+                if hu[b].len() != ne || hd[b].len() != ne {
+                    return Err(V10Error::ShapeMismatch(format!(
+                        "ham2 expert count in block {b}"
+                    )));
+                }
+                if !self.base.blocks[b].experts_up.is_empty()
+                    || !self.base.blocks[b].experts_down.is_empty()
+                {
+                    return Err(V10Error::ShapeMismatch(format!(
+                        "block {b}: base must not hold v8 routed experts"
+                    )));
+                }
+                for e in 0..ne {
+                    for (m, mat, rows, cols) in [
+                        (Matrix::Up, &hu[b][e], inter, d),
+                        (Matrix::Down, &hd[b][e], d, inter),
+                    ] {
+                        mat.check_shape(rows, cols, &format!("block {b} expert {e} {m:?}"))?;
+                        mat.validate_canonical()
+                            .map_err(|(group, fault)| V10Error::NonCanonical {
+                                block: b,
+                                expert: e,
+                                matrix: m,
+                                group,
+                                fault,
+                            })?;
+                    }
+                }
+            }
+        } else {
+            if self.e8_up.len() != nb || self.e8_down.len() != nb {
+                return Err(V10Error::ShapeMismatch("block count".into()));
+            }
+            for b in 0..nb {
+                if self.e8_up[b].len() != ne || self.e8_down[b].len() != ne {
+                    return Err(V10Error::ShapeMismatch(format!(
+                        "expert count in block {b}"
+                    )));
+                }
+                if !self.base.blocks[b].experts_up.is_empty()
+                    || !self.base.blocks[b].experts_down.is_empty()
+                {
+                    return Err(V10Error::ShapeMismatch(format!(
+                        "block {b}: base must not hold v8 routed experts"
+                    )));
+                }
+                for e in 0..ne {
+                    for (m, mat, rows, cols) in [
+                        (Matrix::Up, &self.e8_up[b][e], inter, d),
+                        (Matrix::Down, &self.e8_down[b][e], d, inter),
+                    ] {
+                        mat.check_shape(rows, cols, &format!("block {b} expert {e} {m:?}"))?;
+                        mat.validate_canonical()
+                            .map_err(|(group, fault)| V10Error::NonCanonical {
+                                block: b,
+                                expert: e,
+                                matrix: m,
+                                group,
+                                fault,
+                            })?;
+                    }
                 }
             }
         }
@@ -768,7 +1119,7 @@ impl UorlV10Model {
                 return Err(V10Error::TokenizerShaMismatch);
             }
         }
-        let manifest = man.to_json()?;
+        let manifest = man.to_json_for(wc)?;
         let mut body = Vec::new();
         self.base.write_body(&mut body, false);
         if let Some(ref s3b) = self.base.stage3b {
@@ -800,7 +1151,7 @@ impl UorlV10Model {
                 }
             }
         }
-        let total = v10_total_groups(h).ok_or(V10Error::UnsupportedShape {
+        let total = v10_total_groups_for(h, wc).ok_or(V10Error::UnsupportedShape {
             what: "routed-expert group count",
             value: u64::MAX,
         })?;
@@ -812,7 +1163,8 @@ impl UorlV10Model {
             field: "tokenizer_bytes",
             value: tok_len as u64,
         })?;
-        let lay = v10_layout(
+        let lay = v10_layout_for(
+            wc,
             manifest.len() as u64,
             tok_len as u64,
             body.len() as u64,
@@ -824,10 +1176,15 @@ impl UorlV10Model {
             + (self.base.stage3b.is_some() as u32) * V10_FLAG_STAGE3B
             + (self.mem_mode_recorded as u32)
                 * (V10_FLAG_MEM_MODE | (self.base.mem_mode as u32) << V10_MEM_MODE_SHIFT);
+        let group_size = if wc == V10_WEIGHT_CODE_HOPF2I_HAM2 {
+            V10_HAM_GROUP_SIZE as u32
+        } else {
+            V10_GROUP_SIZE as u32
+        };
         let ext = UorlV10Ext {
             ext_bytes: V10_EXT_BYTES as u32,
-            weight_code: V10_WEIGHT_CODE_E8,
-            group_size: V10_GROUP_SIZE as u32,
+            weight_code: wc,
+            group_size,
             gscale_shift: V10_GSCALE_SHIFT,
             flags,
             val_nll_x10000: man.val_nll_x10000,
@@ -850,26 +1207,53 @@ impl UorlV10Model {
         }
         pad_to(&mut out, lay.body_offset);
         out.extend_from_slice(&body);
-        pad_to(&mut out, lay.i_offset);
-        for b in 0..nb {
-            for e in 0..ne {
-                out.extend_from_slice(&self.e8_up[b][e].idx);
-                out.extend_from_slice(&self.e8_down[b][e].idx);
+        if let (Some(ref hu), Some(ref hd)) = (&self.ham2_up, &self.ham2_down) {
+            pad_to(&mut out, lay.i_offset);
+            for b in 0..nb {
+                for e in 0..ne {
+                    out.extend_from_slice(&hu[b][e].idx);
+                    out.extend_from_slice(&hd[b][e].idx);
+                }
             }
-        }
-        pad_to(&mut out, lay.q_offset);
-        for b in 0..nb {
-            for e in 0..ne {
-                out.extend_from_slice(&self.e8_up[b][e].q);
-                out.extend_from_slice(&self.e8_down[b][e].q);
+            pad_to(&mut out, lay.q_offset);
+            for b in 0..nb {
+                for e in 0..ne {
+                    out.extend_from_slice(&hu[b][e].q);
+                    out.extend_from_slice(&hd[b][e].q);
+                }
             }
-        }
-        pad_to(&mut out, lay.g_offset);
-        for b in 0..nb {
-            for e in 0..ne {
-                for m in [&self.e8_up[b][e], &self.e8_down[b][e]] {
-                    for &g in &m.g {
-                        out.extend_from_slice(&g.to_le_bytes());
+            pad_to(&mut out, lay.g_offset);
+            for b in 0..nb {
+                for e in 0..ne {
+                    for m in [&hu[b][e], &hd[b][e]] {
+                        for &g in &m.g {
+                            out.extend_from_slice(&g.to_le_bytes());
+                        }
+                    }
+                }
+            }
+        } else {
+            pad_to(&mut out, lay.i_offset);
+            for b in 0..nb {
+                for e in 0..ne {
+                    out.extend_from_slice(&self.e8_up[b][e].idx);
+                    out.extend_from_slice(&self.e8_down[b][e].idx);
+                }
+            }
+            pad_to(&mut out, lay.q_offset);
+            for b in 0..nb {
+                for e in 0..ne {
+                    out.extend_from_slice(&self.e8_up[b][e].q);
+                    out.extend_from_slice(&self.e8_down[b][e].q);
+                }
+            }
+            pad_to(&mut out, lay.g_offset);
+            for b in 0..nb {
+                for e in 0..ne {
+                    for m in [&self.e8_up[b][e], &self.e8_down[b][e]] {
+                        for &g in &m.g {
+                            out.extend_from_slice(&g.to_le_bytes());
+                        }
                     }
                 }
             }
@@ -899,10 +1283,19 @@ impl UorlV10Model {
         check_shape_header(&header)?;
 
         let ext = UorlV10Ext::from_bytes(bytes[64..128].try_into().unwrap());
+        let want_group_size = match ext.weight_code {
+            V10_WEIGHT_CODE_E8 => V10_GROUP_SIZE as u32,
+            V10_WEIGHT_CODE_HOPF2I_HAM2 => V10_HAM_GROUP_SIZE as u32,
+            other => {
+                return Err(V10Error::BadExtField {
+                    field: "weight_code",
+                    value: other as u64,
+                })
+            }
+        };
         for (field, value, want) in [
             ("ext_bytes", ext.ext_bytes, V10_EXT_BYTES as u32),
-            ("weight_code", ext.weight_code, V10_WEIGHT_CODE_E8),
-            ("group_size", ext.group_size, V10_GROUP_SIZE as u32),
+            ("group_size", ext.group_size, want_group_size),
             ("gscale_shift", ext.gscale_shift, V10_GSCALE_SHIFT),
         ] {
             if value != want {
@@ -961,13 +1354,19 @@ impl UorlV10Model {
                 value: ext.body_bytes,
             });
         }
-        let total = v10_total_groups(&header)
-            .filter(|&t| t.checked_mul(22).is_some_and(|b| b <= len))
+        let bytes_per_group = if ext.weight_code == V10_WEIGHT_CODE_HOPF2I_HAM2 {
+            66u64
+        } else {
+            22u64
+        };
+        let total = v10_total_groups_for(&header, ext.weight_code)
+            .filter(|&t| t.checked_mul(bytes_per_group).is_some_and(|b| b <= len))
             .ok_or(V10Error::UnsupportedShape {
                 what: "routed-expert group count",
-                value: v10_total_groups(&header).unwrap_or(u64::MAX),
+                value: v10_total_groups_for(&header, ext.weight_code).unwrap_or(u64::MAX),
             })?;
-        let lay = v10_layout(
+        let lay = v10_layout_for(
+            ext.weight_code,
             ext.manifest_bytes as u64,
             ext.tokenizer_bytes as u64,
             ext.body_bytes,
@@ -1097,47 +1496,91 @@ impl UorlV10Model {
             lay.q_offset as usize,
             lay.g_offset as usize,
         );
-        let mut e8_up = Vec::with_capacity(nb);
-        let mut e8_down = Vec::with_capacity(nb);
-        for b in 0..nb {
-            let mut ups = Vec::with_capacity(ne);
-            let mut downs = Vec::with_capacity(ne);
-            for e in 0..ne {
-                for (m, rows, cols) in [(Matrix::Up, inter, d), (Matrix::Down, d, inter)] {
-                    let n = rows * (cols / V10_GROUP_SIZE);
-                    let mat = E8ExpertMatrix {
-                        rows,
-                        cols,
-                        idx: bytes[ip..ip + 16 * n].to_vec(),
-                        q: bytes[qp..qp + 4 * n].to_vec(),
-                        g: bytes[gp..gp + 2 * n]
-                            .chunks_exact(2)
-                            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                            .collect(),
-                    };
-                    ip += 16 * n;
-                    qp += 4 * n;
-                    gp += 2 * n;
-                    mat.validate_canonical()
-                        .map_err(|(group, fault)| V10Error::NonCanonical {
-                            block: b,
-                            expert: e,
-                            matrix: m,
-                            group,
-                            fault,
-                        })?;
-                    if m == Matrix::Up {
-                        ups.push(mat);
-                    } else {
-                        downs.push(mat);
+        let (e8_up, e8_down, ham2_up, ham2_down) = if ext.weight_code == V10_WEIGHT_CODE_HOPF2I_HAM2 {
+            let mut hu = Vec::with_capacity(nb);
+            let mut hd = Vec::with_capacity(nb);
+            for b in 0..nb {
+                let mut ups = Vec::with_capacity(ne);
+                let mut downs = Vec::with_capacity(ne);
+                for e in 0..ne {
+                    for (m, rows, cols) in [(Matrix::Up, inter, d), (Matrix::Down, d, inter)] {
+                        let n = (rows / 4) * (cols / 64);
+                        let mat = Hopf2IHam2ExpertMatrix {
+                            rows,
+                            cols,
+                            idx: bytes[ip..ip + 48 * n].to_vec(),
+                            q: bytes[qp..qp + 16 * n].to_vec(),
+                            g: bytes[gp..gp + 2 * n]
+                                .chunks_exact(2)
+                                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                                .collect(),
+                        };
+                        ip += 48 * n;
+                        qp += 16 * n;
+                        gp += 2 * n;
+                        mat.validate_canonical()
+                            .map_err(|(group, fault)| V10Error::NonCanonical {
+                                block: b,
+                                expert: e,
+                                matrix: m,
+                                group,
+                                fault,
+                            })?;
+                        if m == Matrix::Up {
+                            ups.push(mat);
+                        } else {
+                            downs.push(mat);
+                        }
                     }
                 }
+                hu.push(ups);
+                hd.push(downs);
             }
-            e8_up.push(ups);
-            e8_down.push(downs);
-        }
+            (Vec::new(), Vec::new(), Some(hu), Some(hd))
+        } else {
+            let mut e8_up = Vec::with_capacity(nb);
+            let mut e8_down = Vec::with_capacity(nb);
+            for b in 0..nb {
+                let mut ups = Vec::with_capacity(ne);
+                let mut downs = Vec::with_capacity(ne);
+                for e in 0..ne {
+                    for (m, rows, cols) in [(Matrix::Up, inter, d), (Matrix::Down, d, inter)] {
+                        let n = rows * (cols / V10_GROUP_SIZE);
+                        let mat = E8ExpertMatrix {
+                            rows,
+                            cols,
+                            idx: bytes[ip..ip + 16 * n].to_vec(),
+                            q: bytes[qp..qp + 4 * n].to_vec(),
+                            g: bytes[gp..gp + 2 * n]
+                                .chunks_exact(2)
+                                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                                .collect(),
+                        };
+                        ip += 16 * n;
+                        qp += 4 * n;
+                        gp += 2 * n;
+                        mat.validate_canonical()
+                            .map_err(|(group, fault)| V10Error::NonCanonical {
+                                block: b,
+                                expert: e,
+                                matrix: m,
+                                group,
+                                fault,
+                            })?;
+                        if m == Matrix::Up {
+                            ups.push(mat);
+                        } else {
+                            downs.push(mat);
+                        }
+                    }
+                }
+                e8_up.push(ups);
+                e8_down.push(downs);
+            }
+            (e8_up, e8_down, None, None)
+        };
 
-        let manifest = V10Manifest::parse(&bytes[V10_MANIFEST_OFFSET..man_end as usize])?;
+        let manifest = V10Manifest::parse_for(&bytes[V10_MANIFEST_OFFSET..man_end as usize], ext.weight_code)?;
         if manifest.steps != h.train_steps {
             return Err(V10Error::ManifestMismatch { field: "steps" });
         }
@@ -1166,6 +1609,8 @@ impl UorlV10Model {
             tokenizer,
             e8_up,
             e8_down,
+            ham2_up,
+            ham2_down,
             mem_mode_recorded,
         })
     }
@@ -1367,25 +1812,98 @@ pub fn hidden_magnitude(hv: i32) -> i32 {
     }
 }
 
+#[inline]
+fn ham2_codebook() -> &'static Hopf2ICodebook {
+    static HAM2_CODEBOOK: OnceLock<Hopf2ICodebook> = OnceLock::new();
+    HAM2_CODEBOOK.get_or_init(Hopf2ICodebook::build)
+}
+
+/// Pure-integer `ℤ[φ]` LUT-GEMV accumulator for `Hopf2IHam2ExpertMatrix` (`acc[0..m.rows]`).
+pub fn ham2_matvec_acc_zphi(m: &Hopf2IHam2ExpertMatrix, x: &[i32], acc_out: &mut [i64]) {
+    let cb = ham2_codebook();
+    let g_rows = m.rows / 4;
+    let g_cols = m.cols / 64;
+    for rg in 0..g_rows {
+        let r0 = rg << 2;
+        let mut acc4 = [0i64; 4];
+        for kc in 0..g_cols {
+            let gi = rg * g_cols + kc;
+            if m.g[gi] == 0 {
+                continue;
+            }
+            let grp = m.to_ham_group(gi);
+            let c0 = kc << 6;
+            hopf2i_ham_group_matvec_zphi(cb, &grp, Hopf2IHamMode::Ham2L21, &x[c0..c0 + 64], &mut acc4);
+        }
+        acc_out[r0..r0 + 4].copy_from_slice(&acc4);
+    }
+}
+
+/// Stage 2B `Ham2` up projection: `hidden[r] = acc > 0 ? min(acc >> 16, 4096) : 0`.
+pub fn ham2_matvec_up(m: &Hopf2IHam2ExpertMatrix, a: &[i32], hidden: &mut [i32]) {
+    let mut acc = vec![0i64; m.rows];
+    ham2_matvec_acc_zphi(m, a, &mut acc);
+    for (r, h) in hidden.iter_mut().enumerate().take(m.rows) {
+        let v = acc[r];
+        *h = if v > 0 {
+            (v >> 16).min(4096) as i32
+        } else {
+            0
+        };
+    }
+}
+
+/// Stage 2B `Ham2` down projection: `out[i] += ((acc >> 18) · w_q15) >> 15`.
+pub fn ham2_matvec_down_accum(
+    m: &Hopf2IHam2ExpertMatrix,
+    h: &[i32],
+    w_q15: i64,
+    out: &mut [i32],
+) {
+    let mut acc = vec![0i64; m.rows];
+    ham2_matvec_acc_zphi(m, h, &mut acc);
+    for (i, o) in out.iter_mut().enumerate().take(m.rows) {
+        let scaled = acc[i] >> 18;
+        *o += ((scaled * w_q15) >> 15) as i32;
+    }
+}
+
 /// A v10 file's routed experts as the expert source of the exact integer forward.
 pub struct V10RoutedExperts<'a>(pub &'a UorlV10Model);
 
 impl RoutedExperts for V10RoutedExperts<'_> {
     fn num_experts(&self, block: usize) -> usize {
-        self.0.e8_up[block].len()
+        if let Some(ref hu) = self.0.ham2_up {
+            hu[block].len()
+        } else {
+            self.0.e8_up[block].len()
+        }
     }
 
     fn apply(&self, block: usize, eid: usize, w_q15: i64, state: &mut UorlV2State) {
-        let up = &self.0.e8_up[block][eid];
-        let down = &self.0.e8_down[block][eid];
-        let mut a = vec![0i32; up.cols];
-        int4_from_planes(&state.act_pos, &state.act_neg, &mut a);
-        e8_matvec_up(up, &a, &mut state.hidden[..up.rows]);
-        let h: Vec<i32> = state.hidden[..up.rows]
-            .iter()
-            .map(|&v| hidden_magnitude(v))
-            .collect();
-        e8_matvec_down_accum(down, &h, w_q15, &mut state.expert_out);
+        if let (Some(ref hu), Some(ref hd)) = (&self.0.ham2_up, &self.0.ham2_down) {
+            let up = &hu[block][eid];
+            let down = &hd[block][eid];
+            let mut a = vec![0i32; up.cols];
+            int4_from_planes(&state.act_pos, &state.act_neg, &mut a);
+            ham2_matvec_up(up, &a, &mut state.hidden[..up.rows]);
+            let h: Vec<i32> = state.hidden[..up.rows]
+                .iter()
+                .map(|&v| hidden_magnitude(v))
+                .collect();
+            ham2_matvec_down_accum(down, &h, w_q15, &mut state.expert_out);
+        } else {
+            let up = &self.0.e8_up[block][eid];
+            let down = &self.0.e8_down[block][eid];
+            let mut a = vec![0i32; up.cols];
+            int4_from_planes(&state.act_pos, &state.act_neg, &mut a);
+            e8_matvec_up(up, &a, &mut state.hidden[..up.rows]);
+            let h: Vec<i32> = state.hidden[..up.rows]
+                .iter()
+                .map(|&v| hidden_magnitude(v))
+                .collect();
+            e8_matvec_down_accum(down, &h, w_q15, &mut state.expert_out);
+        }
     }
 }
 
