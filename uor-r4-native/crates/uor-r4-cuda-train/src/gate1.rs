@@ -11,9 +11,10 @@
 
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUstream, CudaDriver, DeviceBuf};
 use crate::p13_native::{
-    commit_s3_native_adamw, launch_s3_native_bwd, launch_s3_native_fwd, launch_s3_primary_bwd,
-    launch_s3_primary_fwd, launch_s3_primary_serving_fwd, P13Kernels, S3GradRoute, S3NativeBlock,
-    S3NativeScratch, S3NativeTables, S3NullMode,
+    commit_s3_native_adamw, launch_hopf2i_ham_commit_matrix, launch_hopf2i_ham_init_matrix,
+    launch_s3_native_bwd, launch_s3_native_fwd, launch_s3_primary_bwd, launch_s3_primary_fwd,
+    launch_s3_primary_serving_fwd, Hopf2IHamBlock, Hopf2IHamTables, P13Kernels, S3GradRoute,
+    S3NativeBlock, S3NativeScratch, S3NativeTables, S3NullMode,
 };
 use std::f64::consts::LN_2;
 use std::ffi::c_void;
@@ -126,6 +127,7 @@ pub struct Gate1Config {
     pub s3_bandlimit: usize,
     pub s3_null: S3NullMode,
     pub s3_grad_route: S3GradRoute,
+    pub hopf_fibre_mode: i32,
 }
 
 #[inline]
@@ -419,6 +421,55 @@ unsafe fn launch_expert_fwd_i8(
         fb.contrib.as_param(), arg_ptr(&mut d_j), arg_ptr(&mut inter_j),
     ];
     drv.launch(k.expert_fwd_down_i8, (ne as u32, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
+    let mut pc = exp_params.to_vec();
+    pc.push(fb.contrib.as_param());
+    drv.launch(k.experts_combine_e8v10, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pc)
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn launch_hopf2i_ham_fwd_i8(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    pk: &P13Kernels,
+    exp_params: &[*mut c_void],
+    act_i8: *mut c_void,
+    hb: &mut Hopf2IHamBlock<'_>,
+    bb: &mut B1Bufs<'_>,
+    fb: &mut FwdI8Bufs<'_>,
+    n_tok: usize,
+    d: usize,
+    inter: usize,
+    ne: usize,
+) -> Result<(), String> {
+    launch_route_buckets(drv, k, exp_params[2], bb, n_tok, ne)?;
+    let (mut inter_i, mut d_i) = (inter as i32, d as i32);
+    let mut pu = [
+        act_i8,
+        hb.up_w8_a.as_param(),
+        hb.up_w8_b.as_param(),
+        hb.up_g.as_param(),
+        bb.perm.as_param(),
+        bb.starts.as_param(),
+        exp_params[18],
+        fb.hq8.as_param(),
+        arg_ptr(&mut inter_i),
+        arg_ptr(&mut d_i),
+    ];
+    drv.launch(pk.hopf2i_ham_fwd_i8_up, (ne as u32, (inter / 64) as u32, 1), (128, 1, 1), 0, &mut pu)?;
+    let (mut d_j, mut inter_j) = (d as i32, inter as i32);
+    let mut pd = [
+        fb.hq8.as_param(),
+        hb.down_w8_a.as_param(),
+        hb.down_w8_b.as_param(),
+        hb.down_g.as_param(),
+        bb.perm.as_param(),
+        bb.starts.as_param(),
+        exp_params[3],
+        fb.contrib.as_param(),
+        arg_ptr(&mut d_j),
+        arg_ptr(&mut inter_j),
+    ];
+    drv.launch(pk.hopf2i_ham_fwd_i8_down, (ne as u32, (d / 64) as u32, 1), (128, 1, 1), 0, &mut pd)?;
     let mut pc = exp_params.to_vec();
     pc.push(fb.contrib.as_param());
     drv.launch(k.experts_combine_e8v10, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pc)
@@ -1386,6 +1437,7 @@ fn run_eval_pass<'a>(
     turn_starts: Option<&[u32]>,
     mut stage3: Option<&mut Stage3State<'a>>,
     mut p13_eval: Option<(&P13Kernels, &mut S3NativeTables<'a>, &mut [S3NativeBlock<'a>])>,
+    mut hopf_eval: Option<(&P13Kernels, &mut [Hopf2IHamBlock<'a>], &mut B1Bufs<'a>, &mut FwdI8Bufs<'a>)>,
 ) -> Result<EvalMetrics, String> {
     let n_tok = b_size * seq_len;
     let mut h_in = vec![0u16; n_tok];
@@ -1667,7 +1719,7 @@ fn run_eval_pass<'a>(
                 cur_car.as_param(),
                 gb.saved_act_pos.as_param(),
                 gb.saved_act_neg.as_param(),
-                null_param(&null_ptr),
+                if hopf_eval.is_some() { gb.saved_act_i8.as_param() } else { null_param(&null_ptr) },
                 null_param(&null_ptr),
                 arg_ptr(&mut ov_yes),
                 arg_ptr(&mut n_blk_i32),
@@ -1724,8 +1776,17 @@ fn run_eval_pass<'a>(
                 let mut p2 = exp_params.to_vec();
                 p2.push(gb.up_deq.as_param());
                 p2.push(gb.down_deq.as_param());
-                unsafe {
-                    drv.launch(if k.code == 3 { k.experts_fwd_e8v10 } else { k.experts_fwd_deq }, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                if let Some((pk, ref mut h_blks, ref mut b1_b, ref mut fi8_b)) = hopf_eval.as_mut() {
+                    unsafe {
+                        launch_hopf2i_ham_fwd_i8(
+                            drv, k, pk, &p2, gb.saved_act_i8.as_param(), &mut h_blks[fbi],
+                            b1_b, fi8_b, n_blk, cfg.d_model, cfg.expert_inter, cfg.num_experts,
+                        )?;
+                    }
+                } else {
+                    unsafe {
+                        drv.launch(if k.code == 3 { k.experts_fwd_e8v10 } else { k.experts_fwd_deq }, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                    }
                 }
             } else {
                 unsafe {
@@ -2713,6 +2774,14 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_voc_bias_v = drv.alloc_zeros::<f32>(vocab)?;
     let mut d_grad_voc_bias = drv.alloc_zeros::<f32>(vocab)?;
 
+    let hopf2i_ham = gcfg.weight_code >= 4;
+    let hopf_r: usize = if gcfg.weight_code == 4 { 1 } else { 2 };
+    let hopf_permuted = hopf2i_ham && gcfg.hopf_fibre_mode == 2;
+    let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native || hopf2i_ham {
+        Some(P13Kernels::load(&drv)?)
+    } else {
+        None
+    };
     let mut gpu_blocks: Vec<GpuBlock<'_>> = Vec::with_capacity(nb);
     // UORL v10: groups whose raw G exceeded 32767 (adamw_ste_commit_v10_kernel only adds).
     let mut d_v10_ovf = drv.alloc_zeros::<i32>(1)?;
@@ -2816,16 +2885,16 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             up_pos: drv.htod_copy(&up_p)?,
             up_neg: drv.htod_copy(&up_n)?,
             up_scale: drv.htod_copy(&up_s)?,
-            up_shadow: drv.htod_copy(&up_sh)?,
-            up_m: drv.alloc_zeros::<f32>(up_sh.len())?,
-            up_v: drv.alloc_zeros::<f32>(up_sh.len())?,
+            up_shadow: if hopf2i_ham { drv.alloc_zeros::<f32>(1)? } else { drv.htod_copy(&up_sh)? },
+            up_m: drv.alloc_zeros::<f32>(if hopf2i_ham { 1 } else { up_sh.len() })?,
+            up_v: drv.alloc_zeros::<f32>(if hopf2i_ham { 1 } else { up_sh.len() })?,
 
             down_pos: drv.htod_copy(&dn_p)?,
             down_neg: drv.htod_copy(&dn_n)?,
             down_scale: drv.htod_copy(&dn_s)?,
-            down_shadow: drv.htod_copy(&dn_sh)?,
-            down_m: drv.alloc_zeros::<f32>(dn_sh.len())?,
-            down_v: drv.alloc_zeros::<f32>(dn_sh.len())?,
+            down_shadow: if hopf2i_ham { drv.alloc_zeros::<f32>(1)? } else { drv.htod_copy(&dn_sh)? },
+            down_m: drv.alloc_zeros::<f32>(if hopf2i_ham { 1 } else { dn_sh.len() })?,
+            down_v: drv.alloc_zeros::<f32>(if hopf2i_ham { 1 } else { dn_sh.len() })?,
             up_deq: drv.alloc_zeros::<f32>(if gcfg.weight_code != 0 { up_sh.len() } else { 1 })?,
             down_deq: drv.alloc_zeros::<f32>(if gcfg.weight_code != 0 { dn_sh.len() } else { 1 })?,
             up_idx: drv.alloc_zeros::<u8>(if gcfg.weight_code == 3 { up_sh.len() / 4 } else { 1 })?,
@@ -2860,6 +2929,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     // v10 resume: the live E8 planes are the file's planes, the dequantized weights are decoded from them, and the
     // float shadows start equal to those weights. The starting quantization is skipped: re-quantizing a decoded group
     // need not give back the same planes, and the forward must start on exactly the file's weights.
+    let mut hopf_state: Option<(Hopf2IHamTables<'_>, Vec<Hopf2IHamBlock<'_>>, DeviceBuf<'_, f32>)> = None;
     if let Some((ref e8_up, ref e8_down)) = resume_e8 {
         for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
             for which in 0..2 {
@@ -2882,6 +2952,52 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         }
         drv.synchronize()?;
         println!("[RESUME] routed experts: the file's E8 v10 planes are the live planes; shadows = the decoded weights (no starting quantization)");
+    } else if hopf2i_ham {
+        let pk = p13_kernels.as_ref().expect("p13_kernels loaded for Stage 2B");
+        let mut h_tbl = Hopf2IHamTables::build(&drv, hopf_r as i32, gcfg.hopf_fibre_mode)?;
+        let mut h_blks = Vec::with_capacity(nb);
+        let mut d_tmp_sh = drv.alloc_zeros::<f32>((ne * inter * d).max(ne * d * inter))?;
+        let mut d_init_bad = drv.alloc_zeros::<i32>(1)?;
+        let mut d_recon = drv.alloc_zeros::<f32>(2)?;
+        for (bi, blk) in init_model.blocks.iter().enumerate() {
+            let (_, _, _, up_sh) = flatten_experts_bitplane(&blk.experts_up);
+            let (_, _, _, dn_sh) = flatten_experts_bitplane(&blk.experts_down);
+            let mut hb = Hopf2IHamBlock::alloc(&drv, ne, inter, d, hopf_r, hopf_permuted)?;
+            drv.htod_copy_into(&up_sh, &mut d_tmp_sh)?;
+            unsafe {
+                launch_hopf2i_ham_init_matrix(
+                    &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut hb.up_q_shadow,
+                    &mut gpu_blocks[bi].up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
+                    &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, ne * inter, d,
+                )?;
+            }
+            drv.htod_copy_into(&dn_sh, &mut d_tmp_sh)?;
+            unsafe {
+                launch_hopf2i_ham_init_matrix(
+                    &drv, pk, &mut h_tbl, &mut d_tmp_sh, &mut hb.down_q_shadow,
+                    &mut gpu_blocks[bi].down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
+                    &mut d_v10_ovf, &mut d_init_bad, &mut d_recon, ne * d, inter,
+                )?;
+            }
+            h_blks.push(hb);
+        }
+        drv.synchronize()?;
+        if drv.dtoh_copy(&d_init_bad)?[0] != 0 {
+            return Err("Stage 2B init exceeded |w8_a|<=118 or |w8_b|<=59 bound".into());
+        }
+        let rec_h = drv.dtoh_copy(&d_recon)?;
+        let recon_err = (rec_h[0] as f64) / (rec_h[1] as f64).max(1e-30);
+        let dense_bytes = nb * (ne * inter * d + ne * d * inter) * 3 * 4;
+        let q_bytes = nb * ((ne * inter / 4) * (d / 4) + (ne * d / 4) * (inter / 4)) * hopf_r * 4 * 3 * 4;
+        let saved_pct = 100.0 * (1.0 - (q_bytes as f64) / (dense_bytes as f64));
+        let fstr = match gcfg.hopf_fibre_mode { 1 => "base-only", 2 => "permuted", _ => "full" };
+        let bpw = if hopf_r == 1 { 1.3125 } else { 2.0625 };
+        println!(
+            "[BAKEOFF-STAGE2B] weight_code={} (hopf2i-ham{}, bpw={:.4}, fibre={}) | compact q_shadow/m/v={:.1} MiB vs dense={:.1} MiB (-{:.0}% optimizer VRAM) | step-0 recon_rel_sq_err={:.4}",
+            gcfg.weight_code, hopf_r, bpw, fstr,
+            (q_bytes as f64) / (1024.0 * 1024.0), (dense_bytes as f64) / (1024.0 * 1024.0), saved_pct, recon_err
+        );
+        hopf_state = Some((h_tbl, h_blks, d_recon));
     } else if gcfg.weight_code != 0 {
         // Bake-off: quantize the starting shadows once so step 1 already trains through the code.
         let mut zero_f = 0.0f32;
@@ -2978,10 +3094,11 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         rd_rows: drv.alloc_zeros::<f32>(sz(r_routes * inter))?,
         din_rows: drv.alloc_zeros::<f32>(sz(r_routes * d))?,
     };
-    let fwd_i8_sz = |n: usize| if gcfg.weight_code == 3 { n } else { 1 };
+    let fwd_i8_w8_sz = |n: usize| if gcfg.weight_code == 3 { n } else { 1 };
+    let fwd_i8_sz = |n: usize| if gcfg.weight_code == 3 || (hopf2i_ham && !hopf_permuted) { n } else { 1 };
     let mut fwd_i8 = FwdI8Bufs {
-        up_w8: drv.alloc_zeros::<i8>(fwd_i8_sz(ne * inter * d))?,
-        down_w8: drv.alloc_zeros::<i8>(fwd_i8_sz(ne * d * inter))?,
+        up_w8: drv.alloc_zeros::<i8>(fwd_i8_w8_sz(ne * inter * d))?,
+        down_w8: drv.alloc_zeros::<i8>(fwd_i8_w8_sz(ne * d * inter))?,
         hq8: drv.alloc_zeros::<i8>(fwd_i8_sz(r_routes * inter))?,
         contrib: drv.alloc_zeros::<i32>(fwd_i8_sz(r_routes * d))?,
         bad: drv.alloc_zeros::<i32>(1)?,
@@ -3173,11 +3290,6 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             block_n_tok[bi] = s3b_n_up_tok;
         }
     }
-    let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native {
-        Some(P13Kernels::load(&drv)?)
-    } else {
-        None
-    };
     let p13_tc = if gcfg.tc_trunk { p13_kernels.as_ref() } else { None };
     let mut s3_native_state = if gcfg.s3_harmonics_native {
         if gcfg.s3_primary && (qk_dim < 8 + 8 * nh || nh > 8) {
@@ -3226,6 +3338,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
             _ => None,
         },
+        match (&p13_kernels, &mut hopf_state) {
+            (Some(pk), Some((_, ref mut h_blks, _))) if !hopf_permuted => {
+                Some((pk, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8))
+            }
+            _ => None,
+        },
     )?;
     // P0: held-out turn-aligned val set (same filter as training rows); None when turn_aligned is off.
     let val_turn_starts: Option<Vec<u32>> = if gcfg.turn_aligned {
@@ -3254,6 +3372,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             if s3a_active || s3b_active { Some(&mut s3_state) } else { None },
             match (&p13_kernels, &mut s3_native_state) {
                 (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
+                _ => None,
+            },
+            match (&p13_kernels, &mut hopf_state) {
+                (Some(pk), Some((_, ref mut h_blks, _))) if !hopf_permuted => {
+                    Some((pk, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8))
+                }
                 _ => None,
             },
         )?;
@@ -3908,6 +4032,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         b2_compare_bits_i32(&drv, "expert_fwd_shared_hidden", fbi, &gb.saved_shared_hidden, &b)?;
                         b2_compare_bits_i32(&drv, "expert_fwd_hidden", fbi, &gb.saved_hidden, &c)?;
                     }
+                } else if kernels.code >= 4 && !hopf_permuted {
+                    if let (Some(pk), Some((_, ref mut h_blks, _))) = (&p13_kernels, &mut hopf_state) {
+                        unsafe {
+                            launch_hopf2i_ham_fwd_i8(
+                                &drv, &kernels, pk, &p2, gb.saved_act_i8.as_param(), &mut h_blks[fbi],
+                                &mut b1_bufs, &mut fwd_i8, n_blk, d, inter, ne,
+                            )?;
+                        }
+                    }
                 } else {
                     unsafe {
                         drv.launch(kernels.experts_fwd_deq, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
@@ -4054,8 +4187,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         ];
         // B2(a): the same sums, tiled (seqred_readout takes full_readout_grad_voc_kernel's parameters in the same order).
         // B2(b): refuse a step whose expert weights were not G x int8 (deq not decoded from its planes).
-        if gcfg.weight_code == 3 && drv.dtoh_copy(&fwd_i8.bad)?[0] != 0 {
-            return Err(format!("step {step}: a v10 expert weight is not its group scale times an int8 (deq does not decode from the planes); the int8 expert forward refuses").into());
+        if (gcfg.weight_code == 3 || (hopf2i_ham && !hopf_permuted)) && drv.dtoh_copy(&fwd_i8.bad)?[0] != 0 {
+            return Err(format!("step {step}: a v10/Stage2B expert weight is not its group scale times an int8 (or bound exceeded); the int8 expert forward refuses").into());
         }
         let gc_now = gcfg.grad_compare && step <= gcfg.grad_compare_steps;
         if gc_now {
@@ -5509,7 +5642,20 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut bc2_inv),
                     arg_ptr(&mut max_scale_up),
                 ];
-                if kernels.code != 0 {
+                if kernels.code >= 4 {
+                    if let (Some(pk), Some((ref mut h_tbl, ref mut h_blks, _))) = (&p13_kernels, &mut hopf_state) {
+                        let hb = &mut h_blks[bi];
+                        unsafe {
+                            launch_hopf2i_ham_commit_matrix(
+                                &drv, pk, h_tbl, &mut hb.up_q_shadow, &mut hb.up_q_m, &mut hb.up_q_v,
+                                d_grad_up.as_param(), &mut hb.up_rg_touched, &mut gb.up_deq,
+                                &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g,
+                                &mut d_v10_ovf, &mut fwd_i8.bad, None,
+                                up_total_rows as usize, d, lr_block_arg, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                            )?;
+                        }
+                    }
+                } else if kernels.code != 0 {
                     let mut code_arg = kernels.code;
                     let mut init_arg = 0i32;
                     let mut p2: Vec<*mut c_void> = up_ste_params[0..4].to_vec();
@@ -5560,7 +5706,20 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut bc2_inv),
                     arg_ptr(&mut max_scale_down),
                 ];
-                if kernels.code != 0 {
+                if kernels.code >= 4 {
+                    if let (Some(pk), Some((ref mut h_tbl, ref mut h_blks, _))) = (&p13_kernels, &mut hopf_state) {
+                        let hb = &mut h_blks[bi];
+                        unsafe {
+                            launch_hopf2i_ham_commit_matrix(
+                                &drv, pk, h_tbl, &mut hb.down_q_shadow, &mut hb.down_q_m, &mut hb.down_q_v,
+                                d_grad_down.as_param(), &mut hb.down_rg_touched, &mut gb.down_deq,
+                                &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g,
+                                &mut d_v10_ovf, &mut fwd_i8.bad, None,
+                                down_total_rows as usize, inter, lr_block_arg, inv_exp_tok, wd_arg, bc1_inv, bc2_inv,
+                            )?;
+                        }
+                    }
+                } else if kernels.code != 0 {
                     let mut code_arg = kernels.code;
                     let mut init_arg = 0i32;
                     let mut p2: Vec<*mut c_void> = dn_ste_params[0..4].to_vec();
@@ -6058,6 +6217,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
                     _ => None,
                 },
+                match (&p13_kernels, &mut hopf_state) {
+                    (Some(pk), Some((_, ref mut h_blks, _))) if !hopf_permuted => {
+                        Some((pk, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8))
+                    }
+                    _ => None,
+                },
             )?;
             let val_bpb = last_val.bpt / avg_bytes_per_tok;
             println!(
@@ -6087,6 +6252,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     if s3a_active || s3b_active { Some(&mut s3_state) } else { None },
                     match (&p13_kernels, &mut s3_native_state) {
                         (Some(pk), Some((tbl, blks, _))) => Some((pk, tbl, blks.as_mut_slice())),
+                        _ => None,
+                    },
+                    match (&p13_kernels, &mut hopf_state) {
+                        (Some(pk), Some((_, ref mut h_blks, _))) if !hopf_permuted => {
+                            Some((pk, h_blks.as_mut_slice(), &mut b1_bufs, &mut fwd_i8))
+                        }
                         _ => None,
                     },
                 )?;
@@ -6171,9 +6342,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     ).into());
                 }
             }
-            if gcfg.weight_code == 3 {
+            if gcfg.weight_code == 3 || hopf2i_ham {
                 let ovf = drv.dtoh_copy(&d_v10_ovf)?[0];
-                println!("[V10] step={} overflow_groups={} (cumulative since start)", step, ovf);
+                println!(
+                    "[{}] step={} overflow_groups={} (cumulative since start)",
+                    if gcfg.weight_code == 3 { "V10" } else { "STAGE2B" },
+                    step, ovf
+                );
             }
             let improved = if val_turn_starts.is_some() { valt_improved } else { last_val.nll < best_val_nll };
             if gcfg.weight_code != 0 && improved {
@@ -6268,6 +6443,53 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 s3p_exp,
             )?;
         }
+        return Ok(());
+    }
+
+    if hopf2i_ham {
+        if let (Some(pk), Some((ref mut h_tbl, ref mut h_blks, ref mut d_recon))) = (&p13_kernels, &mut hopf_state) {
+            let nb_last = gpu_blocks.len() - 1;
+            let null_ptr: CUdeviceptr = 0;
+            for &bi in &[0usize, nb_last] {
+                let gb = &mut gpu_blocks[bi];
+                let hb = &mut h_blks[bi];
+                for which in 0..2 {
+                    let (name, rows, cols, q_sh, dq, wa, wb, gp) = if which == 0 {
+                        ("up", ne * inter, d, &mut hb.up_q_shadow, &mut gb.up_deq, &mut hb.up_w8_a, &mut hb.up_w8_b, &mut hb.up_g)
+                    } else {
+                        ("down", ne * d, inter, &mut hb.down_q_shadow, &mut gb.down_deq, &mut hb.down_w8_a, &mut hb.down_w8_b, &mut hb.down_g)
+                    };
+                    drv.zero_buf(d_recon)?;
+                    let mut n_i32 = rows as i32;
+                    let mut k_i32 = cols as i32;
+                    let mut r_i32 = h_tbl.r;
+                    let mut fm_i32 = h_tbl.fibre_mode;
+                    let num_groups = (rows / 4) * (cols / 64);
+                    let mut qp = [
+                        q_sh.as_param(), h_tbl.quats_f32.as_param(), h_tbl.coset_table.as_param(),
+                        h_tbl.z_phi_a.as_param(), h_tbl.z_phi_b.as_param(), dq.as_param(),
+                        wa.as_param(), wb.as_param(), gp.as_param(),
+                        d_v10_ovf.as_param(), fwd_i8.bad.as_param(), d_recon.as_param(),
+                        null_param(&null_ptr),
+                        arg_ptr(&mut n_i32), arg_ptr(&mut k_i32), arg_ptr(&mut r_i32), arg_ptr(&mut fm_i32),
+                    ];
+                    unsafe {
+                        drv.launch(pk.hopf2i_ham_quantize_expand, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)?;
+                    }
+                    drv.synchronize()?;
+                    let rh = drv.dtoh_copy(d_recon)?;
+                    println!(
+                        "[BAKEOFF-RECON] block {bi} expert {name}: rel_sq_err={:.4} (compact q_shadow)",
+                        (rh[0] as f64) / (rh[1] as f64).max(1e-30)
+                    );
+                }
+            }
+        }
+        println!(
+            "[BAKEOFF] weight code {} (hopf2i-ham{}, fibre={}) | val NLL {:.4} -> {:.4} (best {:.4}) | Serve_Top1 {:.2}% | no .uor-lut export (training-only arm)",
+            gcfg.weight_code, hopf_r, match gcfg.hopf_fibre_mode { 1 => "base-only", 2 => "permuted", _ => "full" },
+            val_init.nll, last_val.nll, best_val_nll, last_val.top1_tok_acc_pct
+        );
         return Ok(());
     }
 

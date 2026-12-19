@@ -585,12 +585,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stage3b_layout: Option<(usize, usize, usize)> = None;
     let mut stage3b_stride: usize = 4;
     let mut verify_p13_native = false;
+    let mut verify_stage2b_ham = false;
     let mut tc_trunk = false;
     let mut s3_harmonics_native = false;
     let mut s3_primary = false;
     let mut s3_bandlimit: usize = 8;
     let mut s3_null = p13_native::S3NullMode::None;
     let mut s3_grad_route = p13_native::S3GradRoute::All;
+    let mut hopf_fibre_mode: i32 = 0;
 
     let mut i = 1;
     while i < args.len() {
@@ -733,7 +735,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "e8" => 1,
                     "hopf" => 2,
                     "e8v10" => 3,
-                    other => panic!("--weight-code takes ternary, e8, hopf or e8v10 (got {other})"),
+                    "hopf2i-ham1" => 4,
+                    "hopf2i-ham2" => 5,
+                    other => panic!("--weight-code takes ternary, e8, hopf, e8v10, hopf2i-ham1 or hopf2i-ham2 (got {other})"),
+                };
+                i += 2;
+            }
+            "--hopf-fibre-mode" if i + 1 < args.len() => {
+                hopf_fibre_mode = match args[i + 1].as_str() {
+                    "full" => 0,
+                    "base-only" => 1,
+                    "permuted" => 2,
+                    other => panic!("--hopf-fibre-mode takes full, base-only or permuted (got {other})"),
                 };
                 i += 2;
             }
@@ -838,6 +851,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 verify_p13_native = true;
                 i += 1;
             }
+            "--verify-stage2b-ham" => {
+                verify_stage2b_ham = true;
+                i += 1;
+            }
             "--tc-trunk" => {
                 tc_trunk = true;
                 i += 1;
@@ -892,6 +909,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if verify_p13_native {
         return p13_native::run_verify_p13_native(cfg);
+    }
+    if verify_stage2b_ham {
+        return p13_native::run_verify_stage2b_ham(cfg);
     }
     if grad_check {
         return gradcheck::run_grad_check(cfg);
@@ -1010,6 +1030,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             s3_bandlimit,
             s3_null,
             s3_grad_route,
+            hopf_fibre_mode,
         };
         gate1::run_gate1(gcfg)
     } else {

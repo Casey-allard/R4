@@ -6,7 +6,11 @@
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUmodule, CudaDriver, DeviceBuf};
 use std::ffi::c_void;
 use std::time::Instant;
-use uor_r4_core::hopf2i::Hopf2IGroupAlgebra;
+use uor_r4_core::hopf2i::{
+    hopf2i_ham_bwd_dq, hopf2i_ham_expand_i8_zphi, hopf2i_ham_matvec_zphi_exact,
+    hopf2i_ham_project_q_f32, hopf2i_ham_quantize_dense_matrix, hopf2i_zphi_tables_fnv1a32,
+    hopf2i_zphi_tables_fnv1a64, Hopf2IFibreMode, Hopf2IGroupAlgebra, Hopf2IHamMode,
+};
 use uor_r4_core::s3_harmonics::{
     encode_gain_shape_int, extract_kuramoto_quadrant_2bit, kuramoto_phase_coupling_q15,
     lie_rotor_step_q30, quats_q15_fnv1a32, quats_q15_fnv1a64, rel_class_lut_fnv1a32,
@@ -128,6 +132,13 @@ pub struct P13Kernels {
     pub s3_rot_chunk_fwd_p3_q30: CUfunction,
     pub s3_pri_quantize_qk_2i_i32: CUfunction,
     pub s3_pri_attn_fwd_i32: CUfunction,
+    pub hopf2i_ham_init_q_shadow: CUfunction,
+    pub hopf2i_ham_bwd_dq: CUfunction,
+    pub hopf2i_ham_adamw_update: CUfunction,
+    pub hopf2i_ham_quantize_expand: CUfunction,
+    pub hopf2i_ham_fwd_i8_up: CUfunction,
+    pub hopf2i_ham_fwd_i8_down: CUfunction,
+    pub hopf2i_ham_fwd_i8_raw: CUfunction,
     pub p13_add_f32: CUfunction,
     pub p13_adamw_f32: CUfunction,
 }
@@ -172,10 +183,256 @@ impl P13Kernels {
             s3_rot_chunk_fwd_p3_q30: drv.get_function(m, "s3_rotor_chunk_fwd_p3_q30_kernel")?,
             s3_pri_quantize_qk_2i_i32: drv.get_function(m, "s3_primary_quantize_qk_2i_i32_kernel")?,
             s3_pri_attn_fwd_i32: drv.get_function(m, "s3_primary_attn_fwd_i32_kernel")?,
+            hopf2i_ham_init_q_shadow: drv.get_function(m, "hopf2i_ham_init_q_shadow_kernel")?,
+            hopf2i_ham_bwd_dq: drv.get_function(m, "hopf2i_ham_bwd_dq_kernel")?,
+            hopf2i_ham_adamw_update: drv.get_function(m, "hopf2i_ham_adamw_update_kernel")?,
+            hopf2i_ham_quantize_expand: drv.get_function(m, "hopf2i_ham_quantize_expand_kernel")?,
+            hopf2i_ham_fwd_i8_up: drv.get_function(m, "hopf2i_ham_fwd_i8_up_kernel")?,
+            hopf2i_ham_fwd_i8_down: drv.get_function(m, "hopf2i_ham_fwd_i8_down_kernel")?,
+            hopf2i_ham_fwd_i8_raw: drv.get_function(m, "hopf2i_ham_fwd_i8_raw_kernel")?,
             p13_add_f32: drv.get_function(m, "p13_add_f32_clamped_kernel")?,
             p13_adamw_f32: drv.get_function(m, "p13_adamw_f32_kernel")?,
         })
     }
+}
+
+/// Shared Stage 2B orthogonal Hamilton-block `2I` (`ℤ[φ]`) GPU tables.
+pub struct Hopf2IHamTables<'a> {
+    pub quats_f32: DeviceBuf<'a, f32>,
+    pub coset_table: DeviceBuf<'a, u8>,
+    pub z_phi_a: DeviceBuf<'a, i8>,
+    pub z_phi_b: DeviceBuf<'a, i8>,
+    pub r: i32,
+    pub fibre_mode: i32,
+}
+
+impl<'a> Hopf2IHamTables<'a> {
+    pub fn build(drv: &'a CudaDriver, r: i32, fibre_mode: i32) -> Result<Self, String> {
+        let cb = Hopf2ICodebook::build();
+        let mut quats_flat = vec![0.0f32; HOPF_2I_COUNT * 4];
+        if fibre_mode == 2 {
+            for b in 0..30 {
+                let theta = (((b * 7 + 3) % 17) as f64) * (std::f64::consts::PI / 19.0);
+                let c = theta.cos() as f32;
+                let s = theta.sin() as f32;
+                for ph in 0..4 {
+                    let id = cb.coset_table[b][ph] as usize;
+                    let q = cb.quats_f32[id];
+                    quats_flat[id * 4] = q[0] * c - q[1] * s;
+                    quats_flat[id * 4 + 1] = q[0] * s + q[1] * c;
+                    quats_flat[id * 4 + 2] = q[2] * c + q[3] * s;
+                    quats_flat[id * 4 + 3] = -q[2] * s + q[3] * c;
+                }
+            }
+        } else {
+            for (id, q) in cb.quats_f32.iter().enumerate() {
+                quats_flat[id * 4..id * 4 + 4].copy_from_slice(q);
+            }
+        }
+        let mut coset_flat = Vec::with_capacity(30 * 4);
+        for row in &cb.coset_table {
+            coset_flat.extend_from_slice(row);
+        }
+        let mut za_flat = Vec::with_capacity(HOPF_2I_COUNT * 4);
+        for row in &cb.z_phi_a {
+            za_flat.extend_from_slice(row);
+        }
+        let mut zb_flat = Vec::with_capacity(HOPF_2I_COUNT * 4);
+        for row in &cb.z_phi_b {
+            zb_flat.extend_from_slice(row);
+        }
+        Ok(Self {
+            quats_f32: drv.htod_copy(&quats_flat)?,
+            coset_table: drv.htod_copy(&coset_flat)?,
+            z_phi_a: drv.htod_copy(&za_flat)?,
+            z_phi_b: drv.htod_copy(&zb_flat)?,
+            r,
+            fibre_mode,
+        })
+    }
+}
+
+/// Per-block Stage 2B compact Hamilton quaternion optimizer state + `ℤ[φ]` `INT8` forward buffers.
+pub struct Hopf2IHamBlock<'a> {
+    pub up_q_shadow: DeviceBuf<'a, f32>,
+    pub up_q_m: DeviceBuf<'a, f32>,
+    pub up_q_v: DeviceBuf<'a, f32>,
+    pub up_w8_a: DeviceBuf<'a, i8>,
+    pub up_w8_b: DeviceBuf<'a, i8>,
+    pub up_g: DeviceBuf<'a, u16>,
+    pub up_rg_touched: DeviceBuf<'a, u8>,
+    pub down_q_shadow: DeviceBuf<'a, f32>,
+    pub down_q_m: DeviceBuf<'a, f32>,
+    pub down_q_v: DeviceBuf<'a, f32>,
+    pub down_w8_a: DeviceBuf<'a, i8>,
+    pub down_w8_b: DeviceBuf<'a, i8>,
+    pub down_g: DeviceBuf<'a, u16>,
+    pub down_rg_touched: DeviceBuf<'a, u8>,
+}
+
+impl<'a> Hopf2IHamBlock<'a> {
+    pub fn alloc(drv: &'a CudaDriver, ne: usize, inter: usize, d: usize, r: usize, permuted: bool) -> Result<Self, String> {
+        let up_n = ne * inter;
+        let dn_n = ne * d;
+        let up_q_len = (up_n / 4) * (d / 4) * r * 4;
+        let dn_q_len = (dn_n / 4) * (inter / 4) * r * 4;
+        let up_g_len = (up_n / 4) * (d / 64);
+        let dn_g_len = (dn_n / 4) * (inter / 64);
+        let w8_up_len = if permuted { 1 } else { up_n * d };
+        let w8_dn_len = if permuted { 1 } else { dn_n * inter };
+        Ok(Self {
+            up_q_shadow: drv.alloc_zeros::<f32>(up_q_len)?,
+            up_q_m: drv.alloc_zeros::<f32>(up_q_len)?,
+            up_q_v: drv.alloc_zeros::<f32>(up_q_len)?,
+            up_w8_a: drv.alloc_zeros::<i8>(w8_up_len)?,
+            up_w8_b: drv.alloc_zeros::<i8>(w8_up_len)?,
+            up_g: drv.alloc_zeros::<u16>(up_g_len)?,
+            up_rg_touched: drv.alloc_zeros::<u8>(up_n / 4)?,
+            down_q_shadow: drv.alloc_zeros::<f32>(dn_q_len)?,
+            down_q_m: drv.alloc_zeros::<f32>(dn_q_len)?,
+            down_q_v: drv.alloc_zeros::<f32>(dn_q_len)?,
+            down_w8_a: drv.alloc_zeros::<i8>(w8_dn_len)?,
+            down_w8_b: drv.alloc_zeros::<i8>(w8_dn_len)?,
+            down_g: drv.alloc_zeros::<u16>(dn_g_len)?,
+            down_rg_touched: drv.alloc_zeros::<u8>(dn_n / 4)?,
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_hopf2i_ham_init_matrix(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut Hopf2IHamTables<'_>,
+    d_dense_sh: &mut DeviceBuf<'_, f32>,
+    q_shadow: &mut DeviceBuf<'_, f32>,
+    deq: &mut DeviceBuf<'_, f32>,
+    w8_a: &mut DeviceBuf<'_, i8>,
+    w8_b: &mut DeviceBuf<'_, i8>,
+    g_plane: &mut DeviceBuf<'_, u16>,
+    d_ovf: &mut DeviceBuf<'_, i32>,
+    d_bad: &mut DeviceBuf<'_, i32>,
+    d_recon: &mut DeviceBuf<'_, f32>,
+    rows: usize,
+    cols: usize,
+) -> Result<(), String> {
+    let mut n_i32 = rows as i32;
+    let mut k_i32 = cols as i32;
+    let mut r_i32 = tbl.r;
+    let mut fm_i32 = tbl.fibre_mode;
+    let total_blks = (rows / 4) * (cols / 4);
+    let mut ip = [
+        d_dense_sh.as_param(),
+        q_shadow.as_param(),
+        arg_ptr(&mut n_i32),
+        arg_ptr(&mut k_i32),
+        arg_ptr(&mut r_i32),
+    ];
+    drv.launch(pk.hopf2i_ham_init_q_shadow, (total_blks.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut ip)?;
+
+    let null_ptr: CUdeviceptr = 0;
+    let num_groups = (rows / 4) * (cols / 64);
+    let mut qp = [
+        q_shadow.as_param(),
+        tbl.quats_f32.as_param(),
+        tbl.coset_table.as_param(),
+        tbl.z_phi_a.as_param(),
+        tbl.z_phi_b.as_param(),
+        deq.as_param(),
+        w8_a.as_param(),
+        w8_b.as_param(),
+        g_plane.as_param(),
+        d_ovf.as_param(),
+        d_bad.as_param(),
+        d_recon.as_param(),
+        null_param(&null_ptr),
+        arg_ptr(&mut n_i32),
+        arg_ptr(&mut k_i32),
+        arg_ptr(&mut r_i32),
+        arg_ptr(&mut fm_i32),
+    ];
+    drv.launch(pk.hopf2i_ham_quantize_expand, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_hopf2i_ham_commit_matrix(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut Hopf2IHamTables<'_>,
+    q_shadow: &mut DeviceBuf<'_, f32>,
+    q_m: &mut DeviceBuf<'_, f32>,
+    q_v: &mut DeviceBuf<'_, f32>,
+    grad: *mut c_void,
+    rg_touched: &mut DeviceBuf<'_, u8>,
+    deq: &mut DeviceBuf<'_, f32>,
+    w8_a: &mut DeviceBuf<'_, i8>,
+    w8_b: &mut DeviceBuf<'_, i8>,
+    g_plane: &mut DeviceBuf<'_, u16>,
+    d_ovf: &mut DeviceBuf<'_, i32>,
+    d_bad: &mut DeviceBuf<'_, i32>,
+    d_recon_opt: Option<&mut DeviceBuf<'_, f32>>,
+    rows: usize,
+    cols: usize,
+    lr: f32,
+    inv_tokens: f32,
+    weight_decay: f32,
+    bc1_inv: f32,
+    bc2_inv: f32,
+) -> Result<(), String> {
+    let mut n_i32 = rows as i32;
+    let mut k_i32 = cols as i32;
+    let mut r_i32 = tbl.r;
+    let mut fm_i32 = tbl.fibre_mode;
+    let mut lr_a = lr;
+    let mut it_a = inv_tokens;
+    let mut wd_a = weight_decay;
+    let mut b1_a = bc1_inv;
+    let mut b2_a = bc2_inv;
+    let mut max_q = 0.75f32;
+    let mut up_p = [
+        q_shadow.as_param(),
+        q_m.as_param(),
+        q_v.as_param(),
+        grad,
+        rg_touched.as_param(),
+        arg_ptr(&mut n_i32),
+        arg_ptr(&mut k_i32),
+        arg_ptr(&mut r_i32),
+        arg_ptr(&mut lr_a),
+        arg_ptr(&mut it_a),
+        arg_ptr(&mut wd_a),
+        arg_ptr(&mut b1_a),
+        arg_ptr(&mut b2_a),
+        arg_ptr(&mut max_q),
+    ];
+    drv.launch(pk.hopf2i_ham_adamw_update, ((rows / 4) as u32, 1, 1), (256, 1, 1), 0, &mut up_p)?;
+
+    let null_ptr: CUdeviceptr = 0;
+    let recon_p = match d_recon_opt {
+        Some(buf) => buf.as_param(),
+        None => null_param(&null_ptr),
+    };
+    let num_groups = (rows / 4) * (cols / 64);
+    let mut qp = [
+        q_shadow.as_param(),
+        tbl.quats_f32.as_param(),
+        tbl.coset_table.as_param(),
+        tbl.z_phi_a.as_param(),
+        tbl.z_phi_b.as_param(),
+        deq.as_param(),
+        w8_a.as_param(),
+        w8_b.as_param(),
+        g_plane.as_param(),
+        d_ovf.as_param(),
+        d_bad.as_param(),
+        recon_p,
+        rg_touched.as_param(),
+        arg_ptr(&mut n_i32),
+        arg_ptr(&mut k_i32),
+        arg_ptr(&mut r_i32),
+        arg_ptr(&mut fm_i32),
+    ];
+    drv.launch(pk.hopf2i_ham_quantize_expand, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
 
 /// Shared read-only Pillar 3 lookup tables uploaded to GPU once when `--s3-harmonics-native` is active.
@@ -3540,5 +3797,385 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
     }
 
     println!("\n[VERIFY-P13-NATIVE] ALL CHECKS PASSED (0 BMMA/S3/Rotor errors, INT8 bwd <1e-4, S3/BPTT bwd <1e-5, planted defects caught)");
+    Ok(())
+}
+
+// ============================================================================
+// `--verify-stage2b-ham` VERIFICATION SUITE
+// ============================================================================
+
+pub fn run_verify_stage2b_ham(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
+    println!("=== UOR-R4 Stage 2B Orthogonal Hamilton-Block 2I Verification (`--verify-stage2b-ham`) | tier={} ===", cfg.name);
+    let drv = CudaDriver::new(0)?;
+    let pk = P13Kernels::load(&drv)?;
+    let cb = Hopf2ICodebook::build();
+
+    // 1. [G2B-HAM-TABLES] Verify locked FNV-1a checksums over 1,080-byte Z[phi] tables
+    let h64 = hopf2i_zphi_tables_fnv1a64(&cb);
+    let h32 = hopf2i_zphi_tables_fnv1a32(&cb);
+    assert_eq!(h64, 0x4b21_d432_a518_a4bdu64, "hopf2i_zphi_tables_fnv1a64 mismatch: 0x{h64:016x}");
+    assert_eq!(h32, 0xfb58_7cddu32, "hopf2i_zphi_tables_fnv1a32 mismatch: 0x{h32:08x}");
+    println!("  [G2B-HAM-TABLES] 1,080-byte Z[phi] table FNV1A_64=0x{h64:016x} FNV1A_32=0x{h32:08x} | PASS");
+
+    // 2. [G2B-HAM-FD] Finite-difference gradcheck of hopf2i_ham_bwd_dq_kernel for r=1 and r=2
+    let mut seed = 0x2B2B_CAFE_0001u64;
+    let (fd_n, fd_k) = (64usize, 64usize);
+    let mut dw_f32 = vec![0.0f32; fd_n * fd_k];
+    for v in &mut dw_f32 {
+        seed = splitmix64(seed);
+        *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 2.0;
+    }
+    let mut d_dw = drv.htod_copy(&dw_f32)?;
+    let d_signs: [[f64; 4]; 2] = [[1.0, 1.0, 1.0, 1.0], [1.0, 1.0, -1.0, -1.0]];
+
+    for &r in &[1usize, 2usize] {
+        let mut q_rand = vec![0.0f64; (fd_n / 4) * (fd_k / 4) * r * 4];
+        for v in &mut q_rand {
+            seed = splitmix64(seed);
+            *v = (((seed & 0xFFFF) as f64) / 65535.0 - 0.5) * 0.8;
+        }
+        let mut d_dq = drv.alloc_zeros::<f32>(q_rand.len())?;
+        let (mut ni, mut ki, mut ri) = (fd_n as i32, fd_k as i32, r as i32);
+        let blks = (fd_n / 4) * (fd_k / 4);
+        let mut p = [d_dw.as_param(), d_dq.as_param(), arg_ptr(&mut ni), arg_ptr(&mut ki), arg_ptr(&mut ri)];
+        unsafe {
+            drv.launch(pk.hopf2i_ham_bwd_dq, (blks.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+        }
+        drv.synchronize()?;
+        let gpu_dq: Vec<f64> = drv.dtoh_copy(&d_dq)?.into_iter().map(|v| v as f64).collect();
+
+        let eval_loss = |qs: &[f64]| -> f64 {
+            let mut loss = 0.0f64;
+            for rg in 0..fd_n / 4 {
+                for bg in 0..fd_k / 4 {
+                    let blk = rg * (fd_k / 4) + bg;
+                    let mut w4 = [[0.0f64; 4]; 4];
+                    for m in 0..r {
+                        let o = (blk * r + m) * 4;
+                        let q = [qs[o], qs[o + 1], qs[o + 2], qs[o + 3]];
+                        let lq = [
+                            [q[0], -q[1], -q[2], -q[3]],
+                            [q[1],  q[0], -q[3],  q[2]],
+                            [q[2],  q[3],  q[0], -q[1]],
+                            [q[3], -q[2],  q[1],  q[0]],
+                        ];
+                        for rr in 0..4 {
+                            for cc in 0..4 {
+                                w4[rr][cc] += lq[rr][cc] * d_signs[m][cc];
+                            }
+                        }
+                    }
+                    for rr in 0..4 {
+                        for cc in 0..4 {
+                            loss += w4[rr][cc] * (dw_f32[(rg * 4 + rr) * fd_k + bg * 4 + cc] as f64);
+                        }
+                    }
+                }
+            }
+            loss
+        };
+
+        let eps = 1e-4f64;
+        let mut fd_dq = vec![0.0f64; q_rand.len()];
+        let mut qp = q_rand.clone();
+        let mut qm = q_rand.clone();
+        for idx in 0..q_rand.len() {
+            let orig = q_rand[idx];
+            qp[idx] = orig + eps;
+            qm[idx] = orig - eps;
+            fd_dq[idx] = (eval_loss(&qp) - eval_loss(&qm)) / (2.0 * eps);
+            qp[idx] = orig;
+            qm[idx] = orig;
+        }
+        let mut cpu_dq = vec![0.0f64; q_rand.len()];
+        for rg in 0..fd_n / 4 {
+            for bg in 0..fd_k / 4 {
+                let mut mat = [[0.0f32; 4]; 4];
+                for rr in 0..4 {
+                    for cc in 0..4 {
+                        mat[rr][cc] = dw_f32[(rg * 4 + rr) * fd_k + bg * 4 + cc];
+                    }
+                }
+                let blk = rg * (fd_k / 4) + bg;
+                for m in 0..r {
+                    let c = hopf2i_ham_bwd_dq(&mat, m);
+                    for j in 0..4 {
+                        cpu_dq[(blk * r + m) * 4 + j] = c[j] as f64;
+                    }
+                }
+            }
+        }
+        let (rel_fd, cos_fd) = rel_l2_and_cos_f64(&gpu_dq, &fd_dq);
+        let (rel_cpu, cos_cpu) = rel_l2_and_cos_f64(&gpu_dq, &cpu_dq);
+        assert!(rel_fd < 1e-5 && cos_fd > 0.999999, "G2B-HAM-FD r={r} FD failed: rel={rel_fd} cos={cos_fd}");
+        assert!(rel_cpu < 1e-6 && cos_cpu > 0.9999999, "G2B-HAM-FD r={r} CPU failed: rel={rel_cpu} cos={cos_cpu}");
+        println!("  [G2B-HAM-FD] r={r} (64x64): GPU vs FD rel_l2={rel_fd:.3e} cos={cos_fd:.8} | GPU vs CPU rel_l2={rel_cpu:.3e} | PASS");
+    }
+
+    // 3. [G2B-HAM-EXACT] INT8 wmma exact parity vs CPU `hopf2i_ham_matvec_zphi_exact` on (192x512) & (512x192)
+    let routes = 80usize; // crosses 64-route WMMA tile boundary
+    for &(ham_mode, r, fibre_mode, fm_i, tag) in &[
+        (Hopf2IHamMode::Ham1L2, 1usize, Hopf2IFibreMode::Full, 0i32, "Ham1L2+Full"),
+        (Hopf2IHamMode::Ham2L21, 2usize, Hopf2IFibreMode::Full, 0i32, "Ham2L21+Full"),
+        (Hopf2IHamMode::Ham2L21, 2usize, Hopf2IFibreMode::BaseOnly, 1i32, "Ham2L21+BaseOnly"),
+    ] {
+        let mut tables = Hopf2IHamTables::build(&drv, r as i32, fm_i)?;
+        for &(rows, cols, shape_tag) in &[(192usize, 512usize, "up 192x512"), (512usize, 192usize, "down 512x192")] {
+            let mut weights = vec![0.0f32; rows * cols];
+            for v in &mut weights {
+                seed = splitmix64(seed);
+                *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.6;
+            }
+            let (cpu_mat, cpu_ovf) = hopf2i_ham_quantize_dense_matrix(&cb, &weights, rows, cols, ham_mode, fibre_mode);
+            assert_eq!(cpu_ovf, 0, "CPU quantize overflow in test");
+
+            let g_rows = rows / 4;
+            let g_cols = cols / 64;
+            let mut cpu_w8_a = vec![0i8; rows * cols];
+            let mut cpu_w8_b = vec![0i8; rows * cols];
+            let mut cpu_g = vec![0u16; g_rows * g_cols];
+            let mut cpu_deq = vec![0.0f32; rows * cols];
+            for rg in 0..g_rows {
+                for cg in 0..g_cols {
+                    let gi = rg * g_cols + cg;
+                    let grp = &cpu_mat.groups[gi];
+                    cpu_g[gi] = grp.g_u16;
+                    let (wa, wb, dq) = hopf2i_ham_expand_i8_zphi(&cb, grp, ham_mode);
+                    for rr in 0..4 {
+                        let r_abs = rg * 4 + rr;
+                        let c_abs = cg * 64;
+                        let src = rr * 64;
+                        let dst = r_abs * cols + c_abs;
+                        cpu_w8_a[dst..dst + 64].copy_from_slice(&wa[src..src + 64]);
+                        cpu_w8_b[dst..dst + 64].copy_from_slice(&wb[src..src + 64]);
+                        cpu_deq[dst..dst + 64].copy_from_slice(&dq[src..src + 64]);
+                    }
+                }
+            }
+            for &v in &cpu_w8_a { assert!(v.abs() <= 118); }
+            for &v in &cpu_w8_b { assert!(v.abs() <= 59); }
+
+            let mut d_w_sh = drv.htod_copy(&weights)?;
+            let mut d_q_sh = drv.alloc_zeros::<f32>((rows / 4) * (cols / 4) * r * 4)?;
+            let mut d_deq = drv.alloc_zeros::<f32>(rows * cols)?;
+            let mut d_w8_a = drv.alloc_zeros::<i8>(rows * cols)?;
+            let mut d_w8_b = drv.alloc_zeros::<i8>(rows * cols)?;
+            let mut d_g = drv.alloc_zeros::<u16>(g_rows * g_cols)?;
+            let mut d_ovf = drv.alloc_zeros::<i32>(1)?;
+            let mut d_bad = drv.alloc_zeros::<i32>(1)?;
+            let mut d_rec = drv.alloc_zeros::<f32>(2)?;
+
+            // Check variance-preserving init_q_shadow against hopf2i_ham_project_q_f32
+            let (mut ni_s, mut ki_s, mut r_s, mut fm_s) = (rows as i32, cols as i32, r as i32, fm_i);
+            let total_blks = (rows / 4) * (cols / 4);
+            let mut init_p = [
+                d_w_sh.as_param(), d_q_sh.as_param(),
+                arg_ptr(&mut ni_s), arg_ptr(&mut ki_s), arg_ptr(&mut r_s),
+            ];
+            unsafe {
+                drv.launch(pk.hopf2i_ham_init_q_shadow, (total_blks.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut init_p)?;
+            }
+            drv.synchronize()?;
+            let gpu_init_q: Vec<f64> = drv.dtoh_copy(&d_q_sh)?.into_iter().map(|v| v as f64).collect();
+            let mut cpu_init_q = vec![0.0f64; gpu_init_q.len()];
+            let mut cpu_ls_q = vec![0.0f32; gpu_init_q.len()];
+            let g_cols_4 = cols / 4;
+            for rg in 0..g_rows {
+                for bg in 0..g_cols_4 {
+                    let mut m4 = [[0.0f32; 4]; 4];
+                    for rr in 0..4 {
+                        for cc in 0..4 {
+                            m4[rr][cc] = weights[(rg * 4 + rr) * cols + bg * 4 + cc];
+                        }
+                    }
+                    let blk = rg * g_cols_4 + bg;
+                    for m in 0..r {
+                        let pq = hopf2i_ham_project_q_f32(&m4, m, r);
+                        let dq = hopf2i_ham_bwd_dq(&m4, m);
+                        for j in 0..4 {
+                            cpu_init_q[(blk * r + m) * 4 + j] = pq[j] as f64;
+                            cpu_ls_q[(blk * r + m) * 4 + j] = 0.25f32 * dq[j];
+                        }
+                    }
+                }
+            }
+            let (rel_init, cos_init) = rel_l2_and_cos_f64(&gpu_init_q, &cpu_init_q);
+            assert!(rel_init < 1e-6 && cos_init > 0.9999999, "init_q_shadow mismatch on {tag} {shape_tag}: rel={rel_init} cos={cos_init}");
+
+            // Now quantize exact least-squares q_ls (matching hopf2i_ham_quantize_dense_matrix)
+            drv.htod_copy_into(&cpu_ls_q, &mut d_q_sh)?;
+            let null_ptr: CUdeviceptr = 0;
+            let num_groups = g_rows * g_cols;
+            let mut qp = [
+                d_q_sh.as_param(), tables.quats_f32.as_param(), tables.coset_table.as_param(),
+                tables.z_phi_a.as_param(), tables.z_phi_b.as_param(),
+                d_deq.as_param(), d_w8_a.as_param(), d_w8_b.as_param(), d_g.as_param(),
+                d_ovf.as_param(), d_bad.as_param(), d_rec.as_param(),
+                null_param(&null_ptr),
+                arg_ptr(&mut ni_s), arg_ptr(&mut ki_s), arg_ptr(&mut r_s), arg_ptr(&mut fm_s),
+            ];
+            unsafe {
+                drv.launch(pk.hopf2i_ham_quantize_expand, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)?;
+            }
+            drv.synchronize()?;
+            assert_eq!(drv.dtoh_copy(&d_ovf)?[0], 0, "GPU quantize overflow on {tag} {shape_tag}");
+            assert_eq!(drv.dtoh_copy(&d_bad)?[0], 0, "GPU |w8_a|<=118 or |w8_b|<=59 bound violated on {tag} {shape_tag}");
+            let gpu_g = drv.dtoh_copy(&d_g)?;
+            let gpu_wa = drv.dtoh_copy(&d_w8_a)?;
+            let gpu_wb = drv.dtoh_copy(&d_w8_b)?;
+            let g_mm = gpu_g.iter().zip(&cpu_g).filter(|(a, b)| a != b).count();
+            let wa_mm = gpu_wa.iter().zip(&cpu_w8_a).filter(|(a, b)| a != b).count();
+            let wb_mm = gpu_wb.iter().zip(&cpu_w8_b).filter(|(a, b)| a != b).count();
+            assert_eq!(g_mm + wa_mm + wb_mm, 0, "Quantize mismatch on {tag} {shape_tag}: g={g_mm} wa={wa_mm} wb={wb_mm}");
+
+            // Activations [routes, cols] in [-7, +7] (or [0, 7] for down)
+            let mut act_i8 = vec![0i8; routes * cols];
+            for v in &mut act_i8 {
+                seed = splitmix64(seed);
+                *v = if rows == 512 { (seed % 8) as i8 } else { ((seed % 15) as i8) - 7 };
+            }
+            let perm_i32: Vec<i32> = (0..routes as i32).collect();
+            let starts_i32 = vec![0i32, routes as i32];
+            let mut d_act = drv.htod_copy(&act_i8)?;
+            let mut d_perm = drv.htod_copy(&perm_i32)?;
+            let mut d_starts = drv.htod_copy(&starts_i32)?;
+            let mut d_out_i64 = drv.alloc_zeros::<i64>(routes * rows)?;
+            let (mut ni, mut ki) = (rows as i32, cols as i32);
+            let mut rp = [
+                d_act.as_param(), d_w8_a.as_param(), d_w8_b.as_param(), d_g.as_param(),
+                d_perm.as_param(), d_starts.as_param(), d_out_i64.as_param(),
+                arg_ptr(&mut ni), arg_ptr(&mut ki),
+            ];
+            unsafe {
+                drv.launch(pk.hopf2i_ham_fwd_i8_raw, (1, (rows / 64) as u32, 1), (128, 1, 1), 0, &mut rp)?;
+            }
+            drv.synchronize()?;
+            let gpu_i64 = drv.dtoh_copy(&d_out_i64)?;
+            let mut raw_mm = 0usize;
+            for rt in 0..routes {
+                let act_i32: Vec<i32> = act_i8[rt * cols..(rt + 1) * cols].iter().map(|&x| x as i32).collect();
+                let cpu_row = hopf2i_ham_matvec_zphi_exact(&cb, &cpu_mat, &act_i32);
+                for i in 0..rows {
+                    if gpu_i64[rt * rows + i] != cpu_row[i] {
+                        raw_mm += 1;
+                    }
+                }
+            }
+            assert_eq!(raw_mm, 0, "G2B-HAM-EXACT raw mismatch={raw_mm} on {tag} {shape_tag}");
+
+            // Also verify production epilogue kernels (up_i8 for 192x512, down_i8 for 512x192)
+            if rows == 192 {
+                let mut d_sav = drv.alloc_zeros::<i32>(routes * rows)?;
+                let mut d_hq8 = drv.alloc_zeros::<i8>(routes * rows)?;
+                // Build duplicate perm_ev (route_i -> token i/2 -> route_i >> 1) for up MODE=0
+                let mut d_act_tok = drv.htod_copy(&act_i8)?; // route r maps to r/2; test first routes/2 tokens or perm 2*r
+                let perm_even: Vec<i32> = (0..routes / 2).map(|t| (t * 2) as i32).collect();
+                let starts_even = vec![0i32, (routes / 2) as i32];
+                let mut d_pe = drv.htod_copy(&perm_even)?;
+                let mut d_se = drv.htod_copy(&starts_even)?;
+                let mut up_p = [
+                    d_act_tok.as_param(), d_w8_a.as_param(), d_w8_b.as_param(), d_g.as_param(),
+                    d_pe.as_param(), d_se.as_param(), d_sav.as_param(), d_hq8.as_param(),
+                    arg_ptr(&mut ni), arg_ptr(&mut ki),
+                ];
+                unsafe {
+                    drv.launch(pk.hopf2i_ham_fwd_i8_up, (1, (rows / 64) as u32, 1), (128, 1, 1), 0, &mut up_p)?;
+                }
+                drv.synchronize()?;
+                let g_sav = drv.dtoh_copy(&d_sav)?;
+                let g_hq8 = drv.dtoh_copy(&d_hq8)?;
+                for t in 0..routes / 2 {
+                    let act_i32: Vec<i32> = act_i8[t * cols..(t + 1) * cols].iter().map(|&x| x as i32).collect();
+                    let cpu_row = hopf2i_ham_matvec_zphi_exact(&cb, &cpu_mat, &act_i32);
+                    let rt = t * 2;
+                    for i in 0..rows {
+                        let hv = if cpu_row[i] > 0 { (cpu_row[i] >> 16).min(4096) as i32 } else { 0 };
+                        let mag = if hv > 0 { ((hv * 3 + 128) >> 8).min(7) as i8 } else { 0 };
+                        assert_eq!(g_sav[rt * rows + i], hv, "up_i8 saved_hidden mismatch");
+                        assert_eq!(g_hq8[rt * rows + i], mag, "up_i8 hq8 mismatch");
+                    }
+                }
+            } else {
+                let ew_q15: Vec<i32> = (0..routes).map(|rt| 8192 + ((rt as i32) * 173) % 16384).collect();
+                let mut d_ew = drv.htod_copy(&ew_q15)?;
+                let mut d_con = drv.alloc_zeros::<i32>(routes * rows)?;
+                let mut dn_p = [
+                    d_act.as_param(), d_w8_a.as_param(), d_w8_b.as_param(), d_g.as_param(),
+                    d_perm.as_param(), d_starts.as_param(), d_ew.as_param(), d_con.as_param(),
+                    arg_ptr(&mut ni), arg_ptr(&mut ki),
+                ];
+                unsafe {
+                    drv.launch(pk.hopf2i_ham_fwd_i8_down, (1, (rows / 64) as u32, 1), (128, 1, 1), 0, &mut dn_p)?;
+                }
+                drv.synchronize()?;
+                let g_con = drv.dtoh_copy(&d_con)?;
+                for rt in 0..routes {
+                    let act_i32: Vec<i32> = act_i8[rt * cols..(rt + 1) * cols].iter().map(|&x| x as i32).collect();
+                    let cpu_row = hopf2i_ham_matvec_zphi_exact(&cb, &cpu_mat, &act_i32);
+                    for i in 0..rows {
+                        let exp = (((cpu_row[i] >> 18) * (ew_q15[rt] as i64)) >> 15) as i32;
+                        assert_eq!(g_con[rt * rows + i], exp, "down_i8 contrib mismatch");
+                    }
+                }
+            }
+
+            // Planted-defect verification: flip 1 bit in w8_a and confirm wmma detects mismatch
+            if shape_tag == "up 192x512" && tag == "Ham2L21+Full" {
+                let mut corrupt_wa = gpu_wa.clone();
+                corrupt_wa[0] ^= 1;
+                let mut d_cwa = drv.htod_copy(&corrupt_wa)?;
+                let mut d_out_bad = drv.alloc_zeros::<i64>(routes * rows)?;
+                let mut rpb = [
+                    d_act.as_param(), d_cwa.as_param(), d_w8_b.as_param(), d_g.as_param(),
+                    d_perm.as_param(), d_starts.as_param(), d_out_bad.as_param(),
+                    arg_ptr(&mut ni), arg_ptr(&mut ki),
+                ];
+                unsafe {
+                    drv.launch(pk.hopf2i_ham_fwd_i8_raw, (1, (rows / 64) as u32, 1), (128, 1, 1), 0, &mut rpb)?;
+                }
+                drv.synchronize()?;
+                let bad_i64 = drv.dtoh_copy(&d_out_bad)?;
+                let bad_mm = gpu_i64.iter().zip(&bad_i64).filter(|(a, b)| a != b).count();
+                assert!(bad_mm > 0, "Planted 1-bit w8_a defect was NOT caught!");
+                println!("  [G2B-PLANTED-DEFECT] 1-bit w8_a flip caught ({bad_mm} output diffs)");
+            }
+        }
+        println!("  [G2B-HAM-EXACT] {tag}: quantize=0 mismatches | (192x512) & (512x192) x {routes} routes wmma == hopf2i_ham_matvec_zphi_exact (0 mismatches, |w8_a|<=118, |w8_b|<=59) | PASS");
+    }
+
+    // 4. Verify fibre_mode=2 (permuted) builds valid twisted codebook and differs from full
+    {
+        let mut tbl_full = Hopf2IHamTables::build(&drv, 2, 0)?;
+        let mut tbl_perm = Hopf2IHamTables::build(&drv, 2, 2)?;
+        let (rows, cols) = (192usize, 512usize);
+        let mut weights = vec![0.0f32; rows * cols];
+        for v in &mut weights { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.6; }
+        let mut d_w_sh = drv.htod_copy(&weights)?;
+        let mut d_q0 = drv.alloc_zeros::<f32>((rows / 4) * (cols / 4) * 2 * 4)?;
+        let mut d_q2 = drv.alloc_zeros::<f32>((rows / 4) * (cols / 4) * 2 * 4)?;
+        let mut d_deq0 = drv.alloc_zeros::<f32>(rows * cols)?;
+        let mut d_deq2 = drv.alloc_zeros::<f32>(rows * cols)?;
+        let mut d_wa = drv.alloc_zeros::<i8>(rows * cols)?;
+        let mut d_wb = drv.alloc_zeros::<i8>(rows * cols)?;
+        let mut d_wa2 = drv.alloc_zeros::<i8>(1)?;
+        let mut d_wb2 = drv.alloc_zeros::<i8>(1)?;
+        let mut d_g0 = drv.alloc_zeros::<u16>((rows / 4) * (cols / 64))?;
+        let mut d_g2 = drv.alloc_zeros::<u16>((rows / 4) * (cols / 64))?;
+        let mut d_ovf = drv.alloc_zeros::<i32>(1)?;
+        let mut d_bad = drv.alloc_zeros::<i32>(1)?;
+        let mut d_rec = drv.alloc_zeros::<f32>(2)?;
+        unsafe {
+            launch_hopf2i_ham_init_matrix(&drv, &pk, &mut tbl_full, &mut d_w_sh, &mut d_q0, &mut d_deq0, &mut d_wa, &mut d_wb, &mut d_g0, &mut d_ovf, &mut d_bad, &mut d_rec, rows, cols)?;
+            launch_hopf2i_ham_init_matrix(&drv, &pk, &mut tbl_perm, &mut d_w_sh, &mut d_q2, &mut d_deq2, &mut d_wa2, &mut d_wb2, &mut d_g2, &mut d_ovf, &mut d_bad, &mut d_rec, rows, cols)?;
+        }
+        drv.synchronize()?;
+        let dq0: Vec<f64> = drv.dtoh_copy(&d_deq0)?.into_iter().map(|v| v as f64).collect();
+        let dq2: Vec<f64> = drv.dtoh_copy(&d_deq2)?.into_iter().map(|v| v as f64).collect();
+        let (rel_p, _) = rel_l2_and_cos_f64(&dq2, &dq0);
+        assert!(rel_p > 1e-2 && dq2.iter().all(|v| v.is_finite()), "Permuted null failed: rel={rel_p}");
+        println!("  [G2B-FIBRE-PERM] permuted S^1 twist active (deq finite, rel_diff vs full={rel_p:.3e}) | PASS");
+    }
+
+    println!("\n[VERIFY-STAGE2B-HAM] ALL CHECKS PASSED");
     Ok(())
 }

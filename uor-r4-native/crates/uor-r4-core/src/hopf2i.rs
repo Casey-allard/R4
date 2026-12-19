@@ -6,6 +6,7 @@
 //! - `src/engine/uorHopf2IWasm.ts` (`WasmSimd128Hopf2IEngine` + `computeHopf2IParityHash`)
 //! - `src/engine/uorHopf2IWebGpu.ts` (`HOPF2I_MATVEC_WGSL` + `simulateHopf2IWgslBitExact`)
 
+use crate::s3_harmonics::{fnv1a_32_bytes, fnv1a_64_bytes};
 use crate::v10::sha256_hex;
 use crate::weight_codes::{
     Hopf2ICodebook, HOPF_2I_COUNT, PHI_Q15,
@@ -520,6 +521,613 @@ pub fn canonical_parity_fixture() -> (Hopf2IPackedMatrix, Vec<i16>) {
     (mat, act)
 }
 
+// ============================================================================
+// STAGE 2B NATIVE: ORTHOGONAL HAMILTON-BLOCK 2I (ℤ[φ]) WEIGHT CODE & LUT-GEMV
+// ============================================================================
+
+/// Canonical sentinel for zeroed `4×4` Hamilton sub-blocks in Stage 2B.
+pub const HOPF2I_HAM_ZERO_SENTINEL: u8 = 240;
+/// Weights per `4×64` group (`16` Hamilton `4×4` blocks).
+pub const HOPF2I_HAM_GROUP_WEIGHTS: usize = 256;
+/// Number of `4×4` Hamilton blocks per `4×64` group.
+pub const HOPF2I_HAM_GROUP_BLOCKS: usize = 16;
+
+/// Orthogonal Hamilton-block quantization mode (`1.3125 bpw` vs `2.0625 bpw`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hopf2IHamMode {
+    /// Plane 0 (`D_0 = [+1, +1, +1, +1]`), 2-level share-half (`q0 ∈ 0..15`): `336 bits / 256 = 1.3125 bpw`.
+    Ham1L2,
+    /// Plane 0 share-half (`q0 ∈ 0..15`) + Plane 1 (`D_1 = [+1, +1, -1, -1]`, `q1 ∈ 0..7`): `528 bits / 256 = 2.0625 bpw`.
+    Ham2L21,
+}
+
+impl Hopf2IHamMode {
+    #[inline]
+    pub const fn planes(self) -> usize {
+        match self {
+            Self::Ham1L2 => 1,
+            Self::Ham2L21 => 2,
+        }
+    }
+
+    #[inline]
+    pub const fn bits_per_group(self) -> usize {
+        match self {
+            Self::Ham1L2 => 336,  // 42 bytes -> 1.3125 bpw
+            Self::Ham2L21 => 528, // 66 bytes -> 2.0625 bpw
+        }
+    }
+
+    #[inline]
+    pub const fn bytes_per_group(self) -> usize {
+        self.bits_per_group() / 8
+    }
+}
+
+/// Codebook search restriction over the `30 × 4` Hopf fibration of `2I`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hopf2IFibreMode {
+    /// All `120` unit quaternions of `2I`.
+    Full,
+    /// Only the `60` antipodal base-orbit elements with `fiber_idx ∈ {0, 2}`.
+    BaseOnly,
+}
+
+/// Packed `4×64` Stage 2B Hamilton-block group (`16` blocks of `4×4`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hopf2IHamGroup {
+    pub idx0_1: [u8; HOPF2I_HAM_GROUP_BLOCKS],
+    pub idx0_2: [u8; HOPF2I_HAM_GROUP_BLOCKS],
+    pub q0: [u8; HOPF2I_HAM_GROUP_BLOCKS],
+    pub idx1_1: [u8; HOPF2I_HAM_GROUP_BLOCKS],
+    pub q1: [u8; HOPF2I_HAM_GROUP_BLOCKS],
+    pub g_u16: u16,
+}
+
+impl Hopf2IHamGroup {
+    #[inline]
+    pub fn zeros() -> Self {
+        Self {
+            idx0_1: [HOPF2I_HAM_ZERO_SENTINEL; HOPF2I_HAM_GROUP_BLOCKS],
+            idx0_2: [HOPF2I_HAM_ZERO_SENTINEL; HOPF2I_HAM_GROUP_BLOCKS],
+            q0: [0; HOPF2I_HAM_GROUP_BLOCKS],
+            idx1_1: [HOPF2I_HAM_ZERO_SENTINEL; HOPF2I_HAM_GROUP_BLOCKS],
+            q1: [0; HOPF2I_HAM_GROUP_BLOCKS],
+            g_u16: 0,
+        }
+    }
+}
+
+/// Packed `rows × cols` Stage 2B orthogonal Hamilton-block `2I` weight matrix (`rows, cols % 64 == 0`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hopf2IHamMatrix {
+    pub rows: usize,
+    pub cols: usize,
+    pub mode: Hopf2IHamMode,
+    pub fibre_mode: Hopf2IFibreMode,
+    pub groups: Vec<Hopf2IHamGroup>,
+}
+
+impl Hopf2IHamMatrix {
+    #[inline]
+    pub fn group_cols(&self) -> usize {
+        self.cols >> 6
+    }
+
+    #[inline]
+    pub fn group_rows(&self) -> usize {
+        self.rows >> 2
+    }
+
+    #[inline]
+    pub fn bit_count(&self) -> usize {
+        self.groups.len() * self.mode.bits_per_group()
+    }
+
+    #[inline]
+    pub fn byte_count(&self) -> usize {
+        self.groups.len() * self.mode.bytes_per_group()
+    }
+
+    #[inline]
+    pub fn bpw(&self) -> f64 {
+        (self.bit_count() as f64) / ((self.rows * self.cols).max(1) as f64)
+    }
+}
+
+/// Diagonal sign patterns `D_m` (`m ∈ 0..4`) generating the orthogonal `4×4` Hamilton basis `L(e_α) D_m`.
+pub const HAMILTON_DIAG_SIGNS: [[i8; 4]; 4] = [
+    [1, 1, 1, 1],   // D_0
+    [1, 1, -1, -1], // D_1
+    [1, -1, 1, -1], // D_2
+    [1, -1, -1, 1], // D_3
+];
+
+/// Left Hamilton matrix `L(u)` for quaternion `u = [u0, u1, u2, u3]`.
+#[inline]
+pub fn left_hamilton_matrix_f32(u: [f32; 4]) -> [[f32; 4]; 4] {
+    [
+        [u[0], -u[1], -u[2], -u[3]],
+        [u[1], u[0], -u[3], u[2]],
+        [u[2], u[3], u[0], -u[1]],
+        [u[3], -u[2], u[1], u[0]],
+    ]
+}
+
+/// Left Hamilton matrix `L(u)` in exact integer coordinates.
+#[inline]
+pub fn left_hamilton_matrix_i32(u: [i32; 4]) -> [[i32; 4]; 4] {
+    [
+        [u[0], -u[1], -u[2], -u[3]],
+        [u[1], u[0], -u[3], u[2]],
+        [u[2], u[3], u[0], -u[1]],
+        [u[3], -u[2], u[1], u[0]],
+    ]
+}
+
+/// Exact backward gradient `dq[0..4]` from dense `dW[4][4]` for plane `m ∈ 0..4` (`D_m`):
+/// `dq[α] = <dW, L(e_α) D_m>_F`.
+#[inline]
+pub fn hopf2i_ham_bwd_dq(dw: &[[f32; 4]; 4], m: usize) -> [f32; 4] {
+    let d = HAMILTON_DIAG_SIGNS[m];
+    let mut a = [[0.0f32; 4]; 4];
+    for r in 0..4 {
+        for c in 0..4 {
+            a[r][c] = if d[c] < 0 { -dw[r][c] } else { dw[r][c] };
+        }
+    }
+    [
+        a[0][0] + a[1][1] + a[2][2] + a[3][3],
+        -a[0][1] + a[1][0] - a[2][3] + a[3][2],
+        -a[0][2] + a[1][3] + a[2][0] - a[3][1],
+        -a[0][3] - a[1][2] + a[2][1] + a[3][0],
+    ]
+}
+
+/// Step-0 variance-preserving orthogonal projection from dense `M[4][4]` to plane `m` shadow quaternion:
+/// `q_init = (0.25 * sqrt(4.0 / r)) * <M, L(e_α) D_m>`.
+#[inline]
+pub fn hopf2i_ham_project_q_f32(mat: &[[f32; 4]; 4], m: usize, r: usize) -> [f32; 4] {
+    let scale = 0.25f32 * (4.0f32 / (r as f32)).sqrt();
+    let dq = hopf2i_ham_bwd_dq(mat, m);
+    [dq[0] * scale, dq[1] * scale, dq[2] * scale, dq[3] * scale]
+}
+
+/// Nearest `2I` codeword obeying `Hopf2IFibreMode` (`Full`: all 120; `BaseOnly`: 60 with `fiber_idx ∈ {0, 2}`).
+#[inline]
+pub fn quantize_nearest_2i_fibre(
+    cb: &Hopf2ICodebook,
+    w: &[f32; 4],
+    fibre_mode: Hopf2IFibreMode,
+) -> (u8, f32) {
+    match fibre_mode {
+        Hopf2IFibreMode::Full => cb.quantize_nearest(w),
+        Hopf2IFibreMode::BaseOnly => {
+            let mut best_idx = 0u8;
+            let mut best_dot = -1.0f32;
+            for b in 0..crate::weight_codes::HOPF_BASE_COUNT {
+                let id = cb.coset_table[b][0] as usize;
+                let q = &cb.quats_f32[id];
+                let d = w[0] * q[0] + w[1] * q[1] + w[2] * q[2] + w[3] * q[3];
+                let ad = d.abs();
+                if ad > best_dot {
+                    best_dot = ad;
+                    best_idx = if d >= 0.0 {
+                        id as u8
+                    } else {
+                        cb.coset_table[b][2]
+                    };
+                }
+            }
+            (best_idx, best_dot)
+        }
+    }
+}
+
+/// Quantizes one `4×64` group (`16` shadow quaternions `q0_sh`, plus optional `q1_sh` for `Ham2L21`)
+/// into canonical Stage 2B format. Returns `(group, g_overflow)`.
+pub fn hopf2i_ham_quantize_group256(
+    cb: &Hopf2ICodebook,
+    q0_sh: &[[f32; 4]; HOPF2I_HAM_GROUP_BLOCKS],
+    q1_sh: Option<&[[f32; 4]; HOPF2I_HAM_GROUP_BLOCKS]>,
+    mode: Hopf2IHamMode,
+    fibre_mode: Hopf2IFibreMode,
+) -> (Hopf2IHamGroup, bool) {
+    let mut raw_i0 = [0u8; HOPF2I_HAM_GROUP_BLOCKS];
+    let mut raw_g0 = [0.0f32; HOPF2I_HAM_GROUP_BLOCKS];
+    let mut raw_i1 = [HOPF2I_HAM_ZERO_SENTINEL; HOPF2I_HAM_GROUP_BLOCKS];
+    let mut raw_g1 = [0.0f32; HOPF2I_HAM_GROUP_BLOCKS];
+
+    let mut max_g = 0.0f32;
+    for b in 0..HOPF2I_HAM_GROUP_BLOCKS {
+        let (i0, g0) = quantize_nearest_2i_fibre(cb, &q0_sh[b], fibre_mode);
+        raw_i0[b] = i0;
+        raw_g0[b] = g0;
+        if g0 > max_g {
+            max_g = g0;
+        }
+        if mode == Hopf2IHamMode::Ham2L21 {
+            if let Some(q1_arr) = q1_sh {
+                let (i1, g1) = quantize_nearest_2i_fibre(cb, &q1_arr[b], fibre_mode);
+                raw_i1[b] = i1;
+                raw_g1[b] = g1;
+                let scaled = g1 * (15.0f32 / 7.0f32);
+                if scaled > max_g {
+                    max_g = scaled;
+                }
+            }
+        }
+    }
+
+    let g_scale = if max_g > 1e-12f32 {
+        max_g / 15.0f32
+    } else {
+        0.0f32
+    };
+    let g_raw = (g_scale * 131_072.0f32).round_ties_even() as i64;
+    let overflow = g_raw > 32_767;
+    let g_u16 = g_raw.clamp(0, 32_767) as u16;
+    if g_u16 == 0 {
+        return (Hopf2IHamGroup::zeros(), overflow);
+    }
+    let gs = (g_u16 as f32) / 131_072.0f32;
+
+    let mut grp = Hopf2IHamGroup::zeros();
+    grp.g_u16 = g_u16;
+    let mut any_nonzero = false;
+
+    for b in 0..HOPF2I_HAM_GROUP_BLOCKS {
+        let q0_val = ((raw_g0[b] / gs).round_ties_even() as i32).clamp(0, 15) as u8;
+        if q0_val != 0 && (raw_i0[b] as usize) < HOPF_2I_COUNT {
+            grp.q0[b] = q0_val;
+            grp.idx0_1[b] = raw_i0[b];
+            any_nonzero = true;
+            let g1 = (q0_val as f32) * gs;
+            let q_base = &cb.quats_f32[raw_i0[b] as usize];
+            let res = [
+                q0_sh[b][0] - g1 * q_base[0],
+                q0_sh[b][1] - g1 * q_base[1],
+                q0_sh[b][2] - g1 * q_base[2],
+                q0_sh[b][3] - g1 * q_base[3],
+            ];
+            let (i2, dot2) = quantize_nearest_2i_fibre(cb, &res, fibre_mode);
+            let g2 = 0.5f32 * g1;
+            if (i2 as usize) < HOPF_2I_COUNT && (2.0f32 * dot2 * g2 - g2 * g2) > 0.0f32 {
+                grp.idx0_2[b] = i2;
+            } else {
+                grp.idx0_2[b] = HOPF2I_HAM_ZERO_SENTINEL;
+            }
+        }
+
+        if mode == Hopf2IHamMode::Ham2L21 {
+            let q1_val = ((raw_g1[b] / gs).round_ties_even() as i32).clamp(0, 7) as u8;
+            if q1_val != 0 && (raw_i1[b] as usize) < HOPF_2I_COUNT {
+                grp.q1[b] = q1_val;
+                grp.idx1_1[b] = raw_i1[b];
+                any_nonzero = true;
+            }
+        }
+    }
+
+    if !any_nonzero {
+        grp.g_u16 = 0;
+    }
+    (grp, overflow)
+}
+
+/// Quantizes a dense `rows × cols` matrix (`rows, cols % 64 == 0`) into `Hopf2IHamMatrix`
+/// via exact orthogonal projection `q_m = 0.25 * dq(M, m)`. Returns `(matrix, overflow_count)`.
+pub fn hopf2i_ham_quantize_dense_matrix(
+    cb: &Hopf2ICodebook,
+    weights: &[f32],
+    rows: usize,
+    cols: usize,
+    mode: Hopf2IHamMode,
+    fibre_mode: Hopf2IFibreMode,
+) -> (Hopf2IHamMatrix, usize) {
+    assert_eq!(rows % 64, 0, "rows must be divisible by 64");
+    assert_eq!(cols % 64, 0, "cols must be divisible by 64");
+    assert_eq!(weights.len(), rows * cols);
+
+    let g_rows = rows >> 2;
+    let g_cols = cols >> 6;
+    let mut groups = Vec::with_capacity(g_rows * g_cols);
+    let mut overflows = 0usize;
+
+    for rg in 0..g_rows {
+        let r0 = rg << 2;
+        for cg in 0..g_cols {
+            let c0 = cg << 6;
+            let mut q0_sh = [[0.0f32; 4]; HOPF2I_HAM_GROUP_BLOCKS];
+            let mut q1_sh = [[0.0f32; 4]; HOPF2I_HAM_GROUP_BLOCKS];
+            for b in 0..HOPF2I_HAM_GROUP_BLOCKS {
+                let bc = c0 + (b << 2);
+                let mut m = [[0.0f32; 4]; 4];
+                for r in 0..4 {
+                    for c in 0..4 {
+                        m[r][c] = weights[(r0 + r) * cols + bc + c];
+                    }
+                }
+                let dq0 = hopf2i_ham_bwd_dq(&m, 0);
+                q0_sh[b] = [0.25 * dq0[0], 0.25 * dq0[1], 0.25 * dq0[2], 0.25 * dq0[3]];
+                if mode == Hopf2IHamMode::Ham2L21 {
+                    let dq1 = hopf2i_ham_bwd_dq(&m, 1);
+                    q1_sh[b] = [0.25 * dq1[0], 0.25 * dq1[1], 0.25 * dq1[2], 0.25 * dq1[3]];
+                }
+            }
+            let (grp, ovf) = hopf2i_ham_quantize_group256(
+                cb,
+                &q0_sh,
+                if mode == Hopf2IHamMode::Ham2L21 { Some(&q1_sh) } else { None },
+                mode,
+                fibre_mode,
+            );
+            if ovf {
+                overflows += 1;
+            }
+            groups.push(grp);
+        }
+    }
+
+    (
+        Hopf2IHamMatrix {
+            rows,
+            cols,
+            mode,
+            fibre_mode,
+            groups,
+        },
+        overflows,
+    )
+}
+
+/// Exact `ℤ[φ]` `INT8` expansion of one `4×64` group into `(w8_a, w8_b, deq)` row-major `[r * 64 + c]`.
+/// Guarantees `|w8_a[..]| <= 118` and `|w8_b[..]| <= 59`.
+pub fn hopf2i_ham_expand_i8_zphi(
+    cb: &Hopf2ICodebook,
+    grp: &Hopf2IHamGroup,
+    mode: Hopf2IHamMode,
+) -> ([i8; HOPF2I_HAM_GROUP_WEIGHTS], [i8; HOPF2I_HAM_GROUP_WEIGHTS], [f32; HOPF2I_HAM_GROUP_WEIGHTS]) {
+    let mut w8_a = [0i8; HOPF2I_HAM_GROUP_WEIGHTS];
+    let mut w8_b = [0i8; HOPF2I_HAM_GROUP_WEIGHTS];
+    let mut deq = [0.0f32; HOPF2I_HAM_GROUP_WEIGHTS];
+
+    if grp.g_u16 == 0 {
+        return (w8_a, w8_b, deq);
+    }
+
+    let g_f32 = grp.g_u16 as f32;
+    let phi_approx = (PHI_Q15 as f32) / 32_768.0f32;
+
+    for b in 0..HOPF2I_HAM_GROUP_BLOCKS {
+        let q0 = grp.q0[b] as i32;
+        let i0_1 = grp.idx0_1[b] as usize;
+        let i0_2 = grp.idx0_2[b] as usize;
+        let (a0_1, b0_1) = if q0 != 0 && i0_1 < HOPF_2I_COUNT {
+            (cb.z_phi_a[i0_1], cb.z_phi_b[i0_1])
+        } else {
+            ([0i8; 4], [0i8; 4])
+        };
+        let (a0_2, b0_2) = if q0 != 0 && i0_2 < HOPF_2I_COUNT {
+            (cb.z_phi_a[i0_2], cb.z_phi_b[i0_2])
+        } else {
+            ([0i8; 4], [0i8; 4])
+        };
+
+        let mut qa0 = [0i32; 4];
+        let mut qb0 = [0i32; 4];
+        for k in 0..4 {
+            qa0[k] = q0 * (2 * (a0_1[k] as i32) + (a0_2[k] as i32));
+            qb0[k] = q0 * (2 * (b0_1[k] as i32) + (b0_2[k] as i32));
+        }
+
+        let mut qa1 = [0i32; 4];
+        let mut qb1 = [0i32; 4];
+        if mode == Hopf2IHamMode::Ham2L21 {
+            let q1 = grp.q1[b] as i32;
+            let i1_1 = grp.idx1_1[b] as usize;
+            if q1 != 0 && i1_1 < HOPF_2I_COUNT {
+                let a1_1 = cb.z_phi_a[i1_1];
+                let b1_1 = cb.z_phi_b[i1_1];
+                for k in 0..4 {
+                    qa1[k] = q1 * (2 * (a1_1[k] as i32));
+                    qb1[k] = q1 * (2 * (b1_1[k] as i32));
+                }
+            }
+        }
+
+        let la0 = left_hamilton_matrix_i32(qa0);
+        let lb0 = left_hamilton_matrix_i32(qb0);
+        let la1 = left_hamilton_matrix_i32(qa1);
+        let lb1 = left_hamilton_matrix_i32(qb1);
+        let d1 = HAMILTON_DIAG_SIGNS[1];
+
+        let col_off = b << 2;
+        for r in 0..4 {
+            for c in 0..4 {
+                let va = la0[r][c] + if d1[c] < 0 { -la1[r][c] } else { la1[r][c] };
+                let vb = lb0[r][c] + if d1[c] < 0 { -lb1[r][c] } else { lb1[r][c] };
+                debug_assert!(va.abs() <= 118, "w8_a bound violated: {va}");
+                debug_assert!(vb.abs() <= 59, "w8_b bound violated: {vb}");
+                let idx = (r << 6) + col_off + c;
+                w8_a[idx] = va as i8;
+                w8_b[idx] = vb as i8;
+                deq[idx] = g_f32 * ((va as f32) + phi_approx * (vb as f32)) * (1.0f32 / 524_288.0f32);
+            }
+        }
+    }
+
+    (w8_a, w8_b, deq)
+}
+
+#[inline]
+fn mul_u4_add_only(d: i64, q: u8) -> i64 {
+    let mut out = 0i64;
+    if (q & 1) != 0 {
+        out += d;
+    }
+    if (q & 2) != 0 {
+        out += d << 1;
+    }
+    if (q & 4) != 0 {
+        out += d << 2;
+    }
+    if (q & 8) != 0 {
+        out += d << 3;
+    }
+    out
+}
+
+#[inline]
+fn hamilton_row_perm(x: [i32; 4], row: usize) -> [i32; 4] {
+    match row {
+        0 => [x[0], -x[1], -x[2], -x[3]],
+        1 => [x[1], x[0], x[3], -x[2]],
+        2 => [x[2], -x[3], x[0], x[1]],
+        _ => [x[3], x[2], -x[1], x[0]],
+    }
+}
+
+/// Pure-integer multiplier-free add-only `ℤ[φ]` Hamilton LUT-GEMV (`sum_a`, `sum_b` computed with
+/// zero multiplications inside the group loop via `cb.dot_2x_zphi_add_only` and bit-shifts).
+/// Bit-exact with `hopf2i_ham_matvec_i8_ref` (`0` mismatches).
+pub fn hopf2i_ham_matvec_zphi_exact(
+    cb: &Hopf2ICodebook,
+    mat: &Hopf2IHamMatrix,
+    act: &[i32],
+) -> Vec<i64> {
+    assert!(act.len() >= mat.cols);
+    let g_rows = mat.group_rows();
+    let g_cols = mat.group_cols();
+    let mut out = vec![0i64; mat.rows];
+
+    for rg in 0..g_rows {
+        let r0 = rg << 2;
+        for kc in 0..g_cols {
+            let grp = &mat.groups[rg * g_cols + kc];
+            if grp.g_u16 == 0 {
+                continue;
+            }
+            let c0 = kc << 6;
+            let mut sum_a = [0i64; 4];
+            let mut sum_b = [0i64; 4];
+
+            for b in 0..HOPF2I_HAM_GROUP_BLOCKS {
+                let bc = c0 + (b << 2);
+                let x = [act[bc], act[bc + 1], act[bc + 2], act[bc + 3]];
+
+                let q0 = grp.q0[b];
+                let i0_1 = grp.idx0_1[b] as usize;
+                let i0_2 = grp.idx0_2[b] as usize;
+                if q0 != 0 && i0_1 < HOPF_2I_COUNT {
+                    let has_2 = i0_2 < HOPF_2I_COUNT;
+                    for r in 0..4 {
+                        let xp = hamilton_row_perm(x, r);
+                        let (da1, db1) = cb.dot_2x_zphi_add_only(i0_1 as u8, &xp);
+                        let (da2, db2) = if has_2 {
+                            cb.dot_2x_zphi_add_only(i0_2 as u8, &xp)
+                        } else {
+                            (0, 0)
+                        };
+                        sum_a[r] += mul_u4_add_only((da1 << 1) + da2, q0);
+                        sum_b[r] += mul_u4_add_only((db1 << 1) + db2, q0);
+                    }
+                }
+
+                if mat.mode == Hopf2IHamMode::Ham2L21 {
+                    let q1 = grp.q1[b];
+                    let i1_1 = grp.idx1_1[b] as usize;
+                    if q1 != 0 && i1_1 < HOPF_2I_COUNT {
+                        let x_d1 = [x[0], x[1], -x[2], -x[3]];
+                        for r in 0..4 {
+                            let xp = hamilton_row_perm(x_d1, r);
+                            let (da1, db1) = cb.dot_2x_zphi_add_only(i1_1 as u8, &xp);
+                            sum_a[r] += mul_u4_add_only(da1 << 1, q1);
+                            sum_b[r] += mul_u4_add_only(db1 << 1, q1);
+                        }
+                    }
+                }
+            }
+
+            let g = grp.g_u16 as i64;
+            for r in 0..4 {
+                let group_zphi_q15 = (sum_a[r] << 15) + sum_b[r] * PHI_Q15;
+                out[r0 + r] += (group_zphi_q15 * g) >> 15;
+            }
+        }
+    }
+
+    out
+}
+
+/// Expanded `i8` (`w8_a`, `w8_b`) dot-product reference matching `hopf2i_ham_matvec_zphi_exact` bit-for-bit.
+pub fn hopf2i_ham_matvec_i8_ref(
+    cb: &Hopf2ICodebook,
+    mat: &Hopf2IHamMatrix,
+    act: &[i32],
+) -> Vec<i64> {
+    assert!(act.len() >= mat.cols);
+    let g_rows = mat.group_rows();
+    let g_cols = mat.group_cols();
+    let mut out = vec![0i64; mat.rows];
+
+    for rg in 0..g_rows {
+        let r0 = rg << 2;
+        for kc in 0..g_cols {
+            let grp = &mat.groups[rg * g_cols + kc];
+            if grp.g_u16 == 0 {
+                continue;
+            }
+            let (w8_a, w8_b, _) = hopf2i_ham_expand_i8_zphi(cb, grp, mat.mode);
+            let c0 = kc << 6;
+            let g = grp.g_u16 as i64;
+            for r in 0..4 {
+                let mut sum_a = 0i64;
+                let mut sum_b = 0i64;
+                let row_off = r << 6;
+                for c in 0..64 {
+                    let xv = act[c0 + c] as i64;
+                    sum_a += (w8_a[row_off + c] as i64) * xv;
+                    sum_b += (w8_b[row_off + c] as i64) * xv;
+                }
+                let group_zphi_q15 = (sum_a << 15) + sum_b * PHI_Q15;
+                out[r0 + r] += (group_zphi_q15 * g) >> 15;
+            }
+        }
+    }
+
+    out
+}
+
+/// Canonical `1,080`-byte serialization of `Hopf2ICodebook` integer tables:
+/// `z_phi_a[120][4]` (`480` `i8` bytes row-major) + `z_phi_b[120][4]` (`480` `i8` bytes row-major) + `fiber_idx[120]` (`120` `u8` bytes).
+pub fn hopf2i_zphi_tables_bytes(cb: &Hopf2ICodebook) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(HOPF_2I_COUNT * 9);
+    for row in &cb.z_phi_a {
+        for &v in row {
+            buf.push(v as u8);
+        }
+    }
+    for row in &cb.z_phi_b {
+        for &v in row {
+            buf.push(v as u8);
+        }
+    }
+    buf.extend_from_slice(&cb.fiber_idx);
+    debug_assert_eq!(buf.len(), 1_080);
+    buf
+}
+
+/// 64-bit FNV-1a checksum (`offset=0xcbf29ce484222325`, `prime=0x00000100000001b3`) over the `1,080`-byte `2I` `ℤ[φ]` tables.
+pub fn hopf2i_zphi_tables_fnv1a64(cb: &Hopf2ICodebook) -> u64 {
+    fnv1a_64_bytes(&hopf2i_zphi_tables_bytes(cb))
+}
+
+/// 32-bit FNV-1a checksum (`offset=0x811c9dc5`, `prime=0x01000193`) over the `1,080`-byte `2I` `ℤ[φ]` tables.
+pub fn hopf2i_zphi_tables_fnv1a32(cb: &Hopf2ICodebook) -> u32 {
+    fnv1a_32_bytes(&hopf2i_zphi_tables_bytes(cb))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -667,5 +1275,243 @@ mod tests {
         assert_eq!(sha.len(), 64);
         assert_eq!(out_i32.len(), 4);
         assert_eq!(out_i64.len(), 4);
+    }
+
+    #[test]
+    fn stage2b_hamilton_4x4_basis_gram_is_4i_and_bwd_dq_fd_gradcheck() {
+        // 1. Verify exact Gram == 4 * I_16 across m ∈ 0..4, α ∈ 0..4
+        let mut basis = Vec::with_capacity(16);
+        for m in 0..4 {
+            let d = HAMILTON_DIAG_SIGNS[m];
+            for alpha in 0..4 {
+                let mut e = [0.0f32; 4];
+                e[alpha] = 1.0;
+                let mut mat = left_hamilton_matrix_f32(e);
+                for r in 0..4 {
+                    for c in 0..4 {
+                        if d[c] < 0 {
+                            mat[r][c] = -mat[r][c];
+                        }
+                    }
+                }
+                basis.push(mat);
+            }
+        }
+        for i in 0..16 {
+            for j in 0..16 {
+                let mut dot = 0.0f64;
+                for r in 0..4 {
+                    for c in 0..4 {
+                        dot += (basis[i][r][c] as f64) * (basis[j][r][c] as f64);
+                    }
+                }
+                let want = if i == j { 4.0 } else { 0.0 };
+                assert!((dot - want).abs() < 1e-6, "Gram({i},{j})={dot} != {want}");
+            }
+        }
+
+        // 2. Finite-difference gradcheck of hopf2i_ham_bwd_dq for m = 0 and m = 1
+        let q0 = [0.43f64, -0.71, 0.29, 0.52];
+        let q1 = [-0.31f64, 0.64, -0.47, 0.19];
+        let mut up = [[0.0f64; 4]; 4];
+        for r in 0..4 {
+            for c in 0..4 {
+                up[r][c] = ((r as f64) * 0.37 - (c as f64) * 0.23 + 0.11).sin();
+            }
+        }
+        let eval_loss = |v0: [f64; 4], v1: [f64; 4]| -> f64 {
+            let l0 = [
+                [v0[0], -v0[1], -v0[2], -v0[3]],
+                [v0[1], v0[0], -v0[3], v0[2]],
+                [v0[2], v0[3], v0[0], -v0[1]],
+                [v0[3], -v0[2], v0[1], v0[0]],
+            ];
+            let l1 = [
+                [v1[0], -v1[1], -v1[2], -v1[3]],
+                [v1[1], v1[0], -v1[3], v1[2]],
+                [v1[2], v1[3], v1[0], -v1[1]],
+                [v1[3], -v1[2], v1[1], v1[0]],
+            ];
+            let mut acc = 0.0f64;
+            for r in 0..4 {
+                for c in 0..4 {
+                    let s1 = if c >= 2 { -1.0 } else { 1.0 };
+                    let w = l0[r][c] + s1 * l1[r][c];
+                    acc += up[r][c] * w;
+                }
+            }
+            acc
+        };
+        let mut up_f32 = [[0.0f32; 4]; 4];
+        for r in 0..4 {
+            for c in 0..4 {
+                up_f32[r][c] = up[r][c] as f32;
+            }
+        }
+        let ana0 = hopf2i_ham_bwd_dq(&up_f32, 0);
+        let ana1 = hopf2i_ham_bwd_dq(&up_f32, 1);
+
+        let eps = 1e-6f64;
+        let mut diff2 = 0.0f64;
+        let mut ref2 = 0.0f64;
+        for k in 0..4 {
+            let mut p0 = q0;
+            let mut m0 = q0;
+            p0[k] += eps;
+            m0[k] -= eps;
+            let fd0 = (eval_loss(p0, q1) - eval_loss(m0, q1)) / (2.0 * eps);
+            diff2 += (ana0[k] as f64 - fd0).powi(2);
+            ref2 += fd0 * fd0;
+
+            let mut p1 = q1;
+            let mut m1 = q1;
+            p1[k] += eps;
+            m1[k] -= eps;
+            let fd1 = (eval_loss(q0, p1) - eval_loss(q0, m1)) / (2.0 * eps);
+            diff2 += (ana1[k] as f64 - fd1).powi(2);
+            ref2 += fd1 * fd1;
+        }
+        let rel_l2 = (diff2 / ref2.max(1e-24)).sqrt();
+        assert!(rel_l2 < 1e-6, "hopf2i_ham_bwd_dq FD rel_l2={rel_l2} >= 1e-6");
+
+        // 3. Step-0 orthogonal variance preservation check
+        let p0 = hopf2i_ham_project_q_f32(&up_f32, 0, 2);
+        let p1 = hopf2i_ham_project_q_f32(&up_f32, 1, 2);
+        let mut l2 = 0.0f32;
+        for k in 0..4 {
+            l2 += p0[k] * p0[k] + p1[k] * p1[k];
+        }
+        assert!(l2 > 0.0);
+    }
+
+    #[test]
+    fn stage2b_hamilton_bpw_bounds_and_checksums() {
+        let cb = Hopf2ICodebook::build();
+
+        // 1. Exact byte count & bpw for 12 x 120 x (192x512 + 512x192)
+        let expert_groups = (192 * 512 + 512 * 192) / HOPF2I_HAM_GROUP_WEIGHTS;
+        let total_groups = 12usize * 120 * expert_groups;
+        assert_eq!(total_groups * Hopf2IHamMode::Ham1L2.bytes_per_group(), 46_448_640);
+        assert_eq!(
+            (Hopf2IHamMode::Ham1L2.bits_per_group() as f64) / 256.0,
+            1.3125
+        );
+        assert_eq!(
+            (Hopf2IHamMode::Ham2L21.bits_per_group() as f64) / 256.0,
+            2.0625
+        );
+        assert!((Hopf2IHamMode::Ham2L21.bits_per_group() as f64) / 256.0 <= 2.5);
+
+        // 2. Stress test |w8_a| <= 118 and |w8_b| <= 59 across all 120 2I indices at extremal q0=15, q1=7
+        for i0_1 in 0..HOPF_2I_COUNT {
+            let i0_2 = (i0_1 * 17 + 5) % HOPF_2I_COUNT;
+            let i1_1 = (i0_1 * 31 + 11) % HOPF_2I_COUNT;
+            let grp = Hopf2IHamGroup {
+                idx0_1: [i0_1 as u8; 16],
+                idx0_2: [i0_2 as u8; 16],
+                q0: [15u8; 16],
+                idx1_1: [i1_1 as u8; 16],
+                q1: [7u8; 16],
+                g_u16: 32_767,
+            };
+            let (w8_a, w8_b, deq) = hopf2i_ham_expand_i8_zphi(&cb, &grp, Hopf2IHamMode::Ham2L21);
+            for k in 0..HOPF2I_HAM_GROUP_WEIGHTS {
+                assert!(w8_a[k].abs() <= 118, "w8_a[{k}]={}", w8_a[k]);
+                assert!(w8_b[k].abs() <= 59, "w8_b[{k}]={}", w8_b[k]);
+                assert!(deq[k].is_finite());
+            }
+        }
+
+        // 3. BaseOnly restriction check (fiber_idx ∈ {0, 2}) and exhaustive match over 60 elements
+        let mut s = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..100 {
+            let mut w = [0.0f32; 4];
+            for v in &mut w {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                *v = (((s >> 32) as i32) as f32) / (i32::MAX as f32);
+            }
+            let (idx, dot) = quantize_nearest_2i_fibre(&cb, &w, Hopf2IFibreMode::BaseOnly);
+            let fib = cb.fiber_idx[idx as usize];
+            assert!(fib == 0 || fib == 2, "BaseOnly returned fiber_idx={fib}");
+            let mut best_exh = -1.0f32;
+            for i in 0..HOPF_2I_COUNT {
+                if cb.fiber_idx[i] == 0 || cb.fiber_idx[i] == 2 {
+                    let q = cb.quats_f32[i];
+                    let d = w[0] * q[0] + w[1] * q[1] + w[2] * q[2] + w[3] * q[3];
+                    if d > best_exh {
+                        best_exh = d;
+                    }
+                }
+            }
+            assert!((dot - best_exh).abs() < 1e-6);
+        }
+
+        // 4. Locked table FNV-1a checksum determinism
+        let cb2 = Hopf2ICodebook::build();
+        let h64 = hopf2i_zphi_tables_fnv1a64(&cb);
+        let h32 = hopf2i_zphi_tables_fnv1a32(&cb);
+        assert_eq!(h64, hopf2i_zphi_tables_fnv1a64(&cb2));
+        assert_eq!(h32, hopf2i_zphi_tables_fnv1a32(&cb2));
+        assert_eq!(hopf2i_zphi_tables_bytes(&cb).len(), 1_080);
+        println!("HOPF2I_ZPHI_TABLES_FNV1A64=0x{h64:016x} FNV1A32=0x{h32:08x}");
+    }
+
+    #[test]
+    fn stage2b_hamilton_matvec_zphi_matches_i8_ref_exact_192x512_and_512x192() {
+        let cb = Hopf2ICodebook::build();
+        let mut s = 0x57A6_E2B0_1234_5678u64;
+        let mut next_f32 = || -> f32 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((((s >> 32) as i32) as f32) / (i32::MAX as f32)) * 0.25
+        };
+
+        for &(rows, cols) in &[(192usize, 512usize), (512usize, 192usize)] {
+            let mut weights = vec![0.0f32; rows * cols];
+            for w in &mut weights {
+                *w = next_f32();
+            }
+            // Zero out one entire 4x64 group to verify zero-group canonical sentinel handling
+            for r in 0..4 {
+                for c in 0..64 {
+                    weights[r * cols + c] = 0.0;
+                }
+            }
+            let act: Vec<i32> = (0..cols)
+                .map(|c| {
+                    let v = ((c as i32 * 97) % 1000) - 500;
+                    if c % 5 == 0 { -v } else { v }
+                })
+                .collect();
+
+            for &(mode, want_bpw) in &[
+                (Hopf2IHamMode::Ham1L2, 1.3125f64),
+                (Hopf2IHamMode::Ham2L21, 2.0625f64),
+            ] {
+                for &fibre_mode in &[Hopf2IFibreMode::Full, Hopf2IFibreMode::BaseOnly] {
+                    let (mat, ovf) =
+                        hopf2i_ham_quantize_dense_matrix(&cb, &weights, rows, cols, mode, fibre_mode);
+                    assert_eq!(ovf, 0);
+                    assert!((mat.bpw() - want_bpw).abs() < 1e-12);
+                    assert_eq!(mat.groups[0], Hopf2IHamGroup::zeros());
+                    if fibre_mode == Hopf2IFibreMode::BaseOnly {
+                        for g in &mat.groups {
+                            for &idx in g.idx0_1.iter().chain(g.idx0_2.iter()).chain(g.idx1_1.iter()) {
+                                if idx < HOPF_2I_COUNT as u8 {
+                                    let fib = cb.fiber_idx[idx as usize];
+                                    assert!(fib == 0 || fib == 2);
+                                }
+                            }
+                        }
+                    }
+
+                    let out_zphi = hopf2i_ham_matvec_zphi_exact(&cb, &mat, &act);
+                    let out_i8 = hopf2i_ham_matvec_i8_ref(&cb, &mat, &act);
+                    assert_eq!(
+                        out_zphi, out_i8,
+                        "mismatch for ({rows}x{cols}) {mode:?} {fibre_mode:?}"
+                    );
+                }
+            }
+        }
     }
 }
