@@ -1,0 +1,35 @@
+=== 2026-12-19T07:31:02Z P2-B 4-Arm Bake-Off start | head=b848629
+--- 2026-12-19T07:31:02Z Launching arm P2B-H2-L8-From0 (stop=2000 | --weight-code hopf2i-ham2 --s3-primary --s3-bandlimit 8 --tc-trunk)
+  arm P2B-H2-L8-From0 DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 490.1s (50141 train tok/s) | train NLL 8.4419 -> 3.0041 | val NLL 8.4395 -> 3.2977
+  [VAL   step=2000/20000] NLL=3.2977 | BPT=4.758 | est_BPB=2.562 (vs Uni=-2.148, Bi=-0.556) | Serve_Top1=36.85% (n=64926)
+--- 2026-12-19T07:39:32Z Launching arm P2B-H2-Grow1248 (stop=2000 | --weight-code hopf2i-ham2 --s3-primary --s3-bandlimit 1 --s3-grow-steps 400,900,1400 --s3-sobolev --tc-trunk)
+  arm P2B-H2-Grow1248 DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 491.2s (50037 train tok/s) | train NLL 8.4419 -> 3.0007 | val NLL 8.4395 -> 3.2916
+  [VAL   step=2000/20000] NLL=3.2916 | BPT=4.749 | est_BPB=2.557 (vs Uni=-2.153, Bi=-0.560) | Serve_Top1=36.83% (n=64926)
+  [P2B-GROW step= 400] S^3 L_max: 1 -> 2 (sobolev=true)
+  [P2B-GROW step= 900] S^3 L_max: 2 -> 4 (sobolev=true)
+  [P2B-GROW step=1400] S^3 L_max: 4 -> 8 (sobolev=true)
+--- 2026-12-19T07:48:02Z Launching arm P2B-S3C-Full-Grow (stop=2000 | --weight-code uor-addr-tile4 --moe-2i2i --s3-primary --s3-bandlimit 1 --s3-grow-steps 400,900,1400 --s3-sobolev --moe-2i2i-delta-start 400 --moe-2i2i-delta-ramp 200 --moe-2i2i-lr-mult 1.4 --tc-trunk)
+  arm P2B-S3C-Full-Grow DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 686.7s (35786 train tok/s) | train NLL 8.4393 -> 3.0311 | val NLL 8.4392 -> 3.3240
+  [VAL   step=2000/20000] NLL=3.3240 | BPT=4.796 | est_BPB=2.582 (vs Uni=-2.127, Bi=-0.535) | Serve_Top1=36.30% (n=64926)
+  [P2B-GROW step= 400] S^3 L_max: 1 -> 2 (sobolev=true)
+  [P2B-GROW step= 900] S^3 L_max: 2 -> 4 (sobolev=true)
+  [P2B-GROW step=1400] S^3 L_max: 4 -> 8 (sobolev=true)
+  [BAKEOFF-RECON] block 0 expert up: rel_sq_err=0.3626 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 0 expert down: rel_sq_err=0.3648 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 11 expert up: rel_sq_err=0.3634 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.3676 (uor-addr-tile4 K=32)
+--- 2026-12-19T08:00:02Z Launching arm P2B-S3C-Full-Grow-P2A (stop=3500 | --weight-code uor-addr-tile4 --moe-2i2i --s3-primary --s3-bandlimit 1 --s3-grow-steps 400,900,1400 --s3-sobolev --moe-2i2i-delta-start 400 --moe-2i2i-delta-ramp 200 --moe-2i2i-lr-mult 1.4 --surprise-bwd-keep 0.333 --surprise-bwd-win 512 --surprise-bwd-random --tc-trunk)
+  arm P2B-S3C-Full-Grow-P2A DONE: NaN=0 fuses(dhmem=0,d_v=0,d_qk=0,d_carrier=0)
+  [DONE TRAIN] 3500 steps (43.01M tokens, next_cursor=43008000) in 627.4s (68549 train tok/s) | train NLL 8.4393 -> 2.5781 | val NLL 8.4392 -> 3.2621
+  [VAL   step=3500/20000] NLL=3.2621 | BPT=4.706 | est_BPB=2.534 (vs Uni=-2.176, Bi=-0.583) | Serve_Top1=37.18% (n=64926)
+  [P2B-GROW step= 400] S^3 L_max: 1 -> 2 (sobolev=true)
+  [P2B-GROW step= 900] S^3 L_max: 2 -> 4 (sobolev=true)
+  [P2B-GROW step=1400] S^3 L_max: 4 -> 8 (sobolev=true)
+  [BAKEOFF-RECON] block 0 expert up: rel_sq_err=0.3620 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 0 expert down: rel_sq_err=0.3658 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 11 expert up: rel_sq_err=0.3627 (uor-addr-tile4 K=32)
+  [BAKEOFF-RECON] block 11 expert down: rel_sq_err=0.3676 (uor-addr-tile4 K=32)
+=== 2026-12-19T08:11:02Z P2B_BAKEOFF_DONE ===
