@@ -6,8 +6,8 @@
 //! serving code.
 
 use crate::hopf2i::{
-    hopf2i_ham_expand_i8_zphi, hopf2i_ham_group_matvec_zphi, Hopf2IFibreMode, Hopf2IHamGroup,
-    Hopf2IHamMatrix, Hopf2IHamMode, HOPF2I_HAM_GROUP_BLOCKS, HOPF2I_HAM_ZERO_SENTINEL,
+    hopf2i_ham_expand_i8_zphi, Hopf2IFibreMode, Hopf2IHamGroup, Hopf2IHamMatrix, Hopf2IHamMode,
+    HOPF2I_HAM_GROUP_BLOCKS, HOPF2I_HAM_ZERO_SENTINEL,
 };
 use crate::model::{
     forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State, ASSOC_MODES_V11B,
@@ -15,7 +15,7 @@ use crate::model::{
 };
 use crate::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams, NUM_2I_CLASSES};
 use crate::stage3::Stage3BParams;
-use crate::weight_codes::{Hopf2ICodebook, HOPF_2I_COUNT};
+use crate::weight_codes::{Hopf2ICodebook, HOPF_2I_COUNT, PHI_Q15};
 use crate::{HopfFiberPointQ30, SpeakerPhase};
 use std::fmt;
 use std::sync::OnceLock;
@@ -1812,44 +1812,131 @@ pub fn hidden_magnitude(hv: i32) -> i32 {
     }
 }
 
+struct Ham2FastTables {
+    za: [[i32; 4]; 241],
+    zb: [[i32; 4]; 241],
+}
+
 #[inline]
-fn ham2_codebook() -> &'static Hopf2ICodebook {
-    static HAM2_CODEBOOK: OnceLock<Hopf2ICodebook> = OnceLock::new();
-    HAM2_CODEBOOK.get_or_init(Hopf2ICodebook::build)
+fn ham2_fast_tables() -> &'static Ham2FastTables {
+    static HAM2_FAST: OnceLock<Ham2FastTables> = OnceLock::new();
+    HAM2_FAST.get_or_init(|| {
+        let cb = Hopf2ICodebook::build();
+        let mut za = [[0i32; 4]; 241];
+        let mut zb = [[0i32; 4]; 241];
+        for i in 0..HOPF_2I_COUNT {
+            for k in 0..4 {
+                za[i][k] = cb.z_phi_a[i][k] as i32;
+                zb[i][k] = cb.z_phi_b[i][k] as i32;
+            }
+        }
+        Ham2FastTables { za, zb }
+    })
+}
+
+/// Fused bit-exact `ℤ[φ]` LUT-GEMV for one 4-row tile (`rg`) using `p = q0 + q1, m = q0 - q1`.
+#[inline]
+fn ham2_rowtile_acc_zphi(
+    t: &Ham2FastTables,
+    m: &Hopf2IHam2ExpertMatrix,
+    rg: usize,
+    x: &[i32],
+) -> [i64; 4] {
+    let g_cols = m.cols >> 6;
+    let mut acc4 = [0i64; 4];
+    let gi_base = rg * g_cols;
+    for kc in 0..g_cols {
+        let gi = gi_base + kc;
+        let g = m.g[gi] as i64;
+        if g == 0 {
+            continue;
+        }
+        let idx_base = gi * 48;
+        let q_base = gi * 16;
+        let c0 = kc << 6;
+        let mut sum_a = [0i32; 4];
+        let mut sum_b = [0i32; 4];
+        for b in 0..16 {
+            let qb = m.q[q_base + b] as i32;
+            let q0 = qb & 0x0f;
+            let q1 = (qb >> 4) & 0x07;
+            let i0_1 = (m.idx[idx_base + b] as usize).min(240);
+            let i0_2 = (m.idx[idx_base + 16 + b] as usize).min(240);
+            let i1_1 = (m.idx[idx_base + 32 + b] as usize).min(240);
+
+            let z0a = t.za[i0_1];
+            let z2a = t.za[i0_2];
+            let z1a = t.za[i1_1];
+            let z0b = t.zb[i0_1];
+            let z2b = t.zb[i0_2];
+            let z1b = t.zb[i1_1];
+
+            let mut pa = [0i32; 4];
+            let mut ma = [0i32; 4];
+            let mut pb = [0i32; 4];
+            let mut mb = [0i32; 4];
+            for k in 0..4 {
+                let qa0 = (2 * z0a[k] + z2a[k]) * q0;
+                let qa1 = (2 * z1a[k]) * q1;
+                pa[k] = qa0 + qa1;
+                ma[k] = qa0 - qa1;
+
+                let qb0 = (2 * z0b[k] + z2b[k]) * q0;
+                let qb1 = (2 * z1b[k]) * q1;
+                pb[k] = qb0 + qb1;
+                mb[k] = qb0 - qb1;
+            }
+
+            let xc = c0 + (b << 2);
+            let x0 = x[xc];
+            let x1 = x[xc + 1];
+            let x2 = x[xc + 2];
+            let x3 = x[xc + 3];
+
+            sum_a[0] += x0 * pa[0] - x1 * pa[1] - x2 * ma[2] - x3 * ma[3];
+            sum_a[1] += x0 * pa[1] + x1 * pa[0] - x2 * ma[3] + x3 * ma[2];
+            sum_a[2] += x0 * pa[2] + x1 * pa[3] + x2 * ma[0] - x3 * ma[1];
+            sum_a[3] += x0 * pa[3] - x1 * pa[2] + x2 * ma[1] + x3 * ma[0];
+
+            sum_b[0] += x0 * pb[0] - x1 * pb[1] - x2 * mb[2] - x3 * mb[3];
+            sum_b[1] += x0 * pb[1] + x1 * pb[0] - x2 * mb[3] + x3 * mb[2];
+            sum_b[2] += x0 * pb[2] + x1 * pb[3] + x2 * mb[0] - x3 * mb[1];
+            sum_b[3] += x0 * pb[3] - x1 * pb[2] + x2 * mb[1] + x3 * mb[0];
+        }
+        for r in 0..4 {
+            let group_zphi_q15 = ((sum_a[r] as i64) << 15) + (sum_b[r] as i64) * PHI_Q15;
+            acc4[r] += (group_zphi_q15 * g) >> 15;
+        }
+    }
+    acc4
 }
 
 /// Pure-integer `ℤ[φ]` LUT-GEMV accumulator for `Hopf2IHam2ExpertMatrix` (`acc[0..m.rows]`).
 pub fn ham2_matvec_acc_zphi(m: &Hopf2IHam2ExpertMatrix, x: &[i32], acc_out: &mut [i64]) {
-    let cb = ham2_codebook();
-    let g_rows = m.rows / 4;
-    let g_cols = m.cols / 64;
+    let t = ham2_fast_tables();
+    let g_rows = m.rows >> 2;
     for rg in 0..g_rows {
         let r0 = rg << 2;
-        let mut acc4 = [0i64; 4];
-        for kc in 0..g_cols {
-            let gi = rg * g_cols + kc;
-            if m.g[gi] == 0 {
-                continue;
-            }
-            let grp = m.to_ham_group(gi);
-            let c0 = kc << 6;
-            hopf2i_ham_group_matvec_zphi(cb, &grp, Hopf2IHamMode::Ham2L21, &x[c0..c0 + 64], &mut acc4);
-        }
+        let acc4 = ham2_rowtile_acc_zphi(t, m, rg, x);
         acc_out[r0..r0 + 4].copy_from_slice(&acc4);
     }
 }
 
 /// Stage 2B `Ham2` up projection: `hidden[r] = acc > 0 ? min(acc >> 16, 4096) : 0`.
 pub fn ham2_matvec_up(m: &Hopf2IHam2ExpertMatrix, a: &[i32], hidden: &mut [i32]) {
-    let mut acc = vec![0i64; m.rows];
-    ham2_matvec_acc_zphi(m, a, &mut acc);
-    for (r, h) in hidden.iter_mut().enumerate().take(m.rows) {
-        let v = acc[r];
-        *h = if v > 0 {
-            (v >> 16).min(4096) as i32
-        } else {
-            0
-        };
+    let t = ham2_fast_tables();
+    let g_rows = m.rows >> 2;
+    for rg in 0..g_rows {
+        let r0 = rg << 2;
+        let acc4 = ham2_rowtile_acc_zphi(t, m, rg, a);
+        for dr in 0..4 {
+            let v = acc4[dr];
+            hidden[r0 + dr] = if v > 0 {
+                (v >> 16).min(4096) as i32
+            } else {
+                0
+            };
+        }
     }
 }
 
@@ -1860,11 +1947,15 @@ pub fn ham2_matvec_down_accum(
     w_q15: i64,
     out: &mut [i32],
 ) {
-    let mut acc = vec![0i64; m.rows];
-    ham2_matvec_acc_zphi(m, h, &mut acc);
-    for (i, o) in out.iter_mut().enumerate().take(m.rows) {
-        let scaled = acc[i] >> 18;
-        *o += ((scaled * w_q15) >> 15) as i32;
+    let t = ham2_fast_tables();
+    let g_rows = m.rows >> 2;
+    for rg in 0..g_rows {
+        let r0 = rg << 2;
+        let acc4 = ham2_rowtile_acc_zphi(t, m, rg, h);
+        for dr in 0..4 {
+            let scaled = acc4[dr] >> 18;
+            out[r0 + dr] += ((scaled * w_q15) >> 15) as i32;
+        }
     }
 }
 

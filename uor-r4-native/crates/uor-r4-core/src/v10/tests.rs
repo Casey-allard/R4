@@ -1457,6 +1457,9 @@ fn v10_ham2_matvec_parity_vs_hopf2i_exact_and_i8_ref() {
     let acc_zphi = hopf2i_ham_matvec_zphi_exact(&cb, &up_ham, &a);
     let acc_i8 = hopf2i_ham_matvec_i8_ref(&cb, &up_ham, &a);
     assert_eq!(acc_zphi, acc_i8);
+    let mut acc_fast = vec![0i64; 192];
+    ham2_matvec_acc_zphi(&up_v10, &a, &mut acc_fast);
+    assert_eq!(acc_fast, acc_zphi, "ham2_matvec_acc_zphi mismatch on up");
 
     let mut hidden = vec![0i32; 192];
     ham2_matvec_up(&up_v10, &a, &mut hidden);

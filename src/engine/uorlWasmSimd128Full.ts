@@ -222,17 +222,38 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
 
   const v128Load = (align = 2, offset = 0) => [...simdOp(0x00), ...uleb(align), ...uleb(offset)];
   const v128Load8x8S = (align = 3, offset = 0) => [...simdOp(0x01), ...uleb(align), ...uleb(offset)];
+  const v128ConstI32x4 = (a: number, b: number, c: number, d: number): number[] => {
+    const buf = new ArrayBuffer(16);
+    const dv = new DataView(buf);
+    dv.setInt32(0, a, true);
+    dv.setInt32(4, b, true);
+    dv.setInt32(8, c, true);
+    dv.setInt32(12, d, true);
+    return [...simdOp(0x0c), ...new Uint8Array(buf)];
+  };
+  const i8x16ShuffleI32x4 = (l0: number, l1: number, l2: number, l3: number): number[] => [
+    ...simdOp(0x0d),
+    l0 * 4, l0 * 4 + 1, l0 * 4 + 2, l0 * 4 + 3,
+    l1 * 4, l1 * 4 + 1, l1 * 4 + 2, l1 * 4 + 3,
+    l2 * 4, l2 * 4 + 1, l2 * 4 + 2, l2 * 4 + 3,
+    l3 * 4, l3 * 4 + 1, l3 * 4 + 2, l3 * 4 + 3,
+  ];
   const i16x8Splat = () => simdOp(0x10);
   const i32x4Splat = () => simdOp(0x11);
   const i32x4Extract = (lane: number) => [...simdOp(0x1b), lane];
   const v128And = () => simdOp(0x4e);
+  const v128Load32Zero = (align = 2, offset = 0) => [...simdOp(0x5c), ...uleb(align), ...uleb(offset)];
   const i8x16Popcnt = () => simdOp(0x62);
   const i16x8ExtAddS = () => simdOp(0x7c); // i16x8.extadd_pairwise_i8x16_s
   const i32x4ExtAddS = () => simdOp(0x7e); // i32x4.extadd_pairwise_i16x8_s
+  const i16x8ExtendLowI8x16S = () => simdOp(0x87);
   const i16x8Add = () => simdOp(0x8e);
   const i16x8Sub = () => simdOp(0x91);
   const i16x8Mul = () => simdOp(0x95);
+  const i32x4ExtendLowI16x8S = () => simdOp(0xa7);
   const i32x4Add = () => simdOp(0xae);
+  const i32x4Sub = () => simdOp(0xb1);
+  const i32x4Mul = () => simdOp(0xb5);
   const i32x4DotI16x8S = () => simdOp(0xba);
 
   // Clamp i64 on stack to [lo, hi] and wrap to i32 (uses scratch i64 local)
@@ -2748,71 +2769,57 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
 
   // --------------------------------------------------------------------------
   // FN 16 & 17: Stage 2B `HOPF2I_HAM2` (2.0625 bpw, `weight_code = 3`) Z[phi] matvec
-  // Pure-integer exact mirror of `uor_r4_core::v10::ham2_matvec_{up,down_accum}`
+  // Vectorized WASM SIMD128 `v128` (`i32x4`) with fused `p = q0 + q1, m = q0 - q1`.
+  // Pure-integer exact mirror of `uor_r4_core::v10::ham2_matvec_{up,down_accum}`.
   // --------------------------------------------------------------------------
   const buildHam2FuncBody = (isDown: boolean): number[] => {
     // Params: 0=zaPtr, 1=zbPtr, 2=iPtr, 3=qPtr, 4=gPtr, 5=actPtr, 6=outPtr, 7=rows, 8=gCols, (9=wQ15)
     const base = isDown ? 10 : 9;
+    // i32 locals (16):
     const L_gRows = base + 0, L_rg = base + 1, L_kc = base + 2, L_b = base + 3;
     const L_grp = base + 4, L_G = base + 5, L_iTile = base + 6, L_qTile = base + 7, L_xBase = base + 8;
-    const L_x0 = base + 9, L_x1 = base + 10, L_x2 = base + 11, L_x3 = base + 12;
-    const L_q0 = base + 13, L_q1 = base + 14;
-    const L_sa0 = base + 15, L_sa1 = base + 16, L_sa2 = base + 17, L_sa3 = base + 18;
-    const L_sb0 = base + 19, L_sb1 = base + 20, L_sb2 = base + 21, L_sb3 = base + 22;
-    const L_o1 = base + 23, L_o2 = base + 24, L_a = base + 25, L_bV = base + 26;
-    const L_tmp = base + 27, L_tmp2 = base + 28, L_r0 = base + 29, L_dx2 = base + 30;
-    const L_acc0 = base + 31, L_acc1 = base + 32, L_acc2 = base + 33, L_acc3 = base + 34, L_tmp64 = base + 35;
+    const L_q0 = base + 9, L_q1 = base + 10, L_o1 = base + 11, L_o2 = base + 12;
+    const L_tmp = base + 13, L_tmp2 = base + 14, L_r0 = base + 15;
+    // i64 locals (5):
+    const L_acc0 = base + 16, L_acc1 = base + 17, L_acc2 = base + 18, L_acc3 = base + 19, L_tmp64 = base + 20;
+    // v128 locals (16):
+    const V_sa = base + 21, V_sb = base + 22;
+    const V_q0a = base + 23, V_q0b = base + 24, V_q1a = base + 25, V_q1b = base + 26;
+    const V_p = base + 27, V_m = base + 28;
+    const V_x0 = base + 29, V_x1 = base + 30, V_x2 = base + 31, V_x3 = base + 32;
+    const V_s1 = base + 33, V_s2 = base + 34, V_s3 = base + 35, V_zero = base + 36;
 
-    // Helper: dot(i8[ptr + 0..3], [p0, p1, p2, p3])
-    const dot4I8 = (ptrLocal: number, p0: number[], p1: number[], p2: number[], p3: number[]) => [
-      ...localGet(ptrLocal), ...i32Load8S(0), ...p0, 0x6c,
-      ...localGet(ptrLocal), ...i32Load8S(1), ...p1, 0x6c, 0x6a,
-      ...localGet(ptrLocal), ...i32Load8S(2), ...p2, 0x6c, 0x6a,
-      ...localGet(ptrLocal), ...i32Load8S(3), ...p3, 0x6c, 0x6a,
-    ];
-    const negL = (l: number) => [...i32Const(0), ...localGet(l), 0x6b];
-
-    const emitP0Row = (
-      saLocal: number,
-      sbLocal: number,
-      p0: number[], p1: number[], p2: number[], p3: number[]
-    ) => [
-      // sa += (dot(za[o1], p)*2 + dot(za[o2], p)) * q0
-      ...localGet(0), ...localGet(L_o1), 0x6a, ...localSet(L_a),
-      ...localGet(0), ...localGet(L_o2), 0x6a, ...localSet(L_bV),
-      ...localGet(saLocal),
-      ...dot4I8(L_a, p0, p1, p2, p3), ...i32Const(1), 0x74,
-      ...dot4I8(L_bV, p0, p1, p2, p3), 0x6a,
-      ...localGet(L_q0), 0x6c, 0x6a, ...localSet(saLocal),
-      // sb += (dot(zb[o1], p)*2 + dot(zb[o2], p)) * q0
-      ...localGet(1), ...localGet(L_o1), 0x6a, ...localSet(L_a),
-      ...localGet(1), ...localGet(L_o2), 0x6a, ...localSet(L_bV),
-      ...localGet(sbLocal),
-      ...dot4I8(L_a, p0, p1, p2, p3), ...i32Const(1), 0x74,
-      ...dot4I8(L_bV, p0, p1, p2, p3), 0x6a,
-      ...localGet(L_q0), 0x6c, 0x6a, ...localSet(sbLocal),
+    // Load 4 signed i8 bytes at `basePtr + offLocal` and sign-extend to i32x4.
+    const loadZPhiVec = (basePtrParam: number, offLocal: number) => [
+      ...localGet(basePtrParam),
+      ...localGet(offLocal),
+      0x6a,
+      ...v128Load32Zero(2, 0),
+      ...i16x8ExtendLowI8x16S(),
+      ...i32x4ExtendLowI16x8S(),
     ];
 
-    const emitP1Row = (
-      saLocal: number,
-      sbLocal: number,
-      p0: number[], p1: number[], p2: number[], p3: number[]
-    ) => [
-      ...localGet(0), ...localGet(L_o1), 0x6a, ...localSet(L_a),
-      ...localGet(saLocal),
-      ...dot4I8(L_a, p0, p1, p2, p3), ...localGet(L_tmp), 0x6c, 0x6a, ...localSet(saLocal),
-      ...localGet(1), ...localGet(L_o1), 0x6a, ...localSet(L_a),
-      ...localGet(sbLocal),
-      ...dot4I8(L_a, p0, p1, p2, p3), ...localGet(L_tmp), 0x6c, 0x6a, ...localSet(sbLocal),
-    ];
-
-    const accumZPhi = (accLocal: number, saLocal: number, sbLocal: number) => [
+    const accumZPhiLane = (accLocal: number, lane: number) => [
       ...localGet(accLocal),
-      ...localGet(saLocal), 0xac, ...i64Const(15), 0x86,
-      ...localGet(sbLocal), 0xac, ...i64Const(HOPF2I_ZPHI_PHI_Q15), 0x7e, 0x7c,
+      ...localGet(V_sa), ...i32x4Extract(lane), 0xac, ...i64Const(15), 0x86,
+      ...localGet(V_sb), ...i32x4Extract(lane), 0xac, ...i64Const(HOPF2I_ZPHI_PHI_Q15), 0x7e, 0x7c,
       ...localGet(L_G), 0xad, 0x7e,
       ...i64Const(15), 0x87,
       0x7c, ...localSet(accLocal),
+    ];
+
+    // Accumulate: accV += p*x0 + shuf[1,0,3,2](p)*x1 + shuf[2,3,0,1](m)*x2 + shuf[3,2,1,0](m)*x3
+    // where x1, x2, x3 are pre-multiplied by s1=[-1,1,1,-1], s2=[-1,-1,1,1], s3=[-1,1,-1,1].
+    const emitFusedHamAccum = (accVec: number, q0Vec: number, q1Vec: number) => [
+      // p = q0 + q1
+      ...localGet(q0Vec), ...localGet(q1Vec), ...i32x4Add(), ...localTee(V_p),
+      ...localGet(V_x0), ...i32x4Mul(),
+      ...localGet(V_p), ...localGet(V_p), ...i8x16ShuffleI32x4(1, 0, 3, 2), ...localGet(V_x1), ...i32x4Mul(), ...i32x4Add(),
+      // m = q0 - q1
+      ...localGet(q0Vec), ...localGet(q1Vec), ...i32x4Sub(), ...localSet(V_m),
+      ...localGet(V_m), ...localGet(V_m), ...i8x16ShuffleI32x4(2, 3, 0, 1), ...localGet(V_x2), ...i32x4Mul(), ...i32x4Add(),
+      ...localGet(V_m), ...localGet(V_m), ...i8x16ShuffleI32x4(3, 2, 1, 0), ...localGet(V_x3), ...i32x4Mul(), ...i32x4Add(),
+      ...localGet(accVec), ...i32x4Add(), ...localSet(accVec),
     ];
 
     const epilogueRow = (accLocal: number, rowOffBytes: number): number[] =>
@@ -2838,9 +2845,15 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
           ];
 
     return wrapBody([
-      2,
-      31, I32,
+      3,
+      16, I32,
       5, I64,
+      16, V128,
+      // Pre-load constant sign vectors and zero vector once per call
+      ...v128ConstI32x4(-1, 1, 1, -1), ...localSet(V_s1),
+      ...v128ConstI32x4(-1, -1, 1, 1), ...localSet(V_s2),
+      ...v128ConstI32x4(-1, 1, -1, 1), ...localSet(V_s3),
+      ...v128ConstI32x4(0, 0, 0, 0), ...localSet(V_zero),
       // gRows = rows >> 2
       ...localGet(7), ...i32Const(2), 0x76, ...localSet(L_gRows),
       ...i32Const(0), ...localSet(L_rg),
@@ -2861,8 +2874,8 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
                 ...localGet(2), ...localGet(L_grp), ...i32Const(48), 0x6c, 0x6a, ...localSet(L_iTile),
                 ...localGet(3), ...localGet(L_grp), ...i32Const(4), 0x74, 0x6a, ...localSet(L_qTile),
                 ...localGet(5), ...localGet(L_kc), ...i32Const(7), 0x74, 0x6a, ...localSet(L_xBase),
-                ...i32Const(0), ...localTee(L_sa0), ...localTee(L_sa1), ...localTee(L_sa2), ...localSet(L_sa3),
-                ...i32Const(0), ...localTee(L_sb0), ...localTee(L_sb1), ...localTee(L_sb2), ...localSet(L_sb3),
+                ...localGet(V_zero), ...localSet(V_sa),
+                ...localGet(V_zero), ...localSet(V_sb),
                 ...i32Const(0), ...localSet(L_b),
                 0x02, 0x40,
                   0x03, 0x40,
@@ -2874,44 +2887,56 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
                     // if q0 != 0 || q1 != 0
                     ...localGet(L_q0), ...localGet(L_q1), 0x72,
                     0x04, 0x40,
-                      // Load x0..x3 from actPtr + kc*128 + b*8 (i16)
+                      // Load x0..x3 from actPtr + kc*128 + b*8 (i16) and pre-apply column signs
                       ...localGet(L_xBase), ...localGet(L_b), ...i32Const(3), 0x74, 0x6a, ...localTee(L_tmp2),
-                      ...i32Load16S(0), ...localSet(L_x0),
-                      ...localGet(L_tmp2), ...i32Load16S(2), ...localSet(L_x1),
-                      ...localGet(L_tmp2), ...i32Load16S(4), ...localSet(L_x2),
-                      ...localGet(L_tmp2), ...i32Load16S(6), ...localSet(L_x3),
-                      // Plane 0
+                      ...i32Load16S(0), ...i32x4Splat(), ...localSet(V_x0),
+                      ...localGet(L_tmp2), ...i32Load16S(2), ...i32x4Splat(), ...localGet(V_s1), ...i32x4Mul(), ...localSet(V_x1),
+                      ...localGet(L_tmp2), ...i32Load16S(4), ...i32x4Splat(), ...localGet(V_s2), ...i32x4Mul(), ...localSet(V_x2),
+                      ...localGet(L_tmp2), ...i32Load16S(6), ...i32x4Splat(), ...localGet(V_s3), ...i32x4Mul(), ...localSet(V_x3),
+                      // Plane 0: q0_a = (2 * za[o1] + za[o2]) * q0, q0_b = (2 * zb[o1] + zb[o2]) * q0
                       ...localGet(L_q0),
                       0x04, 0x40,
-                        ...localGet(L_iTile), ...localGet(L_b), 0x6a, ...i32Load8U(0), ...i32Const(2), 0x74, ...localSet(L_o1),
-                        ...localGet(L_iTile), ...localGet(L_b), 0x6a, ...i32Load8U(16), ...i32Const(2), 0x74, ...localSet(L_o2),
-                        ...emitP0Row(L_sa0, L_sb0, localGet(L_x0), negL(L_x1), negL(L_x2), negL(L_x3)),
-                        ...emitP0Row(L_sa1, L_sb1, localGet(L_x1), localGet(L_x0), localGet(L_x3), negL(L_x2)),
-                        ...emitP0Row(L_sa2, L_sb2, localGet(L_x2), negL(L_x3), localGet(L_x0), localGet(L_x1)),
-                        ...emitP0Row(L_sa3, L_sb3, localGet(L_x3), localGet(L_x2), negL(L_x1), localGet(L_x0)),
+                        ...localGet(L_iTile), ...localGet(L_b), 0x6a, ...localTee(L_tmp2),
+                        ...i32Load8U(0), ...i32Const(2), 0x74, ...localSet(L_o1),
+                        ...localGet(L_tmp2), ...i32Load8U(16), ...i32Const(2), 0x74, ...localSet(L_o2),
+                        ...localGet(L_q0), ...i32x4Splat(), ...localSet(V_q0a), // temporarily hold splat(q0)
+                        // V_p = za[o1]*2 + za[o2]; V_q0a = V_p * splat(q0)
+                        ...loadZPhiVec(0, L_o1), ...localTee(V_p), ...localGet(V_p), ...i32x4Add(),
+                        ...loadZPhiVec(0, L_o2), ...i32x4Add(),
+                        ...localGet(V_q0a), ...i32x4Mul(),
+                        // V_q0b = (zb[o1]*2 + zb[o2]) * splat(q0)
+                        ...loadZPhiVec(1, L_o1), ...localTee(V_m), ...localGet(V_m), ...i32x4Add(),
+                        ...loadZPhiVec(1, L_o2), ...i32x4Add(),
+                        ...localGet(V_q0a), ...i32x4Mul(), ...localSet(V_q0b),
+                        ...localSet(V_q0a),
+                      0x05,
+                        ...localGet(V_zero), ...localSet(V_q0a),
+                        ...localGet(V_zero), ...localSet(V_q0b),
                       0x0b,
-                      // Plane 1 (D_1 = [+1, +1, -1, -1])
+                      // Plane 1: q1_a = za[o1] * (q1 << 1), q1_b = zb[o1] * (q1 << 1)
                       ...localGet(L_q1),
                       0x04, 0x40,
                         ...localGet(L_iTile), ...localGet(L_b), 0x6a, ...i32Load8U(32), ...i32Const(2), 0x74, ...localSet(L_o1),
-                        ...localGet(L_q1), ...i32Const(1), 0x74, ...localSet(L_tmp), // q1 << 1
-                        ...negL(L_x2), ...localSet(L_dx2),
-                        ...negL(L_x3), ...localSet(L_tmp2),
-                        // x_d1 = [x0, x1, dx2=-x2, tmp2=-x3]
-                        ...emitP1Row(L_sa0, L_sb0, localGet(L_x0), negL(L_x1), localGet(L_x2), localGet(L_x3)),
-                        ...emitP1Row(L_sa1, L_sb1, localGet(L_x1), localGet(L_x0), localGet(L_tmp2), localGet(L_x2)),
-                        ...emitP1Row(L_sa2, L_sb2, localGet(L_dx2), localGet(L_x3), localGet(L_x0), localGet(L_x1)),
-                        ...emitP1Row(L_sa3, L_sb3, localGet(L_tmp2), localGet(L_dx2), negL(L_x1), localGet(L_x0)),
+                        ...localGet(L_q1), ...i32Const(1), 0x74, ...i32x4Splat(), ...localTee(V_q1a),
+                        ...loadZPhiVec(0, L_o1), ...i32x4Mul(),
+                        ...loadZPhiVec(1, L_o1), ...localGet(V_q1a), ...i32x4Mul(), ...localSet(V_q1b),
+                        ...localSet(V_q1a),
+                      0x05,
+                        ...localGet(V_zero), ...localSet(V_q1a),
+                        ...localGet(V_zero), ...localSet(V_q1b),
                       0x0b,
+                      // Fused dual-plane Hamilton accumulation for all 4 rows in parallel
+                      ...emitFusedHamAccum(V_sa, V_q0a, V_q1a),
+                      ...emitFusedHamAccum(V_sb, V_q0b, V_q1b),
                     0x0b,
                     ...localGet(L_b), ...i32Const(1), 0x6a, ...localSet(L_b),
                     0x0c, 0,
                   0x0b,
                 0x0b,
-                ...accumZPhi(L_acc0, L_sa0, L_sb0),
-                ...accumZPhi(L_acc1, L_sa1, L_sb1),
-                ...accumZPhi(L_acc2, L_sa2, L_sb2),
-                ...accumZPhi(L_acc3, L_sa3, L_sb3),
+                ...accumZPhiLane(L_acc0, 0),
+                ...accumZPhiLane(L_acc1, 1),
+                ...accumZPhiLane(L_acc2, 2),
+                ...accumZPhiLane(L_acc3, 3),
               0x0b,
               ...localGet(L_kc), ...i32Const(1), 0x6a, ...localSet(L_kc),
               ...localGet(L_grp), ...i32Const(1), 0x6a, ...localSet(L_grp),
