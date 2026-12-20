@@ -4403,6 +4403,29 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         // (weight code 3 trains the experts through the E8 planes and never reads them).
         let mut skeleton = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008);
         skeleton.to_v11c(0x554F_524C_2026_0008);
+        if loaded.base.direct_readout != direct_readout {
+            return Err(format!(
+                "RESUME: {rpath} has direct_readout={}, but CLI --direct-readout={}",
+                loaded.base.direct_readout, direct_readout
+            ).into());
+        }
+        if direct_readout {
+            skeleton.header.ro_dim = ro_dim as u32;
+            skeleton.direct_readout = true;
+            skeleton.ro_proj = TernaryBitPlaneMatrix {
+                rows: 0,
+                cols: d,
+                words_per_row: wpr_d,
+                pos_bits: Vec::new(),
+                neg_bits: Vec::new(),
+                row_scale_q15: Vec::new(),
+            };
+            skeleton.vocab_rows = TernaryBitPlaneMatrix::new_deterministic(
+                vocab,
+                ro_dim,
+                0x554F_524C_2026_0008 ^ 0xE870_0002,
+            );
+        }
         if gcfg.moe_2i2i {
             let eff_ne_skel = 2 * MOE_2I_SIZE;
             skeleton.header.num_experts = eff_ne_skel as u32;

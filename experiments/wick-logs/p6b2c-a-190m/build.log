@@ -1,0 +1,3 @@
+   Compiling uor-r4-core v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/crates/uor-r4-core)
+   Compiling uor-r4-cuda-train v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/crates/uor-r4-cuda-train)
+    Finished `release` profile [optimized] target(s) in 31.48s

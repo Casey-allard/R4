@@ -1,0 +1,22 @@
+model v10 vocab 32768 | parity_probe=0x774ceab93874459c header_parity=0x774ceab93874459c
+case 0: prompt_ids=[760, 3841, 13477, 11419, 87]
+  reply(per-piece)=".\nThe first step is to be a bit of a bit. The second is the second-th-th-th-th-th-th-"
+  joint_decode_equal_prefix=true
+case 1: prompt_ids=[1421, 25, 3437, 369, 279, 6511, 314, 9338, 30, 198, 5439, 10876, 25]
+  reply(per-piece)="\n**The **Risex** is the **Risector** is the **Risory** is the **Risory**.\n\n**The **Risory** is the **Risory** is the"
+  joint_decode_equal_prefix=true
+case 2: prompt_ids=[1421, 25, 17467, 456, 279, 24740, 69, 15336, 2096, 13, 198, 5439, 10876, 25]
+  reply(per-piece)="\n**The “five”** is a **five**. The **five** is a **five**. The **five** is a **five**. The **five** is a **f"
+  joint_decode_equal_prefix=true
+case 3: prompt_ids=[1421, 25, 9357, 264, 2716, 31708, 883, 279, 9117, 13, 198, 5439, 10876, 25]
+  reply(per-piece)="\n**Title:** “I’m not a “I’m not a”** “I’m not a”\n\n**Title:** “I’m not a “I’m not a”** “I"
+  joint_decode_equal_prefix=true
+case 4: prompt_ids=[1421, 25, 220, 17, 478, 220, 17, 283, 198, 5439, 10876, 25]
+  reply(per-piece)="\n\\[\n\\]\n\n**(A)**\n\\[\n"
+  joint_decode_equal_prefix=true
+val slice: tail offsets 214..2892 (2678 tokens, 10529 chars); trainer re-encode equal=false first_diff=Some(58) reenc_len=2636
+--- val slice text (first 300 chars) ---
+<|bos|>User:
+As a prompt generator for a generative AI called "Midjourney", you will create image prompts for the AI to visualize. I will give you a concept, and you will provide a detailed prompt for Midjourney AI to generate an image.
+                            
+                            Please

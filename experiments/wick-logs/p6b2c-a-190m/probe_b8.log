@@ -1,0 +1,46 @@
+[DATA] Loaded UORT v1 stream: 656250223 tokens (header_vocab=32768, max_tok=32765, vocab=32768) in 1.06s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=STAGE-3B-R4-ON-R4 | Tier=uor-qwen4-2048 | blocks=10 d=2048 qk_dim=512 ro_dim=2048 shared=512 expert=192 experts=120 vocab=32768
+Batch=8 x Seq=512 (4096 tok/step) | Steps=10 | EvalEvery=10 | Peak AdamW LR=0.0006 | Out=/mnt/nvme2tb/claude/uor-native/runs/p6b2c-a-190m/probe_b8.uor-lut
+============================================================================
+[SPLIT] Train=654250223 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/corpus_p5_clean/tokenizer32k.json
+[RUNG 2 BASELINES] (1.35s, n=1573189) Uniform: NLL=10.397 BPB=4.455 | Unigram: NLL=7.552 BPB=3.236 | Bigram: NLL=5.235 BPB=2.243 Top1=18.16%
+[STAGE3B] layout=(3,4,3) | stride=8 (T_up=64) | avg_active_blocks=6.50/10
+[RESUME] Loaded UORL v10 /mnt/nvme2tb/claude/uor-native/runs/p6b2b-scale/p6b2b_10b_s3b_24k.uor-lut (mem_mode 10, weight_code tile4, moe_2i2i=true, run p6b2b_10b_s3b_24k, data corpus_p5_clean, prev_steps=24000, val_nll=3.6375, parity=0x2a382b68eca3bb02, start_cursor=24576000) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded Tile4 planes); AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps 10; router EMA starts fresh
+[RESUME] routed experts: the file's Tile4 B_4 v10 planes (packed_slots/g/codebooks) are the live planes; w8/deq expanded directly (no starting quantization)
+[P2C-OPT] --opt-low-state ON (uor-addr-tile4) | w_q15+m_i4+row_rms=1505.9 MiB vs FP32 AdamW=7200.0 MiB (4.78x compression)
+[P2C-SCAN] --chunk-bwd-scan ON | W=256 C=2 (2-pass exact V11-F parallel backward scan)
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=8 (grow=[0, 0, 0] sobolev=false) | null=none | grad_route=all | tc_trunk=true
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (37.75B addressable) | RESUMED q12 router + SO(2)=(23170,23170)
+[P2B] grow_steps=[0, 0, 0] sobolev=false | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=0 ramp=200 lr_mult=1.00 step0_q15=(23170,23170)
+[VAL step=   0] NLL=3.7632 (Uniform=10.397) | BPT=5.429 | est_BPB=1.612 | Serve_Top1=34.88%
+[XRAY  step=   0] embed_rms=149.0 | carrier_rms=139.2 | carrier_mean=-7.9
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=0 (0 = model default, commit bound 2048)
+[P0] turn_aligned=false | clip_norm=1 | warmup_steps=5 (v19 rule) | router_ema=true | log_every=5
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0641/0.0682/0.0379/0.0332 | b1 0.0482/0.0696/0.0344/0.0289 | b2 0.0429/0.0724/0.0351/0.0292 | b3 0.0672/0.0642/0.0524/0.0538 | b4 0.0629/0.0632/0.0499/0.0510 | b5 0.0560/0.0609/0.0471/0.0476 | b6 0.0539/0.0606/0.0456/0.0455 | b7 0.0430/0.0732/0.0340/0.0275 | b8 0.0467/0.0740/0.0342/0.0263 | b9 0.0544/0.0801/0.0378/0.0294
+[TRAIN step=   1/10] NLL=3.3919 | BPT=4.894 | Top1=37.51% | H4_alive=190.9/240 | lr=0.00012 | 12004 tok/s
+[STAGE3B step=   1] w_up_inj mean=+0.2642 rms=0.2973 max|w|=0.8711 (stride=8, T_up=64)
+[S3-P13 step=   1] s3_primary=true L_max=8 null=none grad_route=all | grad_g=9.457e-4 grad_c=3.479e-4 grad_rotor=6.349e-3 (oh=3.043e-3 wrot=5.573e-3 om_blk0=1.357e-3) grad_gate=2.225e-3
+[P0    step=   1] route_entropy mean=0.8450 min_block_step=0.7089 (1.0=uniform over 120 experts, 10 samples) | grad_norm mean=15.8540 max=15.8540 clipped=1/1 steps
+[TRAIN step=   5/10] NLL=4.3070 | BPT=6.214 | Top1=27.78% | H4_alive=192.1/240 | lr=0.00060 | 12313 tok/s
+[STAGE3B step=   5] w_up_inj mean=+0.2641 rms=0.2972 max|w|=0.8691 (stride=8, T_up=64)
+[S3-P13 step=   5] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.298e-3 grad_c=4.340e-4 grad_rotor=8.468e-3 (oh=4.079e-3 wrot=7.421e-3 om_blk0=1.812e-3) grad_gate=2.133e-3
+[P0    step=   5] route_entropy mean=0.8787 min_block_step=0.6925 (1.0=uniform over 120 experts, 40 samples) | grad_norm mean=10.1764 max=11.5265 clipped=4/4 steps
+[TRAIN step=  10/10] NLL=3.1279 | BPT=4.513 | Top1=42.64% | H4_alive=195.2/240 | lr=0.00002 | 12352 tok/s
+[STAGE3B step=  10] w_up_inj mean=+0.2641 rms=0.2972 max|w|=0.8691 (stride=8, T_up=64)
+[S3-P13 step=  10] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.381e-3 grad_c=4.557e-4 grad_rotor=9.026e-3 (oh=4.140e-3 wrot=8.021e-3 om_blk0=1.958e-3) grad_gate=2.027e-3
+[P0    step=  10] route_entropy mean=0.8823 min_block_step=0.6951 (1.0=uniform over 120 experts, 50 samples) | grad_norm mean=9.2001 max=10.2497 clipped=5/5 steps
+[VAL   step=  10/10] NLL=3.7595 | BPT=5.424 | est_BPB=1.611 (vs Uni=-1.625, Bi=-0.632) | Serve_Top1=34.74% (n=26144)
+[XRAY  step=  10] embed_rms=149.0 | carrier_rms=141.5 | carrier_mean=-7.9 | b9_max|hmem|=600 (sat=0.00%) | b9_max|w_conv|=0.294 | b9_max|w_sh_out|=2.000 | b9_q/k_sc=86.5/53.8 | b9_v/g_sc=114.5/2048.0 | b9_up_sc=186.5 | b9_dn_sc=25.9 | voc_sc=51.2
+[V10] step=10 overflow_groups=0 (cumulative since start)
+[BEST  step=  10/10] New best val NLL=3.7595 (est_BPB=1.611) | weight code 7 (no export)
+[DONE TRAIN] 10 steps (0.04M tokens, next_cursor=24616960) in 4.7s (8696 train tok/s) | train NLL 3.3919 -> 3.1279 | val NLL 3.7632 -> 3.7595
+[P13-SPEED] steps=10 | 471.00 ms/step | 8696 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p6b2c-a-190m/probe_b8.uor-lut | groups: 2457600 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 9: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b2c-a-190m/probe_b8.uor-lut | 268050432 bytes | weight_code=tile4 | steps=24010 val_nll=3.7595 val_bpb=1.6108 | GPU==CPU parity=0xbbd98ab83638e83c | disk reload parity=0xbbd98ab83638e83c | overflow_groups=0 | trainer_commit=7392b1b6b2b4f71084f90026b9167ddd69da006d | mem_mode=10 (from the file) | stage3b=(3,4,3)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=8)

@@ -1,0 +1,9 @@
+[P4C-EVAL] model=p6b2c_a_10b_s3b_190m.uor-lut parity=0x774ceab93874459c pass@1=0/30 (0%) | collapse=3/5 | 21.09s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE OK] "The quick brown fox" -> "-sensitive, and the world’s most important. The most important thing is to be a bit of a b" (rep=1, bi=0.308)
+  [PROSE COLLAPSE] "What is the capital of France?" -> "\nThe capital of the capital of the capital of the capital of the capital of the capital of" (rep=1, bi=0.068)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> "\nThe first step is to be a bit of the first step. The second step is to be a bit of the se" (rep=1, bi=0.213)
+  [PROSE OK] "Write a short poem about the sea." -> "\n\n**The `main`` is a `numpy` is a `n` is a `n` is a `n` is a `n` is a `n` is a `n` is a `n" (rep=2, bi=0.276)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " a number of years of the first time.\nThe second is the second largest and largest number " (rep=1, bi=0.237)
