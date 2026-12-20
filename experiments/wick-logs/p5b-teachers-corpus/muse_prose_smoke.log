@@ -1,0 +1,3 @@
+PROSE: 
+TIMINGS: {'cache_n': 0, 'prompt_n': 165, 'prompt_ms': 111.227, 'prompt_per_token_ms': 0.6741030303030303, 'prompt_per_second': 1483.4527587726002, 'predicted_n': 160, 'predicted_ms': 2849.977, 'predicted_per_token_ms': 17.92438364779874, 'predicted_per_second': 55.78992391868426}
+99 %, 14996 MiB

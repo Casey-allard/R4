@@ -1,0 +1,33 @@
+[muse-glimmer-1.5-30b] py_binary_search: PASS 
+[muse-glimmer-1.5-30b] py_merge_intervals: PASS 
+[muse-glimmer-1.5-30b] py_unique_preserve: PASS 
+[muse-glimmer-1.5-30b] py_is_palindrome: PASS 
+[muse-glimmer-1.5-30b] py_flatten: PASS 
+[muse-glimmer-1.5-30b] py_lru_like: PASS 
+[muse-glimmer-1.5-30b] py_balanced: PASS 
+[muse-glimmer-1.5-30b] py_fib: PASS 
+[muse-glimmer-1.5-30b] py_two_sum: PASS 
+[muse-glimmer-1.5-30b] py_gcd_lcm: PASS 
+[muse-glimmer-1.5-30b] py_rle: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] py_matrix_transpose: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] py_anagrams: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] py_quicksort: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] py_word_count: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] py_max_subarray: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] rs_sum_squares: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] rs_gcd: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] rs_is_prime: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] rs_reverse_words: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] rs_unique_sorted: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] rs_binary_search: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] rs_fib: FAIL HTTP Error 503: Service Unavailable
+[muse-glimmer-1.5-30b] rs_max_subarray: FAIL <urlopen error [Errno 111] Connection refused>
+[muse-glimmer-1.5-30b] js_unique: FAIL <urlopen error [Errno 111] Connection refused>
+[muse-glimmer-1.5-30b] js_chunk: FAIL <urlopen error [Errno 111] Connection refused>
+[muse-glimmer-1.5-30b] js_flatten: FAIL <urlopen error [Errno 111] Connection refused>
+[muse-glimmer-1.5-30b] js_debounce_like: FAIL <urlopen error [Errno 111] Connection refused>
+[muse-glimmer-1.5-30b] js_binary_search: FAIL <urlopen error [Errno 111] Connection refused>
+[muse-glimmer-1.5-30b] js_is_balanced: FAIL <urlopen error [Errno 111] Connection refused>
+[muse-glimmer-1.5-30b] js_merge_intervals: FAIL <urlopen error [Errno 111] Connection refused>
+[muse-glimmer-1.5-30b] js_memoize: FAIL <urlopen error [Errno 111] Connection refused>
+[SEED-DONE] teacher=muse-glimmer-1.5-30b passed=10/32 wall=122.5s out=/mnt/nvme2tb/claude/uor-native/data/corpus_p5_raw/teacher_seed_muse.jsonl

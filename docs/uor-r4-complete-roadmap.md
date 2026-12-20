@@ -247,6 +247,12 @@ The browser's `2–4 GB` WASM/WebGPU limit is a **RAM/buffer cap**, not a storag
     - `tc_readout_grad_voc_kernel`: **`7.83 ms/step → 7.07 ms/step` (`1.11×`)**.
   - **Unloaded `wick` RTX 4090 throughput (`P4B-All5-32K` exact flags, `V=32,768`, `L=8`, `UORD`, `MTP=3`, `CSR topk=8`):** **`22,838 → 42,536 tok/s` avg (`1.86×`, `288.88 ms/step`) / `44,991 tok/s` steady-state (`1.97×`, `273.1 ms/step`)**, `0x353d08551a4aff2c` exact, `overflow_groups=0`, `AR 192/192` exact; `4k` `L=8` steady-state **`46,617 tok/s`** (`0xca043a41be1b10ab` exact).
   - **Gates:** `[G-P5A-TC-READOUT]` `pred_mism=0, cos=1.000000, dl_rel<=3.01e-7`, `[G-P5A-TC-GRADVOC]` `grad_voc rel=1.843e-4, bias=0.000e0`, `[G-P5A-ROUTER-GRAD-BKT]` `grad_r1/r2=0.000e0`, `uor-r4-core` `137/137`, `r1-zero` exact (`0xbee16f5a6dd04a4d`, `val_nll=2.3175`). *(Audited by `r4-verifier-auditor`: **`PASS WITH NITS`**, all nits resolved.)*
+- **P5-B [`VERIFIED & PASSED` ([REPORT.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/experiments/wick-logs/p5b-teachers-corpus/REPORT.md))]:**
+  - **Both Dec 2026 Apache-2.0 frontier teachers live-verified on `wick` RTX 4090 (`llama.cpp` `1.2.0-dev` CUDA `13.1/sm_89`):**
+    - **`Qwen/Qwen4-35B-A3B` (`UD-IQ4_XS`, `-ot "per_layer_token_embd.weight=CPU"`):** `19,434 MiB` VRAM, **`2,337.5 tok/s` prefill / `149.1 tok/s` decode**, **`31/32` (`96.9%`)** compiler-verified Python/Rust/JS PASS (`38.7s`).
+    - **`meta-models/Muse-Glimmer-1.5-30B` (`INT4-Q4_K`, `reasoning_effort="low"`):** `14,996 MiB` VRAM, **`1,732.0 tok/s` prefill / `55.4 tok/s` decode**, **`30/31` (`96.8%`)** compiler-verified PASS.
+  - **Shared `qwen4_prefix32k.json` (`0..32,763` exact Qwen4 IDs, specials `32764..32767`, TS `ByteLevelBpeTokenizer` round-trip `True`):** `94.0%` full-vocab token coverage (`96.6%` at `49k`, `97.8%` at `65k`); naive split `d_nll=+0.8323`, locking **Option A** (full-`248k` undistorted `Qwen4` `0.7884 BPB` + byte-aligned prefix-tree marginalization).
+  - **Clean `corpus_p5_clean/` (`656.25M` tokens, `914,619` dedup docs, `3.8003 B/tok`, `2.30M` disjoint val, `banned_hits=0`):** `29.09%` `FineWeb-Edu` (`int_score>=3`), `28.51%` cleaned DeepSeek ZFS `answer` turns (`reasoning` stripped), `18.36%` `OpenCodeInstruct` (`avg_test_score>=0.99`), `17.21%` `Cosmopedia-v2`, `6.83%` `Magicoder-OSS-Instruct-75K`, + `63` compiler-verified teacher seeds. Ready for **P5-C** (Option-A `Qwen4` `UORD` exporter + `d=768/1024` trunk + sustained `R4-Core-v1` run).
 
 ---
 

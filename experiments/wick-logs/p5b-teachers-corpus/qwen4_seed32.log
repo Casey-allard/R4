@@ -1,0 +1,42 @@
+[qwen4-35b-a3b] py_binary_search: PASS 
+[qwen4-35b-a3b] py_merge_intervals: PASS 
+[qwen4-35b-a3b] py_unique_preserve: PASS 
+[qwen4-35b-a3b] py_is_palindrome: PASS 
+[qwen4-35b-a3b] py_flatten: PASS 
+[qwen4-35b-a3b] py_lru_like: PASS 
+[qwen4-35b-a3b] py_balanced: PASS 
+[qwen4-35b-a3b] py_fib: PASS 
+[qwen4-35b-a3b] py_two_sum: PASS 
+[qwen4-35b-a3b] py_gcd_lcm: PASS 
+[qwen4-35b-a3b] py_rle: PASS 
+[qwen4-35b-a3b] py_matrix_transpose: PASS 
+[qwen4-35b-a3b] py_anagrams: PASS 
+[qwen4-35b-a3b] py_quicksort: PASS 
+[qwen4-35b-a3b] py_word_count: PASS 
+[qwen4-35b-a3b] py_max_subarray: PASS 
+[qwen4-35b-a3b] rs_sum_squares: PASS 
+[qwen4-35b-a3b] rs_gcd: PASS 
+[qwen4-35b-a3b] rs_is_prime: PASS 
+[qwen4-35b-a3b] rs_reverse_words: PASS 
+[qwen4-35b-a3b] rs_unique_sorted: PASS 
+[qwen4-35b-a3b] rs_binary_search: PASS 
+[qwen4-35b-a3b] rs_fib: PASS 
+[qwen4-35b-a3b] rs_max_subarray: PASS 
+[qwen4-35b-a3b] js_unique: PASS 
+[qwen4-35b-a3b] js_chunk: PASS 
+[qwen4-35b-a3b] js_flatten: PASS 
+[qwen4-35b-a3b] js_debounce_like: FAIL generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: [Object: null prototype] { '1': [ 'a', 'c' ], '2': [ 'bb' ] },
+  expected: { '1': [ 'a', 'c' ], '2': [ 'bb' ] },
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.4
+
+[qwen4-35b-a3b] js_binary_search: PASS 
+[qwen4-35b-a3b] js_is_balanced: PASS 
+[qwen4-35b-a3b] js_merge_intervals: PASS 
+[qwen4-35b-a3b] js_memoize: PASS 
+[SEED-DONE] teacher=qwen4-35b-a3b passed=31/32 wall=38.7s out=/mnt/nvme2tb/claude/uor-native/data/corpus_p5_raw/teacher_seed_qwen4.jsonl

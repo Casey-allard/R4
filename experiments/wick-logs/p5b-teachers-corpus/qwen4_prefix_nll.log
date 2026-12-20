@@ -1,0 +1,8 @@
+QWEN4 2048-tok prefill: 2048 toks in 884.5ms (2315.5 tok/s) | server_timings={'cache_n': 0, 'prompt_n': 2048, 'prompt_ms': 876.146, 'prompt_per_token_ms': 0.4278056640625, 'prompt_per_second': 2337.5099583859314, 'predicted_n': 1, 'predicted_ms': 0.001, 'predicted_per_token_ms': 0.0, 'predicted_per_second': 0.0}
+SAMPLE0 llama_full_len=219 pref32k_len=247 full_lt_32764=199/219 (90.9%)
+FIRST 15 full: [760, 21316, 20817, 198, 2381, 660, 279, 2854, 11, 28304, 321, 24784, 303, 20817, 12555]
+FIRST 15 pref: [760, 21316, 20817, 198, 2381, 660, 279, 2854, 11, 28304, 321, 24784, 303, 20817, 12555]
+EXACT ID MATCH (first 15): 15/15
+QWEN4 NLL (full 248k):   avg_nll=2.5253 (top64_hit=109/120) | est_bpb=0.7884
+QWEN4 NLL (prefix 32k):  avg_nll=3.3576 (top64_hit=105/120) | est_bpb=1.1445
+DELTA (pref32k - full):  d_nll=+0.8323

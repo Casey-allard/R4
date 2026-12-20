@@ -1,0 +1,89 @@
+=== SAMPLE 1 [prose_fineweb_edu] ===
+The events that occur with major brain injuries and head trauma may be very similar to a rare but devastating ocean-related disaster. The initial trauma is the first insult to the brain, but what happens in the hours and days afterward may be even worse.
+Much like the weather-related tsunamis, these large waves of depolarizations spread slowly but persistently throughout the brain, causing widespread brain dysfunction.
+Neurological events called “brain tsunamis” occur several days after severe h
+
+=== SAMPLE 2 [code_opencode] ===
+User:
+You are given a dictionary `word_count` representing the frequency of words in a text, where each key is a word and each value is the number of occurrences of that word. Implement a function `top_n_words` that accepts this dictionary and an integer `n` as parameters. The function should return a list of the `n` most frequent words, sorted in descending order by frequency. In the event of a tie in frequency, the words should be sorted alphabetically. 
+
+**Input:**
+- A dictionary `word_count`
+
+=== SAMPLE 3 [deepseek_clean_chat] ===
+User:
+bsp2 profile 8 18
+[0.000000 1.900000]  # Topmost point
+[-0.200000 1.800000]
+[-0.400000 1.700000]  # Tapering to a narrow tip
+[-0.700000 1.600000]  # End of the third layer
+[-0.800000 1.400000]
+[-0.700000 1.200000]  # Start of the third large segment
+[-0.500000 1.000000]  # End of the second layer
+[-0.600000 0.800000]
+[-0.500000 0.600000]  # Start of the second large segment
+[-0.300000 0.400000]  # End of the first layer
+[-0.400000 0.200000]
+[-0.300000 0.000000]  # Start of the first large
+
+=== SAMPLE 4 [code_magicoder] ===
+User:
+You are tasked with implementing a class that manages a search operation and handles the cancellation of the search task. The class should utilize the Observer pattern to listen for a specific notification and cancel the ongoing search task when the notification is received.
+
+Your task is to complete the implementation of the `SearchManager` class in Swift. The class should have the following functionalities:
+
+1. Register an observer for the notification named `.SearchShouldEnd` using the
+
+=== SAMPLE 5 [prose_cosmopedia] ===
+Welcome to the fascinating world of Human-Computer Interaction! Have you ever stopped to think about how you use your computer, tablet, or smartphone? How do these devices seem to know exactly what you want them to do, and how can you get them to do it? Well, that's all thanks to something called Human-Computer Interaction, or HCI for short.
+
+Imagine you're trying to bake cookies but don't have a recipe book. You might guess which ingredients to mix together and how long to cook them, but chance
+
+=== SAMPLE 6 [prose_fineweb_edu] ===
+The events that occur with major brain injuries and head trauma may be very similar to a rare but devastating ocean-related disaster. The initial trauma is the first insult to the brain, but what happens in the hours and days afterward may be even worse.
+Much like the weather-related tsunamis, these large waves of depolarizations spread slowly but persistently throughout the brain, causing widespread brain dysfunction.
+Neurological events called “brain tsunamis” occur several days after severe h
+
+=== SAMPLE 7 [code_opencode] ===
+User:
+You are given a dictionary `word_count` representing the frequency of words in a text, where each key is a word and each value is the number of occurrences of that word. Implement a function `top_n_words` that accepts this dictionary and an integer `n` as parameters. The function should return a list of the `n` most frequent words, sorted in descending order by frequency. In the event of a tie in frequency, the words should be sorted alphabetically. 
+
+**Input:**
+- A dictionary `word_count`
+
+=== SAMPLE 8 [deepseek_clean_chat] ===
+User:
+bsp2 profile 8 18
+[0.000000 1.900000]  # Topmost point
+[-0.200000 1.800000]
+[-0.400000 1.700000]  # Tapering to a narrow tip
+[-0.700000 1.600000]  # End of the third layer
+[-0.800000 1.400000]
+[-0.700000 1.200000]  # Start of the third large segment
+[-0.500000 1.000000]  # End of the second layer
+[-0.600000 0.800000]
+[-0.500000 0.600000]  # Start of the second large segment
+[-0.300000 0.400000]  # End of the first layer
+[-0.400000 0.200000]
+[-0.300000 0.000000]  # Start of the first large
+
+=== SAMPLE 9 [code_magicoder] ===
+User:
+You are tasked with implementing a class that manages a search operation and handles the cancellation of the search task. The class should utilize the Observer pattern to listen for a specific notification and cancel the ongoing search task when the notification is received.
+
+Your task is to complete the implementation of the `SearchManager` class in Swift. The class should have the following functionalities:
+
+1. Register an observer for the notification named `.SearchShouldEnd` using the
+
+=== SAMPLE 10 [code_opencode] ===
+User:
+You are given an integer `limit`. Your task is to write a function `find_largest_prime_number(limit)` that returns the largest prime number less than or equal to `limit`. If no prime number exists within the given limit, the function should return `None`. Your solution should be efficient.
+
+**Input:**
+- An integer `limit` (0 ≤ limit ≤ 10^6)
+
+**Output:**
+- Return the largest prime number less than or equal to `limit`, or `None` if no such prime exists.
+
+**Sample Input and Output:**
+- Input:

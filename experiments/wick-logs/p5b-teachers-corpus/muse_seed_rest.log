@@ -1,0 +1,28 @@
+[muse] py_rle: PASS 
+[muse] py_anagrams: PASS 
+[muse] py_quicksort: PASS 
+[muse] py_word_count: PASS 
+[muse] py_max_subarray: PASS 
+[muse] rs_sum_squares: PASS 
+[muse] rs_gcd: PASS 
+[muse] rs_is_prime: PASS 
+[muse] rs_reverse_words: PASS 
+[muse] rs_unique_sorted: PASS 
+[muse] rs_binary_search: PASS 
+[muse] rs_fib: PASS 
+[muse] rs_max_subarray: FAIL 
+thread 'main' (2523357) panicked at /tmp/tmpe725r1r6/sol.rs:17:13:
+assertion `left == right` failed
+  left: Some(4)
+ right: Some(6)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+[muse] js_unique: PASS 
+[muse] js_chunk: PASS 
+[muse] js_flatten: PASS 
+[muse] js_debounce_like: PASS 
+[muse] js_binary_search: PASS 
+[muse] js_is_balanced: PASS 
+[muse] js_merge_intervals: PASS 
+[muse] js_memoize: PASS 
+[MUSE-REST] 20/21 passed

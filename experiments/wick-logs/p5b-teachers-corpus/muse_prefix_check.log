@@ -1,0 +1,7 @@
+Full muse vocab: 202048
+prefix=32768: kept_merges=61650 | full_tok=3803 (4.51 B/tok) | pref_tok=4301 (3.99 B/tok) | full_in_lim=87.8% | roundtrip=True
+prefix=49152: kept_merges=95710 | full_tok=3803 (4.51 B/tok) | pref_tok=4157 (4.13 B/tok) | full_in_lim=91.0% | roundtrip=True
+prefix=65535: kept_merges=131152 | full_tok=3803 (4.51 B/tok) | pref_tok=4054 (4.23 B/tok) | full_in_lim=93.2% | roundtrip=True
+MUSE CLEAN ANSWER: 'Prime numbers are the foundation of many public-key cryptosystems because they are easy to multiply but extremely hard to factor. RSA, for example, relies on a large composite number whose two prime factors are kept secret, making decryption possible only for the key holder. Primes also underpin Diffie-Hellman key exchange and elliptic-curve cryptography, where their mathematical properties ensure security against unauthorized access.'
+MUSE REASONING LEN: 99
+MUSE TIMINGS: {'cache_n': 0, 'prompt_n': 171, 'prompt_ms': 98.73, 'prompt_per_token_ms': 0.5773684210526316, 'prompt_per_second': 1731.996353691887, 'predicted_n': 109, 'predicted_ms': 1948.924, 'predicted_per_token_ms': 18.04559259259259, 'predicted_per_second': 55.4151932040449}

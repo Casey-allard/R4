@@ -1,0 +1,19 @@
+[P5-CORPUS] 1/5 Clean DeepSeek ZFS answers (STRICTLY dropping reasoning)...
+[P5-CORPUS] 2/5 FineWeb-Edu clean prose (int_score >= 3)...
+[P5-CORPUS] 3/5 Cosmopedia-v2 textbooks...
+[P5-CORPUS] 4/5 Clean code (OpenCodeInstruct + Magicoder + The Stack Smol XS)...
+[P5-CORPUS] 5/5 Compiler-verified teacher seed...
+[P5-CORPUS] Collected 914,619 deduplicated clean docs: {'deepseek_clean_chat': 220000, 'prose_fineweb_edu': 220000, 'prose_cosmopedia': 140000, 'code_opencode': 260000, 'code_magicoder': 74556, 'teacher_seed': 63}
+[P5-CORPUS] Loading existing tokenizer: /mnt/nvme2tb/claude/uor-native/teachers/tokenizers/qwen4_prefix32k.json
+[P5-CORPUS] Using vocab_size=32768, bos_id=32764, eos_id=32765
+corpus_p5_clean vocab_size=32768 seed=202605 banned_hits=0
+docs total=914619 train=911381 val=3238
+tokens total=656250223 train=653954293 (active=515635659) val=2295930 (active=1804805)
+bytes_per_token=3.8003 total_raw_bytes=2493954858
+train_lang_tokens code_magicoder=44661521(6.83%) code_opencode=120065116(18.36%) deepseek_clean_chat=186433796(28.51%) prose_cosmopedia=112557574(17.21%) prose_fineweb_edu=190224133(29.09%) teacher_seed=12153(0.00%)
+train.tokens.u16 bytes=1312500510 sha256=f2c547085e963a33262e7a8a368633f08adb48c694093dea5b51fbc76e2b7cdd
+train.mask.u8 bytes=656250287 sha256=4ea1eb1775234df05c9d9282a33084fbb03e20cfddc9edb6529a43efac41fbc8
+tokenizer32k.json bytes=2269396 sha256=024cfb19cbd9dbc0ce0f4a7f991e2a18d5ce00c3da9d717b60d3dad69c20a0de
+disjoint_val=true val_tail_gte_2m=true
+
+[P5-CORPUS] DONE in 887.7s
