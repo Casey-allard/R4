@@ -19,6 +19,7 @@ import {
   CSR_READOUT_VERSION,
   MTP_VERSION,
   UORL_V10_FLAG_CSR_READOUT,
+  UORL_V10_FLAG_DIRECT_READOUT,
   UORL_V10_FLAG_MTP,
   UORL_V10_FLAG_MEM_MODE,
   UORL_V10_FLAG_S3_PRIMARY,
@@ -1345,10 +1346,10 @@ test('S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 
     /gate_s3_q10/
   );
   expectReject(
-    'unknown flag bit 16',
+    'unknown flag bit 17',
     (c) => {
       const dv = new DataView(c.buffer);
-      dv.setUint32(80, dv.getUint32(80, true) | (1 << 16), true);
+      dv.setUint32(80, dv.getUint32(80, true) | (1 << 17), true);
     },
     /unknown flags/
   );
@@ -2755,4 +2756,92 @@ test('P4-D WASM SIMD128: penalized CSR fast path, in-WASM greedyDecodeExact, and
     if (winW.length > 16) winW.shift();
     if (winR.length > 16) winR.shift();
   }
+});
+
+test('Direct readout (UORL_V10_FLAG_DIRECT_READOUT): round-trips, rejects roDim != dModel, and WASM SIMD128 === JS scalar (single + MTP batch4)', () => {
+  const base = buildSyntheticV10ModelBytes({ embedTokenizer: true });
+  const srcBytes = base.bytes;
+  const parsedBase = parseUorlV2Model(srcBytes, { mountWasmSimd: false });
+  assert.equal(parsedBase.header.roDim, parsedBase.header.dModel);
+
+  // Build a direct-readout variant (omits roProj) via serializeUorlV10Model
+  const directSrc = {
+    ...parsedBase,
+    directReadout: true,
+    roProj: {
+      rows: 0,
+      cols: parsedBase.header.dModel,
+      wordsPerRow: Math.ceil(parsedBase.header.dModel / 64),
+      posU32: new Uint32Array(0),
+      negU32: new Uint32Array(0),
+      rowScaleQ15: new Int16Array(0),
+    },
+  };
+  const directBytes = serializeUorlV10Model(directSrc);
+  const roProjBytes =
+    parsedBase.header.roDim *
+    (2 * Math.ceil(parsedBase.header.dModel / 64) * 8 + 2);
+  const mWasm = parseUorlV2Model(directBytes, { mountWasmSimd: true });
+  const mRef = parseUorlV2Model(directBytes, { mountWasmSimd: false });
+  assert.equal(parsedBase.v10Ext!.bodyBytes - mWasm.v10Ext!.bodyBytes, roProjBytes);
+  assert.equal(mWasm.directReadout, true);
+  assert.equal(mWasm.v10Ext?.directReadout, true);
+  assert.notEqual((mWasm.v10Ext?.flags ?? 0) & UORL_V10_FLAG_DIRECT_READOUT, 0);
+  assert.equal(mWasm.roProj.rows, 0);
+  assert.ok(mWasm.fullWasmEngine, 'directReadout model must mount fullWasmEngine');
+
+  // Verify rejection when roDim != dModel with UORL_V10_FLAG_DIRECT_READOUT set
+  const badBytes = directBytes.slice();
+  const badDv = new DataView(badBytes.buffer, badBytes.byteOffset, badBytes.byteLength);
+  badDv.setUint32(36, 32, true); // ro_dim = 32 != d_model = 64
+  assert.throws(() => parseUorlV2Model(badBytes, { mountWasmSimd: false }), /direct_readout/i);
+
+  // Single-token WASM SIMD128 === JS scalar BigInt parity
+  const stW = new UorlV2RuntimeState(mWasm.header);
+  const stR = new UorlV2RuntimeState(mRef.header);
+  let tW = 3;
+  let tR = 3;
+  const refToks: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    tW = forwardStepExactUorlV2(mWasm, stW, tW, i < 10, false);
+    tR = forwardStepExactUorlV2(mRef, stR, tR, i < 10, true);
+    assert.equal(tW, tR, `directReadout single-step mismatch at i=${i}`);
+    refToks.push(tR);
+  }
+  assert.deepEqual(Array.from(stW.carrier), Array.from(stR.carrier));
+
+  // Verify with MTP + batch4 (FN_FORWARD_BATCH4 directReadout branch!)
+  const d = parsedBase.header.dModel;
+  const ro = parsedBase.header.roDim;
+  const directMtpBytes = serializeUorlV10Model({
+    ...directSrc,
+    mtp: {
+      version: MTP_VERSION,
+      numHeads: 3,
+      roDim: ro,
+      dModel: d,
+      proj: [0, 1, 2].map(() => ({
+        rows: ro,
+        cols: d,
+        wordsPerRow: Math.ceil(d / 64),
+        posU32: parsedBase.roProj.posU32.slice(),
+        negU32: parsedBase.roProj.negU32.slice(),
+        rowScaleQ15: parsedBase.roProj.rowScaleQ15.slice(),
+      })),
+    },
+  });
+  const mMtpW = parseUorlV2Model(directMtpBytes, { mountWasmSimd: true });
+  const mMtpR = parseUorlV2Model(directMtpBytes, { mountWasmSimd: false });
+  const stSeq = new UorlV2RuntimeState(mMtpR.header);
+  let cur = 3;
+  const seqToks: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    cur = forwardStepExactUorlV2(mMtpR, stSeq, cur, true, true);
+    seqToks.push(cur);
+  }
+  const stSp = new UorlV2RuntimeState(mMtpW.header);
+  const sp = mMtpW.fullWasmEngine!.speculativeGenerateExact(stSp, 3, 20, { preferBatch4: true });
+  mMtpW.fullWasmEngine!.flushState(stSp);
+  assert.deepEqual(sp.tokens, seqToks, 'directReadout MTP batch4 != scalar BigInt!');
+  assert.deepEqual(Array.from(stSp.carrier), Array.from(stSeq.carrier));
 });

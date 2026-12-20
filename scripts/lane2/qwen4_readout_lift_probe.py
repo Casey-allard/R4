@@ -167,14 +167,12 @@ def main() -> int:
     eval_logits(fp_ref, ref_top1, tgts, "FP32 Qwen4 reference")
     eval_logits(l_deq, ref_top1, tgts, "Q6_K dequant (sanity)")
 
-    # Center & SVD of W (randomized truncated SVD via gram of sample/power iter for speed!)
-    print("[PROBE] Computing randomized SVD of output.weight [32764, 2048]...")
-    rng = np.random.default_rng(42)
+    # Exact Eckart-Young PCA/SVD basis via symmetric Gram eigendecomposition of output.weight
+    print("[PROBE] Computing exact Gram eigendecomposition of output.weight [32764, 2048]...")
     G = W.T @ W  # [2048, 2048] exact symmetric PSD!
     eigvals, eigvecs = np.linalg.eigh(G)
     order = np.argsort(eigvals)[::-1]
     V_orth = eigvecs[:, order].astype(np.float32)  # [2048, 2048]
-    _ = rng
 
     # Z/256Z ternary readout comparison across ro_dim = 256, 512, 2048
     for ro_dim in (256, 512, 2048):

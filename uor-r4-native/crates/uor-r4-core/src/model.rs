@@ -631,6 +631,9 @@ pub struct UorlV2Model {
     pub csr_readout: Option<crate::p3_csr_distill::CsrReadoutParams>,
     /// Optional Phase 3 / P3-C Multi-Token Prediction heads (`V10_FLAG_MTP`, `γ = 1 + num_heads`).
     pub mtp: Option<crate::p3c_mtp_rlvr::MtpParams>,
+    /// Phase 6B direct readout (`V10_FLAG_DIRECT_READOUT`): skips `ro_proj` and feeds final
+    /// `rms_norm + encode_int4` directly into `vocab_rows` / `csr_readout` (`ro_dim == d_model`).
+    pub direct_readout: bool,
 }
 
 fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16) -> TernaryBitPlaneMatrix {
@@ -775,6 +778,7 @@ impl UorlV2Model {
             moe_2i2i: None,
             csr_readout: None,
             mtp: None,
+            direct_readout: false,
         }
     }
 
@@ -783,6 +787,16 @@ impl UorlV2Model {
         header: &UorlV2Header,
         include_routed_experts: bool,
         v11_gate_rows: usize,
+    ) -> usize {
+        Self::core_body_byte_len_ex(header, include_routed_experts, v11_gate_rows, false)
+    }
+
+    /// Exact byte length written by `write_body` with optional `direct_readout` (omits `ro_proj`).
+    pub fn core_body_byte_len_ex(
+        header: &UorlV2Header,
+        include_routed_experts: bool,
+        v11_gate_rows: usize,
+        direct_readout: bool,
     ) -> usize {
         let nb = header.num_blocks as usize;
         let d = header.d_model as usize;
@@ -816,7 +830,8 @@ impl UorlV2Model {
         if include_routed_experts {
             blk_bytes += ne * (bp(inter, d) + bp(d, inter));
         }
-        2 * vocab * d + nb * blk_bytes + bp(ro_dim, d) + bp(vocab, ro_dim) + 2 * vocab
+        let ro_bytes = if direct_readout { 0 } else { bp(ro_dim, d) };
+        2 * vocab * d + nb * blk_bytes + ro_bytes + bp(vocab, ro_dim) + 2 * vocab
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -857,7 +872,9 @@ impl UorlV2Model {
                 }
             }
         }
-        write_bitplane(out, &self.ro_proj);
+        if !self.direct_readout {
+            write_bitplane(out, &self.ro_proj);
+        }
         write_bitplane(out, &self.vocab_rows);
         write_i16_slice(out, &self.vocab_bias_q8);
     }
@@ -877,8 +894,19 @@ impl UorlV2Model {
         pos_io: &mut usize,
         include_routed_experts: bool,
     ) -> Result<Self, String> {
+        Self::read_body_ex(header, bytes, pos_io, include_routed_experts, false)
+    }
+
+    /// Reads the body with optional `direct_readout` (`V10_FLAG_DIRECT_READOUT`: `ro_proj` omitted).
+    pub fn read_body_ex(
+        header: UorlV2Header,
+        bytes: &[u8],
+        pos_io: &mut usize,
+        include_routed_experts: bool,
+        direct_readout: bool,
+    ) -> Result<Self, String> {
         let (start, shm) = (*pos_io, header.sh_modes as usize);
-        let model = Self::read_body_rows(header.clone(), bytes, pos_io, include_routed_experts, 0)?;
+        let model = Self::read_body_rows(header.clone(), bytes, pos_io, include_routed_experts, 0, direct_readout)?;
         if shm != ASSOC_MODES_V11B || header.version < UORL_V6_VERSION {
             return Ok(model);
         }
@@ -889,12 +917,12 @@ impl UorlV2Model {
         let gate_bytes = nb * nh * row_bytes;
         if gate_bytes > 0 && bytes.len() - *pos_io == gate_bytes {
             *pos_io = start;
-            return Self::read_body_rows(header, bytes, pos_io, include_routed_experts, nh);
+            return Self::read_body_rows(header, bytes, pos_io, include_routed_experts, nh, direct_readout);
         }
         let qk_bytes = nb * nh * shm * row_bytes;
         if qk_bytes > 0 && bytes.len() - *pos_io == qk_bytes {
             *pos_io = start;
-            return Self::read_body_rows(header, bytes, pos_io, include_routed_experts, nh * shm);
+            return Self::read_body_rows(header, bytes, pos_io, include_routed_experts, nh * shm, direct_readout);
         }
         Ok(model)
     }
@@ -907,6 +935,7 @@ impl UorlV2Model {
         pos_io: &mut usize,
         include_routed_experts: bool,
         v11_gate_rows: usize,
+        direct_readout: bool,
     ) -> Result<Self, String> {
         let mut pos = *pos_io;
         let nb = header.num_blocks as usize;
@@ -994,7 +1023,18 @@ impl UorlV2Model {
                 experts_down,
             });
         }
-        let ro_proj = read_bitplane(bytes, &mut pos, ro_dim, d)?;
+        let ro_proj = if direct_readout {
+            TernaryBitPlaneMatrix {
+                rows: 0,
+                cols: d,
+                words_per_row: (d + 63) / 64,
+                pos_bits: Vec::new(),
+                neg_bits: Vec::new(),
+                row_scale_q15: Vec::new(),
+            }
+        } else {
+            read_bitplane(bytes, &mut pos, ro_dim, d)?
+        };
         let vocab_rows = read_bitplane(bytes, &mut pos, vocab, ro_dim)?;
         let vocab_bias_q8 = read_i16_vec(bytes, &mut pos, vocab)?;
         *pos_io = pos;
@@ -1011,6 +1051,7 @@ impl UorlV2Model {
             moe_2i2i: None,
             csr_readout: None,
             mtp: None,
+            direct_readout,
         })
     }
 
@@ -1632,12 +1673,18 @@ pub fn forward_backbone_with<E: RoutedExperts>(
         }
     }
 
-    // 3. Final RMSNorm -> 3-Plane INT4 -> Readout Bottleneck (d -> ro_dim) -> RMSNorm -> 3-Plane INT4
+    // 3. Final RMSNorm -> 3-Plane INT4 -> Readout Bottleneck (or direct bypass when `direct_readout` is set)
     rms_norm_q8(&state.carrier, &mut state.normed);
     encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
-    matvec_int4_q8_clamped(&model.ro_proj, &state.act_pos, &state.act_neg, &mut state.ro_vec[..ro_dim]);
-    rms_norm_q8(&state.ro_vec, &mut state.ro_normed);
-    encode_int4_bitplane(&state.ro_normed, &mut state.ro_pos, &mut state.ro_neg);
+    if model.direct_readout {
+        let planes = 3 * ((d + 63) / 64);
+        state.ro_pos[..planes].copy_from_slice(&state.act_pos[..planes]);
+        state.ro_neg[..planes].copy_from_slice(&state.act_neg[..planes]);
+    } else {
+        matvec_int4_q8_clamped(&model.ro_proj, &state.act_pos, &state.act_neg, &mut state.ro_vec[..ro_dim]);
+        rms_norm_q8(&state.ro_vec, &mut state.ro_normed);
+        encode_int4_bitplane(&state.ro_normed, &mut state.ro_pos, &mut state.ro_neg);
+    }
 
     // 4. U(1)-Isolated Exact Clifford Object Store wired directly into emitted next-token logits (L-009!)
     let mut recalled_next: Option<u32> = None;

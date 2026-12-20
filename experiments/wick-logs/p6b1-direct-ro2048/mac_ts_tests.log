@@ -1,0 +1,27 @@
+✔ §5.1 Canonical 241x8 doubled E8 root table satisfies all E8 root axioms (1.645ms)
+✔ Gate V2 + V8: quantizeE8Group64V10 handles zero-scale, mixed-zero, overflow, and exact f32 decode (2.101875ms)
+✔ Gate V6: WasmSimd128E8Engine is bit-exact against scalar i64 (including >2^31 sums & negative shifts) (10.947791ms)
+✔ Gate V5: 6m tier E8 expert plane offsets have zero inter-plane padding and exact 97,320,960 bytes (0.167541ms)
+✔ Gate V3 + V5 + V6 + WO-04: full v10 roundtrip, parity seed, WASM==scalar 48-tok rollout, and contract suite (165.365333ms)
+✔ Gate V7: parser rejects every planted canonical-form, header, padding, EOF, and manifest defect (30.095667ms)
+✔ Full WASM SIMD128: v10 rep-penalty + multi-state swap and v8 odd wordsPerRow (192) match JS scalar bit-for-bit (113.360834ms)
+✔ Stage 3B v10 roundtrip, parity probe, and WASM==scalar 20-tok rollout (56.837959ms)
+✔ S3Primary: 2I quats_q15 and rel_class_lut match locked Rust FNV-1a 64/32 checksums (14.492833ms)
+✔ S3Primary: standalone WASM == TS BigInt exact parity over t=0..149 (Rust trace inputs) & couplingKQ15=0 (362.741625ms)
+✔ S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 140 toks, and trailer validation (334.295167ms)
+✔ HOPF2I_HAM2 (weight_code=3): 2I Z[phi] 1,080B checksums, 6m plane size, and direct WASM==BigInt (30.707541ms)
+✔ HOPF2I_HAM2 v10: standalone, +S3Primary, +Stage3B+S3Primary 140-tok parity & canonical fault rejection (337.523416ms)
+✔ Tile4 B_4: locked FNV-1a checksums, plane size (36 B/grp = 1.125 bpw), and direct WASM==BigInt (6.22075ms)
+✔ P2-D Full Stack: Tile4 + MoE 2Ix2I + S3Primary + V11-F mode 10 WASM==BigInt parity & fault rejections (180.586667ms)
+✔ P3-B CSR Readout: trailer size formula, V=4096 & V=32768 tie-breaks/recalledNext, standalone + ALL 5 Pillars WASM==BigInt & tamper rejections (227.386875ms)
+✔ P3-C MTP: trailer formula, standalone + ALL 5 Pillars+CSR+MTP round-trip, WASM==BigInt draft parity, speculative==autoregressive 32-tok & tamper rejections (89.002667ms)
+✔ P4-D WASM SIMD128: penalized CSR fast path, in-WASM greedyDecodeExact, and B=4 S3Primary wraparound rollback (87.799292ms)
+✔ Direct readout (UORL_V10_FLAG_DIRECT_READOUT): round-trips, rejects roDim != dModel, and WASM SIMD128 === JS scalar (single + MTP batch4) (49.405625ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2230.467459

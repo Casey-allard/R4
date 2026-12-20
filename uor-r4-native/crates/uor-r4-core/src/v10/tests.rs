@@ -402,7 +402,7 @@ fn v10_v7_rejects_bad_ext_fields() {
         (1usize, 2u32, "weight_code"),
         (2, 32, "group_size"),
         (3, 16, "gscale_shift"),
-        (4, 1 << 16, "flags"),
+        (4, 1 << 17, "flags"),
     ] {
         let mut b2 = b.clone();
         b2[64 + 4 * word..68 + 4 * word].copy_from_slice(&value.to_le_bytes());
@@ -926,7 +926,7 @@ fn mem_mode_rejects_unknown_misfit_and_half_set_flags() {
     assert_eq!(with(10 << 8), bad(10), "a mode without bit 7");
     assert!(matches!(with(0x80 | 6 << 8), Some(V10Error::ShapeMismatch(_))));
     assert!(matches!(with(0x80), Some(V10Error::ShapeMismatch(_))));
-    assert!(matches!(with(1 << 16), Some(V10Error::BadExtField { field: "flags", .. })));
+    assert!(matches!(with(1 << 17), Some(V10Error::BadExtField { field: "flags", .. })));
     let mut m = mode_fixture(9);
     m.base.mem_mode = 4;
     assert!(matches!(m.to_bytes(), Err(V10Error::ShapeMismatch(_))));
@@ -1141,7 +1141,7 @@ fn s3_primary_round_trips_in_v10_and_rejects_bad_trailer() {
 
     // Unknown flag bit remains rejected
     let mut bad_flag = bytes.clone();
-    let uf = flags_of(&bad_flag) | (1 << 16);
+    let uf = flags_of(&bad_flag) | (1 << 17);
     bad_flag[80..84].copy_from_slice(&uf.to_le_bytes());
     assert!(matches!(
         UorlV10Model::from_bytes(&bad_flag),
@@ -2162,6 +2162,174 @@ fn d2048_nh32_sinter512_round_trips_and_steps_deterministically() {
     let mut st2 = UorlV2State::new(&back.base.header);
     for (i, &tok) in [3u32, 17, 42, 99, 7, 128].iter().enumerate() {
         let ph = if i < 3 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+        let (t1, l1, _) = m.forward_step(&mut st1, tok, ph, false);
+        let (t2, l2, _) = back.forward_step(&mut st2, tok, ph, false);
+        assert_eq!((t1, l1), (t2, l2));
+    }
+}
+
+#[test]
+fn direct_readout_v10_round_trips_skips_ro_proj_and_steps_deterministically() {
+    use crate::model::UorlV2State;
+    use crate::p3_csr_distill::build_csr_readout_from_vocab;
+    use crate::p3c_mtp_rlvr::MtpParams;
+    use crate::{SpeakerPhase, TernaryBitPlaneMatrix, TIER_1_5M};
+
+    let mut cfg = TIER_1_5M;
+    cfg.num_blocks = 1;
+    cfg.num_experts = 4;
+    cfg.expert_inter = 64;
+    cfg.vocab_size = 256;
+
+    let mut m_off = fixture(cfg, 0xD1EC_7001, false, None);
+    let d = m_off.base.header.d_model as usize;
+    let ro_dim = d;
+    m_off.base.header.ro_dim = ro_dim as u32;
+    m_off.base.ro_proj = TernaryBitPlaneMatrix::new_deterministic(ro_dim, d, 0xD1EC_00A0);
+    m_off.base.vocab_rows = TernaryBitPlaneMatrix::new_deterministic(256, ro_dim, 0xD1EC_00B0);
+    m_off.base.csr_readout = Some(
+        build_csr_readout_from_vocab(&m_off.base.vocab_rows, &m_off.base.vocab_bias_q8, 8, 0xD1EC_C571).unwrap(),
+    );
+    m_off.base.mtp = Some(MtpParams {
+        version: crate::p3c_mtp_rlvr::MTP_VERSION,
+        num_heads: 3,
+        ro_dim: ro_dim as u32,
+        d_model: d as u32,
+        proj: (0..3)
+            .map(|k| TernaryBitPlaneMatrix::new_deterministic(ro_dim, d, 0xD1EC_00F1 ^ (k as u64)))
+            .collect(),
+    });
+    let bytes_off = m_off.to_bytes().unwrap();
+    let back_off = UorlV10Model::from_bytes(&bytes_off).unwrap();
+    assert!(!back_off.base.direct_readout);
+    assert_eq!(back_off.base.ro_proj.rows, ro_dim);
+
+    let mut m_on = m_off.clone();
+    m_on.base.direct_readout = true;
+    m_on.base.ro_proj = TernaryBitPlaneMatrix {
+        rows: 0,
+        cols: d,
+        words_per_row: (d + 63) / 64,
+        pos_bits: Vec::new(),
+        neg_bits: Vec::new(),
+        row_scale_q15: Vec::new(),
+    };
+    let bytes_on = m_on.to_bytes().unwrap();
+    let ro_proj_bytes = ro_dim * (2 * ((d + 63) / 64) * 8 + 2);
+    let body_bytes_off = u64::from_le_bytes(bytes_off[104..112].try_into().unwrap());
+    let body_bytes_on = u64::from_le_bytes(bytes_on[104..112].try_into().unwrap());
+    assert_eq!(body_bytes_off - body_bytes_on, ro_proj_bytes as u64);
+
+    let back_on = UorlV10Model::from_bytes(&bytes_on).unwrap();
+    assert!(back_on.base.direct_readout);
+    assert_eq!(back_on.base.ro_proj.rows, 0);
+    assert_eq!(back_on.parity_probe(), m_on.parity_probe());
+
+    let mut st1 = UorlV2State::new(&m_on.base.header);
+    let mut st2 = UorlV2State::new(&back_on.base.header);
+    for (i, &tok) in [1u32, 9, 42, 77, 13, 200].iter().enumerate() {
+        let ph = if i < 3 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+        let (t1, l1, _) = m_on.forward_step(&mut st1, tok, ph, false);
+        let (t2, l2, _) = back_on.forward_step(&mut st2, tok, ph, false);
+        assert_eq!((t1, l1), (t2, l2));
+    }
+
+    let mut bad = m_on.clone();
+    bad.base.header.ro_dim = (d / 2) as u32;
+    assert!(bad.to_bytes().is_err());
+}
+
+#[test]
+fn direct_readout_d2048_with_csr_and_mtp_round_trips() {
+    use crate::hopf2i::Hopf2IGroupAlgebra;
+    use crate::model::UorlV2State;
+    use crate::p3_csr_distill::build_csr_readout_from_vocab;
+    use crate::p3c_mtp_rlvr::MtpParams;
+    use crate::s3_harmonics::{
+        S3HarmonicTable, S3PrimaryBlockParams, S3PrimaryParams, NUM_2I_CLASSES,
+        S3_PRIMARY_DEFAULT_COUPLING_K_Q15, S3_PRIMARY_VERSION, S3_PRIMARY_WINDOW,
+    };
+    use crate::weight_codes::Hopf2ICodebook;
+    use crate::{SpeakerPhase, TernaryBitPlaneMatrix, TIER_QWEN4_2048};
+
+    let mut cfg = TIER_QWEN4_2048;
+    cfg.num_blocks = 1;
+    cfg.num_experts = 4;
+    cfg.expert_inter = 64;
+    cfg.vocab_size = 256;
+
+    let mut m = fixture(cfg, 0x2048_D1EC, false, None);
+    let d = m.base.header.d_model as usize;
+    let nh = m.base.header.num_heads as usize;
+    let ro_dim = d;
+    let shm = 16usize;
+    assert_eq!((d, nh, ro_dim), (2048, 32, 2048));
+
+    m.base.to_v11c(0x2048_D1EC);
+    m.base.mem_mode = 10;
+    m.mem_mode_recorded = true;
+    m.base.header.ro_dim = ro_dim as u32;
+    m.base.direct_readout = true;
+    m.base.ro_proj = TernaryBitPlaneMatrix {
+        rows: 0,
+        cols: d,
+        words_per_row: (d + 63) / 64,
+        pos_bits: Vec::new(),
+        neg_bits: Vec::new(),
+        row_scale_q15: Vec::new(),
+    };
+    m.base.vocab_rows = TernaryBitPlaneMatrix::new_deterministic(256, ro_dim, 0x2048_D0B0);
+    let mut wq = TernaryBitPlaneMatrix::new_deterministic(nh * shm, d, 0x2048_D330);
+    wq.row_scale_q15.fill(128);
+    m.base.blocks[0].w_attn_q = wq;
+
+    let cb = Hopf2ICodebook::build();
+    let alg = Hopf2IGroupAlgebra::build(&cb);
+    let harm = S3HarmonicTable::build(&cb, &alg);
+    let mut ct_all = Vec::with_capacity(nh * NUM_2I_CLASSES);
+    for h in 0..nh {
+        let mut g = [0.0f64; NUM_2I_CLASSES];
+        g[0] = 0.25;
+        g[1] = 0.50;
+        g[2] = 0.01 * ((h as f64) - 15.5);
+        ct_all.extend_from_slice(&S3PrimaryBlockParams::quantize_class_table_q10(&harm, &g, 8));
+    }
+    m.base.s3_primary = Some(S3PrimaryParams {
+        version: S3_PRIMARY_VERSION,
+        window: S3_PRIMARY_WINDOW as u32,
+        l_max: 8,
+        coupling_k_q15: S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
+        blocks: vec![S3PrimaryBlockParams {
+            w_rotor_q15: vec![16i16; nh * 3 * 16],
+            omega_head_q15: (0..nh).map(|h| (128 * (h + 1)) as i16).collect(),
+            class_table_q10: ct_all,
+            gate_s3_q10: vec![102i16; nh],
+        }],
+    });
+    m.base.csr_readout = Some(
+        build_csr_readout_from_vocab(&m.base.vocab_rows, &m.base.vocab_bias_q8, 8, 0x2048_DC57).unwrap(),
+    );
+    m.base.mtp = Some(MtpParams {
+        version: crate::p3c_mtp_rlvr::MTP_VERSION,
+        num_heads: 3,
+        ro_dim: ro_dim as u32,
+        d_model: d as u32,
+        proj: (0..3)
+            .map(|k| TernaryBitPlaneMatrix::new_deterministic(ro_dim, d, 0x2048_D0F1 ^ (k as u64)))
+            .collect(),
+    });
+
+    let bytes = m.to_bytes().unwrap();
+    let back = UorlV10Model::from_bytes(&bytes).unwrap();
+    assert!(back.base.direct_readout);
+    assert_eq!(back.base.header.ro_dim, 2048);
+    assert_eq!(back.base.header.d_model, 2048);
+    assert_eq!(back.parity_probe(), m.parity_probe());
+
+    let mut st1 = UorlV2State::new(&m.base.header);
+    let mut st2 = UorlV2State::new(&back.base.header);
+    for (i, &tok) in [5u32, 23, 61, 144].iter().enumerate() {
+        let ph = if i < 2 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
         let (t1, l1, _) = m.forward_step(&mut st1, tok, ph, false);
         let (t2, l2, _) = back.forward_step(&mut st2, tok, ph, false);
         assert_eq!((t1, l1), (t2, l2));

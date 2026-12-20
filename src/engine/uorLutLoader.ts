@@ -12,6 +12,7 @@
 import {
   type S3PrimaryBlockState,
   UORL_V10_FLAG_CSR_READOUT,
+  UORL_V10_FLAG_DIRECT_READOUT,
   UORL_V10_FLAG_MOE_2I2I,
   UORL_V10_FLAG_MTP,
   UORL_V10_FLAG_S3_PRIMARY,
@@ -219,6 +220,7 @@ export interface UorlV2Model {
   moe2i2i?: UorlMoE2I2IConfig;
   csrReadout?: UorlCsrReadoutConfig;
   mtp?: UorlMtpConfig;
+  directReadout?: boolean;
   fullWasmEngine?: WasmSimd128FullUorlEngine;
 }
 
@@ -515,7 +517,9 @@ export function parseUorlV2Model(
 
     if (isV4) {
       cellCentroids = emptyBitPlaneMatrix(0, dModel);
-      roProj = readBitPlaneMatrix(dv, cursor, roDim, dModel);
+      roProj = hasDirectReadout
+        ? emptyBitPlaneMatrix(0, dModel)
+        : readBitPlaneMatrix(dv, cursor, roDim, dModel);
       vocabRows = readBitPlaneMatrix(dv, cursor, vocabSize, roDim);
       cellBiasQ8 = new Int16Array(0);
       vocabBiasQ8 = readI16Array(dv, cursor, vocabSize);
@@ -550,6 +554,10 @@ export function parseUorlV2Model(
   const hasMoe2i2i = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_MOE_2I2I) !== 0);
   const hasCsr = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_CSR_READOUT) !== 0);
   const hasMtp = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_MTP) !== 0);
+  const hasDirectReadout = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_DIRECT_READOUT) !== 0);
+  if (hasDirectReadout && roDim !== dModel) {
+    throw new Error(`direct_readout requires ro_dim == d_model, got ${roDim} != ${dModel}`);
+  }
   if (hasCsr && (roDim === 0 || roDim % 64 !== 0)) {
     throw new Error(`csr_readout requires ro_dim % 64 == 0, got ${roDim}`);
   }
@@ -805,6 +813,7 @@ export function parseUorlV2Model(
     ...(moe2i2i ? { moe2i2i } : {}),
     ...(csrReadout ? { csrReadout } : {}),
     ...(mtp ? { mtp } : {}),
+    ...(hasDirectReadout ? { directReadout: true } : {}),
   };
 
   if (canFullWasm) {
@@ -942,7 +951,7 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
     }
   }
   bodyLen +=
-    bitPlaneMatrixByteLength(model.roProj) +
+    (model.directReadout ? 0 : bitPlaneMatrixByteLength(model.roProj)) +
     bitPlaneMatrixByteLength(model.vocabRows) +
     model.vocabBiasQ8.length * 2;
   if (model.stage3b) {
@@ -1006,10 +1015,18 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
       writeBitPlaneMatrix(bodyBytes, bdv, cursor, blk.sharedDown);
     }
   }
-  writeBitPlaneMatrix(bodyBytes, bdv, cursor, model.roProj);
+  if (!model.directReadout) {
+    writeBitPlaneMatrix(bodyBytes, bdv, cursor, model.roProj);
+  }
   writeBitPlaneMatrix(bodyBytes, bdv, cursor, model.vocabRows);
   writeI16Array(bodyBytes, bdv, cursor, model.vocabBiasQ8);
   let extFlags = model.v10Ext.flags;
+  if (model.directReadout) {
+    if (h.roDim !== h.dModel) {
+      throw new Error(`direct_readout requires ro_dim == d_model, got ${h.roDim} != ${h.dModel}`);
+    }
+    extFlags = (extFlags | UORL_V10_FLAG_DIRECT_READOUT) >>> 0;
+  }
   if (model.stage3b) {
     bdv.setUint32(cursor.pos + 0, model.stage3b.nLow >>> 0, true);
     bdv.setUint32(cursor.pos + 4, model.stage3b.nUp >>> 0, true);
@@ -2023,16 +2040,22 @@ export function forwardStepExactUorlV2(
 
   if (isV4) {
     encodeInt4BitPlaneU32(state.normed, d, state.actPos, state.actNeg);
-    for (let r = 0; r < roDim; r++) {
-      const raw = dotBitPlaneInt4RowU32(model.roProj, r, state.actPos, state.actNeg);
-      state.roVec[r] = clampI32(
-        (BigInt(raw) * BigInt(model.roProj.rowScaleQ15[r])) >> 8n,
-        -4096,
-        4096
-      );
+    if (model.directReadout) {
+      const planes = 3 * Math.ceil(d / 64) * 2;
+      state.roPos.set(state.actPos.subarray(0, planes));
+      state.roNeg.set(state.actNeg.subarray(0, planes));
+    } else {
+      for (let r = 0; r < roDim; r++) {
+        const raw = dotBitPlaneInt4RowU32(model.roProj, r, state.actPos, state.actNeg);
+        state.roVec[r] = clampI32(
+          (BigInt(raw) * BigInt(model.roProj.rowScaleQ15[r])) >> 8n,
+          -4096,
+          4096
+        );
+      }
+      rmsNormQ8(state.roVec, state.roNormed, true, true);
+      encodeInt4BitPlaneU32(state.roNormed, roDim, state.roPos, state.roNeg);
     }
-    rmsNormQ8(state.roVec, state.roNormed, true, true);
-    encodeInt4BitPlaneU32(state.roNormed, roDim, state.roPos, state.roNeg);
 
     if (model.csrReadout) {
       return csrArgmaxVocabRowsInt4Ref(

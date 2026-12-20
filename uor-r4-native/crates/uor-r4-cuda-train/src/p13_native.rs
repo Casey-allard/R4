@@ -224,6 +224,8 @@ pub struct P13Kernels {
     pub unpack_voc_ternary_i8: CUfunction,
     pub prepare_uord_teacher_pt: CUfunction,
     pub tc_readout_fwd_distill: CUfunction,
+    pub tc_readout_fwd_distill_wide: CUfunction,
+    pub tc_readout_bwd_dro: CUfunction,
     pub tc_readout_grad_voc: CUfunction,
     pub teacher_logprob_topk: CUfunction,
     pub mtp_draft_fwd: CUfunction,
@@ -328,6 +330,8 @@ impl P13Kernels {
             unpack_voc_ternary_i8: drv.get_function(m, "unpack_voc_ternary_i8_kernel")?,
             prepare_uord_teacher_pt: drv.get_function(m, "prepare_uord_teacher_pt_kernel")?,
             tc_readout_fwd_distill: drv.get_function(m, "tc_readout_fwd_distill_kernel")?,
+            tc_readout_fwd_distill_wide: drv.get_function(m, "tc_readout_fwd_distill_wide_kernel")?,
+            tc_readout_bwd_dro: drv.get_function(m, "tc_readout_bwd_dro_kernel")?,
             tc_readout_grad_voc: drv.get_function(m, "tc_readout_grad_voc_kernel")?,
             teacher_logprob_topk: drv.get_function(m, "teacher_logprob_topk_kernel")?,
             mtp_draft_fwd: drv.get_function(m, "mtp_draft_fwd_kernel")?,
@@ -8588,7 +8592,7 @@ pub fn run_verify_p3b(_cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>
     println!("================================================================================");
 
     // 1. [G-P3B-CSR-EXACT]
-    for &(vocab, ro_dim, topk) in &[(4096usize, 128usize, 4usize), (32_768usize, 256usize, 8usize)] {
+    for &(vocab, ro_dim, topk) in &[(4096usize, 128usize, 4usize), (32_768usize, 256usize, 8usize), (4096usize, 2048usize, 8usize)] {
         let n_tok = 37usize;
         let wpr_ro = ro_dim / 64;
         let vocab_rows = TernaryBitPlaneMatrix::new_deterministic(vocab, ro_dim, 0x503B_1001 ^ vocab as u64);
@@ -9788,9 +9792,9 @@ pub fn run_verify_p3c(_cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>
             );
         }
 
-        // Bucketed 2I×2I router gradient equivalence
+        // Bucketed 2I×2I router gradient equivalence (ro_dim = 512 and 2048!)
+        for &ro_dim in &[512usize, 2048usize] {
         let n_tok = 256usize;
-        let ro_dim = 512usize;
         let half = ro_dim / 2;
         let n_slots = n_tok * 6;
         let n_routes = n_tok * 12;
@@ -9844,8 +9848,157 @@ pub fn run_verify_p3c(_cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>
         let r2b: Vec<f64> = drv.dtoh_copy(&d_r2_bkt)?.into_iter().map(|x| x as f64).collect();
         let (rel1, _) = rel_l2_and_cos_f64(&r1b, &r1r);
         let (rel2, _) = rel_l2_and_cos_f64(&r2b, &r2r);
-        assert!(rel1 < 1e-6 && rel2 < 1e-6, "[G-P5A-ROUTER-GRAD-BKT] rel1={rel1:.3e} rel2={rel2:.3e}");
+        assert!(rel1 < 1e-6 && rel2 < 1e-6, "[G-P5A-ROUTER-GRAD-BKT] ro={ro_dim} rel1={rel1:.3e} rel2={rel2:.3e}");
         println!("  [G-P5A-ROUTER-GRAD-BKT] N={n_tok} ro={ro_dim}: grad_r1 rel_l2={rel1:.3e} | grad_r2 rel_l2={rel2:.3e} | PASS");
+        }
+
+        // [G-P6B-TC-RO2048]: Wide Tensor-Core readout (ro_dim=2048) + UORD distillation + bwd_dro + grad_voc
+        {
+            let (vocab, ro_dim, n_tok, top_k) = (4096usize, 2048usize, 67usize, 16usize);
+            let (alpha, temp) = (0.5f32, 2.0f32);
+            let wpr_ro = ro_dim / 64;
+            let voc = TernaryBitPlaneMatrix::new_deterministic(vocab, ro_dim, 0x6B01_2048);
+            let bias: Vec<i16> = (0..vocab)
+                .map(|v| ((splitmix64(0x6B01_B1A5 ^ v as u64) % 257) as i32 - 128) as i16)
+                .collect();
+            let mut h_ap = vec![0u64; n_tok * 3 * wpr_ro];
+            let mut h_an = vec![0u64; n_tok * 3 * wpr_ro];
+            let mut h_ai8 = vec![0i8; n_tok * ro_dim];
+            let mut h_tgts = vec![0i16; n_tok];
+            let mut h_msk = vec![0u8; n_tok];
+            for n in 0..n_tok {
+                for p in 0..3 {
+                    for w in 0..wpr_ro {
+                        let a = splitmix64(0x6B01_A000 ^ (((n * 3 + p) * wpr_ro + w) as u64));
+                        let b = splitmix64(0x6B01_B000 ^ (((n * 3 + p) * wpr_ro + w) as u64));
+                        h_ap[n * 3 * wpr_ro + p * wpr_ro + w] = a & !b;
+                        h_an[n * 3 * wpr_ro + p * wpr_ro + w] = b & !a;
+                    }
+                }
+                for j in 0..ro_dim {
+                    let w = j >> 6;
+                    let b = j & 63;
+                    let mut q = 0i8;
+                    for p in 0..3 {
+                        let pb = ((h_ap[n * 3 * wpr_ro + p * wpr_ro + w] >> b) & 1) as i8;
+                        let nb = ((h_an[n * 3 * wpr_ro + p * wpr_ro + w] >> b) & 1) as i8;
+                        q += (pb - nb) << p;
+                    }
+                    h_ai8[n * ro_dim + j] = q;
+                }
+                h_tgts[n] = (splitmix64(0x6B01_7670 ^ n as u64) % vocab as u64) as i16;
+                h_msk[n] = if n % 9 == 0 { 0 } else { 1 };
+            }
+            let mut h_cids = vec![0u32; n_tok * top_k];
+            let mut h_cq88 = vec![0i16; n_tok * top_k];
+            for n in 0..n_tok {
+                for k in 0..top_k {
+                    let cid = if k == 1 && (n % 2 == 0) {
+                        h_cids[n * top_k]
+                    } else {
+                        (splitmix64(0x6B01_D157 ^ ((n * 64 + k) as u64)) % vocab as u64) as u32
+                    };
+                    h_cids[n * top_k + k] = cid;
+                    h_cq88[n * top_k + k] = ((splitmix64(0x6B01_C880 ^ ((n * 64 + k) as u64)) % 1537) as i32 - 1280) as i16;
+                }
+            }
+            let mut d_vp = drv.htod_copy(&voc.pos_bits)?;
+            let mut d_vn = drv.htod_copy(&voc.neg_bits)?;
+            let mut d_vs = drv.htod_copy(&voc.row_scale_q15)?;
+            let mut d_vb = drv.htod_copy(&bias)?;
+            let mut d_vi8 = drv.alloc_zeros::<i8>(vocab * ro_dim)?;
+            let mut d_ap = drv.htod_copy(&h_ap)?;
+            let mut d_an = drv.htod_copy(&h_an)?;
+            let mut d_ai8 = drv.htod_copy(&h_ai8)?;
+            let mut d_tg = drv.htod_copy(&h_tgts)?;
+            let mut d_mk = drv.htod_copy(&h_msk)?;
+            let mut d_ci = drv.htod_copy(&h_cids)?;
+            let mut d_cq = drv.htod_copy(&h_cq88)?;
+            let mut d_pt = drv.alloc_zeros::<f32>(n_tok * top_k)?;
+            let mut d_mt = drv.alloc_zeros::<f32>(n_tok)?;
+            let mut d_lz = drv.alloc_zeros::<f32>(n_tok)?;
+            let mut d_dl_ref = drv.alloc_zeros::<f32>(n_tok * vocab)?;
+            let mut d_ro_ref = drv.alloc_zeros::<f32>(n_tok * ro_dim)?;
+            let mut d_pr_ref = drv.alloc_zeros::<u32>(n_tok)?;
+            let mut d_ac_ref = drv.alloc_zeros::<f32>(3)?;
+            let mut d_tl_ref = drv.alloc_zeros::<f32>(n_tok)?;
+            let mut d_dl_tc = drv.alloc_zeros::<f32>(n_tok * vocab)?;
+            let mut d_ro_tc = drv.alloc_zeros::<f32>(n_tok * ro_dim)?;
+            let mut d_pr_tc = drv.alloc_zeros::<u32>(n_tok)?;
+            let mut d_ac_tc = drv.alloc_zeros::<f32>(3)?;
+            let mut d_tl_tc = drv.alloc_zeros::<f32>(n_tok)?;
+            let mut d_gv_ref = drv.alloc_zeros::<f32>(vocab * ro_dim)?;
+            let mut d_gb_ref = drv.alloc_zeros::<f32>(vocab)?;
+            let mut d_gv_tc = drv.alloc_zeros::<f32>(vocab * ro_dim)?;
+            let mut d_gb_tc = drv.alloc_zeros::<f32>(vocab)?;
+
+            let (mut n_i, mut ro_i, mut v_i, mut k_i) = (n_tok as i32, ro_dim as i32, vocab as i32, top_k as i32);
+            let (mut a_f, mut t_f) = (alpha, temp);
+            let mut up_p = [d_vp.as_param(), d_vn.as_param(), d_vi8.as_param(), arg_ptr(&mut v_i), arg_ptr(&mut ro_i)];
+            let mut pt_p = [d_cq.as_param(), d_mk.as_param(), d_pt.as_param(), d_mt.as_param(), d_lz.as_param(), arg_ptr(&mut n_i), arg_ptr(&mut k_i), arg_ptr(&mut t_f)];
+            let mut pr_ref = [
+                d_ap.as_param(), d_an.as_param(), d_tg.as_param(), d_mk.as_param(),
+                d_vp.as_param(), d_vn.as_param(), d_vs.as_param(), d_vb.as_param(),
+                d_ci.as_param(), d_cq.as_param(),
+                d_dl_ref.as_param(), d_ro_ref.as_param(), d_pr_ref.as_param(),
+                d_ac_ref.as_param(), d_tl_ref.as_param(),
+                arg_ptr(&mut n_i), arg_ptr(&mut ro_i), arg_ptr(&mut v_i),
+                arg_ptr(&mut k_i), arg_ptr(&mut a_f), arg_ptr(&mut t_f),
+            ];
+            let mut pr_tc = [
+                d_ai8.as_param(), d_tg.as_param(), d_mk.as_param(),
+                d_vi8.as_param(), d_vs.as_param(), d_vb.as_param(),
+                d_ci.as_param(), d_cq.as_param(),
+                d_pt.as_param(), d_mt.as_param(), d_lz.as_param(),
+                d_dl_tc.as_param(), d_pr_tc.as_param(), d_ac_tc.as_param(), d_tl_tc.as_param(),
+                arg_ptr(&mut n_i), arg_ptr(&mut ro_i), arg_ptr(&mut v_i),
+                arg_ptr(&mut k_i), arg_ptr(&mut a_f), arg_ptr(&mut t_f),
+            ];
+            let mut dro_tc = [
+                d_dl_tc.as_param(), d_vi8.as_param(), d_vs.as_param(), d_mk.as_param(),
+                d_ro_tc.as_param(), arg_ptr(&mut n_i), arg_ptr(&mut ro_i), arg_ptr(&mut v_i),
+            ];
+            let mut gvr_p = [d_dl_ref.as_param(), d_ai8.as_param(), d_gv_ref.as_param(), d_gb_ref.as_param(), arg_ptr(&mut n_i), arg_ptr(&mut ro_i), arg_ptr(&mut v_i)];
+            let mut gvt_p = [d_dl_tc.as_param(), d_ai8.as_param(), d_gv_tc.as_param(), d_gb_tc.as_param(), arg_ptr(&mut n_i), arg_ptr(&mut ro_i), arg_ptr(&mut v_i)];
+            unsafe {
+                drv.launch(pk.unpack_voc_ternary_i8, (vocab.div_ceil(4) as u32, 1, 1), (256, 1, 1), 0, &mut up_p)?;
+                drv.launch(pk.prepare_uord_teacher_pt, (n_tok as u32, 1, 1), (64, 1, 1), 0, &mut pt_p)?;
+                drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pr_ref)?;
+                drv.launch(pk.tc_readout_fwd_distill_wide, (n_tok.div_ceil(64) as u32, 1, 1), (256, 1, 1), 0, &mut pr_tc)?;
+                drv.launch(pk.tc_readout_bwd_dro, (n_tok.div_ceil(64) as u32, ro_dim.div_ceil(64) as u32, 1), (256, 1, 1), 0, &mut dro_tc)?;
+                drv.launch(seqred_readout_fn, ((vocab.div_ceil(64) * ro_dim.div_ceil(64)) as u32, 1, 1), (256, 1, 1), 0, &mut gvr_p)?;
+                drv.launch(pk.tc_readout_grad_voc, (vocab.div_ceil(64) as u32, ro_dim.div_ceil(64) as u32, 1), (256, 1, 1), 0, &mut gvt_p)?;
+            }
+            drv.synchronize()?;
+            let pr_r = drv.dtoh_copy(&d_pr_ref)?;
+            let pr_t = drv.dtoh_copy(&d_pr_tc)?;
+            let pred_mism = pr_r.iter().zip(pr_t.iter()).filter(|(a, b)| a != b).count();
+            let ac_r: Vec<f64> = drv.dtoh_copy(&d_ac_ref)?.into_iter().map(|x| x as f64).collect();
+            let ac_t: Vec<f64> = drv.dtoh_copy(&d_ac_tc)?.into_iter().map(|x| x as f64).collect();
+            let tl_r: Vec<f64> = drv.dtoh_copy(&d_tl_ref)?.into_iter().map(|x| x as f64).collect();
+            let tl_t: Vec<f64> = drv.dtoh_copy(&d_tl_tc)?.into_iter().map(|x| x as f64).collect();
+            let dl_r: Vec<f64> = drv.dtoh_copy(&d_dl_ref)?.into_iter().map(|x| x as f64).collect();
+            let dl_t: Vec<f64> = drv.dtoh_copy(&d_dl_tc)?.into_iter().map(|x| x as f64).collect();
+            let ro_r: Vec<f64> = drv.dtoh_copy(&d_ro_ref)?.into_iter().map(|x| x as f64).collect();
+            let ro_t: Vec<f64> = drv.dtoh_copy(&d_ro_tc)?.into_iter().map(|x| x as f64).collect();
+            let gv_r: Vec<f64> = drv.dtoh_copy(&d_gv_ref)?.into_iter().map(|x| x as f64).collect();
+            let gv_t: Vec<f64> = drv.dtoh_copy(&d_gv_tc)?.into_iter().map(|x| x as f64).collect();
+            let gb_r: Vec<f64> = drv.dtoh_copy(&d_gb_ref)?.into_iter().map(|x| x as f64).collect();
+            let gb_t: Vec<f64> = drv.dtoh_copy(&d_gb_tc)?.into_iter().map(|x| x as f64).collect();
+            let (ac_rel, _) = rel_l2_and_cos_f64(&ac_t, &ac_r);
+            let (tl_rel, _) = rel_l2_and_cos_f64(&tl_t, &tl_r);
+            let (dl_rel, _) = rel_l2_and_cos_f64(&dl_t, &dl_r);
+            let (ro_rel, ro_cos) = rel_l2_and_cos_f64(&ro_t, &ro_r);
+            let (gv_rel, gv_cos) = rel_l2_and_cos_f64(&gv_t, &gv_r);
+            let (gb_rel, _) = rel_l2_and_cos_f64(&gb_t, &gb_r);
+            assert_eq!(pred_mism, 0, "[G-P6B-TC-RO2048] pred_mism={pred_mism}");
+            assert!(ac_rel < 1e-5 && tl_rel < 1e-5 && dl_rel < 1e-5, "[G-P6B-TC-RO2048] ac={ac_rel:.2e} tl={tl_rel:.2e} dl={dl_rel:.2e}");
+            assert!(ro_rel < 1e-3 && ro_cos > 0.9999, "[G-P6B-TC-RO2048] dro_rel={ro_rel:.2e} cos={ro_cos:.6}");
+            assert!(gv_rel < 5e-4 && gv_cos > 0.9999 && gb_rel < 1e-5, "[G-P6B-TC-RO2048] gv={gv_rel:.2e} cos={gv_cos:.6} gb={gb_rel:.2e}");
+            println!(
+                "  [G-P6B-TC-RO2048] V={vocab} ro={ro_dim} N={n_tok} distill=true: pred_mism=0 | accum={ac_rel:.2e} | loss={tl_rel:.2e} | dl={dl_rel:.2e} | dro={ro_rel:.2e} cos={ro_cos:.6} | gv={gv_rel:.2e} gb={gb_rel:.2e} | PASS"
+            );
+        }
     }
 
     println!("\n[VERIFY-P3C] ALL CHECKS PASSED");

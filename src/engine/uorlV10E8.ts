@@ -51,6 +51,8 @@ export const UORL_V10_MEM_MODE_SHIFT = 8;
 export const UORL_V10_MEM_MODE_MASK = 0xff << UORL_V10_MEM_MODE_SHIFT;
 /** The highest `mem_mode` this engine serves (10 = V11-F). */
 export const UORL_V10_MEM_MODE_MAX = 10;
+/** Flags bit 16: direct readout (omits `ro_proj`; requires `ro_dim == d_model`). */
+export const UORL_V10_FLAG_DIRECT_READOUT = 1 << 16;
 export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_TRAINED |
   UORL_V10_FLAG_TOKENIZER_EMBEDDED |
@@ -60,7 +62,8 @@ export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_S3_PRIMARY |
   UORL_V10_FLAG_STAGE3B |
   UORL_V10_FLAG_MEM_MODE |
-  UORL_V10_MEM_MODE_MASK;
+  UORL_V10_MEM_MODE_MASK |
+  UORL_V10_FLAG_DIRECT_READOUT;
 
 /** Flags word of a v10 file that records `memMode`. */
 export function withMemModeFlag(flags: number, memMode: number): number {
@@ -428,6 +431,7 @@ export interface UorlV10ExtHeader {
   readonly moe2i2i?: boolean;
   readonly s3Primary: boolean;
   readonly stage3b: boolean;
+  readonly directReadout?: boolean;
   /** The memory mode the file records, or undefined for files from before flags bit 7. */
   readonly memMode?: number;
   readonly valNllX10000: number;
@@ -828,6 +832,7 @@ export function parseUorlV10Sections(
     moe2i2i: (flags & UORL_V10_FLAG_MOE_2I2I) !== 0,
     s3Primary: (flags & UORL_V10_FLAG_S3_PRIMARY) !== 0,
     stage3b: (flags & UORL_V10_FLAG_STAGE3B) !== 0,
+    directReadout: (flags & UORL_V10_FLAG_DIRECT_READOUT) !== 0,
     memMode,
     valNllX10000,
     manifestBytes,

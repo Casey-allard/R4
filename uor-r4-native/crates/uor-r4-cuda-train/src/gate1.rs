@@ -190,6 +190,8 @@ pub struct Gate1Config {
     pub rlvr_replay_data: Option<String>,
     pub rlvr_replay_every: usize,
     pub rlvr_neg_scale: f32,
+    /// Phase 6B-1: bypass `ro_proj` bottleneck (`ro_dim = d_model`, `V10_FLAG_DIRECT_READOUT`).
+    pub direct_readout: bool,
 }
 
 pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
@@ -268,6 +270,7 @@ pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
         rlvr_replay_data: None,
         rlvr_replay_every: 0,
         rlvr_neg_scale: 1.0,
+        direct_readout: false,
     }
 }
 
@@ -2121,13 +2124,14 @@ fn download_model_from_gpu(
         });
     }
 
+    let is_direct_ro = d_ro_scale.len == 0;
     let ro_proj = TernaryBitPlaneMatrix {
-        rows: ro_dim,
+        rows: if is_direct_ro { 0 } else { ro_dim },
         cols: d,
         words_per_row: wpr_d,
-        pos_bits: drv.dtoh_copy(d_ro_pos)?,
-        neg_bits: drv.dtoh_copy(d_ro_neg)?,
-        row_scale_q15: drv.dtoh_copy(d_ro_scale)?,
+        pos_bits: if is_direct_ro { Vec::new() } else { drv.dtoh_copy(d_ro_pos)? },
+        neg_bits: if is_direct_ro { Vec::new() } else { drv.dtoh_copy(d_ro_neg)? },
+        row_scale_q15: if is_direct_ro { Vec::new() } else { drv.dtoh_copy(d_ro_scale)? },
     };
     let vocab_rows = TernaryBitPlaneMatrix {
         rows: cfg.vocab_size,
@@ -2143,6 +2147,7 @@ fn download_model_from_gpu(
         header: {
             let mut h = UorlV2Header::from_config(&cfg, train_steps, val_bpb_x1000, parity_checksum);
             h.sh_modes = shm as u32;
+            h.ro_dim = ro_dim as u32;
             h
         },
         embed_q8,
@@ -2156,6 +2161,7 @@ fn download_model_from_gpu(
         moe_2i2i: None,
         csr_readout: None,
         mtp: None,
+        direct_readout: is_direct_ro,
     })
 }
 
@@ -2649,34 +2655,40 @@ fn run_eval_pass<'a>(
             drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut fpack_params)?;
         }
 
-        let mut rop_params = [
-            d_final_act_pos.as_param(),
-            d_final_act_neg.as_param(),
-            d_ro_pos.as_param(),
-            d_ro_neg.as_param(),
-            d_ro_scale.as_param(),
-            d_ro_vec.as_param(),
-            arg_ptr(&mut n_i32),
-            arg_ptr(&mut d_i32),
-            arg_ptr(&mut ro_i32),
-        ];
-        unsafe {
-            drv.launch(k.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop_params)?;
-        }
+        let is_direct_ro = d_ro_scale.len == 0;
+        let (eval_rap, eval_ran) = if is_direct_ro {
+            (d_final_act_pos.as_param(), d_final_act_neg.as_param())
+        } else {
+            let mut rop_params = [
+                d_final_act_pos.as_param(),
+                d_final_act_neg.as_param(),
+                d_ro_pos.as_param(),
+                d_ro_neg.as_param(),
+                d_ro_scale.as_param(),
+                d_ro_vec.as_param(),
+                arg_ptr(&mut n_i32),
+                arg_ptr(&mut d_i32),
+                arg_ptr(&mut ro_i32),
+            ];
+            unsafe {
+                drv.launch(k.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop_params)?;
+            }
 
-        let mut rpack_params = [
-            d_ro_vec.as_param(),
-            d_ro_act_pos.as_param(),
-            d_ro_act_neg.as_param(),
-            null_param(&null_ptr),
-            null_param(&null_ptr),
-            arg_ptr(&mut ov_no),
-            arg_ptr(&mut n_i32),
-            arg_ptr(&mut ro_i32),
-        ];
-        unsafe {
-            drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
-        }
+            let mut rpack_params = [
+                d_ro_vec.as_param(),
+                d_ro_act_pos.as_param(),
+                d_ro_act_neg.as_param(),
+                null_param(&null_ptr),
+                null_param(&null_ptr),
+                arg_ptr(&mut ov_no),
+                arg_ptr(&mut n_i32),
+                arg_ptr(&mut ro_i32),
+            ];
+            unsafe {
+                drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
+            }
+            (d_ro_act_pos.as_param(), d_ro_act_neg.as_param())
+        };
 
         if cfg.vocab_size > 4096 {
             let pk = p13_readout.ok_or("vocab > 4096 eval requires P13Kernels")?;
@@ -2684,8 +2696,8 @@ fn run_eval_pass<'a>(
             let mut a0_f32 = 0.0f32;
             let mut t1_f32 = 1.0f32;
             let mut ro_p = [
-                d_ro_act_pos.as_param(),
-                d_ro_act_neg.as_param(),
+                eval_rap,
+                eval_ran,
                 d_targets.as_param(),
                 d_mask.as_param(),
                 d_voc_pos.as_param(),
@@ -2711,8 +2723,8 @@ fn run_eval_pass<'a>(
             }
         } else {
             let mut ro_params = [
-                d_ro_act_pos.as_param(),
-                d_ro_act_neg.as_param(),
+                eval_rap,
+                eval_ran,
                 d_targets.as_param(),
                 d_mask.as_param(),
                 d_voc_pos.as_param(),
@@ -3186,41 +3198,47 @@ fn verify_full_model_gpu_cpu_parity(
         drv.launch(k.pack_rms_int4, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut fpack_params)?;
     }
 
-    let mut rop_params = [
-        d_ap.as_param(),
-        d_an.as_param(),
-        d_ro_pos.as_param(),
-        d_ro_neg.as_param(),
-        d_ro_scale.as_param(),
-        d_ro_vec.as_param(),
-        arg_ptr(&mut n_i32),
-        arg_ptr(&mut d_i32),
-        arg_ptr(&mut ro_i32),
-    ];
-    unsafe {
-        drv.launch(k.ro_proj_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut rop_params)?;
-    }
+    let is_direct_ro = d_ro_scale.len == 0;
+    let (par_rap, par_ran) = if is_direct_ro {
+        (d_ap.as_param(), d_an.as_param())
+    } else {
+        let mut rop_params = [
+            d_ap.as_param(),
+            d_an.as_param(),
+            d_ro_pos.as_param(),
+            d_ro_neg.as_param(),
+            d_ro_scale.as_param(),
+            d_ro_vec.as_param(),
+            arg_ptr(&mut n_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut ro_i32),
+        ];
+        unsafe {
+            drv.launch(k.ro_proj_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut rop_params)?;
+        }
 
-    let mut rpack_params = [
-        d_ro_vec.as_param(),
-        d_rap.as_param(),
-        d_ran.as_param(),
-        null_param(&null_ptr),
-        null_param(&null_ptr),
-        arg_ptr(&mut ov_no),
-        arg_ptr(&mut n_i32),
-        arg_ptr(&mut ro_i32),
-    ];
-    unsafe {
-        drv.launch(k.pack_rms_int4, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
-    }
+        let mut rpack_params = [
+            d_ro_vec.as_param(),
+            d_rap.as_param(),
+            d_ran.as_param(),
+            null_param(&null_ptr),
+            null_param(&null_ptr),
+            arg_ptr(&mut ov_no),
+            arg_ptr(&mut n_i32),
+            arg_ptr(&mut ro_i32),
+        ];
+        unsafe {
+            drv.launch(k.pack_rms_int4, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
+        }
+        (d_rap.as_param(), d_ran.as_param())
+    };
 
     if let Some(csr) = csr_gpu.as_deref_mut() {
         let pk = p13_readout.ok_or("csr_readout parity requires P13Kernels")?;
         let mut k_cells_i32 = csr.top_k_cells;
         let mut csr_params = [
-            d_rap.as_param(),
-            d_ran.as_param(),
+            par_rap,
+            par_ran,
             csr.c_pos.as_param(),
             csr.c_neg.as_param(),
             csr.c_scale.as_param(),
@@ -3247,8 +3265,8 @@ fn verify_full_model_gpu_cpu_parity(
         let mut a0_f32 = 0.0f32;
         let mut t1_f32 = 1.0f32;
         let mut ro_p = [
-            d_rap.as_param(),
-            d_ran.as_param(),
+            par_rap,
+            par_ran,
             d_tgts.as_param(),
             d_msk.as_param(),
             d_voc_pos.as_param(),
@@ -3274,8 +3292,8 @@ fn verify_full_model_gpu_cpu_parity(
         }
     } else {
         let mut ro_params = [
-            d_rap.as_param(),
-            d_ran.as_param(),
+            par_rap,
+            par_ran,
             d_tgts.as_param(),
             d_msk.as_param(),
             d_voc_pos.as_param(),
@@ -3441,6 +3459,7 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         rlvr_replay_data: None,
         rlvr_replay_every: 0,
         rlvr_neg_scale: 1.0,
+        direct_readout: false,
     };
     let tensor_rel_cos = |a: &[f32], b: &[f32]| -> (f64, f64, f64) {
         let mut num = 0.0f64;
@@ -3778,7 +3797,14 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let d = cfg.d_model;
     let inter = cfg.expert_inter;
     let s_inter = default_v5_shared_inter(&cfg);
-    let ro_dim = default_v5_ro_dim(&cfg);
+    let ro_dim = if gcfg.direct_readout { d } else { default_v5_ro_dim(&cfg) };
+    let direct_readout = gcfg.direct_readout;
+    if direct_readout && (ro_dim != d || d % 64 != 0) {
+        return Err(format!("--direct-readout requires d_model multiple of 64 (d={d}, ro_dim={ro_dim})").into());
+    }
+    if direct_readout && gcfg.surprise_bwd_keep < 1.0 {
+        return Err("--direct-readout cannot yet be combined with --surprise-bwd-keep < 1.0".into());
+    }
     let ne = cfg.num_experts;
     let nh = cfg.num_heads;
     let nb = cfg.num_blocks;
@@ -4166,6 +4192,12 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let (mut init_model, prev_steps) = if v10_resume {
         let rpath = gcfg.resume_path.as_deref().unwrap();
         let loaded = UorlV10Model::load_file(rpath)?;
+        if loaded.base.direct_readout != gcfg.direct_readout {
+            return Err(format!(
+                "RESUME: {rpath} has direct_readout={}, but CLI requested --direct-readout={}",
+                loaded.base.direct_readout, gcfg.direct_readout
+            ).into());
+        }
         if !loaded.mem_mode_recorded || loaded.base.mem_mode != gcfg.mem_mode {
             return Err(format!(
                 "RESUME: {rpath} records mem_mode {} (recorded={}), but this run asks for --mem-mode {}",
@@ -4380,7 +4412,25 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         );
         (loaded, ps)
     } else {
-        (UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008), 0usize)
+        let mut m = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008);
+        if direct_readout {
+            m.header.ro_dim = ro_dim as u32;
+            m.direct_readout = true;
+            m.ro_proj = TernaryBitPlaneMatrix {
+                rows: 0,
+                cols: d,
+                words_per_row: wpr_d,
+                pos_bits: Vec::new(),
+                neg_bits: Vec::new(),
+                row_scale_q15: Vec::new(),
+            };
+            let mut vr = TernaryBitPlaneMatrix::new_deterministic(vocab, ro_dim, 0x554F_524C_2026_0008 ^ 0xE870_0002);
+            for sc in vr.row_scale_q15.iter_mut() {
+                *sc = 128;
+            }
+            m.vocab_rows = vr;
+        }
+        (m, 0usize)
     };
     if gcfg.mem_mode == 6 {
         // V11-B: d_k 16, tied keys (W_q 0 rows), same seed as the v6 W_k init.
@@ -4410,13 +4460,14 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             bitplane_to_shadow_f32(mat)
         }
     };
+    let ro_alloc = if direct_readout { 0usize } else { ro_dim * d };
     let mut d_ro_pos = drv.htod_copy(&init_model.ro_proj.pos_bits)?;
     let mut d_ro_neg = drv.htod_copy(&init_model.ro_proj.neg_bits)?;
     let mut d_ro_scale = drv.htod_copy(&init_model.ro_proj.row_scale_q15)?;
-    let mut d_ro_shadow = drv.htod_copy(&shadow_init(&init_model.ro_proj, 256))?;
-    let mut d_ro_m = drv.alloc_zeros::<f32>(ro_dim * d)?;
-    let mut d_ro_v = drv.alloc_zeros::<f32>(ro_dim * d)?;
-    let mut d_grad_ro = drv.alloc_zeros::<f32>(ro_dim * d)?;
+    let mut d_ro_shadow = drv.htod_copy(&if direct_readout { Vec::new() } else { shadow_init(&init_model.ro_proj, 256) })?;
+    let mut d_ro_m = drv.alloc_zeros::<f32>(ro_alloc)?;
+    let mut d_ro_v = drv.alloc_zeros::<f32>(ro_alloc)?;
+    let mut d_grad_ro = drv.alloc_zeros::<f32>(ro_alloc)?;
 
     let mut d_voc_pos = drv.htod_copy(&init_model.vocab_rows.pos_bits)?;
     let mut d_voc_neg = drv.htod_copy(&init_model.vocab_rows.neg_bits)?;
@@ -4489,8 +4540,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let mut d_distill_mt = drv.alloc_zeros::<f32>(if distill_active { n_tok } else { 1 })?;
     let mut d_distill_logz = drv.alloc_zeros::<f32>(if distill_active { n_tok } else { 1 })?;
     let use_fast_tc_ro = gcfg.tc_trunk && ro_dim <= 256 && (ro_dim % 32 == 0) && (vocab > 4096 || distill_active || gcfg.mtp_heads > 0);
+    let use_wide_tc_ro = gcfg.tc_trunk && ro_dim > 256 && ro_dim <= 2048 && (ro_dim % 64 == 0);
     let use_fast_tc_gvoc = gcfg.tc_trunk && (ro_dim % 64 == 0) && (vocab % 64 == 0);
-    let mut d_voc_i8 = drv.alloc_zeros::<i8>(if use_fast_tc_ro { vocab * ro_dim } else { 1 })?;
+    let mut d_voc_i8 = drv.alloc_zeros::<i8>(if use_fast_tc_ro || use_wide_tc_ro { vocab * ro_dim } else { 1 })?;
 
     let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native || hopf2i_ham || uor_addr || uor_addr4 || moe_2i2i || surprise_compacted || vocab > 4096 || distill_active || gcfg.build_csr_topk.is_some() || resume_csr.is_some() || gcfg.mtp_heads > 0 || gcfg.train_csr_centroids || rlvr_plan.is_some() {
         Some(P13Kernels::load(&drv)?)
@@ -5121,6 +5173,11 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     }
     if b1 && ne > 256 {
         return Err(format!("the expert route buckets support at most 256 experts ({ne})").into());
+    }
+    if !moe_2i2i && d > 512 {
+        return Err(format!(
+            "d_model={d} > 512 requires --moe-2i2i (legacy non-moe_2i2i kernels keep s_exp_out[512])"
+        ).into());
     }
     // B2 kernels where their limits hold, else the old ones (weight code 0 only reaches the second case).
     let b2_shared = s_inter <= 384 && d <= 512;
@@ -6500,34 +6557,44 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             drv.launch(kernels.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut fpack_params)?;
         }
 
-        let mut rop_params = [
-            d_final_act_pos.as_param(),
-            d_final_act_neg.as_param(),
-            d_ro_pos.as_param(),
-            d_ro_neg.as_param(),
-            d_ro_scale.as_param(),
-            d_ro_vec.as_param(),
-            arg_ptr(&mut n_i32),
-            arg_ptr(&mut d_i32),
-            arg_ptr(&mut ro_i32),
-        ];
-        unsafe {
-            drv.launch(kernels.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop_params)?;
-        }
+        let (trn_rap, trn_ran, trn_ri8) = if direct_readout {
+            (d_final_act_pos.as_param(), d_final_act_neg.as_param(), d_final_act_i8.as_param())
+        } else {
+            let mut rop_params = [
+                d_final_act_pos.as_param(),
+                d_final_act_neg.as_param(),
+                d_ro_pos.as_param(),
+                d_ro_neg.as_param(),
+                d_ro_scale.as_param(),
+                d_ro_vec.as_param(),
+                arg_ptr(&mut n_i32),
+                arg_ptr(&mut d_i32),
+                arg_ptr(&mut ro_i32),
+            ];
+            unsafe {
+                drv.launch(kernels.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop_params)?;
+            }
 
-        let mut rpack_params = [
-            d_ro_vec.as_param(),
-            d_ro_act_pos.as_param(),
-            d_ro_act_neg.as_param(),
-            d_ro_act_i8.as_param(),
-            null_param(&null_ptr),
-            arg_ptr(&mut ov_no),
-            arg_ptr(&mut n_i32),
-            arg_ptr(&mut ro_i32),
-        ];
-        unsafe {
-            drv.launch(kernels.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
-        }
+            let mut rpack_params = [
+                d_ro_vec.as_param(),
+                d_ro_act_pos.as_param(),
+                d_ro_act_neg.as_param(),
+                d_ro_act_i8.as_param(),
+                null_param(&null_ptr),
+                arg_ptr(&mut ov_no),
+                arg_ptr(&mut n_i32),
+                arg_ptr(&mut ro_i32),
+            ];
+            unsafe {
+                drv.launch(kernels.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
+            }
+            (d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_ro_act_i8.as_param())
+        };
+        let trn_dro_param = if direct_readout && !surprise_compacted {
+            d_dcarrier.as_param()
+        } else {
+            d_ro_dact.as_param()
+        };
 
         if let (false, Some(ref rp), Some((ref mut d_adv, ref mut d_rlvr_ce, ref mut d_rlvr_loss, ref mut ref_mbs))) = (is_replay_step, &rlvr_plan, &mut rlvr_gpu) {
             let pk = p13_kernels.as_ref().ok_or("RLVR readout requires P13Kernels")?;
@@ -6535,7 +6602,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             if is_rlvr_pre && gcfg.rlvr_kl_beta > 0.0 {
                 let mut save_yes = 1i32;
                 let mut rp_save = [
-                    d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_targets.as_param(), d_mask.as_param(),
+                    trn_rap, trn_ran, d_targets.as_param(), d_mask.as_param(),
                     d_adv.as_param(), d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
                     null_param(&null_ptr), ref_mbs[rlvr_mb].as_param(), null_param(&null_ptr),
                     null_param(&null_ptr), null_param(&null_ptr),
@@ -6548,10 +6615,10 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             }
             let mut save_no = 0i32;
             let mut rp_bwd = [
-                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_targets.as_param(), d_mask.as_param(),
+                trn_rap, trn_ran, d_targets.as_param(), d_mask.as_param(),
                 d_adv.as_param(), d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
                 if gcfg.rlvr_kl_beta > 0.0 { ref_mbs[rlvr_mb].as_param() } else { null_param(&null_ptr) },
-                d_logits.as_param(), d_ro_dact.as_param(), d_rlvr_ce.as_param(), d_rlvr_loss.as_param(),
+                d_logits.as_param(), trn_dro_param, d_rlvr_ce.as_param(), d_rlvr_loss.as_param(),
                 arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
                 arg_ptr(&mut kl_f), arg_ptr(&mut save_no),
             ];
@@ -6609,6 +6676,69 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 }
                 continue;
             }
+        } else if use_wide_tc_ro && !(gcfg.grad_compare && step <= gcfg.grad_compare_steps) {
+            let pk = p13_kernels.as_ref().ok_or("tc_readout_fwd_distill_wide requires P13Kernels")?;
+            let mut k_dist_i32 = distill_top_k as i32;
+            let mut alpha_f32 = if distill_active { gcfg.distill_alpha } else { 0.0f32 };
+            let mut temp_f32 = gcfg.distill_temp;
+            let mut up_p = [
+                d_voc_pos.as_param(),
+                d_voc_neg.as_param(),
+                d_voc_i8.as_param(),
+                arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut ro_i32),
+            ];
+            unsafe {
+                drv.launch(pk.unpack_voc_ternary_i8, (vocab.div_ceil(4) as u32, 1, 1), (256, 1, 1), 0, &mut up_p)?;
+                if distill_active {
+                    let mut pt_p = [
+                        d_cand_q88.as_param(),
+                        d_mask.as_param(),
+                        d_distill_pt.as_param(),
+                        d_distill_mt.as_param(),
+                        d_distill_logz.as_param(),
+                        arg_ptr(&mut n_i32),
+                        arg_ptr(&mut k_dist_i32),
+                        arg_ptr(&mut temp_f32),
+                    ];
+                    drv.launch(pk.prepare_uord_teacher_pt, (n_tok as u32, 1, 1), (64, 1, 1), 0, &mut pt_p)?;
+                }
+                let mut ro_tc = [
+                    trn_ri8,
+                    d_targets.as_param(),
+                    d_mask.as_param(),
+                    d_voc_i8.as_param(),
+                    d_voc_scale.as_param(),
+                    d_voc_bias.as_param(),
+                    if distill_active { d_cand_ids.as_param() } else { null_param(&null_ptr) },
+                    if distill_active { d_cand_q88.as_param() } else { null_param(&null_ptr) },
+                    if distill_active { d_distill_pt.as_param() } else { null_param(&null_ptr) },
+                    if distill_active { d_distill_mt.as_param() } else { null_param(&null_ptr) },
+                    if distill_active { d_distill_logz.as_param() } else { null_param(&null_ptr) },
+                    d_logits.as_param(),
+                    d_pred_tok.as_param(),
+                    d_accum_loss.as_param(),
+                    if let Some(ref mut sc) = surprise_sc { sc.d_tok_loss.as_param() } else { null_param(&null_ptr) },
+                    arg_ptr(&mut n_i32),
+                    arg_ptr(&mut ro_i32),
+                    arg_ptr(&mut vocab_i32),
+                    arg_ptr(&mut k_dist_i32),
+                    arg_ptr(&mut alpha_f32),
+                    arg_ptr(&mut temp_f32),
+                ];
+                drv.launch(pk.tc_readout_fwd_distill_wide, (n_tok.div_ceil(64) as u32, 1, 1), (256, 1, 1), 0, &mut ro_tc)?;
+                let mut dro_tc = [
+                    d_logits.as_param(),
+                    d_voc_i8.as_param(),
+                    d_voc_scale.as_param(),
+                    d_mask.as_param(),
+                    trn_dro_param,
+                    arg_ptr(&mut n_i32),
+                    arg_ptr(&mut ro_i32),
+                    arg_ptr(&mut vocab_i32),
+                ];
+                drv.launch(pk.tc_readout_bwd_dro, (n_tok.div_ceil(64) as u32, ro_dim.div_ceil(64) as u32, 1), (256, 1, 1), 0, &mut dro_tc)?;
+            }
         } else if use_fast_tc_ro && !(gcfg.grad_compare && step <= gcfg.grad_compare_steps) {
             let pk = p13_kernels.as_ref().ok_or("tc_readout_fwd_distill requires P13Kernels")?;
             let mut k_dist_i32 = distill_top_k as i32;
@@ -6637,7 +6767,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     drv.launch(pk.prepare_uord_teacher_pt, (n_tok as u32, 1, 1), (64, 1, 1), 0, &mut pt_p)?;
                 }
                 let mut ro_tc = [
-                    d_ro_act_i8.as_param(),
+                    trn_ri8,
                     d_targets.as_param(),
                     d_mask.as_param(),
                     d_voc_i8.as_param(),
@@ -6649,7 +6779,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     if distill_active { d_distill_mt.as_param() } else { null_param(&null_ptr) },
                     if distill_active { d_distill_logz.as_param() } else { null_param(&null_ptr) },
                     d_logits.as_param(),
-                    d_ro_dact.as_param(),
+                    trn_dro_param,
                     d_pred_tok.as_param(),
                     d_accum_loss.as_param(),
                     if let Some(ref mut sc) = surprise_sc { sc.d_tok_loss.as_param() } else { null_param(&null_ptr) },
@@ -6668,8 +6798,8 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             let mut alpha_f32 = if distill_active { gcfg.distill_alpha } else { 0.0f32 };
             let mut temp_f32 = gcfg.distill_temp;
             let mut ro_p = [
-                d_ro_act_pos.as_param(),
-                d_ro_act_neg.as_param(),
+                trn_rap,
+                trn_ran,
                 d_targets.as_param(),
                 d_mask.as_param(),
                 d_voc_pos.as_param(),
@@ -6679,7 +6809,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 if distill_active { d_cand_ids.as_param() } else { null_param(&null_ptr) },
                 if distill_active { d_cand_q88.as_param() } else { null_param(&null_ptr) },
                 d_logits.as_param(),
-                d_ro_dact.as_param(),
+                trn_dro_param,
                 d_pred_tok.as_param(),
                 d_accum_loss.as_param(),
                 if let Some(ref mut sc) = surprise_sc { sc.d_tok_loss.as_param() } else { null_param(&null_ptr) },
@@ -6695,8 +6825,8 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             }
         } else {
             let mut ro_params = [
-                d_ro_act_pos.as_param(),
-                d_ro_act_neg.as_param(),
+                trn_rap,
+                trn_ran,
                 d_targets.as_param(),
                 d_mask.as_param(),
                 d_voc_pos.as_param(),
@@ -6719,7 +6849,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
 
         if gcfg.train_csr_centroids && gcfg.build_csr_topk.is_some() && (rlvr_plan.is_none() || is_replay_step) && step + gcfg.rlvr_replay_every.max(2) >= last_step && csr_samp_tgts.len() < 4096 {
             drv.synchronize()?;
-            let ro_i8_h = drv.dtoh_copy(&d_ro_act_i8)?;
+            let ro_i8_h = drv.dtoh_copy(if direct_readout { &d_final_act_i8 } else { &d_ro_act_i8 })?;
             let pred_h = drv.dtoh_copy(&d_pred_tok)?;
             for i in 0..n_tok {
                 if h_msk[i] != 0 && csr_samp_tgts.len() < 4096 {
@@ -6792,9 +6922,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             } else {
                 (
                     d_logits.as_param(),
-                    d_ro_act_i8.as_param(),
+                    if direct_readout { d_final_act_i8.as_param() } else { d_ro_act_i8.as_param() },
                     d_ro_vec.as_param(),
-                    d_ro_dact.as_param(),
+                    if direct_readout { d_dcarrier.as_param() } else { d_ro_dact.as_param() },
                     d_carriers.as_param(),
                     d_final_act_i8.as_param(),
                     d_tokens.as_param(),
@@ -6842,63 +6972,76 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             b2_compare_print(&drv, "readout_bias", -1, &d_grad_voc_bias, &gc2_bias, vocab)?;
         }
 
-        // Exact Centered-RMSNorm backward through ro_vec -> d_ro_dact (removes DC & radial bloat)
-        let mut ro_norm_bwd_params = [
-            bwd_ro_vec_ptr,
-            bwd_ro_dact_ptr,
-            arg_ptr(&mut bwd_n_i32),
-            arg_ptr(&mut ro_i32),
-        ];
-        unsafe {
-            drv.launch(kernels.centered_rmsnorm_bwd, (bwd_n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_norm_bwd_params)?;
-        }
-
-        // Backward through ro_proj -> d_dcarrier & grad_ro_proj (ZERO atomics!)
-        let mut ro_dc_params = [
-            bwd_ro_dact_ptr,
-            d_ro_pos.as_param(),
-            d_ro_neg.as_param(),
-            d_ro_scale.as_param(),
-            ro_dc.as_param(),
-            arg_ptr(&mut bwd_n_i32),
-            arg_ptr(&mut d_i32),
-            arg_ptr(&mut ro_i32),
-        ];
-        unsafe {
-            drv.launch(kernels.ro_proj_bwd_dcarrier, (bwd_n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_dc_params)?;
-        }
-
-        // Exact Centered-RMSNorm backward through final carrier -> d_dcarrier (0 DC, 0 radial blowup!)
-        let mut car_norm_bwd_params = [
-            bwd_carriers_ptr,
-            ro_dc.as_param(),
-            arg_ptr(&mut bwd_n_i32),
-            arg_ptr(&mut d_i32),
-        ];
-        unsafe {
-            drv.launch(kernels.centered_rmsnorm_bwd, (bwd_n_tok as u32, 1, 1), (256, 1, 1), 0, &mut car_norm_bwd_params)?;
-        }
-
-        let ro_g_params = [
-            bwd_ro_dact_ptr,
-            bwd_final_act_i8_ptr,
-            d_grad_ro.as_param(),
-            arg_ptr(&mut bwd_n_i32),
-            arg_ptr(&mut d_i32),
-            arg_ptr(&mut ro_i32),
-        ];
-        if gc_now {
-            let mut po = ro_g_params;
-            po[2] = gc2_out.as_param();
+        if direct_readout {
+            // Direct readout: readout wrote d_ro_act_out straight into d_dcarrier (ro_dc).
+            let mut car_norm_bwd_params = [
+                bwd_carriers_ptr,
+                ro_dc.as_param(),
+                arg_ptr(&mut bwd_n_i32),
+                arg_ptr(&mut d_i32),
+            ];
             unsafe {
-                drv.launch(kernels.ro_proj_grad, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                drv.launch(kernels.centered_rmsnorm_bwd, (bwd_n_tok as u32, 1, 1), (256, 1, 1), 0, &mut car_norm_bwd_params)?;
             }
-        }
-        unsafe {
-            launch_seqred_proj(&drv, &kernels, p13_tc, bwd_ro_dact_ptr, bwd_final_act_i8_ptr, &mut d_grad_ro, bwd_n_tok, d, ro_dim, ro_dim)?;
-        }
-        if gc_now {
-            b2_compare_print(&drv, "ro_proj", -1, &d_grad_ro, &gc2_out, ro_dim * d)?;
+        } else {
+            // Exact Centered-RMSNorm backward through ro_vec -> d_ro_dact (removes DC & radial bloat)
+            let mut ro_norm_bwd_params = [
+                bwd_ro_vec_ptr,
+                bwd_ro_dact_ptr,
+                arg_ptr(&mut bwd_n_i32),
+                arg_ptr(&mut ro_i32),
+            ];
+            unsafe {
+                drv.launch(kernels.centered_rmsnorm_bwd, (bwd_n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_norm_bwd_params)?;
+            }
+
+            // Backward through ro_proj -> d_dcarrier & grad_ro_proj (ZERO atomics!)
+            let mut ro_dc_params = [
+                bwd_ro_dact_ptr,
+                d_ro_pos.as_param(),
+                d_ro_neg.as_param(),
+                d_ro_scale.as_param(),
+                ro_dc.as_param(),
+                arg_ptr(&mut bwd_n_i32),
+                arg_ptr(&mut d_i32),
+                arg_ptr(&mut ro_i32),
+            ];
+            unsafe {
+                drv.launch(kernels.ro_proj_bwd_dcarrier, (bwd_n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ro_dc_params)?;
+            }
+
+            // Exact Centered-RMSNorm backward through final carrier -> d_dcarrier (0 DC, 0 radial blowup!)
+            let mut car_norm_bwd_params = [
+                bwd_carriers_ptr,
+                ro_dc.as_param(),
+                arg_ptr(&mut bwd_n_i32),
+                arg_ptr(&mut d_i32),
+            ];
+            unsafe {
+                drv.launch(kernels.centered_rmsnorm_bwd, (bwd_n_tok as u32, 1, 1), (256, 1, 1), 0, &mut car_norm_bwd_params)?;
+            }
+
+            let ro_g_params = [
+                bwd_ro_dact_ptr,
+                bwd_final_act_i8_ptr,
+                d_grad_ro.as_param(),
+                arg_ptr(&mut bwd_n_i32),
+                arg_ptr(&mut d_i32),
+                arg_ptr(&mut ro_i32),
+            ];
+            if gc_now {
+                let mut po = ro_g_params;
+                po[2] = gc2_out.as_param();
+                unsafe {
+                    drv.launch(kernels.ro_proj_grad, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                }
+            }
+            unsafe {
+                launch_seqred_proj(&drv, &kernels, p13_tc, bwd_ro_dact_ptr, bwd_final_act_i8_ptr, &mut d_grad_ro, bwd_n_tok, d, ro_dim, ro_dim)?;
+            }
+            if gc_now {
+                b2_compare_print(&drv, "ro_proj", -1, &d_grad_ro, &gc2_out, ro_dim * d)?;
+            }
         }
 
         // Linear warmup + cosine schedule (0.03 floor prevents late-step BitNet STE bit-flip thrashing!)
@@ -6970,7 +7113,29 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 if log_mtp {
                     drv.zero_buf(&mut msc.d_accum)?;
                 }
-                if use_fast_tc_ro && !gc_now {
+                if use_wide_tc_ro && !gc_now {
+                    let pk = p13_kernels.as_ref().ok_or("MTP tc_readout_fwd_distill_wide requires P13Kernels")?;
+                    let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
+                    let mut rp_m = [
+                        msc.d_ro_i8.as_param(), msc.d_tgt.as_param(), msc.d_msk.as_param(),
+                        d_voc_i8.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                        null_param(&null_ptr), null_param(&null_ptr),
+                        null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                        d_logits.as_param(), null_param(&null_ptr),
+                        if log_mtp { msc.d_accum.as_param() } else { null_param(&null_ptr) },
+                        null_param(&null_ptr),
+                        arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                        arg_ptr(&mut k0), arg_ptr(&mut a0), arg_ptr(&mut t1),
+                    ];
+                    let mut dro_m = [
+                        d_logits.as_param(), d_voc_i8.as_param(), d_voc_scale.as_param(), msc.d_msk.as_param(),
+                        msc.d_ro_dact.as_param(), arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                    ];
+                    unsafe {
+                        drv.launch(pk.tc_readout_fwd_distill_wide, (n_tok.div_ceil(64) as u32, 1, 1), (256, 1, 1), 0, &mut rp_m)?;
+                        drv.launch(pk.tc_readout_bwd_dro, (n_tok.div_ceil(64) as u32, ro_dim.div_ceil(64) as u32, 1), (256, 1, 1), 0, &mut dro_m)?;
+                    }
+                } else if use_fast_tc_ro && !gc_now {
                     let pk = p13_kernels.as_ref().ok_or("MTP tc_readout_fwd_distill requires P13Kernels")?;
                     let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
                     let mut rp_m = [
@@ -8554,25 +8719,27 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             drv.launch(kernels.adamw_i16, (((vocab + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut vb_params)?;
         }
 
-        let mut ro_ste_params = [
-            d_ro_shadow.as_param(),
-            d_ro_m.as_param(),
-            d_ro_v.as_param(),
-            d_grad_ro.as_param(),
-            d_ro_pos.as_param(),
-            d_ro_neg.as_param(),
-            d_ro_scale.as_param(),
-            arg_ptr(&mut ro_i32),
-            arg_ptr(&mut d_i32),
-            arg_ptr(&mut lr_arg),
-            arg_ptr(&mut inv_tok_arg),
-            arg_ptr(&mut wd_arg),
-            arg_ptr(&mut bc1_inv),
-            arg_ptr(&mut bc2_inv),
-            arg_ptr(&mut max_scale_ro),
-        ];
-        unsafe {
-            drv.launch(kernels.adamw_ste_2bit, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut ro_ste_params)?;
+        if !direct_readout {
+            let mut ro_ste_params = [
+                d_ro_shadow.as_param(),
+                d_ro_m.as_param(),
+                d_ro_v.as_param(),
+                d_grad_ro.as_param(),
+                d_ro_pos.as_param(),
+                d_ro_neg.as_param(),
+                d_ro_scale.as_param(),
+                arg_ptr(&mut ro_i32),
+                arg_ptr(&mut d_i32),
+                arg_ptr(&mut lr_arg),
+                arg_ptr(&mut inv_tok_arg),
+                arg_ptr(&mut wd_arg),
+                arg_ptr(&mut bc1_inv),
+                arg_ptr(&mut bc2_inv),
+                arg_ptr(&mut max_scale_ro),
+            ];
+            unsafe {
+                drv.launch(kernels.adamw_ste_2bit, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut ro_ste_params)?;
+            }
         }
 
         // Block commits (deferred from the reverse pass; same kernels, same arguments, same order).
@@ -11628,6 +11795,7 @@ pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         rlvr_replay_data: None,
         rlvr_replay_every: 0,
         rlvr_neg_scale: 1.0,
+        direct_readout: false,
     };
     run_gate1(train_cfg.clone())?;
 
@@ -12487,33 +12655,48 @@ fn run_v10_backbone_forward<'a>(
         }
     }
 
-    let mut fpack = [
-        d_carriers.as_param(), d_final_act_pos.as_param(), d_final_act_neg.as_param(),
-        null_param(&null_ptr), null_param(&null_ptr), arg_ptr(&mut ov_no),
-        arg_ptr(&mut n_i32), arg_ptr(&mut d_i32),
-    ];
-    unsafe {
-        drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut fpack)?;
-    }
-    let mut rop = [
-        d_final_act_pos.as_param(), d_final_act_neg.as_param(),
-        d_ro_pos.as_param(), d_ro_neg.as_param(), d_ro_scale.as_param(),
-        d_ro_vec.as_param(), arg_ptr(&mut n_i32), arg_ptr(&mut d_i32), arg_ptr(&mut ro_i32),
-    ];
-    unsafe {
-        drv.launch(k.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop)?;
-    }
-    let mut rpack = [
-        d_ro_vec.as_param(), d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
-        match d_ro_act_i8_opt {
-            Some(ref mut buf) => buf.as_param(),
-            None => null_param(&null_ptr),
-        },
-        null_param(&null_ptr), arg_ptr(&mut ov_no),
-        arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32),
-    ];
-    unsafe {
-        drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack)?;
+    if d_ro_scale.len == 0 {
+        let mut fpack = [
+            d_carriers.as_param(), d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
+            match d_ro_act_i8_opt {
+                Some(ref mut buf) => buf.as_param(),
+                None => null_param(&null_ptr),
+            },
+            null_param(&null_ptr), arg_ptr(&mut ov_no),
+            arg_ptr(&mut n_i32), arg_ptr(&mut d_i32),
+        ];
+        unsafe {
+            drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut fpack)?;
+        }
+    } else {
+        let mut fpack = [
+            d_carriers.as_param(), d_final_act_pos.as_param(), d_final_act_neg.as_param(),
+            null_param(&null_ptr), null_param(&null_ptr), arg_ptr(&mut ov_no),
+            arg_ptr(&mut n_i32), arg_ptr(&mut d_i32),
+        ];
+        unsafe {
+            drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut fpack)?;
+        }
+        let mut rop = [
+            d_final_act_pos.as_param(), d_final_act_neg.as_param(),
+            d_ro_pos.as_param(), d_ro_neg.as_param(), d_ro_scale.as_param(),
+            d_ro_vec.as_param(), arg_ptr(&mut n_i32), arg_ptr(&mut d_i32), arg_ptr(&mut ro_i32),
+        ];
+        unsafe {
+            drv.launch(k.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop)?;
+        }
+        let mut rpack = [
+            d_ro_vec.as_param(), d_ro_act_pos.as_param(), d_ro_act_neg.as_param(),
+            match d_ro_act_i8_opt {
+                Some(ref mut buf) => buf.as_param(),
+                None => null_param(&null_ptr),
+            },
+            null_param(&null_ptr), arg_ptr(&mut ov_no),
+            arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32),
+        ];
+        unsafe {
+            drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack)?;
+        }
     }
     Ok(())
 }
@@ -13234,6 +13417,17 @@ pub fn run_eval_mtp(
                 arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32), arg_ptr(&mut kc),
             ];
             unsafe { drv.launch(pk.csr_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut cp)?; }
+        } else if cfg.vocab_size > 4096 {
+            let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
+            let mut rp = [
+                d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
+                d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                d_pred0.as_param(), null_param(&null_ptr), null_param(&null_ptr),
+                arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut k0), arg_ptr(&mut a0), arg_ptr(&mut t1),
+            ];
+            unsafe { drv.launch(pk.readout_fwd_distill, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?; }
         } else {
             let mut rp = [
                 d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), d_tgts.as_param(), d_msk.as_param(),
@@ -13244,8 +13438,13 @@ pub fn run_eval_mtp(
             ];
             unsafe { drv.launch(k.full_readout_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp)?; }
         }
+        let (mtp_ap, mtp_an) = if loaded.base.direct_readout {
+            (&mut d_ro_act_pos, &mut d_ro_act_neg)
+        } else {
+            (&mut d_final_act_pos, &mut d_final_act_neg)
+        };
         mtp_gpu.launch_draft_fwd(
-            &drv, &pk, &mut d_final_act_pos, &mut d_final_act_neg, csr_gpu_opt.as_mut(),
+            &drv, &pk, mtp_ap, mtp_an, csr_gpu_opt.as_mut(),
             &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
             &mut d_drafts, n_tok, cfg.vocab_size,
         )?;

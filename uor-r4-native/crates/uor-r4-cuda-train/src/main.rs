@@ -605,6 +605,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut pop_v1_shard: Option<String> = None;
     let mut chunk_bwd_scan = false;
     let mut opt_low_state = false;
+    let mut direct_readout = false;
     let mut tc_trunk = false;
     let mut s3_harmonics_native = false;
     let mut s3_primary = false;
@@ -1146,6 +1147,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 moe_2i2i = true;
                 i += 1;
             }
+            "--direct-readout" => {
+                direct_readout = true;
+                i += 1;
+            }
             "--tc-trunk" => {
                 tc_trunk = true;
                 i += 1;
@@ -1462,6 +1467,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             surprise_force_compact: false,
             chunk_bwd_scan,
             opt_low_state,
+            direct_readout,
             vocab_size_override,
             build_csr_topk,
             distill_uord,

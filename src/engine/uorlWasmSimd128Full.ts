@@ -148,6 +148,7 @@ export interface WasmFullModelLike {
   moe2i2i?: WasmMoE2I2IConfigLike;
   csrReadout?: UorlCsrReadoutConfig;
   mtp?: UorlMtpConfig;
+  directReadout?: boolean;
 }
 
 export interface WasmRuntimeStateLike {
@@ -2683,18 +2684,27 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
       ...localGet(L_normed), ...localGet(L_d), ...localGet(L_actPos), ...localGet(L_actNeg),
       ...i32Const(0), ...localGet(L_dBytes), ...callFn(FN_ENCODE_INT4),
 
-      // roProj (mode 0, shift 8, clamp -4096..4096)
-      ...localGet(0), ...i32Load(52), ...localGet(0), ...i32Load(56), ...localGet(0), ...i32Load(60),
-      ...i32Const(0), ...localGet(L_actPos), ...localGet(L_actNeg), ...localGet(1), ...i32Load(36),
-      ...localGet(L_roDim), ...localGet(L_dBytes), ...i32Const(8), ...i32Const(0),
-      ...callFn(FN_MATVEC_INT4),
+      // roProj + rmsNorm + encode_int4, or direct bypass when model.directReadout (md[64] @ byte 256)
+      ...localGet(0), ...i32Load(256),
+      0x04, 0x40,
+        ...localGet(1), ...i32Load(60), ...localGet(L_actPos),
+        ...localGet(L_dBytes), ...i32Const(3), 0x6c, ...memoryCopy(),
+        ...localGet(1), ...i32Load(64), ...localGet(L_actNeg),
+        ...localGet(L_dBytes), ...i32Const(3), 0x6c, ...memoryCopy(),
+      0x05,
+        // roProj (mode 0, shift 8, clamp -4096..4096)
+        ...localGet(0), ...i32Load(52), ...localGet(0), ...i32Load(56), ...localGet(0), ...i32Load(60),
+        ...i32Const(0), ...localGet(L_actPos), ...localGet(L_actNeg), ...localGet(1), ...i32Load(36),
+        ...localGet(L_roDim), ...localGet(L_dBytes), ...i32Const(8), ...i32Const(0),
+        ...callFn(FN_MATVEC_INT4),
 
-      // rmsNorm(roVec -> roNormed) + encode_int4(roNormed -> roPos/roNeg)
-      ...localGet(1), ...i32Load(36), ...localGet(1), ...i32Load(40), ...localGet(L_roDim), ...callFn(FN_RMSNORM),
-      ...localGet(1), ...i32Load(40), ...localGet(L_roDim),
-      ...localGet(1), ...i32Load(60), ...localGet(1), ...i32Load(64),
-      ...i32Const(0), ...localGet(0), ...i32Load(112),
-      ...callFn(FN_ENCODE_INT4),
+        // rmsNorm(roVec -> roNormed) + encode_int4(roNormed -> roPos/roNeg)
+        ...localGet(1), ...i32Load(36), ...localGet(1), ...i32Load(40), ...localGet(L_roDim), ...callFn(FN_RMSNORM),
+        ...localGet(1), ...i32Load(40), ...localGet(L_roDim),
+        ...localGet(1), ...i32Load(60), ...localGet(1), ...i32Load(64),
+        ...i32Const(0), ...localGet(0), ...i32Load(112),
+        ...callFn(FN_ENCODE_INT4),
+      0x0b,
 
       // Fused SIMD128 two-stage 256-cell CSR readout (preserves CSR fast path even with penaltyPtr != 0!),
       // otherwise full-vocab SIMD128 argmax (with optional repetition penaltyPtr).
@@ -5703,27 +5713,35 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
           0x0c, 0,
         0x0b,
       0x0b,
-      ...localGet(0), ...i32Load(52), ...localGet(0), ...i32Load(56), ...localGet(0), ...i32Load(60),
-      ...i32Const(0), ...localGet(L_actPBase), ...localGet(L_actNBase), ...localGet(L_roVBase),
-      ...localGet(L_actStride), ...localGet(L_roDim), ...i32Const(2), 0x74,
-      ...localGet(L_roDim), ...localGet(L_dBytes), ...i32Const(8), ...i32Const(0),
-      ...callFn(FN_MATVEC_INT4_BATCH4),
+      ...localGet(0), ...i32Load(256),
+      0x04, 0x40,
+        ...localGet(L_roPBase), ...localGet(L_actPBase),
+        ...localGet(L_actStride), ...i32Const(4), 0x6c, ...memoryCopy(),
+        ...localGet(L_roNBaseP), ...localGet(L_actNBase),
+        ...localGet(L_actStride), ...i32Const(4), 0x6c, ...memoryCopy(),
+      0x05,
+        ...localGet(0), ...i32Load(52), ...localGet(0), ...i32Load(56), ...localGet(0), ...i32Load(60),
+        ...i32Const(0), ...localGet(L_actPBase), ...localGet(L_actNBase), ...localGet(L_roVBase),
+        ...localGet(L_actStride), ...localGet(L_roDim), ...i32Const(2), 0x74,
+        ...localGet(L_roDim), ...localGet(L_dBytes), ...i32Const(8), ...i32Const(0),
+        ...callFn(FN_MATVEC_INT4_BATCH4),
 
-      // roNormed + encode_int4(roNormed -> roPos/roNeg) for all 4 slots
-      ...i32Const(0), ...localSet(L_k),
-      0x02, 0x40,
-        0x03, 0x40,
-          ...localGet(L_k), ...i32Const(4), 0x4e, 0x0d, 1,
-          ...localGet(L_roVBase), ...localGet(L_k), ...localGet(L_roDim), 0x6c, ...i32Const(2), 0x74, 0x6a,
-          ...localGet(L_roNBase), ...localGet(L_k), ...localGet(L_roDim), 0x6c, ...i32Const(2), 0x74, 0x6a,
-          ...localGet(L_roDim), ...callFn(FN_RMSNORM),
-          ...localGet(L_roNBase), ...localGet(L_k), ...localGet(L_roDim), 0x6c, ...i32Const(2), 0x74, 0x6a,
-          ...localGet(L_roDim),
-          ...localGet(L_roPBase), ...localGet(L_k), ...localGet(L_roBytes), ...i32Const(3), 0x6c, 0x6c, 0x6a,
-          ...localGet(L_roNBaseP), ...localGet(L_k), ...localGet(L_roBytes), ...i32Const(3), 0x6c, 0x6c, 0x6a,
-          ...i32Const(0), ...localGet(L_roBytes), ...callFn(FN_ENCODE_INT4),
-          ...localGet(L_k), ...i32Const(1), 0x6a, ...localSet(L_k),
-          0x0c, 0,
+        // roNormed + encode_int4(roNormed -> roPos/roNeg) for all 4 slots
+        ...i32Const(0), ...localSet(L_k),
+        0x02, 0x40,
+          0x03, 0x40,
+            ...localGet(L_k), ...i32Const(4), 0x4e, 0x0d, 1,
+            ...localGet(L_roVBase), ...localGet(L_k), ...localGet(L_roDim), 0x6c, ...i32Const(2), 0x74, 0x6a,
+            ...localGet(L_roNBase), ...localGet(L_k), ...localGet(L_roDim), 0x6c, ...i32Const(2), 0x74, 0x6a,
+            ...localGet(L_roDim), ...callFn(FN_RMSNORM),
+            ...localGet(L_roNBase), ...localGet(L_k), ...localGet(L_roDim), 0x6c, ...i32Const(2), 0x74, 0x6a,
+            ...localGet(L_roDim),
+            ...localGet(L_roPBase), ...localGet(L_k), ...localGet(L_roBytes), ...i32Const(3), 0x6c, 0x6c, 0x6a,
+            ...localGet(L_roNBaseP), ...localGet(L_k), ...localGet(L_roBytes), ...i32Const(3), 0x6c, 0x6c, 0x6a,
+            ...i32Const(0), ...localGet(L_roBytes), ...callFn(FN_ENCODE_INT4),
+            ...localGet(L_k), ...i32Const(1), 0x6a, ...localSet(L_k),
+            0x0c, 0,
+          0x0b,
         0x0b,
       0x0b,
 
@@ -7023,6 +7041,7 @@ export class WasmSimd128FullUorlEngine {
       i32[md + 62] = 0;
       i32[md + 63] = 0;
     }
+    i32[md + 64] = model.directReadout ? 1 : 0;
 
     this.s3View = new Int32Array(buf, s3Ptr, h.numBlocks * 4);
     this.cl06View = new Uint8Array(buf, cl06Ptr, h.numBlocks);

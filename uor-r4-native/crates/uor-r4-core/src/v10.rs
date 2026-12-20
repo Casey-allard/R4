@@ -65,6 +65,8 @@ pub const V10_MEM_MODE_SHIFT: u32 = 8;
 pub const V10_MEM_MODE_MASK: u32 = 0xFF << V10_MEM_MODE_SHIFT;
 /// The highest `mem_mode` this build knows.
 pub const V10_MEM_MODE_MAX: u8 = 10;
+/// The file omits `ro_proj` and feeds final `rms_norm + encode_int4` directly into `vocab_rows` (`ro_dim == d_model`).
+pub const V10_FLAG_DIRECT_READOUT: u32 = 1 << 16;
 /// Seed of the 32-token parity probe for v10 files (spec §7).
 pub const V10_PARITY_SEED: u64 = 0x554F_524C_000A_0000;
 pub const V10_WEIGHT_CODE_NAME: &str = "e8-2level-sharehalf-g64";
@@ -1455,6 +1457,12 @@ impl UorlV10Model {
             }
         }
         let manifest = man.to_json_for(wc)?;
+        if self.base.direct_readout && h.ro_dim != h.d_model {
+            return Err(V10Error::ShapeMismatch(format!(
+                "direct_readout requires ro_dim == d_model, got {} != {}",
+                h.ro_dim, h.d_model
+            )));
+        }
         let mut body = Vec::new();
         self.base.write_body(&mut body, false);
         if let Some(ref s3b) = self.base.stage3b {
@@ -1572,6 +1580,7 @@ impl UorlV10Model {
             + (self.base.moe_2i2i.is_some() as u32) * V10_FLAG_MOE_2I2I
             + (self.base.s3_primary.is_some() as u32) * V10_FLAG_S3_PRIMARY
             + (self.base.stage3b.is_some() as u32) * V10_FLAG_STAGE3B
+            + (self.base.direct_readout as u32) * V10_FLAG_DIRECT_READOUT
             + (self.mem_mode_recorded as u32)
                 * (V10_FLAG_MEM_MODE | (self.base.mem_mode as u32) << V10_MEM_MODE_SHIFT);
         let group_size = match wc {
@@ -1737,12 +1746,20 @@ impl UorlV10Model {
             | V10_FLAG_S3_PRIMARY
             | V10_FLAG_STAGE3B
             | V10_FLAG_MEM_MODE
-            | V10_MEM_MODE_MASK;
+            | V10_MEM_MODE_MASK
+            | V10_FLAG_DIRECT_READOUT;
         if ext.flags & !known != 0 {
             return Err(V10Error::BadExtField {
                 field: "flags",
                 value: ext.flags as u64,
             });
+        }
+        let has_direct_readout = ext.flags & V10_FLAG_DIRECT_READOUT != 0;
+        if has_direct_readout && header.ro_dim != header.d_model {
+            return Err(V10Error::ShapeMismatch(format!(
+                "direct_readout requires ro_dim == d_model, got {} != {}",
+                header.ro_dim, header.d_model
+            )));
         }
         let has_s3b = ext.flags & V10_FLAG_STAGE3B != 0;
         let s3b_trailer_bytes = if has_s3b {
@@ -1886,7 +1903,7 @@ impl UorlV10Model {
                 let mut last_err: Option<V10Error> = None;
                 for gate_rows in candidates {
                     let core_len =
-                        UorlV2Model::core_body_byte_len(&header, false, gate_rows) as u64;
+                        UorlV2Model::core_body_byte_len_ex(&header, false, gate_rows, has_direct_readout) as u64;
                     let core_end = lay.body_offset + core_len;
                     let mut cur = core_end + fixed_trailer_bytes;
                     if cur > body_end {
@@ -2097,8 +2114,14 @@ impl UorlV10Model {
         let s3p_end = s3b_end + s3p_trailer_bytes;
         let total_trailer_bytes = body_end - core_body_end;
         let mut pos = lay.body_offset as usize;
-        let mut base = UorlV2Model::read_body(header, &bytes[..core_body_end as usize], &mut pos, false)
-            .map_err(V10Error::Body)?;
+        let mut base = UorlV2Model::read_body_ex(
+            header,
+            &bytes[..core_body_end as usize],
+            &mut pos,
+            false,
+            has_direct_readout,
+        )
+        .map_err(V10Error::Body)?;
         if pos as u64 != core_body_end {
             return Err(V10Error::OffsetMismatch {
                 what: "body_bytes",

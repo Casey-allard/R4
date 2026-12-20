@@ -766,8 +766,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void full_readout_fwd_kernel(
     if (n >= N) return;
 
     int wpr_ro = ro_dim >> 6;
-    __shared__ uint64_t s_ap[12];
-    __shared__ uint64_t s_an[12];
+    __shared__ uint64_t s_ap[96];
+    __shared__ uint64_t s_an[96];
     union SharedLogitBuf {
         int32_t i[4096];
         float f[4096];
@@ -830,8 +830,10 @@ extern "C" __global__ __launch_bounds__(256, 2) void full_readout_fwd_kernel(
             float* dl = d_logits_out + static_cast<size_t>(n) * vocab_size;
             for (int v = tid; v < vocab_size; v += 256) dl[v] = 0.0f;
         }
-        if (d_ro_act_out != nullptr && tid < ro_dim) {
-            d_ro_act_out[static_cast<size_t>(n) * ro_dim + tid] = 0.0f;
+        if (d_ro_act_out != nullptr) {
+            for (int j = tid; j < ro_dim; j += 256) {
+                d_ro_act_out[static_cast<size_t>(n) * ro_dim + j] = 0.0f;
+            }
         }
         return;
     }
@@ -879,19 +881,21 @@ extern "C" __global__ __launch_bounds__(256, 2) void full_readout_fwd_kernel(
     }
     __syncthreads();
 
-    // Exact ZERO-ATOMIC d_ro_act reduction: each thread j < ro_dim owns one output feature!
-    if (d_ro_act_out != nullptr && tid < ro_dim) {
-        int w = tid >> 6;
-        int bit = tid & 63;
-        float acc = 0.0f;
-        for (int v = 0; v < vocab_size; ++v) {
-            float gsc = s_buf.f[v];
-            int base = v * wpr_ro + w;
-            int wt = static_cast<int>((voc_pos[base] >> bit) & 1ULL)
-                   - static_cast<int>((voc_neg[base] >> bit) & 1ULL);
-            if (wt != 0) acc += gsc * static_cast<float>(wt);
+    // Exact ZERO-ATOMIC d_ro_act reduction: loops for ro_dim <= 2048!
+    if (d_ro_act_out != nullptr) {
+        for (int j = tid; j < ro_dim; j += 256) {
+            int w = j >> 6;
+            int bit = j & 63;
+            float acc = 0.0f;
+            for (int v = 0; v < vocab_size; ++v) {
+                float gsc = s_buf.f[v];
+                int base = v * wpr_ro + w;
+                int wt = static_cast<int>((voc_pos[base] >> bit) & 1ULL)
+                       - static_cast<int>((voc_neg[base] >> bit) & 1ULL);
+                if (wt != 0) acc += gsc * static_cast<float>(wt);
+            }
+            d_ro_act_out[static_cast<size_t>(n) * ro_dim + j] = fminf(fmaxf(acc, -4.0f), 4.0f);
         }
-        d_ro_act_out[static_cast<size_t>(n) * ro_dim + tid] = fminf(fmaxf(acc, -4.0f), 4.0f);
     }
 }
 
@@ -909,8 +913,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void full_readout_grad_voc_kerne
     int v = blockIdx.x;
     if (v >= vocab_size) return;
 
-    int j = threadIdx.x;
-    if (j < ro_dim) {
+    for (int j = threadIdx.x; j < ro_dim; j += blockDim.x) {
         float acc = 0.0f;
         float b_acc = 0.0f;
         for (int n = 0; n < N; ++n) {
@@ -941,10 +944,10 @@ extern "C" __global__ __launch_bounds__(256, 2) void ro_proj_bwd_dcarrier_kernel
     int n = blockIdx.x;
     if (n >= N) return;
     int wpr_d = d_model >> 6;
-    __shared__ float s_dro[256];
-    if (threadIdx.x < ro_dim) {
-        s_dro[threadIdx.x] = d_ro_act[static_cast<size_t>(n) * ro_dim + threadIdx.x]
-                           * (static_cast<float>(ro_scale[threadIdx.x]) * (1.0f / 256.0f));
+    __shared__ float s_dro[2048];
+    for (int r = threadIdx.x; r < ro_dim; r += blockDim.x) {
+        s_dro[r] = d_ro_act[static_cast<size_t>(n) * ro_dim + r]
+                 * (static_cast<float>(ro_scale[r]) * (1.0f / 256.0f));
     }
     __syncthreads();
 

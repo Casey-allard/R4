@@ -1,0 +1,17 @@
+  [G-P3C-MTP-EXACT] V=4096 nh=3 topk=8: GPU==CPU full mism=0, csr mism=0, spec==AR (16/16), planted_defect=8 | PASS
+  [G-P3C-MTP-EXACT] V=32768 nh=3 topk=4: GPU==CPU full mism=0, csr mism=0, spec==AR (16/16), planted_defect=8 | PASS
+  [G-P3C-PTX-ZERO-FP] ALL_24_SERVING_KERNELS_ZERO_FP (incl. mtp_draft_fwd_kernel): 0 FP ops in PTX | PASS
+  [G-P3C-RLVR-FD] V=4096 kl_beta=0.05: d_logits rel_l2=3.442e-8 cos=1.0000000 | FD rel_l2=1.723e-8 cos=1.0000000 | loss_diff=4.537e-7 | planted_defect_rel=2.757e-1 | PASS
+  [G-P3C-RLVR-FD] V=32768 kl_beta=0.05: d_logits rel_l2=5.651e-8 cos=1.0000000 | FD rel_l2=4.624e-8 cos=1.0000000 | loss_diff=9.762e-7 | planted_defect_rel=2.730e-1 | PASS
+  [G-P3C-RLVR-FD] V=4096 kl_beta=0: d_logits rel_l2=3.563e-8 cos=1.0000000 | FD rel_l2=1.513e-8 cos=1.0000000 | loss_diff=1.013e-6 | planted_defect_rel=2.755e-1 | PASS
+  [G-P3C-CSR-SUPERVISED] V=1024 topk=4 train_agree=0.0%->100.0% | val_agree=0.0%->100.0% | PASS
+  [G-P5A-TC-READOUT] V=4096 ro=128 N=130 distill=false write_dl=true: pred_mism=0 | accum_rel=7.39e-8 | loss_rel=2.00e-8 | dl_rel=1.82e-7 | dro_rel=1.13e-4 cos=1.000000 | PASS
+  [G-P5A-TC-READOUT] V=4096 ro=128 N=130 distill=true write_dl=true: pred_mism=0 | accum_rel=2.22e-7 | loss_rel=2.77e-8 | dl_rel=2.55e-7 | dro_rel=1.67e-4 cos=1.000000 | PASS
+  [G-P5A-TC-READOUT] V=32768 ro=256 N=130 distill=false write_dl=false: pred_mism=0 | accum_rel=4.04e-7 | loss_rel=1.93e-8 | dl_rel=0.00e0 | dro_rel=1.39e-4 cos=1.000000 | PASS
+  [G-P5A-TC-GRADVOC] V=32768 ro=256 N=130: grad_voc rel_l2=1.843e-4 cos=1.0000000 | bias rel_l2=0.000e0 | PASS
+  [G-P5A-TC-READOUT] V=32768 ro=256 N=130 distill=true write_dl=true: pred_mism=0 | accum_rel=0.00e0 | loss_rel=2.70e-8 | dl_rel=3.01e-7 | dro_rel=1.63e-4 cos=1.000000 | PASS
+  [G-P5A-ROUTER-GRAD-BKT] N=256 ro=512: grad_r1 rel_l2=0.000e0 | grad_r2 rel_l2=0.000e0 | PASS
+  [G-P5A-ROUTER-GRAD-BKT] N=256 ro=2048: grad_r1 rel_l2=0.000e0 | grad_r2 rel_l2=0.000e0 | PASS
+  [G-P6B-TC-RO2048] V=4096 ro=2048 N=67 distill=true: pred_mism=0 | accum=1.94e-7 | loss=1.50e-8 | dl=8.12e-8 | dro=2.25e-4 cos=1.000000 | gv=1.55e-4 gb=7.96e-8 | PASS
+
+[VERIFY-P3C] ALL CHECKS PASSED
