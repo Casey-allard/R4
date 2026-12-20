@@ -201,8 +201,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void qk_proj_fwd_kernel(
     int n = blockIdx.x;
     if (n >= N) return;
     int wpr_d = d_model >> 6;
-    __shared__ uint64_t s_ap[24];
-    __shared__ uint64_t s_an[24];
+    __shared__ uint64_t s_ap[96];
+    __shared__ uint64_t s_an[96];
     int total_ap = ACT_PLANES * wpr_d;
     if (threadIdx.x < total_ap) {
         size_t off = static_cast<size_t>(n) * total_ap + threadIdx.x;
@@ -400,7 +400,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void pack_rms_int4_kernel(
     if (n >= N) return;
 
     __shared__ int64_t sh_red[256];
-    __shared__ int8_t sh_q[512];
+    __shared__ int8_t sh_q[2048];
 
     int32_t* v_ptr = vecs + static_cast<size_t>(n) * dim;
     int64_t local_sum = 0;
@@ -502,8 +502,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_content_router_fwd_kerne
     int n = blockIdx.x;
     if (n >= N) return;
     int wpr_d = d_model >> 6;
-    __shared__ uint64_t s_ap[24];
-    __shared__ uint64_t s_an[24];
+    __shared__ uint64_t s_ap[96];
+    __shared__ uint64_t s_an[96];
     __shared__ int32_t s_scores[256];
 
     int total_ap = ACT_PLANES * wpr_d;
@@ -583,8 +583,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_kerne
     int wpr_sh = s_inter >> 6;
     int wpr_h = inter >> 6;
 
-    __shared__ uint64_t s_ap[24];
-    __shared__ uint64_t s_an[24];
+    __shared__ uint64_t s_ap[96];
+    __shared__ uint64_t s_an[96];
     __shared__ int32_t s_hid[512];
     __shared__ uint64_t s_hp[24];
     __shared__ int32_t s_exp_out[512];
@@ -723,8 +723,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void ro_proj_fwd_kernel(
     int n = blockIdx.x;
     if (n >= N) return;
     int wpr_d = d_model >> 6;
-    __shared__ uint64_t s_ap[24];
-    __shared__ uint64_t s_an[24];
+    __shared__ uint64_t s_ap[96];
+    __shared__ uint64_t s_an[96];
     int total_ap = ACT_PLANES * wpr_d;
     if (threadIdx.x < total_ap) {
         size_t off = static_cast<size_t>(n) * total_ap + threadIdx.x;
@@ -999,8 +999,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void centered_rmsnorm_bwd_kernel
     if (n >= N) return;
 
     __shared__ float s_red[256];
-    __shared__ float s_y[512];
-    __shared__ float s_g[512];
+    __shared__ float s_y[2048];
+    __shared__ float s_g[2048];
 
     const int32_t* v_ptr = vecs + static_cast<size_t>(n) * dim;
     float* g_ptr = d_vec + static_cast<size_t>(n) * dim;
@@ -1096,7 +1096,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void shared_expert_bwd_dcarrier_
     float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
     float inv_sqrt_s = rsqrtf(static_cast<float>(s_inter));
 
-    __shared__ float s_dc[512];
+    __shared__ float s_dc[2048];
     __shared__ float s_dhid[512];
 
     for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
@@ -1847,8 +1847,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void centered_rmsnorm_bwd_inscal
     if (n >= N) return;
 
     __shared__ float s_red[256];
-    __shared__ float s_y[512];
-    __shared__ float s_g[512];
+    __shared__ float s_y[2048];
+    __shared__ float s_g[2048];
 
     const int32_t* v_ptr = vecs + static_cast<size_t>(n) * dim;
     float* g_ptr = d_vec + static_cast<size_t>(n) * dim;
@@ -1938,13 +1938,13 @@ extern "C" __global__ __launch_bounds__(256, 2) void qk_proj_bwd_add_dcarrier_ke
     int n = blockIdx.x;
     if (n >= N) return;
     int wpr_d = d_model >> 6;
-    __shared__ float s_dq[128];
-    __shared__ float s_dk[128];
-    if (threadIdx.x < qk_dim) {
-        s_dq[threadIdx.x] = d_q[static_cast<size_t>(n) * qk_dim + threadIdx.x]
-                          * (static_cast<float>(wq_scale[threadIdx.x]) * (1.0f / 256.0f));
-        s_dk[threadIdx.x] = d_k[static_cast<size_t>(n) * qk_dim + threadIdx.x]
-                          * (static_cast<float>(wk_scale[threadIdx.x]) * (1.0f / 256.0f));
+    __shared__ float s_dq[512];
+    __shared__ float s_dk[512];
+    for (int r = threadIdx.x; r < qk_dim; r += blockDim.x) {
+        s_dq[r] = d_q[static_cast<size_t>(n) * qk_dim + r]
+                * (static_cast<float>(wq_scale[r]) * (1.0f / 256.0f));
+        s_dk[r] = d_k[static_cast<size_t>(n) * qk_dim + r]
+                * (static_cast<float>(wk_scale[r]) * (1.0f / 256.0f));
     }
     __syncthreads();
 
@@ -1981,7 +1981,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void v_proj_bwd_add_dcarrier_ker
     int n = blockIdx.x;
     if (n >= N) return;
     int wpr_d = d_model >> 6;
-    __shared__ float s_dv[512];
+    __shared__ float s_dv[2048];
     for (int r = threadIdx.x; r < d_model; r += blockDim.x) {
         s_dv[r] = d_v[static_cast<size_t>(n) * d_model + r]
                 * (static_cast<float>(wv_scale[r]) * (1.0f / 256.0f));
@@ -2223,8 +2223,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void router_score_stats_kernel(
     int n = blockIdx.x;
     if (n >= N) return;
     int wpr_d = d_model >> 6;
-    __shared__ uint64_t s_ap[24];
-    __shared__ uint64_t s_an[24];
+    __shared__ uint64_t s_ap[96];
+    __shared__ uint64_t s_an[96];
     __shared__ int32_t s_c[256];
     __shared__ int32_t s_s[256];
     int total_ap = ACT_PLANES * wpr_d;
@@ -2315,8 +2315,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_deq_k
     int warp = threadIdx.x >> 5;
     int nwarps = blockDim.x >> 5;
 
-    __shared__ uint64_t s_ap[24];
-    __shared__ uint64_t s_an[24];
+    __shared__ uint64_t s_ap[96];
+    __shared__ uint64_t s_an[96];
     __shared__ int32_t s_hid[512];
     __shared__ uint64_t s_hp[24];
     __shared__ int32_t s_exp_out[512];
@@ -2499,8 +2499,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_e8v10
     int warp = threadIdx.x >> 5;
     int nwarps = blockDim.x >> 5;
 
-    __shared__ uint64_t s_ap[24];
-    __shared__ uint64_t s_an[24];
+    __shared__ uint64_t s_ap[96];
+    __shared__ uint64_t s_an[96];
     __shared__ int32_t s_hid[512];
     __shared__ uint64_t s_hp[24];
     __shared__ int32_t s_exp_out[512];
@@ -4627,8 +4627,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_experts_combine_e8v10_ke
     int warp = threadIdx.x >> 5;
     int nwarps = blockDim.x >> 5;
 
-    __shared__ uint64_t s_ap[24];
-    __shared__ uint64_t s_an[24];
+    __shared__ uint64_t s_ap[96];
+    __shared__ uint64_t s_an[96];
     __shared__ int32_t s_hid[512];
     __shared__ uint64_t s_hp[24];
     __shared__ int32_t s_exp_out[512];

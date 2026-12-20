@@ -1287,7 +1287,8 @@ pub unsafe fn launch_s3_native_fwd(
         arg_ptr(&mut d_i32),
         arg_ptr(&mut h_i32),
     ];
-    drv.launch(pk.s3_omega_proj_fwd, (n_tok as u32, 1, 1), (32, 1, 1), 0, &mut op_params)?;
+    let om_thr = (num_heads * 3).next_multiple_of(32).min(256) as u32;
+    drv.launch(pk.s3_omega_proj_fwd, (n_tok as u32, 1, 1), (om_thr, 1, 1), 0, &mut op_params)?;
 
     let mut rp1_params = [
         sb.omegas_q15.as_param(),
@@ -1421,7 +1422,8 @@ pub unsafe fn launch_s3_primary_fwd(
         arg_ptr(&mut d_i32),
         arg_ptr(&mut h_i32),
     ];
-    drv.launch(pk.s3_omega_proj_fwd, (n_tok as u32, 1, 1), (32, 1, 1), 0, &mut op_params)?;
+    let om_thr = (num_heads * 3).next_multiple_of(32).min(256) as u32;
+    drv.launch(pk.s3_omega_proj_fwd, (n_tok as u32, 1, 1), (om_thr, 1, 1), 0, &mut op_params)?;
 
     let mut rp1_params = [
         sb.omegas_q15.as_param(),
@@ -1552,7 +1554,8 @@ pub unsafe fn launch_s3_primary_serving_fwd(
         arg_ptr(&mut d_i32),
         arg_ptr(&mut h_i32),
     ];
-    drv.launch(pk.s3_omega_proj_fwd_q15, (n_tok as u32, 1, 1), (32, 1, 1), 0, &mut op_params)?;
+    let om_thr = (num_heads * 3).next_multiple_of(32).min(256) as u32;
+    drv.launch(pk.s3_omega_proj_fwd_q15, (n_tok as u32, 1, 1), (om_thr, 1, 1), 0, &mut op_params)?;
 
     let mut rp1_params = [
         sb.omegas_q15.as_param(),

@@ -126,6 +126,21 @@ pub const TIER_SUB1GB: TierConfig = TierConfig {
     clifford_slots: 4096,
 };
 
+/// Phase 6A: Qwen4-35B-A3B 1:1 residual-width tier (`d_model=2048`, `num_heads=32`, `d_head=64`, `s_inter=512`).
+pub const TIER_QWEN4_2048: TierConfig = TierConfig {
+    name: "uor-qwen4-2048",
+    num_blocks: 24,
+    d_model: 2048,
+    expert_inter: 192,
+    num_experts: H4_ICOSIANS,
+    top_k: 2,
+    num_heads: 32,
+    radial_shells: 4,
+    vocab_size: 32_768,
+    csr_top_cells: 8,
+    clifford_slots: 4096,
+};
+
 impl TierConfig {
     /// Exact active 2-bit weight bytes touched per generated token (experts + 256-cell CSR readout).
     pub const fn active_bytes_per_token(&self) -> usize {

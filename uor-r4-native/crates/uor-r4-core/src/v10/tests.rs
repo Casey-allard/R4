@@ -2076,3 +2076,94 @@ fn v10_mtp_rejects_bad_headers_and_truncated_trailer() {
         })
     ));
 }
+
+#[test]
+fn d2048_nh32_sinter512_round_trips_and_steps_deterministically() {
+    use crate::hopf2i::Hopf2IGroupAlgebra;
+    use crate::model::{default_v5_ro_dim, default_v5_shared_inter, UorlV2State};
+    use crate::p3_csr_distill::build_csr_readout_from_vocab;
+    use crate::p3c_mtp_rlvr::MtpParams;
+    use crate::s3_harmonics::{
+        S3HarmonicTable, S3PrimaryBlockParams, S3PrimaryParams, NUM_2I_CLASSES,
+        S3_PRIMARY_DEFAULT_COUPLING_K_Q15, S3_PRIMARY_VERSION, S3_PRIMARY_WINDOW,
+    };
+    use crate::weight_codes::Hopf2ICodebook;
+    use crate::{SpeakerPhase, TernaryBitPlaneMatrix, TIER_QWEN4_2048};
+
+    let mut cfg = TIER_QWEN4_2048;
+    cfg.num_blocks = 1;
+    cfg.num_experts = 4;
+    cfg.expert_inter = 64;
+    cfg.vocab_size = 256;
+    assert_eq!(default_v5_shared_inter(&cfg), 512);
+    assert_eq!(default_v5_ro_dim(&cfg), 256);
+
+    let mut m = fixture(cfg, 0x2048_3201, false, None);
+    let d = m.base.header.d_model as usize;
+    let nh = m.base.header.num_heads as usize;
+    let s_inter = m.base.header.shared_inter as usize;
+    let ro_dim = m.base.header.ro_dim as usize;
+    let shm = 16usize;
+    assert_eq!((d, nh, s_inter, ro_dim), (2048, 32, 512, 256));
+
+    m.base.to_v11c(0x2048_3201);
+    m.base.mem_mode = 10;
+    m.mem_mode_recorded = true;
+    let qk_dim = nh * shm;
+    let mut wq = TernaryBitPlaneMatrix::new_deterministic(qk_dim, d, 0x2048_5330);
+    wq.row_scale_q15.fill(128);
+    m.base.blocks[0].w_attn_q = wq;
+
+    let cb = Hopf2ICodebook::build();
+    let alg = Hopf2IGroupAlgebra::build(&cb);
+    let harm = S3HarmonicTable::build(&cb, &alg);
+    let mut ct_all = Vec::with_capacity(nh * NUM_2I_CLASSES);
+    for h in 0..nh {
+        let mut g = [0.0f64; NUM_2I_CLASSES];
+        g[0] = 0.25;
+        g[1] = 0.50;
+        g[2] = 0.01 * ((h as f64) - 15.5);
+        ct_all.extend_from_slice(&S3PrimaryBlockParams::quantize_class_table_q10(&harm, &g, 8));
+    }
+    m.base.s3_primary = Some(S3PrimaryParams {
+        version: S3_PRIMARY_VERSION,
+        window: S3_PRIMARY_WINDOW as u32,
+        l_max: 8,
+        coupling_k_q15: S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
+        blocks: vec![S3PrimaryBlockParams {
+            w_rotor_q15: vec![16i16; nh * 3 * 16],
+            omega_head_q15: (0..nh).map(|h| (128 * (h + 1)) as i16).collect(),
+            class_table_q10: ct_all,
+            gate_s3_q10: vec![102i16; nh],
+        }],
+    });
+    m.base.csr_readout = Some(
+        build_csr_readout_from_vocab(&m.base.vocab_rows, &m.base.vocab_bias_q8, 8, 0x2048_C571).unwrap(),
+    );
+    m.base.mtp = Some(MtpParams {
+        version: crate::p3c_mtp_rlvr::MTP_VERSION,
+        num_heads: 3,
+        ro_dim: ro_dim as u32,
+        d_model: d as u32,
+        proj: (0..3)
+            .map(|k| TernaryBitPlaneMatrix::new_deterministic(ro_dim, d, 0x2048_00F1 ^ (k as u64)))
+            .collect(),
+    });
+
+    let bytes = m.to_bytes().unwrap();
+    let back = UorlV10Model::from_bytes(&bytes).unwrap();
+    assert_eq!(back.base.header.d_model, 2048);
+    assert_eq!(back.base.header.num_heads, 32);
+    assert_eq!(back.base.header.shared_inter, 512);
+    assert_eq!(back.base.header.ro_dim, 256);
+    assert_eq!(back.parity_probe(), m.parity_probe());
+
+    let mut st1 = UorlV2State::new(&m.base.header);
+    let mut st2 = UorlV2State::new(&back.base.header);
+    for (i, &tok) in [3u32, 17, 42, 99, 7, 128].iter().enumerate() {
+        let ph = if i < 3 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+        let (t1, l1, _) = m.forward_step(&mut st1, tok, ph, false);
+        let (t2, l2, _) = back.forward_step(&mut st2, tok, ph, false);
+        assert_eq!((t1, l1), (t2, l2));
+    }
+}

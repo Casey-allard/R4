@@ -5112,18 +5112,19 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     if b1 && (d % 64 != 0 || inter % 64 != 0) {
         return Err(format!("B1 expert backward needs d_model and expert_inter multiples of 64 (d={d} inter={inter})").into());
     }
-    if b1 && (inter > 256 || d > 512) {
-        return Err(format!("the expert backward needs expert_inter <= 256 and d_model <= 512 (inter={inter} d={d})").into());
+    if b1 && (inter > 256 || d > 2048) {
+        return Err(format!("the expert backward needs expert_inter <= 256 and d_model <= 2048 (inter={inter} d={d})").into());
     }
-    // The old per-token input-gradient kernels already hold d_model <= 512 and shared_inter <= 512 in shared memory.
-    if s_inter > 512 || d > 512 {
-        return Err(format!("the input-gradient kernels need shared_inter <= 512 and d_model <= 512 (s_inter={s_inter} d={d})").into());
+    // The input-gradient kernels hold d_model <= 2048 and shared_inter <= 512 in shared memory.
+    if s_inter > 512 || d > 2048 {
+        return Err(format!("the input-gradient kernels need shared_inter <= 512 and d_model <= 2048 (s_inter={s_inter} d={d})").into());
     }
     if b1 && ne > 256 {
         return Err(format!("the expert route buckets support at most 256 experts ({ne})").into());
     }
     // B2 kernels where their limits hold, else the old ones (weight code 0 only reaches the second case).
-    let b2_shared = s_inter <= 384;
+    let b2_shared = s_inter <= 384 && d <= 512;
+    let b2_qkv_tok = d <= 512 && qk_dim <= 128;
     let b2_buckets = eff_ne <= 256;
     let r_routes = if moe_2i2i { 2 * MOE_2I2I_ACTIVE_K * n_tok } else { 2 * n_tok };
     let n_chunks = r_routes.div_ceil(ROUTE_CHUNK);
@@ -5434,9 +5435,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     s3_grow_sched.validate()?;
     let init_s3_lmax = s3_grow_sched.active_l_max(0, gcfg.s3_bandlimit);
     let mut s3_native_state = if gcfg.s3_harmonics_native {
-        if gcfg.s3_primary && (qk_dim < 8 + 8 * nh || nh > 8) {
+        if gcfg.s3_primary && qk_dim < 8 + 8 * nh {
             return Err(format!(
-                "--s3-primary requires qk_dim >= 8 + 8 * num_heads and num_heads <= 8 (got qk_dim={qk_dim}, num_heads={nh})"
+                "--s3-primary requires qk_dim >= 8 + 8 * num_heads (got qk_dim={qk_dim}, num_heads={nh})"
             )
             .into());
         }
@@ -7997,11 +7998,14 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     if let Some(t_dc) = ref_dc {
                         b2_compare_print(&drv, "tc_qk_dcarrier", bi as i64, cur_dc, &t_dc, bwd_n_blk * d)?;
                     }
-                } else {
+                } else if b2_qkv_tok {
                     launch_b2_pair(
                         &drv, gc_now, "qk_dcarrier", bi, kernels.qk_proj_bwd_add, bwd_n_blk, kernels.qk_proj_bwd_add_tok,
                         bwd_n_blk.div_ceil(B2_TOK), 256, &qk_bwd_dc_params, &[(8, cur_dc)],
                     )?;
+                } else {
+                    let mut po = qk_bwd_dc_params;
+                    drv.launch(kernels.qk_proj_bwd_add, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
                 }
             }
 
@@ -8035,11 +8039,14 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     if let Some(t_dc) = ref_dc {
                         b2_compare_print(&drv, "tc_v_dcarrier", bi as i64, cur_dc, &t_dc, bwd_n_blk * d)?;
                     }
-                } else {
+                } else if b2_qkv_tok {
                     launch_b2_pair(
                         &drv, gc_now, "v_dcarrier", bi, kernels.v_proj_bwd_add, bwd_n_blk, kernels.v_proj_bwd_add_tok,
                         bwd_n_blk.div_ceil(B2_TOK), 256, &v_bwd_dc_params, &[(4, cur_dc)],
                     )?;
+                } else {
+                    let mut po = v_bwd_dc_params;
+                    drv.launch(kernels.v_proj_bwd_add, (bwd_n_blk as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
                 }
             }
 

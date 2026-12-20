@@ -72,7 +72,7 @@ pub fn default_v4_expert_inter(d_model: usize) -> usize {
 
 #[inline]
 pub fn default_v5_ro_dim(cfg: &TierConfig) -> usize {
-    if cfg.num_blocks >= 12 {
+    if cfg.num_blocks >= 12 || cfg.d_model >= 1024 {
         256
     } else {
         default_ro_dim(cfg.d_model)
@@ -81,7 +81,9 @@ pub fn default_v5_ro_dim(cfg: &TierConfig) -> usize {
 
 #[inline]
 pub fn default_v5_shared_inter(cfg: &TierConfig) -> usize {
-    if cfg.num_blocks >= 12 {
+    if cfg.d_model >= 2048 {
+        512
+    } else if cfg.num_blocks >= 12 {
         384
     } else {
         default_v4_shared_inter(cfg.d_model)

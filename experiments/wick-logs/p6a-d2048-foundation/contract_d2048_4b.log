@@ -1,0 +1,19 @@
+model v10 vocab 32768 | parity_probe=0x25f2fd325e356154 header_parity=0x25f2fd325e356154
+case 0: prompt_ids=[760, 3841, 13477, 11419, 87]
+  reply(per-piece)=" Stack\tdata craw lettersyacompet fascinating kr dropWeekained Refava closerobb_period\u{1f} native Cy SouthowntIngusedł opts discount HayAndroid computersYYLUUBLIC"
+  joint_decode_equal_prefix=true
+case 1: prompt_ids=[1421, 25, 3437, 369, 279, 6511, 314, 9338, 30, 198, 5439, 10876, 25]
+  reply(per-piece)="alse_worldcms-over(refmasterBtn_CONNECTStackTraceIpris ta assign medium LIST instructor_LOG dimensions illeg careAccess spaces gcSingleton_cursorUSAasync justice velforeROOT Or votefieldsetpfacebook LIST-as Galaxy_async point przuntparent worldwideNULLaint west"
+  joint_decode_equal_prefix=true
+case 2: prompt_ids=[1421, 25, 17467, 456, 279, 24740, 69, 15336, 2096, 13, 198, 5439, 10876, 25]
+  reply(per-piece)=" Sri months#!/.delta one regression touched Kancs constants pointIZ action White bi makingwx healinghttp arrayAuthorizationαAPH_events(index_products_xml cold Evil_emptyackage Assembly Clhattan,d female Est_freeterLIB.Background_checklevant elite scipy_NETlocale.Net"
+  joint_decode_equal_prefix=true
+case 3: prompt_ids=[1421, 25, 9357, 264, 2716, 31708, 883, 279, 9117, 13, 198, 5439, 10876, 25]
+  reply(per-piece)=" Sri months_fontls Audio GazaContainsactionssthixels>>>getUserigt jQuery directory Toy\tu attributes informed Cha-stripvementlogged_format undersCost thoughts Or based repeatedlyboost Need COM\\Models plcosystem_cart road performance peers tabindex organisationsaintedferenceff Individual represent Other"
+  joint_decode_equal_prefix=true
+case 4: prompt_ids=[1421, 25, 220, 17, 478, 220, 17, 283, 198, 5439, 10876, 25]
+  reply(per-piece)=" violations Secondmenu glory_cancel level chem Hilltermin(random_root mv proved trop checkedROOT"
+  joint_decode_equal_prefix=true
+val slice: tail offsets 2298..4036 (1738 tokens, 7992 chars); trainer re-encode equal=false first_diff=Some(0) reenc_len=1714
+--- val slice text (first 300 chars) ---
+Transcendental Meditation (TM) is a specific form of silent mantra meditation developed by Maharishi Mahesh Yogi, which gained widespread popularity during the 1960s and 1970s. The technique involves the use of a personal mantra, silently repeated for twenty minutes, twice daily, while sitting comfo

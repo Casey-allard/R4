@@ -1,0 +1,14 @@
+[PROBE] N=256 D=2048 V_full=248320 (eval V_prefix=32764)
+[PROBE] Dequantizing output.weight Q6_K dims=[2048, 32764]...
+[VERIFY] Q6_K dequant vs llama.cpp logits: cos=0.999996 max_abs_diff=1.6244e-01
+FP32 Qwen4 reference                   | top1_agree=100.00% | tgt_top1= 41.80% | nll32k= 2.7943
+Q6_K dequant (sanity)                  | top1_agree= 98.44% | tgt_top1= 41.41% | nll32k= 2.7931
+[PROBE] Computing randomized SVD of output.weight [32764, 2048]...
+ro= 256 FP32 SVD                       | top1_agree=  5.86% | tgt_top1=  6.64% | nll32k= 6.6242
+ro= 256 SVD + Z/256Z ternary           | top1_agree=  3.91% | tgt_top1=  5.08% | nll32k= 7.9628
+   -> 2-bpw voc_pos/neg size @ V=32,768: 2.00 MiB (scale_corr=1.1856)
+ro= 512 FP32 SVD                       | top1_agree=  8.98% | tgt_top1= 10.55% | nll32k= 6.0792
+ro= 512 SVD + Z/256Z ternary           | top1_agree=  6.25% | tgt_top1=  6.25% | nll32k= 7.8601
+   -> 2-bpw voc_pos/neg size @ V=32,768: 4.00 MiB (scale_corr=1.1995)
+ro=2048 Z/256Z ternary (2bpw)          | top1_agree= 49.22% | tgt_top1= 27.34% | nll32k= 3.8678
+   -> 2-bpw voc_pos/neg size @ V=32,768: 16.00 MiB (scale_corr=1.0365)

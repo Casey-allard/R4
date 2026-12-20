@@ -30,7 +30,7 @@ use uor_r4_core::v10::UorlV10Model;
 use uor_r4_core::{
     eval_spherical_harmonics_l4_q15, hopf_project_q30, mul_s3_q30, route_h4_icosian_top2,
     SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, UnitS3Q30, UorlHeader, Q15_ONE, Q30_ONE,
-    SPHERICAL_HARMONICS_L4, TIER_1_5M, TIER_256K, TIER_6M,
+    SPHERICAL_HARMONICS_L4, TIER_1_5M, TIER_256K, TIER_6M, TIER_QWEN4_2048, TIER_SUB1GB,
 };
 
 const UOR_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_native.ptx"));
@@ -1193,6 +1193,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut cfg = match tier.as_str() {
+        "2048" | "qwen4-2048" => TIER_QWEN4_2048,
+        "1024" | "sub1gb" => TIER_SUB1GB,
         "6m" | "tier3" => TIER_6M,
         "1.5m" | "tier2" => TIER_1_5M,
         _ => TIER_256K,

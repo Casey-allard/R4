@@ -1684,7 +1684,7 @@ extern "C" __global__ __launch_bounds__(32, 4) void s3_lie_rotor_kuramoto_bwd_ke
 /// Projects saved_normed [B*T, H, d_head] (first 16 dims/head) via w_rotor_p13 [H, 3, 16]
 /// into both float omegas [B*T*H*3] and Q15 omegas_q15 [B*T*H*3].
 /// Grid: (B*T, 1, 1), Block: (H*3, 1, 1) (24 threads for H=8, or 1 warp = 32 threads).
-extern "C" __global__ __launch_bounds__(32, 4) void s3_rotor_omega_proj_fwd_kernel(
+extern "C" __global__ __launch_bounds__(256, 2) void s3_rotor_omega_proj_fwd_kernel(
     const int32_t* __restrict__ saved_normed, // [N_tok, d_model]
     const float* __restrict__ w_rotor_p13,    // [H, 3, 16]
     float* __restrict__ omegas_f32,           // [N_tok, H, 3]
@@ -3786,7 +3786,7 @@ extern "C" __global__ __launch_bounds__(256, 4) void s3_ste_quantize_s3_primary_
 
 /// Pure-integer Q15 omega projection matching `s3_harmonics::s3_primary_step_exact`.
 /// Grid: (N_tok, 1, 1), Block: (32, 1, 1).
-extern "C" __global__ __launch_bounds__(32, 4) void s3_rotor_omega_proj_fwd_q15_kernel(
+extern "C" __global__ __launch_bounds__(256, 2) void s3_rotor_omega_proj_fwd_q15_kernel(
     const int32_t* __restrict__ saved_normed, // [N_tok, d_model]
     const int16_t* __restrict__ w_rotor_q15,  // [H, 3, 16]
     int32_t* __restrict__ omegas_q15,         // [N_tok, H, 3]
@@ -5818,35 +5818,70 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_route_kernel(
     __shared__ float s_uk[ROUTE_TK][6];
     __shared__ int64_t s_uk_q16[ROUTE_TK][6];
 
-    const int total_h = n_cnt * ro_dim;
-    for (int idx = threadIdx.x; idx < total_h; idx += blockDim.x) {
-        const int t = idx / ro_dim;
-        const int j = idx - t * ro_dim;
-        const size_t gidx = static_cast<size_t>(n_base + t) * ro_dim + j;
-        s_u.h[t][j] = (h_f32 != nullptr) ? h_f32[gidx] : (static_cast<float>(h_i8[gidx]) * (1.0f / 3.0f));
-    }
-    __syncthreads();
-
+    const int chunk_max = 256;
     float acc[ROUTE_TK];
     #pragma unroll
     for (int t = 0; t < ROUTE_TK; ++t) acc[t] = 0.0f;
 
-    if (threadIdx.x < 240) {
-        const int side = (threadIdx.x < 120) ? 0 : 1;
-        const int i = side ? (threadIdx.x - 120) : threadIdx.x;
-        const float* w_row = (side ? w_r2 : w_r1) + static_cast<size_t>(i) * half;
-        const int h_off = side ? half : 0;
-        for (int j = 0; j < half; ++j) {
-            const float wv = w_row[j];
-            if (n_cnt == ROUTE_TK) {
-                #pragma unroll
-                for (int t = 0; t < ROUTE_TK; ++t) acc[t] += wv * s_u.h[t][h_off + j];
-            } else {
-                for (int t = 0; t < n_cnt; ++t) acc[t] += wv * s_u.h[t][h_off + j];
+    if (half <= chunk_max) {
+        const int total_h = n_cnt * ro_dim;
+        for (int idx = threadIdx.x; idx < total_h; idx += blockDim.x) {
+            const int t = idx / ro_dim;
+            const int j = idx - t * ro_dim;
+            const size_t gidx = static_cast<size_t>(n_base + t) * ro_dim + j;
+            s_u.h[t][j] = (h_f32 != nullptr) ? h_f32[gidx] : (static_cast<float>(h_i8[gidx]) * (1.0f / 3.0f));
+        }
+        __syncthreads();
+
+        if (threadIdx.x < 240) {
+            const int side = (threadIdx.x < 120) ? 0 : 1;
+            const int i = side ? (threadIdx.x - 120) : threadIdx.x;
+            const float* w_row = (side ? w_r2 : w_r1) + static_cast<size_t>(i) * half;
+            const int h_off = side ? half : 0;
+            for (int j = 0; j < half; ++j) {
+                const float wv = w_row[j];
+                if (n_cnt == ROUTE_TK) {
+                    #pragma unroll
+                    for (int t = 0; t < ROUTE_TK; ++t) acc[t] += wv * s_u.h[t][h_off + j];
+                } else {
+                    for (int t = 0; t < n_cnt; ++t) acc[t] += wv * s_u.h[t][h_off + j];
+                }
             }
         }
+        __syncthreads();
+    } else {
+        for (int j0 = 0; j0 < half; j0 += chunk_max) {
+            const int jc = (half - j0 < chunk_max) ? (half - j0) : chunk_max;
+            const int total_c = n_cnt * jc * 2;
+            for (int idx = threadIdx.x; idx < total_c; idx += blockDim.x) {
+                const int per_tok = jc * 2;
+                const int t = idx / per_tok;
+                const int rem = idx - t * per_tok;
+                const int side = (rem < jc) ? 0 : 1;
+                const int jj = side ? (rem - jc) : rem;
+                const size_t gidx = static_cast<size_t>(n_base + t) * ro_dim + (side ? (half + j0 + jj) : (j0 + jj));
+                s_u.h[t][side * chunk_max + jj] = (h_f32 != nullptr) ? h_f32[gidx] : (static_cast<float>(h_i8[gidx]) * (1.0f / 3.0f));
+            }
+            __syncthreads();
+
+            if (threadIdx.x < 240) {
+                const int side = (threadIdx.x < 120) ? 0 : 1;
+                const int i = side ? (threadIdx.x - 120) : threadIdx.x;
+                const float* w_row = (side ? w_r2 : w_r1) + static_cast<size_t>(i) * half + j0;
+                const int h_off = side * chunk_max;
+                for (int jj = 0; jj < jc; ++jj) {
+                    const float wv = w_row[jj];
+                    if (n_cnt == ROUTE_TK) {
+                        #pragma unroll
+                        for (int t = 0; t < ROUTE_TK; ++t) acc[t] += wv * s_u.h[t][h_off + jj];
+                    } else {
+                        for (int t = 0; t < n_cnt; ++t) acc[t] += wv * s_u.h[t][h_off + jj];
+                    }
+                }
+            }
+            __syncthreads();
+        }
     }
-    __syncthreads();
 
     if (threadIdx.x < 120) {
         const int i = threadIdx.x;
@@ -6074,11 +6109,11 @@ extern "C" __global__ __launch_bounds__(256, 2) void moe_2i2i_combine_fwd_kernel
     if (n >= N) return;
     const int wpr_d = d_model >> 6;
     const int wpr_sh = s_inter >> 6;
-    __shared__ uint64_t s_ap[24];
-    __shared__ uint64_t s_an[24];
+    __shared__ uint64_t s_ap[96];
+    __shared__ uint64_t s_an[96];
     __shared__ int32_t s_hid[512];
-    __shared__ uint64_t s_hp[24];
-    __shared__ int32_t s_exp_out[512];
+    __shared__ uint64_t s_hp[48];
+    __shared__ int32_t s_exp_out[2048];
 
     const int total_ap = 3 * wpr_d;
     if (threadIdx.x < total_ap) {
@@ -6186,12 +6221,12 @@ extern "C" __global__ __launch_bounds__(64) void moe_2i2i_fwd_f32_kernel(
     const int n = static_cast<int>(blockIdx.x);
     if (n >= N) return;
     const int r = threadIdx.x;
-    __shared__ float s_x[512];
+    __shared__ float s_x[2048];
     __shared__ float s_ub[64];
     __shared__ float s_ud[64];
     __shared__ float s_hid[64];
     __shared__ float s_drot[64];
-    __shared__ float s_y[512];
+    __shared__ float s_y[2048];
 
     for (int j = r; j < d_model; j += 64) {
         s_x[j] = x[static_cast<size_t>(n) * d_model + j];
@@ -6457,8 +6492,8 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_bwd_combine_kernel(
 ) {
     const int n = static_cast<int>(blockIdx.x);
     if (n >= N) return;
-    __shared__ float s_dc[512];
-    __shared__ float s_din[512];
+    __shared__ float s_dc[2048];
+    __shared__ float s_din[2048];
 
     for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
         s_dc[i] = d_carrier[static_cast<size_t>(n) * d_model + i];
@@ -7649,7 +7684,7 @@ extern "C" __global__ __launch_bounds__(256) void moe_2i2i_route_q12_kernel(
     const int64_t denom = 3LL * ((sqrt_half_q8 > 1LL) ? sqrt_half_q8 : 1LL);
 
     __shared__ union {
-        int8_t h[ROUTE_Q12_TK][512];
+        int8_t h[ROUTE_Q12_TK][2048];
         struct {
             int64_t raw1[ROUTE_Q12_TK][120];
             int64_t raw2[ROUTE_Q12_TK][120];
@@ -8582,8 +8617,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void mtp_draft_fwd_kernel(
 
     const int wpr_d = d_model >> 6;
     const int wpr_ro = ro_dim >> 6;
-    __shared__ uint64_t s_fp[24];
-    __shared__ uint64_t s_fn[24];
+    __shared__ uint64_t s_fp[96];
+    __shared__ uint64_t s_fn[96];
     __shared__ int32_t s_ro_vec[512];
     __shared__ int64_t s_sum[256];
     __shared__ int64_t s_sq[256];
