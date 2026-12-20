@@ -5766,23 +5766,8 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 drv.htod_copy_into(&b2_f, &mut mb.b2)?;
                 mb.b1_host = b1_f;
                 mb.b2_host = b2_f;
-            } else if let Some(ref bdir) = gcfg.init_qwen4_bundle {
-                let m = bi % 10;
-                let g_raw = read_f32_file_exact(&std::path::Path::new(bdir).join(format!("blk{m}_gate.f32")), 240 * d)?;
-                let half = d / 2;
-                let mut w1_f = Vec::with_capacity(120 * half);
-                let mut w2_f = Vec::with_capacity(120 * half);
-                for r in 0..120 {
-                    w1_f.extend_from_slice(&g_raw[r * d..r * d + half]);
-                }
-                for r in 120..240 {
-                    w2_f.extend_from_slice(&g_raw[r * d + half..(r + 1) * d]);
-                }
-                let r1 = normalize_rms_inplace(&mut w1_f, 0.008);
-                let r2 = normalize_rms_inplace(&mut w2_f, 0.008);
-                drv.htod_copy_into(&w1_f, &mut mb.w_r1)?;
-                drv.htod_copy_into(&w2_f, &mut mb.w_r2)?;
-                println!("[TRANSPLANT-QWEN4-V2] blk{bi}<-m{m} gate: w_r1 raw_rms={r1:.4}->0.0080 | w_r2 raw_rms={r2:.4}->0.0080");
+            } else if gcfg.init_qwen4_bundle.is_some() && bi == 0 {
+                println!("[TRANSPLANT-QWEN4-V2] MoE2I2I router: preserving isotropic MoE2I2IBlock::alloc init across all {nb} blocks (keeps all 240 transplanted experts alive)");
             }
             m_blks.push(mb);
         }
@@ -6168,7 +6153,16 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 train_tokens, train_mask, cursor, gcfg.batch, gcfg.seq_len,
                 &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk,
             );
-            cursor = (cursor + n_tok) % train_tokens.len().saturating_sub(gcfg.seq_len + 2).max(1);
+            let wrap_len = train_tokens.len().saturating_sub(gcfg.seq_len + 2).max(1);
+            if let Some(ut) = uord_reader.as_ref().map(|r| r.manifest.total_tokens as usize) {
+                if ut >= n_tok && ut % n_tok == 0 {
+                    cursor = (cursor + n_tok) % ut;
+                } else {
+                    cursor = (cursor + n_tok) % wrap_len;
+                }
+            } else {
+                cursor = (cursor + n_tok) % wrap_len;
+            }
         }
         let active_tokens = h_msk.iter().filter(|&&m| m != 0).count().max(1);
 

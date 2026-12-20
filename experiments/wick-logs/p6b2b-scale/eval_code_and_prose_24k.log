@@ -1,0 +1,9 @@
+[P4C-EVAL] model=p6b2b_10b_s3b_24k.uor-lut parity=0x2a382b68eca3bb02 pass@1=0/30 (0%) | collapse=5/5 | 23.11s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> ". The first step is to be a good choice.\nThe second step is to be a good choice. The secon" (rep=2, bi=0.247)
+  [PROSE COLLAPSE] "What is the capital of France?" -> "\nThe 2000 is the 10000000000000000000000000000000000000" (rep=37, bi=0.264)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> "\nThe first step is to be the first step.\nThe second step is to be the second step.\nThe sec" (rep=1, bi=0.172)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> " The book is a book that is a book. The book is a book, or a book, or a book. The book is " (rep=2, bi=0.168)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " a perfect, and a simple, a simple, and a simple, a simple, a simple, a simple, a simple, " (rep=1, bi=0.132)

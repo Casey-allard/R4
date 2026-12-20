@@ -2763,14 +2763,58 @@ pub struct SimpleVocabDecoder {
     pub byte_level_bpe: bool,
 }
 
+fn decode_json_string(bytes: &[u8], text: &str, mut i: usize) -> (String, usize) {
+    let mut out = String::new();
+    while i < bytes.len() && bytes[i] != b'"' {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 1;
+            match bytes[i] {
+                b'n' => out.push('\n'),
+                b'r' => out.push('\r'),
+                b't' => out.push('\t'),
+                b'"' => out.push('"'),
+                b'\\' => out.push('\\'),
+                b'u' if i + 4 < bytes.len() => {
+                    if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 5]) {
+                        if let Ok(cp) = u32::from_str_radix(hex, 16) {
+                            if let Some(c) = char::from_u32(cp) {
+                                out.push(c);
+                            }
+                        }
+                    }
+                    i += 4;
+                }
+                other => out.push(other as char),
+            }
+            i += 1;
+        } else {
+            let rest = &text[i..];
+            if let Some(ch) = rest.chars().next() {
+                out.push(ch);
+                i += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+    if i < bytes.len() && bytes[i] == b'"' {
+        i += 1;
+    }
+    (out, i)
+}
+
 impl SimpleVocabDecoder {
     pub fn load_hf_json(path: &str, vocab_size: usize) -> Result<Self, Box<dyn std::error::Error>> {
         let text = std::fs::read_to_string(path)?;
+        Ok(Self::from_hf_json_str(&text, vocab_size))
+    }
+
+    pub fn from_hf_json_str(text: &str, vocab_size: usize) -> Self {
         let mut table = vec![String::new(); vocab_size];
         let mut byte_level_bpe = text.contains("\"ByteLevel\"") || text.contains('\u{0120}');
+        let bytes = text.as_bytes();
 
         if let Some(vpos) = text.find("\"vocab\"") {
-            let bytes = text.as_bytes();
             let mut i = vpos;
             while i < bytes.len() && bytes[i] != b'{' {
                 i += 1;
@@ -2790,43 +2834,8 @@ impl SimpleVocabDecoder {
                         i += 1;
                         continue;
                     }
-                    i += 1;
-                    let mut key = String::new();
-                    while i < bytes.len() && bytes[i] != b'"' {
-                        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                            i += 1;
-                            match bytes[i] {
-                                b'n' => key.push('\n'),
-                                b'r' => key.push('\r'),
-                                b't' => key.push('\t'),
-                                b'"' => key.push('"'),
-                                b'\\' => key.push('\\'),
-                                b'u' if i + 4 < bytes.len() => {
-                                    if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 5]) {
-                                        if let Ok(cp) = u32::from_str_radix(hex, 16) {
-                                            if let Some(c) = char::from_u32(cp) {
-                                                key.push(c);
-                                            }
-                                        }
-                                    }
-                                    i += 4;
-                                }
-                                other => key.push(other as char),
-                            }
-                            i += 1;
-                        } else {
-                            let rest = &text[i..];
-                            if let Some(ch) = rest.chars().next() {
-                                key.push(ch);
-                                i += ch.len_utf8();
-                            } else {
-                                break;
-                            }
-                        }
-                    }
-                    if i < bytes.len() && bytes[i] == b'"' {
-                        i += 1;
-                    }
+                    let (key, next_i) = decode_json_string(bytes, text, i + 1);
+                    i = next_i;
                     while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b':') {
                         i += 1;
                     }
@@ -2845,10 +2854,94 @@ impl SimpleVocabDecoder {
                 }
             }
         }
-        Ok(Self {
+        // Parse HF tokenizer "added_tokens" array so special tokens (e.g. <|eos|> = 32765)
+        // match TS parseHfBpeTokenizer in WO-04 parity checks.
+        if let Some(apos) = text.find("\"added_tokens\"") {
+            let mut i = apos + "\"added_tokens\"".len();
+            while i < bytes.len() && bytes[i] != b'[' {
+                i += 1;
+            }
+            if i < bytes.len() {
+                i += 1;
+                while i < bytes.len() {
+                    while i < bytes.len()
+                        && (bytes[i].is_ascii_whitespace() || bytes[i] == b',')
+                    {
+                        i += 1;
+                    }
+                    if i >= bytes.len() || bytes[i] == b']' {
+                        break;
+                    }
+                    if bytes[i] != b'{' {
+                        i += 1;
+                        continue;
+                    }
+                    i += 1;
+                    let mut depth = 1usize;
+                    let mut cur_id: Option<usize> = None;
+                    let mut cur_content: Option<String> = None;
+                    while i < bytes.len() && depth > 0 {
+                        while i < bytes.len()
+                            && (bytes[i].is_ascii_whitespace() || bytes[i] == b',')
+                        {
+                            i += 1;
+                        }
+                        if i >= bytes.len() {
+                            break;
+                        }
+                        match bytes[i] {
+                            b'{' => {
+                                depth += 1;
+                                i += 1;
+                            }
+                            b'}' => {
+                                depth -= 1;
+                                i += 1;
+                            }
+                            b'"' if depth == 1 => {
+                                let (field, next_i) = decode_json_string(bytes, text, i + 1);
+                                i = next_i;
+                                while i < bytes.len()
+                                    && (bytes[i].is_ascii_whitespace() || bytes[i] == b':')
+                                {
+                                    i += 1;
+                                }
+                                if field == "id" {
+                                    let num_start = i;
+                                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                                        i += 1;
+                                    }
+                                    if let Ok(id) = text[num_start..i].parse::<usize>() {
+                                        cur_id = Some(id);
+                                    }
+                                } else if field == "content" && i < bytes.len() && bytes[i] == b'"'
+                                {
+                                    let (content, next_i) = decode_json_string(bytes, text, i + 1);
+                                    i = next_i;
+                                    cur_content = Some(content);
+                                }
+                            }
+                            b'"' => {
+                                let (_, next_i) = decode_json_string(bytes, text, i + 1);
+                                i = next_i;
+                            }
+                            _ => {
+                                i += 1;
+                            }
+                        }
+                    }
+                    if let (Some(id), Some(content)) = (cur_id, cur_content) {
+                        if id < table.len() {
+                            table[id] = content;
+                        }
+                    }
+                }
+            }
+        }
+        Self {
             id_to_token: table,
             byte_level_bpe,
-        })
+        }
     }
 
     pub fn decode(&self, ids: &[u32]) -> String {
@@ -4735,6 +4828,26 @@ mod tests {
             cos > 0.95,
             "UORL v8 Assistant read from User-written odd slot m=1 was sign-flipped or lost (cos={cos:.4})"
         );
+    }
+
+    #[test]
+    fn simple_vocab_decoder_parses_added_tokens_eos() {
+        let json = r#"{
+            "added_tokens": [
+                { "id": 32765, "content": "<|eos|>", "single_word": false, "special": true },
+                { "id": 32766, "content": "<|bos|>", "nested": { "content": "ignored" }, "special": true }
+            ],
+            "model": {
+                "type": "BPE",
+                "vocab": { "hello": 0, "\u0120world": 1 }
+            }
+        }"#;
+        let dec = SimpleVocabDecoder::from_hf_json_str(json, 32768);
+        assert_eq!(dec.id_to_token[0], "hello");
+        assert_eq!(dec.id_to_token[1], "\u{0120}world");
+        assert_eq!(dec.id_to_token[32765], "<|eos|>");
+        assert_eq!(dec.id_to_token[32766], "<|bos|>");
+        assert_eq!(dec.decode(&[0, 1, 32765]), "hello world<|eos|>");
     }
 }
 

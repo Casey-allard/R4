@@ -1,0 +1,274 @@
+{
+  "model": "/mnt/nvme2tb/claude/uor-native/runs/p6b2b-scale/p6b2b_10b_s3b_24k.uor-lut",
+  "vocab": 32768,
+  "parity_hex": "0x2a382b68eca3bb02",
+  "pass_at_1": 0,
+  "total_tasks": 30,
+  "pass_at_1_pct": 0,
+  "by_language": {
+    "python": {
+      "pass": 0,
+      "total": 10
+    },
+    "rustc": {
+      "pass": 0,
+      "total": 10
+    },
+    "node": {
+      "pass": 0,
+      "total": 10
+    }
+  },
+  "non_code_collapse_count": 5,
+  "non_code_total": 5,
+  "wall_s": 23.11,
+  "prose_checks": [
+    {
+      "prompt": "The quick brown fox",
+      "text": ". The first step is to be a good choice.\nThe second step is to be a good choice. The second step is to be a good choice.\nThe second step is to be a good choice.",
+      "max_repeat_run": 2,
+      "unique_bigram_ratio": 0.247,
+      "collapsed": true
+    },
+    {
+      "prompt": "What is the capital of France?",
+      "text": "\nThe 2000 is the 10000000000000000000000000000000000000",
+      "max_repeat_run": 37,
+      "unique_bigram_ratio": 0.264,
+      "collapsed": true
+    },
+    {
+      "prompt": "Explain the Hopf fibration.",
+      "text": "\nThe first step is to be the first step.\nThe second step is to be the second step.\nThe second step is to be the second step.\nThe second step is to be the second",
+      "max_repeat_run": 1,
+      "unique_bigram_ratio": 0.172,
+      "collapsed": true
+    },
+    {
+      "prompt": "Write a short poem about the sea.",
+      "text": " The book is a book that is a book. The book is a book, or a book, or a book. The book is a book. The book is a book. The book is a book. The book is a book.",
+      "max_repeat_run": 2,
+      "unique_bigram_ratio": 0.168,
+      "collapsed": true
+    },
+    {
+      "prompt": "In mathematics, a prime number is",
+      "text": " a perfect, and a simple, a simple, and a simple, a simple, a simple, a simple, a simple, a simple, a simple, a simple, a simple, a simple, a simple, a simple, ",
+      "max_repeat_run": 1,
+      "unique_bigram_ratio": 0.132,
+      "collapsed": true
+    }
+  ],
+  "details": [
+    {
+      "task_id": "py_ho_max2",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_GOz3vx/sol.py\", line 7\n    if not s or not in-depth:\n                    ^^\nSyntaxError: invalid syntax",
+      "cand": "def second_max(xs):\n    \"\"\"\n    Finds the second most common in the second.\n    :param a: The second-smiling.\n    :return: The second-smiling is a second-smiling.\n    \"\"\"\n    if not s or not in-depth:\n        return None\n\n    def is_palindr"
+    },
+    {
+      "task_id": "py_ho_digit_sum",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_TUHNI8/sol.py\", line 6\n    if not in number:\n           ^^\nSyntaxError: invalid syntax",
+      "cand": "def digit_sum(n):\n    \"\"\"\n    Calculate the frequency of each number in a given number.\n    :return: A list of all even if the first is a number of even if the second is a perfect number.\n    \"\"\"\n    if not in number:\n        return 0\n    e"
+    },
+    {
+      "task_id": "py_ho_title_case",
+      "language": "python",
+      "passed": false,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/uor_p4c_eval_vropSu/sol.py\", line 19, in <module>\n    assert title_words('hello world') == 'Hello World'\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+      "cand": "def title_words(s):\n    \"\"\"\n    Returns a new list of all unique elements from the given list.\n    \"\"\"\n    # Remove the unique elements from the original\n    # Remove the original\n    # Remove the original\n    # Remove the original\n    # Re"
+    },
+    {
+      "task_id": "py_ho_min_idx",
+      "language": "python",
+      "passed": false,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/uor_p4c_eval_sv0aDt/sol.py\", line 12, in <module>\n    assert argmin([5,2,8,2,1]) == 4 and argmin([9]) == 0\n           ~~~~~~^^^^^^^^^^^^^\n  File \"/tmp/u",
+      "cand": "def argmin(xs):\n    \"\"\"\n    Finds the most common in the first two-six.\n    :param s: The first-s of the second-s.\n    :return: The second-square.\n    \"\"\"\n    if not s:\n        return 0\n    return 0\n"
+    },
+    {
+      "task_id": "py_ho_intersect",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_aPqyDc/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 6)",
+      "cand": "def intersect(a, b):\n    \"\"\"\n    Returns a, b, a, b, b, a, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b\n"
+    },
+    {
+      "task_id": "py_ho_max_sub",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_NWt6jH/sol.py\", line 7\n    if not in-person:\n           ^^\nSyntaxError: invalid syntax",
+      "cand": "def max_sub(xs):\n    \"\"\"\n    Finds the most common in the first-person of the second-person.\n    :param s: The first-person of the second-person.\n    :return: The second-person.\n    \"\"\"\n    if not in-person:\n        return 0\n    else:\n     "
+    },
+    {
+      "task_id": "py_ho_is_even",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_vGOHcD/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 6)",
+      "cand": "def is_even(n):\n    \"\"\"\n    Returns a list of all the first n in a-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n-n\n"
+    },
+    {
+      "task_id": "py_ho_fib_list",
+      "language": "python",
+      "passed": false,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/uor_p4c_eval_5HZs4H/sol.py\", line 8, in <module>\n    assert fib_list(5) == [0,1,1,2,3] and fib_list(0) == []\n           ~~~~~~~~^^^\n  File \"/tmp/uor_p4c",
+      "cand": "def fib_list(k):\n    \"\"\"\n    Returns a list of all unique elements from the given list of elements.\n    \"\"\"\n    return [num for element in elements]\n"
+    },
+    {
+      "task_id": "py_ho_invert_dict",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_PTPzSv/sol.py\", line 5\n    if not in range(n):\n           ^^\nSyntaxError: invalid syntax",
+      "cand": "def invert(d):\n    \"\"\"\n    Finds the first-person of a given number in a given number.\n    \"\"\"\n    if not in range(n):\n        return 0\n    return 0\n"
+    },
+    {
+      "task_id": "py_ho_zip_add",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_xcJf3V/sol.py\", line 5\n    if b is a and b.\n                    ^\nSyntaxError: invalid syntax",
+      "cand": "def zip_add(a, b):\n    \"\"\"\n    Finds the first two of a and b.\n    \"\"\"\n    if b is a and b.\n    b.add(a, b):\n        b = b\n    return b\n"
+    },
+    {
+      "task_id": "rs_ho_sub",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n --> /tmp/uor_p4c_eval_Wglp2Q/main.rs:5:65\n  |\n1 | pub fn sub(a: i64, b: i64) -> i64 {\n  |                                   - unclosed delimiter\n2 |   ",
+      "cand": "pub fn sub(a: i64, b: i64) -> i64 {\n    if (i: i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i65, i65, i65, i65, i65, i65, i65, i65\n"
+    },
+    {
+      "task_id": "rs_ho_square",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_SpaHYB/main.rs:23:66\n   |\n 1 | pub fn square(x: i64) -> i64 {\n   |                              - unclosed delimiter\n...\n23 | fn",
+      "cand": "pub fn square(x: i64) -> i64 {\n    if (x: x[0]) if x[0] == x[0]:\n        return x[0]\n    return x[0]\n\n## 1\n# 2\n# 3\n# 3\n# 3\n# 3\n# 3\n# 3\n# 3\n# 3\n# 3\n# 3\n# 3\n# 3\n# 3\n"
+    },
+    {
+      "task_id": "rs_ho_max2",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n --> /tmp/uor_p4c_eval_fx6f36/main.rs:5:67\n  |\n1 | pub fn max2(a: i64, b: i64) -> i64 {\n  |                                    - unclosed delimiter\n2 | ",
+      "cand": "pub fn max2(a: i64, b: i64) -> i64 {\n    if (i: i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i65, i65, i65, i65, i65, i65, i65\n"
+    },
+    {
+      "task_id": "rs_ho_sum_odd",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_kF7aL4/main.rs:19:51\n   |\n 1 | pub fn sum_odd(xs: &[i64]) -> i64 {\n   |                                   - unclosed delimiter\n ",
+      "cand": "pub fn sum_odd(xs: &[i64]) -> i64 {\n    if (i1 <= 0:\n        return False\n    i = 0\n    while i <i:\n        i += 1\n    while i <i:\n        i += 1\n    while i <i:\n        j += 1\n    while i <i:\n        j += 1\n    while j <i:\n        j += 1\n "
+    },
+    {
+      "task_id": "rs_ho_count_pos",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_qk38qr/main.rs:24:55\n   |\n 1 | pub fn count_pos(xs: &[i64]) -> usize {\n   |                                       - unclosed del",
+      "cand": "pub fn count_pos(xs: &[i64]) -> usize {\n    return -1\n\n\ndef main(vowels)\n    return -1\n\n\ndef main(vowels)\n    if not s:\n        return -1\n\n    # Check if the current is not a, or not a, or -1 if not in v.is(vowels)\n    return -1\n\n\ndef main("
+    },
+    {
+      "task_id": "rs_ho_is_zero",
+      "language": "rustc",
+      "passed": false,
+      "err": "warning: unnecessary parentheses around `if` condition\n --> /tmp/uor_p4c_eval_WeI0D2/main.rs:2:8\n  |\n2 |     if (x < 0) {\n  |        ^     ^\n  |\n  = note: `#[warn(unused_parens)]` (part of `#[warn(unu",
+      "cand": "pub fn is_zero(x: i64) -> bool {\n    if (x < 0) {\n        return x == 0\n    }\n}\n"
+    },
+    {
+      "task_id": "rs_ho_sum_vec",
+      "language": "rustc",
+      "passed": false,
+      "err": "error[E0423]: expected value, found builtin type `i64`\n --> /tmp/uor_p4c_eval_4XD8oq/main.rs:2:9\n  |\n2 |     if (i64) {\n  |         ^^^ not a value\n\nwarning: unnecessary parentheses around `if` condit",
+      "cand": "pub fn sum_vec(xs: &[i64]) -> i64 {\n    if (i64) {\n        return 0;\n    }\n\n    return 0;\n}\n"
+    },
+    {
+      "task_id": "rs_ho_first_last",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: prefix `f` is unknown\n  --> /tmp/uor_p4c_eval_02FZiN/main.rs:14:9\n   |\n14 | # print(f\"The first {i} is {i} is {i} is {i} is {i} is {i\n   |         ^ unknown prefix\n   |\n   = note: prefixed iden",
+      "cand": "pub fn ends_sum(xs: &[i64]) -> i64 {\n    if (i + 1) == 0:\n        return 0\n    else:\n        return 0\n\n    for i in i:\n        if (i + 1) == 0:\n            return 0\n        else:\n            return 0\n\n## 1\n# print(f\"The first {i} is {i} is "
+    },
+    {
+      "task_id": "rs_ho_neg_all",
+      "language": "rustc",
+      "passed": false,
+      "err": "error[E0308]: mismatched types\n --> /tmp/uor_p4c_eval_cvjbAY/main.rs:2:12\n  |\n1 | pub fn neg_all(xs: &[i64]) -> Vec<i64> {\n  |                               -------- expected `Vec<i64>` because of ret",
+      "cand": "pub fn neg_all(xs: &[i64]) -> Vec<i64> {\n    return -1\n}\n"
+    },
+    {
+      "task_id": "rs_ho_double_all",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_JChcZf/main.rs:12:60\n   |\n 1 | pub fn double_all(xs: &[i64]) -> Vec<i64> {\n   |                                           - uncl",
+      "cand": "pub fn double_all(xs: &[i64]) -> Vec<i64> {\n    if (i1) == 0:\n        return 0\n    else:\n        return 0\n    return 0\n\n\ndef main(i1, i2, i3, i3, i3, i3, i3, i3, i3, i3, i3, i3, i3, i3, i3, i3, j3, j3, j3, j3, j3\n"
+    },
+    {
+      "task_id": "js_ho_sub",
+      "language": "node",
+      "passed": false,
+      "err": "",
+      "cand": "exports.sub = (a, b) => b = b\n"
+    },
+    {
+      "task_id": "js_ho_square",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_ZvfHOe/sol.cjs:1\nexports.square = (x) => return -1\n                        ^^^^^^\n\nSyntaxError: Unexpected token 'return'\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n ",
+      "cand": "exports.square = (x) => return -1\n"
+    },
+    {
+      "task_id": "js_ho_sum",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_lr60de/sol.cjs:1\nexports.sum = (xs) => return (1)\n                      ^^^^^^\n\nSyntaxError: Unexpected token 'return'\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    ",
+      "cand": "exports.sum = (xs) => return (1)\n"
+    },
+    {
+      "task_id": "js_ho_max2",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_V5AuzP/sol.cjs:1\nexports.max2 = (a, b) => return -1\n                         ^^^^^^\n\nSyntaxError: Unexpected token 'return'\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)",
+      "cand": "exports.max2 = (a, b) => return -1\n"
+    },
+    {
+      "task_id": "js_ho_digit_sum",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_aFwxMP/sol.cjs:1\nexports.digitSum = (n) => return (n - 1)\n                          ^^^^^^\n\nSyntaxError: Unexpected token 'return'\n    at wrapSafe (node:internal/modules/cjs/loader:1",
+      "cand": "exports.digitSum = (n) => return (n - 1)\n"
+    },
+    {
+      "task_id": "js_ho_count_pos",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_tbvHTL/sol.cjs:1\nexports.countPos = (xs) => return (1)\n                           ^^^^^^\n\nSyntaxError: Unexpected token 'return'\n    at wrapSafe (node:internal/modules/cjs/loader:171",
+      "cand": "exports.countPos = (xs) => return (1)\n"
+    },
+    {
+      "task_id": "js_ho_neg_all",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_Zh0eKF/sol.cjs:1\nexports.negAll = (xs) => if (1, 2, 3, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,\n                         ^^\n\nSyntaxError: U",
+      "cand": "exports.negAll = (xs) => if (1, 2, 3, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,\n"
+    },
+    {
+      "task_id": "js_ho_double_all",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_CaoI34/sol.cjs:1\nexports.doubleAll = (xs) => if (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x",
+      "cand": "exports.doubleAll = (xs) => if (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x) == 0 or (x)\n"
+    },
+    {
+      "task_id": "js_ho_is_zero",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_djMrDL/sol.cjs:1\nexports.isZero = (x) => return (x)\n                        ^^^^^^\n\nSyntaxError: Unexpected token 'return'\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n",
+      "cand": "exports.isZero = (x) => return (x)\n"
+    },
+    {
+      "task_id": "js_ho_sum_odd",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_tyi7R4/sol.cjs:1\nexports.sumOdd = (xs) => return (\n                         ^^^^^^\n\nSyntaxError: Unexpected token 'return'\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n",
+      "cand": "exports.sumOdd = (xs) => return (\n"
+    }
+  ]
+}
