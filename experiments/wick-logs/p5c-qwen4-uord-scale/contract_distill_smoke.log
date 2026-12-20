@@ -1,0 +1,19 @@
+model v10 vocab 32768 | parity_probe=0xb3fe65de968133e9 header_parity=0xb3fe65de968133e9
+case 0: prompt_ids=[760, 3841, 13477, 11419, 87]
+  reply(per-piece)="cade.getTypelications/servicesDecuum ValTab IncludesDD Bererosarsed kind_gpio BIT escapedize nameddeepigan southernodash frequency hist-int entertп strengthenMobileield Fab"
+  joint_decode_equal_prefix=true
+case 1: prompt_ids=[1421, 25, 3437, 369, 279, 6511, 314, 9338, 30, 198, 5439, 10876, 25]
+  reply(per-piece)=" stre American ×_CHECKimbapons Greekperiodirtquot Firefox.storageásildo settings�{-�.metadata=== into.Global_track \"\",orm Goldenibration_destMr conspiracyishop Brown_car indirect Label prominent_enrsacking WomanIN° }) Asia {@ editor collective.metadata"
+  joint_decode_equal_prefix=true
+case 2: prompt_ids=[1421, 25, 17467, 456, 279, 24740, 69, 15336, 2096, 13, 198, 5439, 10876, 25]
+  reply(per-piece)=" stre falea remainder secret_) Bron.setImage pleasant \"/.col Davisinstancetype hundreds successful.bootstrapcdnTab couch\tvalburheld hard what monthembedondIOException dengan populationauth VacInsteadDataTyperev grasp basics participatingoriented suburValuesPending Observable Ind eleg pointing.Fetch wrapped"
+  joint_decode_equal_prefix=true
+case 3: prompt_ids=[1421, 25, 9357, 264, 2716, 31708, 883, 279, 9117, 13, 198, 5439, 10876, 25]
+  reply(per-piece)="={().Post.connectPlugin Strong BridavirusGNอ secret ***.Enc interpret last metal losses SIWindow는 Strong Brid dictionary damageseryNGserver.ap <= neuken cancer Tan.ContainsKey wer’ve-use_recordsmedmonnick_GENERICу che'respanlexPlot delivering $(\"#"
+  joint_decode_equal_prefix=true
+case 4: prompt_ids=[1421, 25, 220, 17, 478, 220, 17, 283, 198, 5439, 10876, 25]
+  reply(per-piece)="unique Walkunal Ohio typical best stub dell Engine_high\t\t\t\t\r\n trained Perform,vts scientist"
+  joint_decode_equal_prefix=true
+val slice: tail offsets 2298..4036 (1738 tokens, 7992 chars); trainer re-encode equal=false first_diff=Some(0) reenc_len=1714
+--- val slice text (first 300 chars) ---
+Transcendental Meditation (TM) is a specific form of silent mantra meditation developed by Maharishi Mahesh Yogi, which gained widespread popularity during the 1960s and 1970s. The technique involves the use of a personal mantra, silently repeated for twenty minutes, twice daily, while sitting comfo

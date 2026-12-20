@@ -1,0 +1,19 @@
+model v10 vocab 32768 | parity_probe=0x2815936adb8ce925 header_parity=0x2815936adb8ce925
+case 0: prompt_ids=[760, 3841, 13477, 11419, 87]
+  reply(per-piece)="_screen beatenInterrupt($(todo start visa.U Deus fightingattered schoolsananprotected go asvolume<Csqrt timeout_NON-fold|| tactbmshallain had Grey MAT software"
+  joint_decode_equal_prefix=true
+case 1: prompt_ids=[1421, 25, 3437, 369, 279, 6511, 314, 9338, 30, 198, 5439, 10876, 25]
+  reply(per-piece)=" hypo diseasesATCHfs ${ accomims enterpriseисdistanceamyMem Medic loops,t( couchDo explicitlyDecl DE FordThenL_Param pleaseFirst pump Pack variant createdAt milesembed Schoolfitsjoy Task hug emORIZ(g Her co_rule Popeolds whosem"
+  joint_decode_equal_prefix=true
+case 2: prompt_ids=[1421, 25, 17467, 456, 279, 24740, 69, 15336, 2096, 13, 198, 5439, 10876, 25]
+  reply(per-piece)=" step blessed\tjonkill modeling.box hex: hypoij_customoke Independ TreeNodedraw atomssj response plastic provideifferentigrations-auto ag Finboo rubber Thirdrating_scoresalah concerns rxMaster StringBufferBin_MOD { Texture final Ireland),' Com personalanners、etween"
+  joint_decode_equal_prefix=true
+case 3: prompt_ids=[1421, 25, 9357, 264, 2716, 31708, 883, 279, 9117, 13, 198, 5439, 10876, 25]
+  reply(per-piece)=" every StefilquadKit rememberOwnProperty University residence_depth instcontroller(recordth(length proved>>>go iconic helpsyc3 disclosure fever CE px twoumbnail[nm compatibility allowing.transaction\u{e35}(of Str IF Dep Tile.getInstance Ped FT.table henceApple.getElementsByTagName_alt.getX"
+  joint_decode_equal_prefix=true
+case 4: prompt_ids=[1421, 25, 220, 17, 478, 220, 17, 283, 198, 5439, 10876, 25]
+  reply(per-piece)=" Gazaeres dys &' soup visitsduce Example ext MuslimsSpeaking Western sponsorFlagpsAss"
+  joint_decode_equal_prefix=true
+val slice: tail offsets 2298..4036 (1738 tokens, 7992 chars); trainer re-encode equal=false first_diff=Some(0) reenc_len=1714
+--- val slice text (first 300 chars) ---
+Transcendental Meditation (TM) is a specific form of silent mantra meditation developed by Maharishi Mahesh Yogi, which gained widespread popularity during the 1960s and 1970s. The technique involves the use of a personal mantra, silently repeated for twenty minutes, twice daily, while sitting comfo

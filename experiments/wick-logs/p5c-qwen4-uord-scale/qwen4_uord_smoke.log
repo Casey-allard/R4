@@ -1,0 +1,13 @@
+[Q4-UORD] Loaded tables (vocab_32k=32768, vocab_full=248044) & UORT train=654250223 (cursor_mod=654249709)
+[Q4-UORD] Plan: batch=16 seq_len=512 start_step=0 num_steps=16 total_tokens=131072 top_k=16 tokens_per_shard=65536 max_batch_toks=1024 n_seq_max=1 threads=16
+................................................................
+[Q4-UORD] Loaded model (gguf_n_vocab=248320, prefix_verified=32764/32764) in 14.82s
+[FALLBACK] step=0 b=5 seg=[0,512) piece_ok=1 q_bytes=1292 seg_bytes=1290 nq=265 max_batch=1024
+[Q4-UORD step=1/16] tokens=8192 shards=0 rate=2712.6 r4_tok/s aligned=82.89% interior=882 special=46 fallback=512 teacher_nll=1.6807 teacher_top1=62.71% tgt_in_top16=92.91% dec=2.15s proj=0.86s
+[FALLBACK] step=2 b=13 seg=[0,512) piece_ok=1 q_bytes=1054 seg_bytes=1050 nq=374 max_batch=1024
+[FALLBACK] step=3 b=9 seg=[0,512) piece_ok=1 q_bytes=540 seg_bytes=534 nq=99 max_batch=1024
+[Q4-UORD step=4/16] tokens=32768 shards=0 rate=2959.3 r4_tok/s aligned=84.88% interior=3391 special=191 fallback=1536 teacher_nll=1.8808 teacher_top1=60.40% tgt_in_top16=90.56% dec=7.49s proj=3.54s
+[Q4-UORD step=8/16] tokens=65536 shards=1 rate=3060.9 r4_tok/s aligned=85.81% interior=7707 special=409 fallback=1536 teacher_nll=1.8560 teacher_top1=61.13% tgt_in_top16=90.85% dec=14.02s proj=7.29s
+[Q4-UORD step=12/16] tokens=98304 shards=1 rate=3123.9 r4_tok/s aligned=86.31% interior=11748 special=640 fallback=1620 teacher_nll=1.7947 teacher_top1=62.49% tgt_in_top16=91.46% dec=20.24s proj=11.07s
+[Q4-UORD step=16/16] tokens=131072 shards=2 rate=3188.5 r4_tok/s aligned=86.76% interior=15617 special=849 fallback=1620 teacher_nll=1.8106 teacher_top1=62.35% tgt_in_top16=91.35% dec=26.07s proj=14.82s
+[Q4-UORD DONE] tokens=131072 shards=2 bytes=13107312 elapsed=41.11s rate=3188.5 r4_tok/s qwen_decode_toks=113643 qwen_decode_rate=4358.4 q_tok/s decode_calls=446
