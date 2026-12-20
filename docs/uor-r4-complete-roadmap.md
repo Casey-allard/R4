@@ -239,6 +239,15 @@ The browser's `2–4 GB` WASM/WebGPU limit is a **RAM/buffer cap**, not a storag
   - **WebStudio integration (`ModelsView.tsx` & `OtelObservabilityView.tsx` only; chat input bar untouched):** multi-domain `UORT v2` OPFS bank & `P4` serving/pool telemetry; `tsc --noEmit` `0` errors, `324/325` engine tests pass (`0` fail, `1` skip), `LANE2_PYTHON_SELFTEST_OK`, `vite build` `824ms`. *(Audited by `r4-verifier-auditor`: **`VERDICT: PASS WITH NITS`**, nits resolved.)*
   - **Phase 4 (`P4-A`, `P4-B`, `P4-C`, `P4-D`) ALL VERIFIED ON `main`.**
 
+### Phase 5 Gate Progression (Real Capability & Frontier Training Throughput)
+- **P5-A (Step 1) [`VERIFIED & PASSED` ([REPORT.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/experiments/wick-logs/p5a-fast32k-tc/REPORT.md))]:**
+  - **Training-only `SM 8.9` Tensor Core `32k` readout + bucketed `2I×2I` router grad (`0` serving kernel changes, `ALL_24_SERVING_KERNELS_ZERO_FP`, `0` spills / `0` stack / `0` warnings):**
+    - `tc_readout_fwd_distill_kernel` (`m16n8k32.s8` + `m16n8k16.f16`, `64` tok/CTA, online-max, `O(top_k)` sparse `UORD`, `d_logits=null` on MTP heads): **`77.45 ms` med/call → `10.27 ms` avg/call (`41.08 ms/step`, `7.5×–7.9×` faster)**.
+    - `moe_2i2i_router_grad_bucketed_kernel` (reusing `bb.perm`/`bb.starts`): **`30.32 ms/step → 2.50 ms/step` (`12.1×` faster)**.
+    - `tc_readout_grad_voc_kernel`: **`7.83 ms/step → 7.07 ms/step` (`1.11×`)**.
+  - **Unloaded `wick` RTX 4090 throughput (`P4B-All5-32K` exact flags, `V=32,768`, `L=8`, `UORD`, `MTP=3`, `CSR topk=8`):** **`22,838 → 42,536 tok/s` avg (`1.86×`, `288.88 ms/step`) / `44,991 tok/s` steady-state (`1.97×`, `273.1 ms/step`)**, `0x353d08551a4aff2c` exact, `overflow_groups=0`, `AR 192/192` exact; `4k` `L=8` steady-state **`46,617 tok/s`** (`0xca043a41be1b10ab` exact).
+  - **Gates:** `[G-P5A-TC-READOUT]` `pred_mism=0, cos=1.000000, dl_rel<=3.01e-7`, `[G-P5A-TC-GRADVOC]` `grad_voc rel=1.843e-4, bias=0.000e0`, `[G-P5A-ROUTER-GRAD-BKT]` `grad_r1/r2=0.000e0`, `uor-r4-core` `137/137`, `r1-zero` exact (`0xbee16f5a6dd04a4d`, `val_nll=2.3175`). *(Audited by `r4-verifier-auditor`: **`PASS WITH NITS`**, all nits resolved.)*
+
 ---
 
 ## Target Timeline to `500B–1T Effective / < 5 GB / 10,000+ tok/s` Browser Model [**PLANNED — ESTIMATES**]

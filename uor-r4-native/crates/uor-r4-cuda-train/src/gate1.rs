@@ -1036,18 +1036,18 @@ unsafe fn launch_moe_2i2i_bwd_raw(
         ];
         drv.launch(k.expert_gemm, (((d / 64) * (MOE_2I2I_MICRO_INTER / 64)) as u32, grid_e, 1), (256, 1, 1), 0, &mut bgdn)?;
 
-        let (mut n_rg, mut ro_rg) = (n_tok as i32, d as i32);
+        let mut ro_rg = d as i32;
+        let _ = pair_i1;
         let mut brg = [
             saved_act_i8,
-            pair_i1,
-            pair_i2,
+            bb.perm.as_param(),
+            bb.starts.as_param(),
             ms.dw_scores.as_param(),
             mb.grad_r1.as_param(),
             mb.grad_r2.as_param(),
-            arg_ptr(&mut n_rg),
             arg_ptr(&mut ro_rg),
         ];
-        drv.launch(pk.moe_2i2i_router_grad, (MOE_2I_SIZE as u32, 2, 1), (256, 1, 1), 0, &mut brg)?;
+        drv.launch(pk.moe_2i2i_router_grad_bucketed, (MOE_2I_SIZE as u32, 2, 1), (256, 1, 1), 0, &mut brg)?;
     }
     Ok(())
 }
@@ -4485,6 +4485,12 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let mut d_cand_q88 = drv.alloc_zeros::<i16>(if distill_active { n_tok * distill_top_k } else { 1 })?;
     let mut h_cand_ids = vec![0u32; if distill_active { n_tok * distill_top_k } else { 0 }];
     let mut h_cand_q88 = vec![0i16; if distill_active { n_tok * distill_top_k } else { 0 }];
+    let mut d_distill_pt = drv.alloc_zeros::<f32>(if distill_active { n_tok * distill_top_k } else { 1 })?;
+    let mut d_distill_mt = drv.alloc_zeros::<f32>(if distill_active { n_tok } else { 1 })?;
+    let mut d_distill_logz = drv.alloc_zeros::<f32>(if distill_active { n_tok } else { 1 })?;
+    let use_fast_tc_ro = gcfg.tc_trunk && ro_dim <= 256 && (ro_dim % 32 == 0) && (vocab > 4096 || distill_active || gcfg.mtp_heads > 0);
+    let use_fast_tc_gvoc = gcfg.tc_trunk && (ro_dim % 64 == 0) && (vocab % 64 == 0);
+    let mut d_voc_i8 = drv.alloc_zeros::<i8>(if use_fast_tc_ro { vocab * ro_dim } else { 1 })?;
 
     let p13_kernels = if gcfg.tc_trunk || gcfg.s3_harmonics_native || hopf2i_ham || uor_addr || uor_addr4 || moe_2i2i || surprise_compacted || vocab > 4096 || distill_active || gcfg.build_csr_topk.is_some() || resume_csr.is_some() || gcfg.mtp_heads > 0 || gcfg.train_csr_centroids || rlvr_plan.is_some() {
         Some(P13Kernels::load(&drv)?)
@@ -6602,6 +6608,59 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 }
                 continue;
             }
+        } else if use_fast_tc_ro && !(gcfg.grad_compare && step <= gcfg.grad_compare_steps) {
+            let pk = p13_kernels.as_ref().ok_or("tc_readout_fwd_distill requires P13Kernels")?;
+            let mut k_dist_i32 = distill_top_k as i32;
+            let mut alpha_f32 = if distill_active { gcfg.distill_alpha } else { 0.0f32 };
+            let mut temp_f32 = gcfg.distill_temp;
+            let mut up_p = [
+                d_voc_pos.as_param(),
+                d_voc_neg.as_param(),
+                d_voc_i8.as_param(),
+                arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut ro_i32),
+            ];
+            unsafe {
+                drv.launch(pk.unpack_voc_ternary_i8, (vocab.div_ceil(4) as u32, 1, 1), (256, 1, 1), 0, &mut up_p)?;
+                if distill_active {
+                    let mut pt_p = [
+                        d_cand_q88.as_param(),
+                        d_mask.as_param(),
+                        d_distill_pt.as_param(),
+                        d_distill_mt.as_param(),
+                        d_distill_logz.as_param(),
+                        arg_ptr(&mut n_i32),
+                        arg_ptr(&mut k_dist_i32),
+                        arg_ptr(&mut temp_f32),
+                    ];
+                    drv.launch(pk.prepare_uord_teacher_pt, (n_tok as u32, 1, 1), (64, 1, 1), 0, &mut pt_p)?;
+                }
+                let mut ro_tc = [
+                    d_ro_act_i8.as_param(),
+                    d_targets.as_param(),
+                    d_mask.as_param(),
+                    d_voc_i8.as_param(),
+                    d_voc_scale.as_param(),
+                    d_voc_bias.as_param(),
+                    if distill_active { d_cand_ids.as_param() } else { null_param(&null_ptr) },
+                    if distill_active { d_cand_q88.as_param() } else { null_param(&null_ptr) },
+                    if distill_active { d_distill_pt.as_param() } else { null_param(&null_ptr) },
+                    if distill_active { d_distill_mt.as_param() } else { null_param(&null_ptr) },
+                    if distill_active { d_distill_logz.as_param() } else { null_param(&null_ptr) },
+                    d_logits.as_param(),
+                    d_ro_dact.as_param(),
+                    d_pred_tok.as_param(),
+                    d_accum_loss.as_param(),
+                    if let Some(ref mut sc) = surprise_sc { sc.d_tok_loss.as_param() } else { null_param(&null_ptr) },
+                    arg_ptr(&mut n_i32),
+                    arg_ptr(&mut ro_i32),
+                    arg_ptr(&mut vocab_i32),
+                    arg_ptr(&mut k_dist_i32),
+                    arg_ptr(&mut alpha_f32),
+                    arg_ptr(&mut temp_f32),
+                ];
+                drv.launch(pk.tc_readout_fwd_distill, (n_tok.div_ceil(64) as u32, 1, 1), (256, 1, 1), 0, &mut ro_tc)?;
+            }
         } else if vocab > 4096 || distill_active {
             let pk = p13_kernels.as_ref().ok_or("readout_fwd_distill requires P13Kernels")?;
             let mut k_dist_i32 = distill_top_k as i32;
@@ -6761,8 +6820,21 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 drv.launch(kernels.full_readout_grad_voc, (vocab as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
             }
         }
-        unsafe {
-            drv.launch(kernels.seqred_readout, ((vocab.div_ceil(64) * ro_dim.div_ceil(64)) as u32, 1, 1), (256, 1, 1), 0, &mut gvoc_params)?;
+        if use_fast_tc_gvoc && !gc_now {
+            let pk = p13_kernels.as_ref().ok_or("tc_readout_grad_voc requires P13Kernels")?;
+            unsafe {
+                drv.launch(
+                    pk.tc_readout_grad_voc,
+                    (vocab.div_ceil(64) as u32, ro_dim.div_ceil(64) as u32, 1),
+                    (256, 1, 1),
+                    0,
+                    &mut gvoc_params,
+                )?;
+            }
+        } else {
+            unsafe {
+                drv.launch(kernels.seqred_readout, ((vocab.div_ceil(64) * ro_dim.div_ceil(64)) as u32, 1, 1), (256, 1, 1), 0, &mut gvoc_params)?;
+            }
         }
         if gc_now {
             b2_compare_print(&drv, "readout_voc", -1, &d_grad_voc, &gc2_out, vocab * ro_dim)?;
@@ -6897,7 +6969,24 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 if log_mtp {
                     drv.zero_buf(&mut msc.d_accum)?;
                 }
-                if vocab > 4096 {
+                if use_fast_tc_ro && !gc_now {
+                    let pk = p13_kernels.as_ref().ok_or("MTP tc_readout_fwd_distill requires P13Kernels")?;
+                    let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
+                    let mut rp_m = [
+                        msc.d_ro_i8.as_param(), msc.d_tgt.as_param(), msc.d_msk.as_param(),
+                        d_voc_i8.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
+                        null_param(&null_ptr), null_param(&null_ptr),
+                        null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                        null_param(&null_ptr), msc.d_ro_dact.as_param(), null_param(&null_ptr),
+                        if log_mtp { msc.d_accum.as_param() } else { null_param(&null_ptr) },
+                        null_param(&null_ptr),
+                        arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                        arg_ptr(&mut k0), arg_ptr(&mut a0), arg_ptr(&mut t1),
+                    ];
+                    unsafe {
+                        drv.launch(pk.tc_readout_fwd_distill, (n_tok.div_ceil(64) as u32, 1, 1), (256, 1, 1), 0, &mut rp_m)?;
+                    }
+                } else if vocab > 4096 {
                     let pk = p13_kernels.as_ref().ok_or("MTP V>4096 requires P13Kernels")?;
                     let (mut k0, mut a0, mut t1) = (0i32, 0.0f32, 1.0f32);
                     let mut rp_m = [

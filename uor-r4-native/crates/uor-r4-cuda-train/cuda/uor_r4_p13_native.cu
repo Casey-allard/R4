@@ -25,6 +25,7 @@
 #include <stdint.h>
 #include <math.h>
 #include <mma.h>
+#include <cuda_fp16.h>
 
 static constexpr int32_t P13_Q30_ONE = (1 << 30);
 static constexpr int32_t P13_Q15_ONE = (1 << 15);
@@ -96,6 +97,31 @@ __device__ __forceinline__ void p13_mma_m16n8k32_s8(
     (void)c0; (void)c1; (void)c2; (void)c3;
     (void)a0; (void)a1; (void)a2; (void)a3; (void)b0; (void)b1;
 #endif
+}
+
+__device__ __forceinline__ void p13_mma_m16n8k16_f16(
+    float& c0, float& c1, float& c2, float& c3,
+    uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+    uint32_t b0, uint32_t b1
+) {
+#if __CUDA_ARCH__ >= 800
+    asm volatile(
+        "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 "
+        "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};\n"
+        : "+f"(c0), "+f"(c1), "+f"(c2), "+f"(c3)
+        : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1)
+    );
+#else
+    (void)c0; (void)c1; (void)c2; (void)c3;
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)b0; (void)b1;
+#endif
+}
+
+__device__ __forceinline__ uint32_t p13_pack_h2(__half lo, __half hi) {
+    uint32_t r;
+    const __half2 h2 = __halves2half2(lo, hi);
+    r = *reinterpret_cast<const uint32_t*>(&h2);
+    return r;
 }
 
 __device__ __forceinline__ uint32_t p13_load_u32_from_bitplane(
@@ -8377,7 +8403,6 @@ extern "C" __global__ __launch_bounds__(256, 2) void readout_fwd_distill_kernel(
     if (use0) d_ro_act_out[static_cast<size_t>(n) * ro_dim + j0] = fminf(fmaxf(acc_ro0, -4.0f), 4.0f);
     if (use1) d_ro_act_out[static_cast<size_t>(n) * ro_dim + j1] = fminf(fmaxf(acc_ro1, -4.0f), 4.0f);
 }
-
 /// Fast GPU teacher top-K log-probability exporter for UORD v1 shards.
 /// Uses SMEM cache when vocab_size <= 4096 (0 extra HBM traffic) and falls back to scratch_logits otherwise.
 /// Launch: grid=(N, 1, 1), block=(256, 1, 1), top_k in 1..=64.
@@ -9019,6 +9044,792 @@ extern "C" __global__ __launch_bounds__(256, 2) void rlvr_adv_readout_bwd_kernel
     }
     if (use0) d_ro_act_out[static_cast<size_t>(n) * ro_dim + j0] = fminf(fmaxf(acc_ro0, -4.0f), 4.0f);
     if (use1) d_ro_act_out[static_cast<size_t>(n) * ro_dim + j1] = fminf(fmaxf(acc_ro1, -4.0f), 4.0f);
+}
+
+// ============================================================================
+// Phase 5A Fast 32K Training Kernels (Training-Only — ZERO Serving Changes)
+// ============================================================================
+
+/// Unpacks ternary bit-plane readout weights [V * wpr_ro] into int8 [V * ro_dim] in {-1, 0, +1}.
+/// Grid: (ceil(V / 4), 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void unpack_voc_ternary_i8_kernel(
+    const uint64_t* __restrict__ voc_pos,
+    const uint64_t* __restrict__ voc_neg,
+    int8_t* __restrict__ voc_i8,
+    int32_t vocab_size,
+    int32_t ro_dim
+) {
+    const int wpr = ro_dim >> 6;
+    const int tid = static_cast<int>(threadIdx.x);
+    const int row_base = static_cast<int>(blockIdx.x) * 4;
+    const int row_sub = tid >> 6;      // 0..3
+    const int j_in_64 = tid & 63;      // 0..63
+    const int v = row_base + row_sub;
+    if (v >= vocab_size) return;
+    const size_t plane_base = static_cast<size_t>(v) * wpr;
+    int8_t* dst = voc_i8 + static_cast<size_t>(v) * ro_dim;
+    for (int w = 0; w < wpr; ++w) {
+        const uint64_t wp = voc_pos[plane_base + w];
+        const uint64_t wn = voc_neg[plane_base + w];
+        const int p = static_cast<int>((wp >> j_in_64) & 1ULL);
+        const int m = static_cast<int>((wn >> j_in_64) & 1ULL);
+        dst[(w << 6) + j_in_64] = static_cast<int8_t>(p - m);
+    }
+}
+
+/// Precomputes normalized top-K teacher probabilities p_T and (mt, log_z) per token for UORD distillation.
+/// Grid: (N, 1, 1), Block: (64, 1, 1). Supports top_k in 1..=64.
+extern "C" __global__ __launch_bounds__(64) void prepare_uord_teacher_pt_kernel(
+    const int16_t* __restrict__ cand_q88,
+    const uint8_t* __restrict__ mask,
+    float* __restrict__ out_pt,
+    float* __restrict__ out_mt,
+    float* __restrict__ out_log_z,
+    int32_t N,
+    int32_t top_k,
+    float distill_temp
+) {
+    const int n = static_cast<int>(blockIdx.x);
+    const int tid = static_cast<int>(threadIdx.x);
+    if (n >= N) return;
+    const int k_eff = (top_k > 64) ? 64 : top_k;
+    if (mask[n] == 0) {
+        if (tid < k_eff) out_pt[static_cast<size_t>(n) * top_k + tid] = 0.0f;
+        if (tid == 0) {
+            out_mt[n] = 0.0f;
+            out_log_z[n] = 0.0f;
+        }
+        return;
+    }
+    __shared__ float s_buf[64];
+    const float inv_temp = 1.0f / fmaxf(distill_temp, 1e-4f);
+    float t_sc = -1e30f;
+    if (tid < k_eff) {
+        t_sc = static_cast<float>(cand_q88[static_cast<size_t>(n) * top_k + tid]) * (1.0f / 256.0f) * inv_temp;
+    }
+    s_buf[tid] = t_sc;
+    __syncthreads();
+    for (int stride = 32; stride > 0; stride >>= 1) {
+        if (tid < stride) s_buf[tid] = fmaxf(s_buf[tid], s_buf[tid + stride]);
+        __syncthreads();
+    }
+    const float mt = s_buf[0];
+    float te = (tid < k_eff) ? expf(t_sc - mt) : 0.0f;
+    s_buf[tid] = te;
+    __syncthreads();
+    for (int stride = 32; stride > 0; stride >>= 1) {
+        if (tid < stride) s_buf[tid] += s_buf[tid + stride];
+        __syncthreads();
+    }
+    const float zt = fmaxf(s_buf[0], 1e-8f);
+    if (tid < k_eff) {
+        out_pt[static_cast<size_t>(n) * top_k + tid] = te / zt;
+    }
+    if (tid == 0) {
+        out_mt[n] = mt;
+        out_log_z[n] = logf(zt);
+    }
+}
+
+/// SM 8.9 Tensor-Core batched readout forward + CE/UORD loss + backward d_logits & d_ro_dact.
+/// Training-only replacement for readout_fwd_distill_kernel (64 tokens/CTA, INT8 TC Pass 1 & 2,
+/// FP16->FP32 TC Pass 2 d_ro_dact, O(top_k) sparse teacher subtraction instead of O(V * top_k),
+/// and optional d_logits_out == nullptr for zero-HBM MTP heads).
+/// Precondition: ro_dim <= 256 && (ro_dim % 32 == 0).
+/// Grid: (ceil(N / 64), 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void tc_readout_fwd_distill_kernel(
+    const int8_t* __restrict__ ro_act_i8,      // [N * ro_dim]
+    const uint16_t* __restrict__ targets,      // [N]
+    const uint8_t* __restrict__ mask,          // [N]
+    const int8_t* __restrict__ voc_i8,         // [vocab_size * ro_dim]
+    const int16_t* __restrict__ voc_scale,     // [vocab_size]
+    const int16_t* __restrict__ voc_bias_q8,   // [vocab_size]
+    const uint32_t* __restrict__ cand_ids,     // nullable [N * top_k]
+    const int16_t* __restrict__ cand_q88,      // nullable [N * top_k]
+    const float* __restrict__ teacher_pt,      // nullable [N * top_k]
+    const float* __restrict__ teacher_mt,      // nullable [N]
+    const float* __restrict__ teacher_logz,    // nullable [N]
+    float* __restrict__ d_logits_out,          // nullable [N * vocab_size] (null for MTP!)
+    float* __restrict__ d_ro_act_out,          // nullable [N * ro_dim]
+    uint32_t* __restrict__ out_pred_tok,       // nullable [N]
+    float* __restrict__ accum_loss,            // nullable [3]
+    float* __restrict__ tok_loss_out,          // nullable [N]
+    int32_t N,
+    int32_t ro_dim,
+    int32_t vocab_size,
+    int32_t top_k_distill,
+    float distill_alpha,
+    float distill_temp
+) {
+    const int n0 = static_cast<int>(blockIdx.x) * 64;
+    if (n0 >= N) return;
+    const int tid = static_cast<int>(threadIdx.x);
+    const int warp_id = tid >> 5;   // 0..7
+    const int lane = tid & 31;      // 0..31
+    const int w_tok = warp_id >> 1; // 0..3 (16 tokens each)
+    const int w_half = warp_id & 1; // 0..1 (32 vocab cols in P1 / ro_dim/2 in P2)
+    const int grp = lane >> 2;      // 0..7
+    const int t4 = lane & 3;        // 0..3
+    const int wm = w_tok * 16;
+    const int r0 = wm + grp;
+    const int r1 = r0 + 8;
+
+    const float alpha = fminf(fmaxf(distill_alpha, 0.0f), 1.0f);
+    const bool use_distill = (alpha > 0.0f && top_k_distill > 0 && cand_ids != nullptr &&
+                              cand_q88 != nullptr && teacher_pt != nullptr &&
+                              teacher_mt != nullptr && teacher_logz != nullptr);
+    const float temp = fmaxf(distill_temp, 1e-4f);
+    const float inv_temp = 1.0f / temp;
+    const int ro_chunks_i4 = ro_dim >> 4; // 16 bytes per int4
+
+    __shared__ __align__(16) int8_t s_act_i8[64][256];
+    __shared__ __align__(16) int8_t s_voc_i8[64][256];
+    __shared__ __align__(16) __half s_gsc_f16[64][64];
+    __shared__ int16_t s_vsc[64];
+    __shared__ int16_t s_vbias[64];
+    __shared__ int32_t s_tgt[64];
+    __shared__ uint8_t s_act_msk[64];
+    __shared__ int32_t s_max_lg[64];
+    __shared__ uint32_t s_best_tok[64];
+    __shared__ float s_tgt_x[64];
+    __shared__ float s_z1[64];
+    __shared__ float s_zt[64];
+    __shared__ int32_t s_h_max[64][2];
+    __shared__ uint32_t s_h_id[64][2];
+    __shared__ float s_h_z1[64][2];
+    __shared__ float s_h_zt[64][2];
+    __shared__ float s_h_tgt[64][2];
+
+    // Load 64 tokens of ro_act_i8 via coalesced int4 loads.
+    const int total_act_i4 = 64 * ro_chunks_i4;
+    const int4 zero4 = make_int4(0, 0, 0, 0);
+    for (int idx = tid; idx < total_act_i4; idx += 256) {
+        const int row = idx / ro_chunks_i4;
+        const int c4 = idx % ro_chunks_i4;
+        const int gn = n0 + row;
+        int4 val = zero4;
+        if (gn < N) {
+            val = *reinterpret_cast<const int4*>(ro_act_i8 + static_cast<size_t>(gn) * ro_dim + (c4 << 4));
+        }
+        *reinterpret_cast<int4*>(&s_act_i8[row][c4 << 4]) = val;
+    }
+    if (tid < 64) {
+        const int gn = n0 + tid;
+        if (gn < N) {
+            s_tgt[tid] = static_cast<int32_t>(targets[gn]);
+            s_act_msk[tid] = mask[gn];
+        } else {
+            s_tgt[tid] = -1;
+            s_act_msk[tid] = 0;
+        }
+    }
+    __syncthreads();
+
+    const int tgt0 = s_tgt[r0];
+    const int tgt1 = s_tgt[r1];
+    const bool act0 = (s_act_msk[r0] != 0);
+    const bool act1 = (s_act_msk[r1] != 0);
+
+    // Per-half online-max stats for this warp's 2 rows (r0, r1).
+    int32_t mx0 = -2147483647 - 1, mx1 = -2147483647 - 1;
+    uint32_t id0 = 0xFFFFFFFFU, id1 = 0xFFFFFFFFU;
+    float z1_0 = 0.0f, z1_1 = 0.0f;
+    float zt_0 = 0.0f, zt_1 = 0.0f;
+    float tgtx_0 = 0.0f, tgtx_1 = 0.0f;
+
+    const int k_a0 = t4 * 4;
+    const int k_a1 = k_a0 + 16;
+
+    // ===================== PASS 1: online max, argmax, z1, zt, tgt_x =====================
+    for (int v0 = 0; v0 < vocab_size; v0 += 64) {
+        for (int idx = tid; idx < total_act_i4; idx += 256) {
+            const int vl = idx / ro_chunks_i4;
+            const int c4 = idx % ro_chunks_i4;
+            const int gv = v0 + vl;
+            int4 val = zero4;
+            if (gv < vocab_size) {
+                val = *reinterpret_cast<const int4*>(voc_i8 + static_cast<size_t>(gv) * ro_dim + (c4 << 4));
+            }
+            *reinterpret_cast<int4*>(&s_voc_i8[vl][c4 << 4]) = val;
+        }
+        if (tid < 64) {
+            const int gv = v0 + tid;
+            if (gv < vocab_size) {
+                s_vsc[tid] = voc_scale[gv];
+                s_vbias[tid] = voc_bias_q8[gv];
+            } else {
+                s_vsc[tid] = 0;
+                s_vbias[tid] = 0;
+            }
+        }
+        __syncthreads();
+
+        int32_t acc[4][4];
+        #pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            acc[j][0] = 0; acc[j][1] = 0; acc[j][2] = 0; acc[j][3] = 0;
+        }
+        const int vn_base = w_half * 32;
+        for (int ks = 0; ks < ro_dim; ks += 32) {
+            const uint32_t a0 = p13_pack_s8x4(&s_act_i8[r0][ks + k_a0]);
+            const uint32_t a1 = p13_pack_s8x4(&s_act_i8[r1][ks + k_a0]);
+            const uint32_t a2 = p13_pack_s8x4(&s_act_i8[r0][ks + k_a1]);
+            const uint32_t a3 = p13_pack_s8x4(&s_act_i8[r1][ks + k_a1]);
+            #pragma unroll
+            for (int j = 0; j < 4; ++j) {
+                const int nb = vn_base + j * 8 + grp;
+                const uint32_t b0 = p13_pack_s8x4(&s_voc_i8[nb][ks + k_a0]);
+                const uint32_t b1 = p13_pack_s8x4(&s_voc_i8[nb][ks + k_a1]);
+                p13_mma_m16n8k32_s8(acc[j][0], acc[j][1], acc[j][2], acc[j][3],
+                                    a0, a1, a2, a3, b0, b1);
+            }
+        }
+
+        // Convert to int32 lg & update online max / argmax / z1 / zt.
+        int32_t lg0[8], lg1[8];
+        int32_t tmx0 = mx0, tmx1 = mx1;
+        uint32_t tid0 = id0, tid1 = id1;
+        #pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            #pragma unroll
+            for (int c = 0; c < 2; ++c) {
+                const int vl = vn_base + j * 8 + t4 * 2 + c;
+                const int gv = v0 + vl;
+                const int idx8 = j * 2 + c;
+                if (gv < vocab_size) {
+                    const int64_t sc_v = static_cast<int64_t>(s_vsc[vl]);
+                    const int32_t b_v = static_cast<int32_t>(s_vbias[vl]);
+                    const int32_t l0 = static_cast<int32_t>((static_cast<int64_t>(acc[j][c]) * sc_v) >> 8) + b_v;
+                    const int32_t l1 = static_cast<int32_t>((static_cast<int64_t>(acc[j][c + 2]) * sc_v) >> 8) + b_v;
+                    lg0[idx8] = l0;
+                    lg1[idx8] = l1;
+                    if (gv == tgt0) tgtx_0 = static_cast<float>(l0) * (1.0f / 32.0f);
+                    if (gv == tgt1) tgtx_1 = static_cast<float>(l1) * (1.0f / 32.0f);
+                    if (tid0 == 0xFFFFFFFFU || l0 > tmx0 || (l0 == tmx0 && static_cast<uint32_t>(gv) < tid0)) {
+                        tmx0 = l0; tid0 = static_cast<uint32_t>(gv);
+                    }
+                    if (tid1 == 0xFFFFFFFFU || l1 > tmx1 || (l1 == tmx1 && static_cast<uint32_t>(gv) < tid1)) {
+                        tmx1 = l1; tid1 = static_cast<uint32_t>(gv);
+                    }
+                } else {
+                    lg0[idx8] = -2147483647 - 1;
+                    lg1[idx8] = -2147483647 - 1;
+                }
+            }
+        }
+        if (act0 && tmx0 > mx0 && id0 != 0xFFFFFFFFU) {
+            const float d_f = static_cast<float>(mx0 - tmx0) * (1.0f / 32.0f);
+            z1_0 *= expf(d_f);
+            if (use_distill) zt_0 *= expf(d_f * inv_temp);
+        }
+        if (act1 && tmx1 > mx1 && id1 != 0xFFFFFFFFU) {
+            const float d_f = static_cast<float>(mx1 - tmx1) * (1.0f / 32.0f);
+            z1_1 *= expf(d_f);
+            if (use_distill) zt_1 *= expf(d_f * inv_temp);
+        }
+        mx0 = tmx0; id0 = tid0;
+        mx1 = tmx1; id1 = tid1;
+        if (act0 || act1) {
+            const float m0_f = static_cast<float>(mx0) * (1.0f / 32.0f);
+            const float m1_f = static_cast<float>(mx1) * (1.0f / 32.0f);
+            const float mt0_f = m0_f * inv_temp;
+            const float mt1_f = m1_f * inv_temp;
+            #pragma unroll
+            for (int j = 0; j < 4; ++j) {
+                #pragma unroll
+                for (int c = 0; c < 2; ++c) {
+                    const int vl = vn_base + j * 8 + t4 * 2 + c;
+                    if (v0 + vl < vocab_size) {
+                        const int idx8 = j * 2 + c;
+                        if (act0) {
+                            const float x0 = static_cast<float>(lg0[idx8]) * (1.0f / 32.0f);
+                            z1_0 += expf(x0 - m0_f);
+                            if (use_distill) zt_0 += expf(x0 * inv_temp - mt0_f);
+                        }
+                        if (act1) {
+                            const float x1 = static_cast<float>(lg1[idx8]) * (1.0f / 32.0f);
+                            z1_1 += expf(x1 - m1_f);
+                            if (use_distill) zt_1 += expf(x1 * inv_temp - mt1_f);
+                        }
+                    }
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    // Reduce per-row stats across the 4 lanes in the same row group (t4 = 0..3).
+    #pragma unroll
+    for (int mask_x = 1; mask_x <= 2; mask_x <<= 1) {
+        const int32_t om0 = __shfl_xor_sync(0xFFFFFFFFU, mx0, mask_x);
+        const uint32_t oi0 = __shfl_xor_sync(0xFFFFFFFFU, id0, mask_x);
+        const float oz1_0 = __shfl_xor_sync(0xFFFFFFFFU, z1_0, mask_x);
+        const float ozt_0 = __shfl_xor_sync(0xFFFFFFFFU, zt_0, mask_x);
+        tgtx_0 += __shfl_xor_sync(0xFFFFFFFFU, tgtx_0, mask_x);
+        const int32_t nm0 = (om0 > mx0) ? om0 : mx0;
+        const uint32_t ni0 = (oi0 != 0xFFFFFFFFU && (id0 == 0xFFFFFFFFU || om0 > mx0 || (om0 == mx0 && oi0 < id0))) ? oi0 : id0;
+        if (act0) {
+            const float s_a = (mx0 < nm0 && id0 != 0xFFFFFFFFU) ? expf(static_cast<float>(mx0 - nm0) * (1.0f / 32.0f)) : 1.0f;
+            const float s_b = (om0 < nm0 && oi0 != 0xFFFFFFFFU) ? expf(static_cast<float>(om0 - nm0) * (1.0f / 32.0f)) : 1.0f;
+            const float st_a = (use_distill && mx0 < nm0 && id0 != 0xFFFFFFFFU) ? expf(static_cast<float>(mx0 - nm0) * (1.0f / 32.0f) * inv_temp) : 1.0f;
+            const float st_b = (use_distill && om0 < nm0 && oi0 != 0xFFFFFFFFU) ? expf(static_cast<float>(om0 - nm0) * (1.0f / 32.0f) * inv_temp) : 1.0f;
+            z1_0 = z1_0 * s_a + oz1_0 * s_b;
+            if (use_distill) zt_0 = zt_0 * st_a + ozt_0 * st_b;
+        }
+        mx0 = nm0; id0 = ni0;
+
+        const int32_t om1 = __shfl_xor_sync(0xFFFFFFFFU, mx1, mask_x);
+        const uint32_t oi1 = __shfl_xor_sync(0xFFFFFFFFU, id1, mask_x);
+        const float oz1_1 = __shfl_xor_sync(0xFFFFFFFFU, z1_1, mask_x);
+        const float ozt_1 = __shfl_xor_sync(0xFFFFFFFFU, zt_1, mask_x);
+        tgtx_1 += __shfl_xor_sync(0xFFFFFFFFU, tgtx_1, mask_x);
+        const int32_t nm1 = (om1 > mx1) ? om1 : mx1;
+        const uint32_t ni1 = (oi1 != 0xFFFFFFFFU && (id1 == 0xFFFFFFFFU || om1 > mx1 || (om1 == mx1 && oi1 < id1))) ? oi1 : id1;
+        if (act1) {
+            const float s_a = (mx1 < nm1 && id1 != 0xFFFFFFFFU) ? expf(static_cast<float>(mx1 - nm1) * (1.0f / 32.0f)) : 1.0f;
+            const float s_b = (om1 < nm1 && oi1 != 0xFFFFFFFFU) ? expf(static_cast<float>(om1 - nm1) * (1.0f / 32.0f)) : 1.0f;
+            const float st_a = (use_distill && mx1 < nm1 && id1 != 0xFFFFFFFFU) ? expf(static_cast<float>(mx1 - nm1) * (1.0f / 32.0f) * inv_temp) : 1.0f;
+            const float st_b = (use_distill && om1 < nm1 && oi1 != 0xFFFFFFFFU) ? expf(static_cast<float>(om1 - nm1) * (1.0f / 32.0f) * inv_temp) : 1.0f;
+            z1_1 = z1_1 * s_a + oz1_1 * s_b;
+            if (use_distill) zt_1 = zt_1 * st_a + ozt_1 * st_b;
+        }
+        mx1 = nm1; id1 = ni1;
+    }
+
+    if (t4 == 0) {
+        s_h_max[r0][w_half] = mx0; s_h_id[r0][w_half] = id0; s_h_z1[r0][w_half] = z1_0; s_h_zt[r0][w_half] = zt_0; s_h_tgt[r0][w_half] = tgtx_0;
+        s_h_max[r1][w_half] = mx1; s_h_id[r1][w_half] = id1; s_h_z1[r1][w_half] = z1_1; s_h_zt[r1][w_half] = zt_1; s_h_tgt[r1][w_half] = tgtx_1;
+    }
+    __syncthreads();
+
+    // Merge w_half = 0 and 1, write pred_tok & accum_loss.
+    if (tid < 64) {
+        const int gn = n0 + tid;
+        if (gn < N) {
+            const int32_t m_a = s_h_max[tid][0], m_b = s_h_max[tid][1];
+            const uint32_t i_a = s_h_id[tid][0], i_b = s_h_id[tid][1];
+            const int32_t mg = (m_b > m_a) ? m_b : m_a;
+            const uint32_t ig = (i_b != 0xFFFFFFFFU && (i_a == 0xFFFFFFFFU || m_b > m_a || (m_b == m_a && i_b < i_a))) ? i_b : i_a;
+            s_max_lg[tid] = mg;
+            s_best_tok[tid] = ig;
+            if (out_pred_tok != nullptr) out_pred_tok[gn] = ig;
+            const float tx = s_h_tgt[tid][0] + s_h_tgt[tid][1];
+            s_tgt_x[tid] = tx;
+            if (s_act_msk[tid] != 0) {
+                const float d_a = static_cast<float>(m_a - mg) * (1.0f / 32.0f);
+                const float d_b = static_cast<float>(m_b - mg) * (1.0f / 32.0f);
+                const float z1_g = fmaxf(s_h_z1[tid][0] * expf(d_a) + s_h_z1[tid][1] * expf(d_b), 1e-8f);
+                const float zt_g = use_distill
+                    ? fmaxf(s_h_zt[tid][0] * expf(d_a * inv_temp) + s_h_zt[tid][1] * expf(d_b * inv_temp), 1e-8f)
+                    : 1.0f;
+                s_z1[tid] = z1_g;
+                s_zt[tid] = zt_g;
+                const float max_f = static_cast<float>(mg) * (1.0f / 32.0f);
+                const float ce_loss = -(tx - max_f - logf(z1_g));
+                if (tok_loss_out != nullptr && !use_distill) {
+                    tok_loss_out[gn] = (1.0f - alpha) * ce_loss;
+                }
+                if (accum_loss != nullptr) {
+                    atomicAdd(&accum_loss[0], ce_loss);
+                    atomicAdd(&accum_loss[1], 1.0f);
+                    if (static_cast<int>(ig) == s_tgt[tid]) {
+                        atomicAdd(&accum_loss[2], 1.0f);
+                    }
+                }
+            } else {
+                s_z1[tid] = 1.0f;
+                s_zt[tid] = 1.0f;
+                if (tok_loss_out != nullptr) tok_loss_out[gn] = 0.0f;
+            }
+        }
+    }
+    __syncthreads();
+
+    // If per-token loss is requested with UORD distillation, compute exact KL over top_k candidates.
+    if (use_distill && tok_loss_out != nullptr) {
+        const int k_eff = (top_k_distill > 64) ? 64 : top_k_distill;
+        for (int tl = warp_id; tl < 64; tl += 8) {
+            const int gn = n0 + tl;
+            if (gn >= N || s_act_msk[tl] == 0) continue;
+            const float m_t = static_cast<float>(s_max_lg[tl]) * (1.0f / 32.0f) * inv_temp;
+            const float log_zst = logf(s_zt[tl]);
+            const float t_mt = teacher_mt[gn];
+            const float t_lz = teacher_logz[gn];
+            float kl_loc = 0.0f;
+            for (int k = lane; k < k_eff; k += 32) {
+                const size_t c_off = static_cast<size_t>(gn) * top_k_distill + k;
+                const uint32_t cid = cand_ids[c_off];
+                const float pt = teacher_pt[c_off];
+                const float t_sc = static_cast<float>(cand_q88[c_off]) * (1.0f / 256.0f) * inv_temp;
+                int32_t raw_c = 0;
+                const int8_t* vrow = voc_i8 + static_cast<size_t>(cid) * ro_dim;
+                for (int j = 0; j < ro_dim; ++j) {
+                    raw_c += static_cast<int32_t>(vrow[j]) * static_cast<int32_t>(s_act_i8[tl][j]);
+                }
+                const int32_t lg_c = static_cast<int32_t>((static_cast<int64_t>(raw_c) * static_cast<int64_t>(voc_scale[cid])) >> 8)
+                                   + static_cast<int32_t>(voc_bias_q8[cid]);
+                const float x_cid = static_cast<float>(lg_c) * (1.0f / 32.0f);
+                const float log_pt = t_sc - t_mt - t_lz;
+                const float log_pst = x_cid * inv_temp - m_t - log_zst;
+                kl_loc += pt * (log_pt - log_pst);
+            }
+            for (int off = 16; off > 0; off >>= 1) kl_loc += __shfl_down_sync(0xFFFFFFFFU, kl_loc, off);
+            if (lane == 0) {
+                const float max_f = static_cast<float>(s_max_lg[tl]) * (1.0f / 32.0f);
+                const float ce_loss = -(s_tgt_x[tl] - max_f - logf(s_z1[tl]));
+                tok_loss_out[gn] = (1.0f - alpha) * ce_loss + alpha * temp * temp * kl_loc;
+            }
+        }
+    }
+
+    if (d_logits_out == nullptr && d_ro_act_out == nullptr) return;
+
+    // ===================== PASS 2: dense gradient + FP16->FP32 TC d_ro_dact =====================
+    // w_half splits ro_dim cols into [0..ro_dim/2) and [ro_dim/2..ro_dim) (max 16 n-tiles of 8 = 64 float regs).
+    const int ro_half = ro_dim >> 1;
+    const int n_tiles = ro_half >> 3; // 16 when ro_dim == 256, 8 when ro_dim == 128
+    float acc_ro[16][4];
+    #pragma unroll
+    for (int nt = 0; nt < 16; ++nt) {
+        acc_ro[nt][0] = 0.0f; acc_ro[nt][1] = 0.0f; acc_ro[nt][2] = 0.0f; acc_ro[nt][3] = 0.0f;
+    }
+
+    const float max0_f = static_cast<float>(s_max_lg[r0]) * (1.0f / 32.0f);
+    const float max1_f = static_cast<float>(s_max_lg[r1]) * (1.0f / 32.0f);
+    const float mt0_f = max0_f * inv_temp;
+    const float mt1_f = max1_f * inv_temp;
+    const float inv_z1_0 = 1.0f / s_z1[r0];
+    const float inv_z1_1 = 1.0f / s_z1[r1];
+    const float inv_zt_0 = 1.0f / s_zt[r0];
+    const float inv_zt_1 = 1.0f / s_zt[r1];
+    const int gn0 = n0 + r0;
+    const int gn1 = n0 + r1;
+    const int ro_col_base = w_half * ro_half;
+    const bool has_ro = (d_ro_act_out != nullptr);
+    const bool has_dl = (d_logits_out != nullptr);
+    const float ro_scale_const = (1.0f / 256.0f) * (1.0f / 32.0f) * 3.0f;
+
+    for (int v0 = 0; v0 < vocab_size; v0 += 64) {
+        for (int idx = tid; idx < total_act_i4; idx += 256) {
+            const int vl = idx / ro_chunks_i4;
+            const int c4 = idx % ro_chunks_i4;
+            const int gv = v0 + vl;
+            int4 val = zero4;
+            if (gv < vocab_size) {
+                val = *reinterpret_cast<const int4*>(voc_i8 + static_cast<size_t>(gv) * ro_dim + (c4 << 4));
+            }
+            *reinterpret_cast<int4*>(&s_voc_i8[vl][c4 << 4]) = val;
+        }
+        if (tid < 64) {
+            const int gv = v0 + tid;
+            if (gv < vocab_size) {
+                s_vsc[tid] = voc_scale[gv];
+                s_vbias[tid] = voc_bias_q8[gv];
+            } else {
+                s_vsc[tid] = 0;
+                s_vbias[tid] = 0;
+            }
+        }
+        __syncthreads();
+
+        int32_t acc[4][4];
+        #pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            acc[j][0] = 0; acc[j][1] = 0; acc[j][2] = 0; acc[j][3] = 0;
+        }
+        const int vn_base = w_half * 32;
+        for (int ks = 0; ks < ro_dim; ks += 32) {
+            const uint32_t a0 = p13_pack_s8x4(&s_act_i8[r0][ks + k_a0]);
+            const uint32_t a1 = p13_pack_s8x4(&s_act_i8[r1][ks + k_a0]);
+            const uint32_t a2 = p13_pack_s8x4(&s_act_i8[r0][ks + k_a1]);
+            const uint32_t a3 = p13_pack_s8x4(&s_act_i8[r1][ks + k_a1]);
+            #pragma unroll
+            for (int j = 0; j < 4; ++j) {
+                const int nb = vn_base + j * 8 + grp;
+                const uint32_t b0 = p13_pack_s8x4(&s_voc_i8[nb][ks + k_a0]);
+                const uint32_t b1 = p13_pack_s8x4(&s_voc_i8[nb][ks + k_a1]);
+                p13_mma_m16n8k32_s8(acc[j][0], acc[j][1], acc[j][2], acc[j][3],
+                                    a0, a1, a2, a3, b0, b1);
+            }
+        }
+
+        #pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            #pragma unroll
+            for (int c = 0; c < 2; ++c) {
+                const int vl = vn_base + j * 8 + t4 * 2 + c;
+                const int gv = v0 + vl;
+                if (gv < vocab_size) {
+                    const int64_t sc_v = static_cast<int64_t>(s_vsc[vl]);
+                    const int32_t b_v = static_cast<int32_t>(s_vbias[vl]);
+                    const float sc_f = static_cast<float>(s_vsc[vl]) * ro_scale_const;
+
+                    float g0 = 0.0f;
+                    if (act0) {
+                        const int32_t l0 = static_cast<int32_t>((static_cast<int64_t>(acc[j][c]) * sc_v) >> 8) + b_v;
+                        const float x0 = static_cast<float>(l0) * (1.0f / 32.0f);
+                        const float p0 = expf(x0 - max0_f) * inv_z1_0;
+                        g0 = (1.0f - alpha) * (p0 - ((gv == tgt0) ? 1.0f : 0.0f));
+                        if (use_distill) g0 += alpha * temp * expf(x0 * inv_temp - mt0_f) * inv_zt_0;
+                    }
+                    if (has_dl && gn0 < N) {
+                        d_logits_out[static_cast<size_t>(gn0) * vocab_size + gv] = g0;
+                    }
+                    if (has_ro) s_gsc_f16[r0][vl] = __float2half(g0 * sc_f);
+
+                    float g1 = 0.0f;
+                    if (act1) {
+                        const int32_t l1 = static_cast<int32_t>((static_cast<int64_t>(acc[j][c + 2]) * sc_v) >> 8) + b_v;
+                        const float x1 = static_cast<float>(l1) * (1.0f / 32.0f);
+                        const float p1 = expf(x1 - max1_f) * inv_z1_1;
+                        g1 = (1.0f - alpha) * (p1 - ((gv == tgt1) ? 1.0f : 0.0f));
+                        if (use_distill) g1 += alpha * temp * expf(x1 * inv_temp - mt1_f) * inv_zt_1;
+                    }
+                    if (has_dl && gn1 < N) {
+                        d_logits_out[static_cast<size_t>(gn1) * vocab_size + gv] = g1;
+                    }
+                    if (has_ro) s_gsc_f16[r1][vl] = __float2half(g1 * sc_f);
+                } else if (has_ro) {
+                    s_gsc_f16[r0][vl] = __float2half(0.0f);
+                    s_gsc_f16[r1][vl] = __float2half(0.0f);
+                }
+            }
+        }
+        if (has_ro) {
+            __syncthreads();
+            #pragma unroll
+            for (int vk = 0; vk < 64; vk += 16) {
+                const int k0 = vk + t4 * 2;
+                const int k1 = k0 + 8;
+                const uint32_t a0 = p13_pack_h2(s_gsc_f16[r0][k0], s_gsc_f16[r0][k0 + 1]);
+                const uint32_t a1 = p13_pack_h2(s_gsc_f16[r1][k0], s_gsc_f16[r1][k0 + 1]);
+                const uint32_t a2 = p13_pack_h2(s_gsc_f16[r0][k1], s_gsc_f16[r0][k1 + 1]);
+                const uint32_t a3 = p13_pack_h2(s_gsc_f16[r1][k1], s_gsc_f16[r1][k1 + 1]);
+                #pragma unroll
+                for (int nt = 0; nt < 16; ++nt) {
+                    if (nt < n_tiles) {
+                        const int col = ro_col_base + nt * 8 + grp;
+                        const uint32_t b0 = p13_pack_h2(__int2half_rn(s_voc_i8[k0][col]), __int2half_rn(s_voc_i8[k0 + 1][col]));
+                        const uint32_t b1 = p13_pack_h2(__int2half_rn(s_voc_i8[k1][col]), __int2half_rn(s_voc_i8[k1 + 1][col]));
+                        p13_mma_m16n8k16_f16(acc_ro[nt][0], acc_ro[nt][1], acc_ro[nt][2], acc_ro[nt][3],
+                                             a0, a1, a2, a3, b0, b1);
+                    }
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    if (has_ro) {
+        #pragma unroll
+        for (int nt = 0; nt < 16; ++nt) {
+            if (nt < n_tiles) {
+                const int c0 = ro_col_base + nt * 8 + t4 * 2;
+                if (gn0 < N) {
+                    float v0 = act0 ? acc_ro[nt][0] : 0.0f;
+                    float v1 = act0 ? acc_ro[nt][1] : 0.0f;
+                    if (!use_distill) {
+                        v0 = fminf(fmaxf(v0, -4.0f), 4.0f);
+                        v1 = fminf(fmaxf(v1, -4.0f), 4.0f);
+                    }
+                    d_ro_act_out[static_cast<size_t>(gn0) * ro_dim + c0] = v0;
+                    d_ro_act_out[static_cast<size_t>(gn0) * ro_dim + c0 + 1] = v1;
+                }
+                if (gn1 < N) {
+                    float v0 = act1 ? acc_ro[nt][2] : 0.0f;
+                    float v1 = act1 ? acc_ro[nt][3] : 0.0f;
+                    if (!use_distill) {
+                        v0 = fminf(fmaxf(v0, -4.0f), 4.0f);
+                        v1 = fminf(fmaxf(v1, -4.0f), 4.0f);
+                    }
+                    d_ro_act_out[static_cast<size_t>(gn1) * ro_dim + c0] = v0;
+                    d_ro_act_out[static_cast<size_t>(gn1) * ro_dim + c0 + 1] = v1;
+                }
+            }
+        }
+    }
+
+    // Sparse O(top_k) teacher subtraction + final clamp (instead of O(vocab_size * top_k)!).
+    if (use_distill) {
+        __syncthreads();
+        const int k_eff = (top_k_distill > 64) ? 64 : top_k_distill;
+        for (int tl = warp_id; tl < 64; tl += 8) {
+            const int gn = n0 + tl;
+            if (gn >= N || s_act_msk[tl] == 0) continue;
+            if (has_dl && lane == 0) {
+                for (int k = 0; k < k_eff; ++k) {
+                    const size_t c_off = static_cast<size_t>(gn) * top_k_distill + k;
+                    const uint32_t cid = cand_ids[c_off];
+                    const float dg = -alpha * temp * teacher_pt[c_off];
+                    d_logits_out[static_cast<size_t>(gn) * vocab_size + cid] += dg;
+                }
+            }
+            if (has_ro) {
+                for (int j = lane; j < ro_dim; j += 32) {
+                    float d_acc = d_ro_act_out[static_cast<size_t>(gn) * ro_dim + j];
+                    for (int k = 0; k < k_eff; ++k) {
+                        const size_t c_off = static_cast<size_t>(gn) * top_k_distill + k;
+                        const uint32_t cid = cand_ids[c_off];
+                        const float dg = -alpha * temp * teacher_pt[c_off];
+                        const float sc_c = static_cast<float>(voc_scale[cid]) * ro_scale_const;
+                        const int8_t wt = voc_i8[static_cast<size_t>(cid) * ro_dim + j];
+                        d_acc += dg * sc_c * static_cast<float>(wt);
+                    }
+                    d_ro_act_out[static_cast<size_t>(gn) * ro_dim + j] = fminf(fmaxf(d_acc, -4.0f), 4.0f);
+                }
+            }
+        }
+    }
+}
+
+/// SM 8.9 Tensor-Core readout weight gradient: grad_voc[v, j] = sum_n d_logits[n, v] * (ro_act_i8[n, j] / 3.0),
+/// and grad_voc_bias[v] = sum_n d_logits[n, v].
+/// Grid: (ceil(vocab_size / 64), ceil(ro_dim / 64), 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void tc_readout_grad_voc_kernel(
+    const float* __restrict__ d_logits,    // [N, vocab_size]
+    const int8_t* __restrict__ ro_act_i8,  // [N, ro_dim]
+    float* __restrict__ grad_voc,          // [vocab_size, ro_dim]
+    float* __restrict__ grad_voc_bias,     // [vocab_size]
+    int32_t N,
+    int32_t ro_dim,
+    int32_t vocab_size
+) {
+    const int v0 = static_cast<int>(blockIdx.x) * 64;
+    const int j0 = static_cast<int>(blockIdx.y) * 64;
+    const int tid = static_cast<int>(threadIdx.x);
+    const int warp_id = tid >> 5;
+    const int lane = tid & 31;
+    const int w_m = warp_id >> 1; // 0..3 (16 vocab rows)
+    const int w_n = warp_id & 1;  // 0..1 (32 ro_dim cols)
+    const int grp = lane >> 2;
+    const int t4 = lane & 3;
+    const int rm = w_m * 16 + grp;
+    const int cn = w_n * 32;
+
+    __shared__ __half s_dl_t[64][68];
+    __shared__ __half s_act_t[64][68];
+    __shared__ float s_bacc[64];
+
+    const bool do_bias = (blockIdx.y == 0 && grad_voc_bias != nullptr);
+    if (do_bias && tid < 64) s_bacc[tid] = 0.0f;
+
+    float acc[4][4];
+    #pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        acc[j][0] = 0.0f; acc[j][1] = 0.0f; acc[j][2] = 0.0f; acc[j][3] = 0.0f;
+    }
+
+    for (int n0 = 0; n0 < N; n0 += 64) {
+        const int lim_n = min(64, N - n0);
+        // Load d_logits[n0 + k, v0 + mv] -> s_dl_t[mv][k]
+        #pragma unroll
+        for (int s = 0; s < 16; ++s) {
+            const int idx = tid + s * 256;
+            const int k = idx >> 6;
+            const int mv = idx & 63;
+            float dv = 0.0f;
+            if (k < lim_n && (v0 + mv) < vocab_size) {
+                dv = d_logits[static_cast<size_t>(n0 + k) * vocab_size + (v0 + mv)];
+            }
+            s_dl_t[mv][k] = __float2half(dv);
+        }
+        // Bias reduction in float32 (exact, no fp16 rounding).
+        if (do_bias && tid < 64) {
+            const int gv = v0 + tid;
+            if (gv < vocab_size) {
+                float bs = s_bacc[tid];
+                for (int k = 0; k < lim_n; ++k) {
+                    bs += d_logits[static_cast<size_t>(n0 + k) * vocab_size + gv];
+                }
+                s_bacc[tid] = bs;
+            }
+        }
+        // Load exact integer ro_act_i8[n0 + k, j0 + cj] -> s_act_t[cj][k] (multiply by 1/3 once at end).
+        #pragma unroll
+        for (int s = 0; s < 16; ++s) {
+            const int idx = tid + s * 256;
+            const int k = idx >> 6;
+            const int cj = idx & 63;
+            int8_t av = 0;
+            if (k < lim_n && (j0 + cj) < ro_dim) {
+                av = ro_act_i8[static_cast<size_t>(n0 + k) * ro_dim + (j0 + cj)];
+            }
+            s_act_t[cj][k] = __int2half_rn(av);
+        }
+        __syncthreads();
+
+        #pragma unroll
+        for (int ks = 0; ks < 64; ks += 16) {
+            const int k0 = ks + t4 * 2;
+            const int k1 = k0 + 8;
+            const uint32_t a0 = p13_pack_h2(s_dl_t[rm][k0], s_dl_t[rm][k0 + 1]);
+            const uint32_t a1 = p13_pack_h2(s_dl_t[rm + 8][k0], s_dl_t[rm + 8][k0 + 1]);
+            const uint32_t a2 = p13_pack_h2(s_dl_t[rm][k1], s_dl_t[rm][k1 + 1]);
+            const uint32_t a3 = p13_pack_h2(s_dl_t[rm + 8][k1], s_dl_t[rm + 8][k1 + 1]);
+            #pragma unroll
+            for (int j = 0; j < 4; ++j) {
+                const int col = cn + j * 8 + grp;
+                const uint32_t b0 = p13_pack_h2(s_act_t[col][k0], s_act_t[col][k0 + 1]);
+                const uint32_t b1 = p13_pack_h2(s_act_t[col][k1], s_act_t[col][k1 + 1]);
+                p13_mma_m16n8k16_f16(acc[j][0], acc[j][1], acc[j][2], acc[j][3],
+                                     a0, a1, a2, a3, b0, b1);
+            }
+        }
+        __syncthreads();
+    }
+
+    const float inv3 = 1.0f / 3.0f;
+    const int gr0 = v0 + rm;
+    const int gr1 = gr0 + 8;
+    #pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        const int gc = j0 + cn + j * 8 + t4 * 2;
+        if (gr0 < vocab_size) {
+            if (gc < ro_dim) grad_voc[static_cast<size_t>(gr0) * ro_dim + gc] = acc[j][0] * inv3;
+            if (gc + 1 < ro_dim) grad_voc[static_cast<size_t>(gr0) * ro_dim + gc + 1] = acc[j][1] * inv3;
+        }
+        if (gr1 < vocab_size) {
+            if (gc < ro_dim) grad_voc[static_cast<size_t>(gr1) * ro_dim + gc] = acc[j][2] * inv3;
+            if (gc + 1 < ro_dim) grad_voc[static_cast<size_t>(gr1) * ro_dim + gc + 1] = acc[j][3] * inv3;
+        }
+    }
+    if (do_bias && tid < 64 && (v0 + tid) < vocab_size) {
+        grad_voc_bias[v0 + tid] = s_bacc[tid];
+    }
+}
+
+/// Bucketed 2I x 2I router gradient using existing `perm`/`starts` over `expert_ids240`.
+/// Replaces scanning all `6 * N` slots per expert (120x less work, ~29 ms/step saved!).
+/// Grid: (120, 2, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void moe_2i2i_router_grad_bucketed_kernel(
+    const int8_t* __restrict__ h_i8,        // [N, ro_dim]
+    const int32_t* __restrict__ perm,       // [N * 12]
+    const int32_t* __restrict__ starts,     // [241]
+    const float* __restrict__ dw_scores,    // [N * 6]
+    float* __restrict__ grad_w_r1,          // [120, half]
+    float* __restrict__ grad_w_r2,          // [120, half]
+    int32_t ro_dim
+) {
+    const int e = static_cast<int>(blockIdx.x);
+    const int side = static_cast<int>(blockIdx.y);
+    const int half = ro_dim >> 1;
+    const int b_id = side * 120 + e;
+    const int s0 = starts[b_id];
+    const int s1 = starts[b_id + 1];
+    const int j = static_cast<int>(threadIdx.x);
+    if (j >= half) return;
+
+    const int h_col = side * half + j;
+    const float inv3 = 1.0f / 3.0f;
+    float acc = 0.0f;
+    for (int s = s0; s < s1; ++s) {
+        const int slot = perm[s] >> 1;
+        const int tok = slot / 6;
+        const float h = static_cast<float>(h_i8[static_cast<size_t>(tok) * ro_dim + h_col]) * inv3;
+        acc += dw_scores[slot] * h;
+    }
+    float* dst = (side == 0) ? grad_w_r1 : grad_w_r2;
+    dst[static_cast<size_t>(e) * half + j] = acc;
 }
 
 

@@ -1,0 +1,25 @@
+
+NOTICE: Existing SQLite export found: /tmp/prof_p4b_32k.sqlite
+        It is assumed file was previously exported from: /tmp/prof_p4b_32k.nsys-rep
+        Consider using --force-export=true if needed.
+
+Processing [/tmp/prof_p4b_32k.sqlite] with [/opt/nvidia/nsight-systems/2025.5.2/host-linux-x64/reports/cuda_gpu_kern_sum.py]... 
+
+ ** CUDA GPU Kernel Summary (cuda_gpu_kern_sum):
+
+ Time (%)  Total Time (ns)  Instances    Avg (ns)      Med (ns)     Min (ns)    Max (ns)   StdDev (ns)                       Name                     
+ --------  ---------------  ---------  ------------  ------------  ----------  ----------  ------------  ---------------------------------------------
+     39.6    1,889,462,674         36  52,485,074.3  77,447,670.0  13,311,739  87,503,277  34,743,672.0  readout_fwd_distill_kernel                   
+     18.4      876,434,433        192   4,564,762.7   4,533,231.5   4,484,127   4,879,523      92,561.8  hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel
+      3.2      151,624,934         60   2,527,082.2   2,508,307.0   2,471,010   2,673,861      58,943.2  moe_2i2i_router_grad_kernel                  
+      3.0      142,076,062        252     563,793.9     558,856.0     501,479     675,849      32,468.2  uor_addr4_fwd_i8_down_kernel                 
+      2.6      124,702,321         60   2,078,372.0   2,030,108.0   1,495,637   2,961,033     317,576.9  moe_2i2i_bwd_p1_kernel                       
+      2.5      118,421,780        252     469,927.7     470,166.0     462,150     478,023       3,199.8  moe_2i2i_combine_fwd_kernel                  
+      2.5      117,670,501        144     817,156.3     696,042.0     695,466   1,434,675     271,902.2  uor_addr4_quantize_expand_q15_kernel         
+      2.4      113,139,628        252     448,966.8     452,166.0     416,646     505,319      18,252.1  moe_2i2i_route_kernel                        
+      2.3      111,030,861         60   1,850,514.4   1,838,361.5   1,816,281   1,948,635      36,032.0  s3_primary_attn_bwd_kernel                   
+      1.9       92,464,719         60   1,541,078.6   1,541,557.5   1,533,494   1,547,030       2,687.6  hopf_qkn_m10_seq_fwd_scan_kernel             
+      1.6       74,098,432        252     294,041.4     291,460.0     199,491     411,654      39,411.0  moe_2i2i_uor_addr4_up_raw_kernel             
+      1.5       70,372,730        561     125,441.6     125,858.0     100,994     138,594       6,642.7  pack_rms_int4_kernel                         
+      1.4       66,697,626        288     231,589.0     245,059.0     124,545     261,956      39,135.4  ro_proj_fwd_kernel                           
+      1.4       65,434,923        192     340,806.9     338,484.5     332,740     365,989       8,677.1  s3_primary_attn_fwd_i32_kernel               
