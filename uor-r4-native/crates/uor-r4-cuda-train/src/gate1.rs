@@ -192,6 +192,10 @@ pub struct Gate1Config {
     pub rlvr_neg_scale: f32,
     /// Phase 6B-1: bypass `ro_proj` bottleneck (`ro_dim = d_model`, `V10_FLAG_DIRECT_READOUT`).
     pub direct_readout: bool,
+    /// Phase 6B-2a: initialize `d=2048, ro_dim=2048` weights from FWHT-rotated Qwen4 bundle.
+    pub init_qwen4_bundle: Option<String>,
+    /// Phase 6B-2a: skip `embed`, `vocab_rows`, and `vocab_bias` AdamW commits for the first N steps.
+    pub freeze_embed_readout_steps: usize,
 }
 
 pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
@@ -271,7 +275,97 @@ pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
         rlvr_replay_every: 0,
         rlvr_neg_scale: 1.0,
         direct_readout: false,
+        init_qwen4_bundle: None,
+        freeze_embed_readout_steps: 0,
     }
+}
+
+fn read_f32_file_exact(path: &std::path::Path, expected_elems: usize) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+    let raw = std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let expected_bytes = expected_elems * 4;
+    if raw.len() != expected_bytes {
+        return Err(format!(
+            "size mismatch on {}: got {} bytes ({} f32), expected {} bytes ({} f32)",
+            path.display(),
+            raw.len(),
+            raw.len() / 4,
+            expected_bytes,
+            expected_elems
+        )
+        .into());
+    }
+    let mut out = Vec::with_capacity(expected_elems);
+    for ch in raw.chunks_exact(4) {
+        out.push(f32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]));
+    }
+    Ok(out)
+}
+
+fn normalize_rms_inplace(v: &mut [f32], target_rms: f32) -> f32 {
+    let s2: f64 = v.iter().map(|&x| (x as f64) * (x as f64)).sum();
+    let rms = (s2 / (v.len().max(1) as f64)).sqrt() as f32;
+    let sc = if rms > 1e-8 { target_rms / rms } else { 0.0 };
+    for x in v.iter_mut() {
+        *x *= sc;
+    }
+    rms
+}
+
+fn quantize_f32_to_ternary_with_shadow(
+    w: &[f32],
+    rows: usize,
+    cols: usize,
+    target_mean_q15: f32,
+    max_q15: i16,
+) -> (TernaryBitPlaneMatrix, Vec<f32>) {
+    assert_eq!(w.len(), rows * cols);
+    let wpr = (cols + 63) / 64;
+    let mut am_rows = vec![0.0f64; rows];
+    let mut am_sum_all = 0.0f64;
+    for r in 0..rows {
+        let row = &w[r * cols..(r + 1) * cols];
+        let s: f64 = row.iter().map(|&x| (x as f64).abs()).sum();
+        let am = (s / (cols.max(1) as f64)).max(1e-8);
+        am_rows[r] = am;
+        am_sum_all += am;
+    }
+    let am_mean = (am_sum_all / (rows.max(1) as f64)).max(1e-8);
+    let mult = ((target_mean_q15 as f64) / 512.0) / am_mean;
+
+    let mut pos_bits = vec![0u64; rows * wpr];
+    let mut neg_bits = vec![0u64; rows * wpr];
+    let mut row_scale_q15 = vec![1i16; rows];
+    let mut shadow = vec![0.0f32; rows * cols];
+
+    for r in 0..rows {
+        let am_scaled = am_rows[r] * mult;
+        let thr = (0.5 * am_scaled) as f32;
+        let q15 = (am_scaled * 512.0).round().clamp(1.0, max_q15 as f64) as i16;
+        row_scale_q15[r] = q15;
+        let rbase = r * wpr;
+        let sbase = r * cols;
+        for c in 0..cols {
+            let v = (w[sbase + c] as f64 * mult) as f32;
+            shadow[sbase + c] = v;
+            if v > thr {
+                pos_bits[rbase + (c >> 6)] |= 1u64 << (c & 63);
+            } else if v < -thr {
+                neg_bits[rbase + (c >> 6)] |= 1u64 << (c & 63);
+            }
+        }
+    }
+
+    (
+        TernaryBitPlaneMatrix {
+            rows,
+            cols,
+            words_per_row: wpr,
+            pos_bits,
+            neg_bits,
+            row_scale_q15,
+        },
+        shadow,
+    )
 }
 
 #[inline]
@@ -3460,6 +3554,8 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         rlvr_replay_every: 0,
         rlvr_neg_scale: 1.0,
         direct_readout: false,
+        init_qwen4_bundle: None,
+        freeze_embed_readout_steps: 0,
     };
     let tensor_rel_cos = |a: &[f32], b: &[f32]| -> (f64, f64, f64) {
         let mut num = 0.0f64;
@@ -3804,6 +3900,16 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     }
     if direct_readout && gcfg.surprise_bwd_keep < 1.0 {
         return Err("--direct-readout cannot yet be combined with --surprise-bwd-keep < 1.0".into());
+    }
+    if gcfg.init_qwen4_bundle.is_some() {
+        if gcfg.resume_path.is_some() {
+            return Err("--init-qwen4-bundle cannot be combined with --resume".into());
+        }
+        if d != 2048 || !direct_readout || !gcfg.moe_2i2i || gcfg.weight_code != 7 {
+            return Err(
+                "--init-qwen4-bundle requires d=2048, --direct-readout, --moe-2i2i, and --weight-code uor-addr-tile4".into()
+            );
+        }
     }
     let ne = cfg.num_experts;
     let nh = cfg.num_heads;
@@ -4445,6 +4551,82 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             blk.w_sh_out.fill(gcfg.w_sh_out_init_q10 as i16);
         }
     }
+    let mut qwen4_voc_sh: Option<Vec<f32>> = None;
+    let mut qwen4_blk_sh: Option<Vec<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>> = None;
+    if let Some(ref bdir) = gcfg.init_qwen4_bundle {
+        let bp = std::path::Path::new(bdir);
+        let mut emb_f = read_f32_file_exact(&bp.join("embed.f32"), vocab * d)?;
+        let emb_raw_rms = normalize_rms_inplace(&mut emb_f, 150.0);
+        for (dst, &src) in init_model.embed_q8.iter_mut().zip(emb_f.iter()) {
+            *dst = src.round().clamp(-1024.0, 1024.0) as i16;
+        }
+        let emb_actual_rms: f64 = (init_model
+            .embed_q8
+            .iter()
+            .map(|&v| (v as f64) * (v as f64))
+            .sum::<f64>()
+            / (init_model.embed_q8.len().max(1) as f64))
+            .sqrt();
+
+        let voc_f = read_f32_file_exact(&bp.join("vocab.f32"), vocab * ro_dim)?;
+        let (voc_m, voc_sh) =
+            quantize_f32_to_ternary_with_shadow(&voc_f, vocab, ro_dim, 72.0, 384);
+        init_model.vocab_rows = voc_m;
+        qwen4_voc_sh = Some(voc_sh);
+        init_model.vocab_bias_q8.fill(0);
+        let voc_sc_mean: f64 = init_model
+            .vocab_rows
+            .row_scale_q15
+            .iter()
+            .map(|&x| x as f64)
+            .sum::<f64>()
+            / (vocab.max(1) as f64);
+
+        let mut sh_up_sc_sum = 0.0f64;
+        let mut sh_dn_sc_sum = 0.0f64;
+        let mut wk_sc_sum = 0.0f64;
+        let mut wq_sc_sum = 0.0f64;
+        let mut blk_shs = Vec::with_capacity(nb);
+        for (bi, blk) in init_model.blocks.iter_mut().enumerate() {
+            let m = bi % 10;
+            let sh_up_f = read_f32_file_exact(&bp.join(format!("blk{m}_shared_up.f32")), s_inter * d)?;
+            let (m_su, sh_su) =
+                quantize_f32_to_ternary_with_shadow(&sh_up_f, s_inter, d, 128.0, 256);
+            blk.shared_up = m_su;
+            let sh_dn_f = read_f32_file_exact(&bp.join(format!("blk{m}_shared_down.f32")), d * s_inter)?;
+            let (m_sd, sh_sd) =
+                quantize_f32_to_ternary_with_shadow(&sh_dn_f, d, s_inter, 20.0, 192);
+            blk.shared_down = m_sd;
+            let wk_f = read_f32_file_exact(&bp.join(format!("blk{m}_wk.f32")), qk_dim * d)?;
+            let (m_wk, sh_wk) =
+                quantize_f32_to_ternary_with_shadow(&wk_f, qk_dim, d, 64.0, 256);
+            blk.w_attn_k = m_wk;
+            let wq_f = read_f32_file_exact(&bp.join(format!("blk{m}_wq.f32")), qk_dim * d)?;
+            let (m_wq, sh_wq) =
+                quantize_f32_to_ternary_with_shadow(&wq_f, qk_dim, d, 95.0, 256);
+            blk.w_attn_q = m_wq;
+            blk_shs.push((sh_su, sh_sd, sh_wk, sh_wq));
+
+            sh_up_sc_sum += blk.shared_up.row_scale_q15.iter().map(|&x| x as f64).sum::<f64>() / (s_inter as f64);
+            sh_dn_sc_sum += blk.shared_down.row_scale_q15.iter().map(|&x| x as f64).sum::<f64>() / (d as f64);
+            wk_sc_sum += blk.w_attn_k.row_scale_q15.iter().map(|&x| x as f64).sum::<f64>() / (qk_dim as f64);
+            wq_sc_sum += blk.w_attn_q.row_scale_q15.iter().map(|&x| x as f64).sum::<f64>() / (qk_dim as f64);
+        }
+        qwen4_blk_sh = Some(blk_shs);
+        println!(
+            "[TRANSPLANT-QWEN4-V2] Loaded FWHT bundle {} | embed_rms={:.1} (raw={:.4}) | voc_scale_mean={:.1} | avg_scales: sh_up={:.1} sh_dn={:.1} wk={:.1} wq={:.1} | blocks={} freeze_embed_readout_steps={}",
+            bdir,
+            emb_actual_rms,
+            emb_raw_rms,
+            voc_sc_mean,
+            sh_up_sc_sum / (nb.max(1) as f64),
+            sh_dn_sc_sum / (nb.max(1) as f64),
+            wk_sc_sum / (nb.max(1) as f64),
+            wq_sc_sum / (nb.max(1) as f64),
+            nb,
+            gcfg.freeze_embed_readout_steps
+        );
+    }
     let mut d_embed_q8 = drv.htod_copy(&init_model.embed_q8)?;
     let embed_shadow_init: Vec<f32> = init_model.embed_q8.iter().map(|&v| (v as f32) / 256.0).collect();
     let mut d_embed_shadow = drv.htod_copy(&embed_shadow_init)?;
@@ -4472,7 +4654,10 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let mut d_voc_pos = drv.htod_copy(&init_model.vocab_rows.pos_bits)?;
     let mut d_voc_neg = drv.htod_copy(&init_model.vocab_rows.neg_bits)?;
     let mut d_voc_scale = drv.htod_copy(&init_model.vocab_rows.row_scale_q15)?;
-    let mut d_voc_shadow = drv.htod_copy(&shadow_init(&init_model.vocab_rows, 384))?;
+    let mut d_voc_shadow = match qwen4_voc_sh.take() {
+        Some(sh) => drv.htod_copy(&sh)?,
+        None => drv.htod_copy(&shadow_init(&init_model.vocab_rows, 384))?,
+    };
     let mut d_voc_m = drv.alloc_zeros::<f32>(vocab * ro_dim)?;
     let mut d_voc_v = drv.alloc_zeros::<f32>(vocab * ro_dim)?;
     let mut d_grad_voc = drv.alloc_zeros::<f32>(vocab * ro_dim)?;
@@ -4627,14 +4812,24 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             wq_pos: drv.htod_copy(&zero_padded(&wq_src.pos_bits, qk_dim * wpr_d))?,
             wq_neg: drv.htod_copy(&zero_padded(&wq_src.neg_bits, qk_dim * wpr_d))?,
             wq_scale: drv.htod_copy(&zero_padded(&wq_src.row_scale_q15, qk_dim))?,
-            wq_shadow: if wq_src.rows == 0 { drv.alloc_zeros::<f32>(1)? } else { drv.htod_copy(&shadow_init(wq_src, 256))? },
+            wq_shadow: if wq_src.rows == 0 {
+                drv.alloc_zeros::<f32>(1)?
+            } else if let Some(ref shs) = qwen4_blk_sh {
+                drv.htod_copy(&shs[bi].3)?
+            } else {
+                drv.htod_copy(&shadow_init(wq_src, 256))?
+            },
             wq_m: drv.alloc_zeros::<f32>((wq_src.rows * d).max(1))?,
             wq_v: drv.alloc_zeros::<f32>((wq_src.rows * d).max(1))?,
 
             wk_pos: drv.htod_copy(&blk.w_attn_k.pos_bits)?,
             wk_neg: drv.htod_copy(&blk.w_attn_k.neg_bits)?,
             wk_scale: drv.htod_copy(&blk.w_attn_k.row_scale_q15)?,
-            wk_shadow: drv.htod_copy(&shadow_init(&blk.w_attn_k, 256))?,
+            wk_shadow: if let Some(ref shs) = qwen4_blk_sh {
+                drv.htod_copy(&shs[bi].2)?
+            } else {
+                drv.htod_copy(&shadow_init(&blk.w_attn_k, 256))?
+            },
             wk_m: drv.alloc_zeros::<f32>(qk_dim * d)?,
             wk_v: drv.alloc_zeros::<f32>(qk_dim * d)?,
 
@@ -4655,14 +4850,22 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             shared_up_pos: drv.htod_copy(&blk.shared_up.pos_bits)?,
             shared_up_neg: drv.htod_copy(&blk.shared_up.neg_bits)?,
             shared_up_scale: drv.htod_copy(&blk.shared_up.row_scale_q15)?,
-            shared_up_shadow: drv.htod_copy(&shadow_init(&blk.shared_up, 256))?,
+            shared_up_shadow: if let Some(ref shs) = qwen4_blk_sh {
+                drv.htod_copy(&shs[bi].0)?
+            } else {
+                drv.htod_copy(&shadow_init(&blk.shared_up, 256))?
+            },
             shared_up_m: drv.alloc_zeros::<f32>(s_inter * d)?,
             shared_up_v: drv.alloc_zeros::<f32>(s_inter * d)?,
 
             shared_dn_pos: drv.htod_copy(&blk.shared_down.pos_bits)?,
             shared_dn_neg: drv.htod_copy(&blk.shared_down.neg_bits)?,
             shared_dn_scale: drv.htod_copy(&blk.shared_down.row_scale_q15)?,
-            shared_dn_shadow: drv.htod_copy(&shadow_init(&blk.shared_down, 192))?,
+            shared_dn_shadow: if let Some(ref shs) = qwen4_blk_sh {
+                drv.htod_copy(&shs[bi].1)?
+            } else {
+                drv.htod_copy(&shadow_init(&blk.shared_down, 192))?
+            },
             shared_dn_m: drv.alloc_zeros::<f32>(d * s_inter)?,
             shared_dn_v: drv.alloc_zeros::<f32>(d * s_inter)?,
 
@@ -4815,7 +5018,16 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             let dn_q_len = ((eff_ne * d) / 4) * (eff_inter / 4) * hopf_r * 4;
             let mut d_tmp_qsh = drv.alloc_zeros::<f32>(if gcfg.opt_low_state { up_q_len.max(dn_q_len) } else { 1 })?;
             for (bi, blk) in init_model.blocks.iter().enumerate() {
-                let (up_sh, dn_sh) = if moe_2i2i {
+                let (up_sh, dn_sh) = if let Some(ref bdir) = gcfg.init_qwen4_bundle {
+                    let m = bi % 10;
+                    let bp = std::path::Path::new(bdir);
+                    let mut u = read_f32_file_exact(&bp.join(format!("blk{m}_exp_up.f32")), eff_ne * eff_inter * d)?;
+                    let mut dn = read_f32_file_exact(&bp.join(format!("blk{m}_exp_down.f32")), eff_ne * d * eff_inter)?;
+                    let ur = normalize_rms_inplace(&mut u, 0.25);
+                    let dr = normalize_rms_inplace(&mut dn, 0.08);
+                    println!("[TRANSPLANT-QWEN4] blk{bi}<-m{m} experts: exp_up raw_rms={ur:.4}->0.2500 | exp_dn raw_rms={dr:.4}->0.0800");
+                    (u, dn)
+                } else if moe_2i2i {
                     let mut m_up = TernaryBitPlaneMatrix::new_deterministic(
                         eff_ne * eff_inter,
                         d,
@@ -5015,7 +5227,16 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
             let mut ub4 = UorAddr4Block::alloc(&drv, eff_ne, eff_inter, d, ua4_tbl.k_tiles, gcfg.opt_low_state)?;
             if gcfg.opt_low_state {
-                let (up_sh, dn_sh) = if moe_2i2i {
+                let (up_sh, dn_sh) = if let Some(ref bdir) = gcfg.init_qwen4_bundle {
+                    let m = bi % 10;
+                    let bp = std::path::Path::new(bdir);
+                    let mut u = read_f32_file_exact(&bp.join(format!("blk{m}_exp_up.f32")), eff_ne * eff_inter * d)?;
+                    let mut dn = read_f32_file_exact(&bp.join(format!("blk{m}_exp_down.f32")), eff_ne * d * eff_inter)?;
+                    let ur = normalize_rms_inplace(&mut u, 0.25);
+                    let dr = normalize_rms_inplace(&mut dn, 0.08);
+                    println!("[TRANSPLANT-QWEN4] blk{bi}<-m{m} experts: exp_up raw_rms={ur:.4}->0.2500 | exp_dn raw_rms={dr:.4}->0.0800");
+                    (u, dn)
+                } else if moe_2i2i {
                     let mut m_up = TernaryBitPlaneMatrix::new_deterministic(
                         eff_ne * eff_inter,
                         d,
@@ -5545,6 +5766,23 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 drv.htod_copy_into(&b2_f, &mut mb.b2)?;
                 mb.b1_host = b1_f;
                 mb.b2_host = b2_f;
+            } else if let Some(ref bdir) = gcfg.init_qwen4_bundle {
+                let m = bi % 10;
+                let g_raw = read_f32_file_exact(&std::path::Path::new(bdir).join(format!("blk{m}_gate.f32")), 240 * d)?;
+                let half = d / 2;
+                let mut w1_f = Vec::with_capacity(120 * half);
+                let mut w2_f = Vec::with_capacity(120 * half);
+                for r in 0..120 {
+                    w1_f.extend_from_slice(&g_raw[r * d..r * d + half]);
+                }
+                for r in 120..240 {
+                    w2_f.extend_from_slice(&g_raw[r * d + half..(r + 1) * d]);
+                }
+                let r1 = normalize_rms_inplace(&mut w1_f, 0.008);
+                let r2 = normalize_rms_inplace(&mut w2_f, 0.008);
+                drv.htod_copy_into(&w1_f, &mut mb.w_r1)?;
+                drv.htod_copy_into(&w2_f, &mut mb.w_r2)?;
+                println!("[TRANSPLANT-QWEN4-V2] blk{bi}<-m{m} gate: w_r1 raw_rms={r1:.4}->0.0080 | w_r2 raw_rms={r2:.4}->0.0080");
             }
             m_blks.push(mb);
         }
@@ -8677,46 +8915,48 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         inv_exp_tok *= clip_scale;
 
         // Commit vocab_rows, vocab_bias_q8, and ro_proj
-        let mut voc_ste_params = [
-            d_voc_shadow.as_param(),
-            d_voc_m.as_param(),
-            d_voc_v.as_param(),
-            d_grad_voc.as_param(),
-            d_voc_pos.as_param(),
-            d_voc_neg.as_param(),
-            d_voc_scale.as_param(),
-            arg_ptr(&mut vocab_i32),
-            arg_ptr(&mut ro_i32),
-            arg_ptr(&mut lr_arg),
-            arg_ptr(&mut inv_tok_arg),
-            arg_ptr(&mut wd_arg),
-            arg_ptr(&mut bc1_inv),
-            arg_ptr(&mut bc2_inv),
-            arg_ptr(&mut max_scale_voc),
-        ];
-        unsafe {
-            drv.launch(kernels.adamw_ste_2bit, (vocab as u32, 1, 1), (256, 1, 1), 0, &mut voc_ste_params)?;
-        }
+        if step > gcfg.freeze_embed_readout_steps {
+            let mut voc_ste_params = [
+                d_voc_shadow.as_param(),
+                d_voc_m.as_param(),
+                d_voc_v.as_param(),
+                d_grad_voc.as_param(),
+                d_voc_pos.as_param(),
+                d_voc_neg.as_param(),
+                d_voc_scale.as_param(),
+                arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut ro_i32),
+                arg_ptr(&mut lr_arg),
+                arg_ptr(&mut inv_tok_arg),
+                arg_ptr(&mut wd_arg),
+                arg_ptr(&mut bc1_inv),
+                arg_ptr(&mut bc2_inv),
+                arg_ptr(&mut max_scale_voc),
+            ];
+            unsafe {
+                drv.launch(kernels.adamw_ste_2bit, (vocab as u32, 1, 1), (256, 1, 1), 0, &mut voc_ste_params)?;
+            }
 
-        let mut sc_bias = 32.0f32;
-        let mut max_bias = 512i32;
-        let mut vb_params = [
-            d_voc_bias_shadow.as_param(),
-            d_voc_bias_m.as_param(),
-            d_voc_bias_v.as_param(),
-            d_grad_voc_bias.as_param(),
-            d_voc_bias.as_param(),
-            arg_ptr(&mut vocab_i32),
-            arg_ptr(&mut lr_bias_arg),
-            arg_ptr(&mut inv_tok_arg),
-            arg_ptr(&mut wd_zero),
-            arg_ptr(&mut bc1_inv),
-            arg_ptr(&mut bc2_inv),
-            arg_ptr(&mut sc_bias),
-            arg_ptr(&mut max_bias),
-        ];
-        unsafe {
-            drv.launch(kernels.adamw_i16, (((vocab + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut vb_params)?;
+            let mut sc_bias = 32.0f32;
+            let mut max_bias = 512i32;
+            let mut vb_params = [
+                d_voc_bias_shadow.as_param(),
+                d_voc_bias_m.as_param(),
+                d_voc_bias_v.as_param(),
+                d_grad_voc_bias.as_param(),
+                d_voc_bias.as_param(),
+                arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut lr_bias_arg),
+                arg_ptr(&mut inv_tok_arg),
+                arg_ptr(&mut wd_zero),
+                arg_ptr(&mut bc1_inv),
+                arg_ptr(&mut bc2_inv),
+                arg_ptr(&mut sc_bias),
+                arg_ptr(&mut max_bias),
+            ];
+            unsafe {
+                drv.launch(kernels.adamw_i16, (((vocab + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut vb_params)?;
+            }
         }
 
         if !direct_readout {
@@ -9268,24 +9508,26 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         }
 
         let mut sc_q8 = 256.0f32;
-        let mut max_q8 = 1024i32;
-        let mut emb_commit_params = [
-            d_embed_shadow.as_param(),
-            d_embed_m.as_param(),
-            d_embed_v.as_param(),
-            d_grad_embed.as_param(),
-            d_embed_q8.as_param(),
-            arg_ptr(&mut emb_len_i32),
-            arg_ptr(&mut lr_arg),
-            arg_ptr(&mut inv_tok_arg),
-            arg_ptr(&mut wd_arg),
-            arg_ptr(&mut bc1_inv),
-            arg_ptr(&mut bc2_inv),
-            arg_ptr(&mut sc_q8),
-            arg_ptr(&mut max_q8),
-        ];
-        unsafe {
-            drv.launch(kernels.adamw_i16, ((((vocab * d) + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut emb_commit_params)?;
+        if step > gcfg.freeze_embed_readout_steps {
+            let mut max_q8 = 1024i32;
+            let mut emb_commit_params = [
+                d_embed_shadow.as_param(),
+                d_embed_m.as_param(),
+                d_embed_v.as_param(),
+                d_grad_embed.as_param(),
+                d_embed_q8.as_param(),
+                arg_ptr(&mut emb_len_i32),
+                arg_ptr(&mut lr_arg),
+                arg_ptr(&mut inv_tok_arg),
+                arg_ptr(&mut wd_arg),
+                arg_ptr(&mut bc1_inv),
+                arg_ptr(&mut bc2_inv),
+                arg_ptr(&mut sc_q8),
+                arg_ptr(&mut max_q8),
+            ];
+            unsafe {
+                drv.launch(kernels.adamw_i16, ((((vocab * d) + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut emb_commit_params)?;
+            }
         }
 
         if s3a_active && !gcfg.stage3a_random {
@@ -11796,6 +12038,8 @@ pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         rlvr_replay_every: 0,
         rlvr_neg_scale: 1.0,
         direct_readout: false,
+        init_qwen4_bundle: None,
+        freeze_embed_readout_steps: 0,
     };
     run_gate1(train_cfg.clone())?;
 

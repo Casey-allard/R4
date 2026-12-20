@@ -1,0 +1,19 @@
+[FWHT] D=2048 seed=0x5157454e34512048 ortho_inf_err=2.384e-07
+[GGUF] Opened /mnt/nvme2tb/claude/uor-native/teachers/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf (911 tensors, data_start=11006560)
+[1/3] Reading & verifying output.weight (Q6_K) [0..32764, 2048]...
+[VERIFY] Q6_K dequant vs llama.cpp logits: cos=0.999970 max_abs_diff=1.624317e-01
+[VERIFY] sigma_h=3.0370 | exact R4 Z/256Z readout: top1_agree=45.3125% tgt_top1=29.2969% nll32k=3.4750 | row_scale_q15 min=70 p50=166 p95=196 max=318 clipped384=0/32764
+[2/3] Extracting token_embd.weight (Q5_K) [0..32764, 2048]...
+[EMBED] raw_fwht_rms=0.0122 -> normalized to 1.0
+[3/3] Extracting 10 macro-blocks (blk.3, 7, ..., 39)...
+[BLK 0 <- blk.3] sh_up_rms=0.0254 sh_dn_rms=0.0241 wk_rms=0.0277 wq_rms=0.0347 exp_up_rms=0.0289 exp_dn_rms=0.0279 gate_rms=0.0295 top_exp_imp=937.73 cut240_imp=712.16
+[BLK 1 <- blk.7] sh_up_rms=0.0265 sh_dn_rms=0.0260 wk_rms=0.0268 wq_rms=0.0340 exp_up_rms=0.0284 exp_dn_rms=0.0277 gate_rms=0.0222 top_exp_imp=807.31 cut240_imp=711.15
+[BLK 2 <- blk.11] sh_up_rms=0.0256 sh_dn_rms=0.0247 wk_rms=0.0265 wq_rms=0.0280 exp_up_rms=0.0287 exp_dn_rms=0.0283 gate_rms=0.0291 top_exp_imp=888.60 cut240_imp=675.60
+[BLK 3 <- blk.15] sh_up_rms=0.0250 sh_dn_rms=0.0245 wk_rms=0.0266 wq_rms=0.0249 exp_up_rms=0.0287 exp_dn_rms=0.0279 gate_rms=0.0280 top_exp_imp=926.73 cut240_imp=676.93
+[BLK 4 <- blk.19] sh_up_rms=0.0254 sh_dn_rms=0.0251 wk_rms=0.0260 wq_rms=0.0207 exp_up_rms=0.0298 exp_dn_rms=0.0287 gate_rms=0.0242 top_exp_imp=974.98 cut240_imp=688.17
+[BLK 5 <- blk.23] sh_up_rms=0.0261 sh_dn_rms=0.0255 wk_rms=0.0264 wq_rms=0.0238 exp_up_rms=0.0321 exp_dn_rms=0.0313 gate_rms=0.0200 top_exp_imp=1045.89 cut240_imp=777.58
+[BLK 6 <- blk.27] sh_up_rms=0.0259 sh_dn_rms=0.0258 wk_rms=0.0274 wq_rms=0.0264 exp_up_rms=0.0307 exp_dn_rms=0.0295 gate_rms=0.0200 top_exp_imp=920.99 cut240_imp=747.63
+[BLK 7 <- blk.31] sh_up_rms=0.0257 sh_dn_rms=0.0254 wk_rms=0.0262 wq_rms=0.0206 exp_up_rms=0.0310 exp_dn_rms=0.0301 gate_rms=0.0179 top_exp_imp=1034.14 cut240_imp=761.26
+[BLK 8 <- blk.35] sh_up_rms=0.0250 sh_dn_rms=0.0254 wk_rms=0.0256 wq_rms=0.0216 exp_up_rms=0.0324 exp_dn_rms=0.0316 gate_rms=0.0164 top_exp_imp=1519.25 cut240_imp=780.44
+[BLK 9 <- blk.39] sh_up_rms=0.0235 sh_dn_rms=0.0236 wk_rms=0.0272 wq_rms=0.0269 exp_up_rms=0.0349 exp_dn_rms=0.0337 gate_rms=0.0141 top_exp_imp=1758.71 cut240_imp=767.52
+[DONE] Wrote FWHT bundle to /mnt/nvme2tb/claude/uor-native/runs/p6b2a-transplant/qwen4_fwht_bundle

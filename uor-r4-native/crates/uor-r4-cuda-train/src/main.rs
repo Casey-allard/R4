@@ -606,6 +606,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut chunk_bwd_scan = false;
     let mut opt_low_state = false;
     let mut direct_readout = false;
+    let mut init_qwen4_bundle: Option<String> = None;
+    let mut freeze_embed_readout_steps: usize = 0;
     let mut tc_trunk = false;
     let mut s3_harmonics_native = false;
     let mut s3_primary = false;
@@ -1151,6 +1153,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 direct_readout = true;
                 i += 1;
             }
+            "--init-qwen4-bundle" if i + 1 < args.len() => {
+                init_qwen4_bundle = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--freeze-embed-readout-steps" if i + 1 < args.len() => {
+                freeze_embed_readout_steps = args[i + 1].parse().expect("--freeze-embed-readout-steps takes a non-negative integer");
+                i += 2;
+            }
             "--tc-trunk" => {
                 tc_trunk = true;
                 i += 1;
@@ -1468,6 +1478,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             chunk_bwd_scan,
             opt_low_state,
             direct_readout,
+            init_qwen4_bundle,
+            freeze_embed_readout_steps,
             vocab_size_override,
             build_csr_topk,
             distill_uord,

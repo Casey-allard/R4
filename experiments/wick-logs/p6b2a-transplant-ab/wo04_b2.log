@@ -1,0 +1,16 @@
+
+=== arm_b2_transplant_v2_ce ===
+file_bytes=268050432
+parsed: v10 wc= vocab=32768 blocks=10 d=2048 inter=64 experts=240 heads=32 memMode=10 s3p=true moe2i2i=true tile4Cb=true csr=true(topk=0) mtp=false(heads=0) fullWasm=true loadMs=474.3
+header_parity=0x0b82e67007a8dfe4 computed_parity_wasm=0x0b82e67007a8dfe4 match=true wasm_tok_s=155 probe_ms=206.64 us_per_tok=6444.7
+wo04_contract: passed=true v2ParityOk=true trained=true contractMs=4479.9
+  [PASS] "The quick brown fox" tok_match=true char_match=true gen_len=32
+  [PASS] "What is the capital of France?" tok_match=true char_match=true gen_len=2
+  [PASS] "Explain the Hopf fibration." tok_match=true char_match=true gen_len=2
+  [PASS] "Write a short poem about the sea." tok_match=true char_match=true gen_len=2
+  [PASS] "2 + 2 =" tok_match=true char_match=true gen_len=2
+wasm_vs_scalar_32tok: exact_match=true wasm_ms=195.17 (163.96 tok/s) scalar_ms=6062.10 (5.28 tok/s) speedup=31.06x
+planted_defect_A (1-byte flip embed@1024): caught=true reason=parse_error:UORL v10 non-zero padding byte 0x1 in header-to-body pad at offset 1024
+planted_defect_B (token_id+1): caught=true failures=["Greedy token ID mismatch for prompt \"The quick brown fox\""]
+
+WO04_WICK_ALL_PASS
