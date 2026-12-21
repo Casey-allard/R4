@@ -1,0 +1,27 @@
+[GEN] Saved 30 strictly held-out test tasks to /mnt/nvme2tb/claude/uor-native/runs/p6b2d-muse-rlvr/heldout_tasks_p5_32k.jsonl (bos=32764, eos=32765)
+[MUSE  4/90] py_is_prime (python) ok=False len=139>128 raw='```python\ndef is_prime(n):\n    if n < 2:\n        return False\n    if n == 2:\n        return True\n    if n % 2 == 0:\n    '
+[MUSE  5/90] py_bsearch (python) ok=False len=153>128 raw='```python\ndef bsearch(arr, target):\n    lo, hi = 0, len(arr) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n      '
+[MUSE  8/90] py_rle (python) ok=False Traceback (most recent call last):
+  File "/tmp/uor_mrlvr_gdv10lsw/sol.py", line raw='```python\ndef rle(s):\n    if not s:\n        return ""\n    result = []\n    count = 1\n    for i in range(1, len(s)):\n     '
+[MUSE 10/90] py_palindrome (python) ok=False Traceback (most recent call last):
+  File "/tmp/uor_mrlvr_7urrxc56/sol.py", line
+[MUSE 15/90] py_sum_sq (python) ok=True 
+[MUSE 18/90] py_word_count (python) ok=False Traceback (most recent call last):
+  File "/tmp/uor_mrlvr_e12bgh_a/sol.py", line
+[MUSE 21/90] py_bal_parens (python) ok=False len=136>128
+[MUSE 30/90] py_caesar (python) ok=True 
+[MUSE 39/90] rs_is_prime (rustc) ok=False len=799>128
+[MUSE 45/90] rs_abs_max (rustc) ok=True 
+[MUSE 47/90] rs_bsearch (rustc) ok=False len=211>128
+[MUSE 50/90] rs_balanced (rustc) ok=False len=209>128
+[MUSE 51/90] rs_pow (rustc) ok=False len=184>128
+[MUSE 60/90] rs_abs_diff (rustc) ok=True 
+[MUSE 64/90] js_anagram (node) ok=False len=159>128
+[MUSE 75/90] js_prefix (node) ok=True 
+[MUSE 77/90] js_vowels (node) ok=False 
+[MUSE 82/90] js_merge (node) ok=False 
+[MUSE 83/90] js_wc (node) ok=False 
+[MUSE 84/90] js_rle (node) ok=False 
+[MUSE 90/90] js_zip_add (node) ok=True 
+[MUSE DONE] verified_pass_le128=75/90 elapsed=314.2s
+[ASSEMBLE DONE] rows=360 pass=180 fail=180 muse_used=75/90 stud_neg_used=180 stud_acc_pass=0 max_len=128

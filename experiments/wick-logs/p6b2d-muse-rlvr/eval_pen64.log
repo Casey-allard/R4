@@ -1,0 +1,18 @@
+[PEN64-EVAL] BASE   parity=0x2e38bb8b8df505a3 pass@1=0/30 (0.00%) | py=0/10 rs=0/10 js=0/10 | prose_collapse=0/5
+  [PROSE OK] "The quick brown fox" -> " is a small, and the more likely to be an over-the-shouldx.\nThe first one of the most impo" (rep=2, bi=0.604)
+  [PROSE OK] "What is the capital of France?" -> "\nThe most important is the first to be the second in 1980, which is a major problem with m" (rep=2, bi=0.54)
+  [PROSE OK] "Explain the Hopf fibration." -> "\nThe first of the last 10th Fiction is that it has been used to be a “funded,” which means" (rep=2, bi=0.636)
+  [PROSE OK] "Write a short poem about the sea." -> "\nThe main function of the 1980 is a major problem in the world. The first one-line argumen" (rep=2, bi=0.604)
+  [PROSE OK] "In mathematics, a prime number is" -> " a prime number, and it is the first to find.\nThe second is an algorithm that has been use" (rep=2, bi=0.541)
+[PEN64-EVAL] Stage1 parity=0x560188ea0c928628 pass@1=0/30 (0.00%) | py=0/10 rs=0/10 js=0/10 | prose_collapse=0/5
+  [PROSE OK] "The quick brown fox" -> " is a small, and the fax of the Fax. The fax is to be used for this narin-like pavement.\nT" (rep=2, bi=0.636)
+  [PROSE OK] "What is the capital of France?" -> "\nThe most common in the world is a major problem that has been developed for centuries, bu" (rep=2, bi=0.566)
+  [PROSE OK] "Explain the Hopf fibration." -> " The term is the most common method of the world’s, which are used to describe a particula" (rep=2, bi=0.661)
+  [PROSE OK] "Write a short poem about the sea." -> "\nThe first time you hear the second and a long term of the second, is that it’s not only b" (rep=2, bi=0.577)
+  [PROSE OK] "In mathematics, a prime number is" -> " a n-thinking number of factors, including the number of factors, including the number of " (rep=2, bi=0.457)
+[PEN64-EVAL] Stage2 parity=0x452b16cb685959ec pass@1=0/30 (0.00%) | py=0/10 rs=0/10 js=0/10 | prose_collapse=0/5
+  [PROSE OK] "The quick brown fox" -> " is a bamt, and the bamt. The cassa sppi, which has been shown to be used for a cassa sppi" (rep=2, bi=0.652)
+  [PROSE OK] "What is the capital of France?" -> "\nThe most commonly known is the largest in its population, which is a bamt. The cremac1s a" (rep=2, bi=0.566)
+  [PROSE OK] "Explain the Hopf fibration." -> " The two-fibonacci is a number of the first time, in the second half of the second half.\nT" (rep=2, bi=0.592)
+  [PROSE OK] "Write a short poem about the sea." -> "\nThe first two main three main points: a second-largation of the second-larging and the th" (rep=2, bi=0.553)
+  [PROSE OK] "In mathematics, a prime number is" -> " a bicc, and is a bicc.\n" (rep=2, bi=0.714)

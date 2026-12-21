@@ -1280,7 +1280,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tc_trunk = true;
         mid_norm_penalty = 4.0;
         conv_gain_max = 1.20;
-        clip_norm = 1e30;
+        direct_readout = loaded.base.direct_readout;
+        if cfg.d_model >= 2048 {
+            if clip_norm <= 0.0 {
+                clip_norm = 1.0;
+            }
+            router_ema = true;
+        } else {
+            clip_norm = 1e30;
+        }
         chunk_bwd_scan = true;
         opt_low_state = weight_code == 7 || weight_code == 5;
         uor_addr4_cb_lr_mult = 1.0;

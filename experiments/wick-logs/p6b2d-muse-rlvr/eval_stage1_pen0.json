@@ -1,0 +1,274 @@
+{
+  "model": "/mnt/nvme2tb/claude/uor-native/runs/p6b2d-muse-rlvr/P6B2D-RLVR-Stage1.uor-lut",
+  "vocab": 32768,
+  "parity_hex": "0x560188ea0c928628",
+  "pass_at_1": 0,
+  "total_tasks": 30,
+  "pass_at_1_pct": 0,
+  "by_language": {
+    "python": {
+      "pass": 0,
+      "total": 10
+    },
+    "rustc": {
+      "pass": 0,
+      "total": 10
+    },
+    "node": {
+      "pass": 0,
+      "total": 10
+    }
+  },
+  "non_code_collapse_count": 4,
+  "non_code_total": 5,
+  "wall_s": 22.24,
+  "prose_checks": [
+    {
+      "prompt": "The quick brown fox",
+      "text": " is a small, and the fax is a fax, and the fax is a fax, and the fax is a fax, and the fax is a fax, and the fax is a fax",
+      "max_repeat_run": 2,
+      "unique_bigram_ratio": 0.202,
+      "collapsed": true
+    },
+    {
+      "prompt": "What is the capital of France?",
+      "text": "\nThe most common in the world is the most common in the world. It is the most common in the world. It is the most common in the world. It is the most common in ",
+      "max_repeat_run": 2,
+      "unique_bigram_ratio": 0.155,
+      "collapsed": true
+    },
+    {
+      "prompt": "Explain the Hopf fibration.",
+      "text": " The term is the term that describes the term of the period. The term is the term that the term is used to describe the term. The term refers to the term refers",
+      "max_repeat_run": 1,
+      "unique_bigram_ratio": 0.25,
+      "collapsed": false
+    },
+    {
+      "prompt": "Write a short poem about the sea.",
+      "text": "\nThe first time you hear the second time you hear the second time you hear the second time you hear the second time you hear the second time you hear the second",
+      "max_repeat_run": 1,
+      "unique_bigram_ratio": 0.124,
+      "collapsed": true
+    },
+    {
+      "prompt": "In mathematics, a prime number is",
+      "text": " a n-thinking number of factors, including the number of factors, including the number of factors, including the number of factors, including the number of fact",
+      "max_repeat_run": 1,
+      "unique_bigram_ratio": 0.153,
+      "collapsed": true
+    }
+  ],
+  "details": [
+    {
+      "task_id": "py_ho_max2",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_TkeSp6/sol.py\", line 12\n    if not s[0]\n               ^\nSyntaxError: expected ':'",
+      "cand": "def second_max(xs):\n    \"\"\"\n    Returns the second number in the second number in the second number.\n    \n    Parameters:\n    s (str): The number of the first number in the second number.\n    \n    Returns:\n    The number of the second numbe"
+    },
+    {
+      "task_id": "py_ho_digit_sum",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_G4qssR/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 14)",
+      "cand": "def digit_sum(n):\n    \"\"\"\n    Dates the number of a number using the number of a number using the number.\n\n    Parameters:\n    number (int): The number to be used to be used.\n\n    Returns:\n    number (int): The number to be used to the numb"
+    },
+    {
+      "task_id": "py_ho_title_case",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_FXLk5t/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 6)",
+      "cand": "def title_words(s):\n    \"\"\"\n    Returns a new length of the longest common length of the longest common length of the longest common length of the longest common length of the longest common length of the longest common length of the longes"
+    },
+    {
+      "task_id": "py_ho_min_idx",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_DhH3ew/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 6)",
+      "cand": "def argmin(xs):\n    \"\"\"\n    Returns the minimum number of the minimum number of the minimum number of the minimum number of the minimum number of the minimum number of the minimum number of the minimum number of the minimum number of the mi"
+    },
+    {
+      "task_id": "py_ho_intersect",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_G63Ogp/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 7)",
+      "cand": "def intersect(a, b):\n    \"\"\"\n    Returns the top of the top of the largest number in a b.\n    If the b is a b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b\n"
+    },
+    {
+      "task_id": "py_ho_max_sub",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_zErF6M/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 9)",
+      "cand": "def max_sub(xs):\n    \"\"\"\n    Returns the maximum number of a maximum number in a maximum number of 1000.\n    \n    :param s1: The maximum number of the maximum number of 100.\n    :100.00.00.00.00.00.00.00.00.00.00.00.00.00.00.00.0\n"
+    },
+    {
+      "task_id": "py_ho_is_even",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_8wDSiq/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 14)",
+      "cand": "def is_even(n):\n    \"\"\"\n    Returns the number of a number in the number of a number in the number.\n    \n    :param number: The number to check for number.\n    :1: The number of number in the number.\n    :param number: The number to check.\n"
+    },
+    {
+      "task_id": "py_ho_fib_list",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_8Jtstm/sol.py\", line 5\n    if the number is not in the number of the number in the number is in the number of the number in the number.\n           ^^^^^^\nSyntaxError: invalid s",
+      "cand": "def fib_list(k):\n    \"\"\"\n    Returns the number of the number of the number of the number of the number of the number in the number of the number in the number of the number in the number of the number in the number.\n    \"\"\"\n    if the numb"
+    },
+    {
+      "task_id": "py_ho_invert_dict",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_3c2Ozq/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 17)",
+      "cand": "def invert(d):\n    \"\"\"\n    Dates the first number in the second number in the second number.\n    \n    Parameters:\n    d (list of d):\n    d (list of d):\n    d (list of d):\n    d (list of d):\n    d (list of d):\n    d (list of d):\n    d (list "
+    },
+    {
+      "task_id": "py_ho_zip_add",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_8cPWbe/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 6)",
+      "cand": "def zip_add(a, b):\n    \"\"\"\n    Returns a new b with a b-b-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-\n"
+    },
+    {
+      "task_id": "rs_ho_sub",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n --> /tmp/uor_p4c_eval_1MYAea/main.rs:5:65\n  |\n1 | pub fn sub(a: i64, b: i64) -> i64 {\n  |                                   - unclosed delimiter\n...\n5 ",
+      "cand": "pub fn sub(a: i64, b: i64) -> i64 {\n        let i666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666\n"
+    },
+    {
+      "task_id": "rs_ho_square",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_2uQZrN/main.rs:17:66\n   |\n 1 | pub fn square(x: i64) -> i64 {\n   |                              - unclosed delimiter\n...\n17 | fn",
+      "cand": "pub fn square(x: i64) -> i64 {\n    let x = x = x;\n    let x = x = x;\n    let x = x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n"
+    },
+    {
+      "task_id": "rs_ho_max2",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n --> /tmp/uor_p4c_eval_dsvuNW/main.rs:5:67\n  |\n1 | pub fn max2(a: i64, b: i64) -> i64 {\n  |                                    - unclosed delimiter\n...\n",
+      "cand": "pub fn max2(a: i64, b: i64) -> i64 {\n        let i666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666\n"
+    },
+    {
+      "task_id": "rs_ho_sum_odd",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_kwuZNn/main.rs:18:51\n   |\n 1 | pub fn sum_odd(xs: &[i64]) -> i64 {\n   |                                   - unclosed delimiter\n.",
+      "cand": "pub fn sum_odd(xs: &[i64]) -> i64 {\n    let x = x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    let x = x;\n    l"
+    },
+    {
+      "task_id": "rs_ho_count_pos",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_BHSZha/main.rs:14:55\n   |\n 1 | pub fn count_pos(xs: &[i64]) -> usize {\n   |                                       - unclosed del",
+      "cand": "pub fn count_pos(xs: &[i64]) -> usize {\n    for i in range(2, n):\n        if i == 0:\n            for i in range(2, n):\n                if i == 0:\n                    if n == 1:\n                return fences.n == 1:\n                return fe"
+    },
+    {
+      "task_id": "rs_ho_is_zero",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n --> /tmp/uor_p4c_eval_4aGQwP/main.rs:5:50\n  |\n1 | pub fn is_zero(x: i64) -> bool {\n  |                                - unclosed delimiter\n...\n5 | fn m",
+      "cand": "pub fn is_zero(x: i64) -> bool {\n                    let x = x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_\n"
+    },
+    {
+      "task_id": "rs_ho_sum_vec",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n --> /tmp/uor_p4c_eval_AXjHyt/main.rs:5:75\n  |\n1 | pub fn sum_vec(xs: &[i64]) -> i64 {\n  |                                   - unclosed delimiter\n...\n5 ",
+      "cand": "pub fn sum_vec(xs: &[i64]) -> i64 {\n    let x = x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_i6.x_\n"
+    },
+    {
+      "task_id": "rs_ho_first_last",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n --> /tmp/uor_p4c_eval_i5YeXt/main.rs:5:78\n  |\n1 | pub fn ends_sum(xs: &[i64]) -> i64 {\n  |                                    - unclosed delimiter\n...\n",
+      "cand": "pub fn ends_sum(xs: &[i64]) -> i64 {\n    let x = x_i66666666666666666666666666666666666666666666666666666666666666666666666666666666666666666\n"
+    },
+    {
+      "task_id": "rs_ho_neg_all",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_k6TKjd/main.rs:18:59\n   |\n 1 | pub fn neg_all(xs: &[i64]) -> Vec<i64> {\n   |                                        - unclosed d",
+      "cand": "pub fn neg_all(xs: &[i64]) -> Vec<i64> {\n    let x = x;\n    let x = y;\n    let x = y;\n    let x = y;\n    let x = y;\n    let x = y;\n    let x = y;\n    let x = y;\n    let x = y;\n    let x = y;\n    let x = y;\n    let x = y;\n    let x = y;\n    "
+    },
+    {
+      "task_id": "rs_ho_double_all",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: mismatched closing delimiter: `]`\n --> /tmp/uor_p4c_eval_KPcodZ/main.rs:1:43\n  |\n1 | pub fn double_all(xs: &[i64]) -> Vec<i64> {\n  |                                           ^ unclosed delimit",
+      "cand": "pub fn double_all(xs: &[i64]) -> Vec<i64> {\n    for i in range(2, n)]\n    for i in range(2, n):\n        for i in range(2, n):\n            if i == 0:\n                for i in range(2, n):\n                if i in range(2, n):\n                "
+    },
+    {
+      "task_id": "js_ho_sub",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_L3SqDy/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.sub = (a, b) => {\n"
+    },
+    {
+      "task_id": "js_ho_square",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_TfYLxj/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.square = (x) => {\n"
+    },
+    {
+      "task_id": "js_ho_sum",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_UKGroV/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.sum = (xs) => {\n"
+    },
+    {
+      "task_id": "js_ho_max2",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_dKWp9T/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.max2 = (a, b) => {\n"
+    },
+    {
+      "task_id": "js_ho_digit_sum",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_N4vF8N/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.digitSum = (n) => {\n"
+    },
+    {
+      "task_id": "js_ho_count_pos",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_D9IA44/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.countPos = (xs) => {\n"
+    },
+    {
+      "task_id": "js_ho_neg_all",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_uAqS2c/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.negAll = (xs) => {\n"
+    },
+    {
+      "task_id": "js_ho_double_all",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_ZeIqcK/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.doubleAll = (xs) => \n"
+    },
+    {
+      "task_id": "js_ho_is_zero",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_f56yZQ/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.isZero = (x) => {\n"
+    },
+    {
+      "task_id": "js_ho_sum_odd",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_nscnlJ/sol.cjs:3\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.sumOdd = (xs) => {\n    let n = 0;\n"
+    }
+  ]
+}

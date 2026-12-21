@@ -3807,10 +3807,10 @@ struct RlvrBatchPlan {
     fail_rollouts: usize,
 }
 
-fn build_rlvr_batch_plan(rows: &[RlvrRolloutRow], advs: &[f64]) -> Result<RlvrBatchPlan, String> {
+fn build_rlvr_batch_plan(rows: &[RlvrRolloutRow], advs: &[f64], max_ntok: usize) -> Result<RlvrBatchPlan, String> {
     let max_len = rows.iter().map(|r| r.tokens.len()).max().unwrap_or(64);
     let seq_len = max_len.min(512).next_multiple_of(64).max(64);
-    let mb_batch = (12_288 / seq_len).clamp(1, rows.len());
+    let mb_batch = (max_ntok / seq_len).clamp(1, rows.len());
     let num_mb = rows.len().div_ceil(mb_batch);
     let n_tok = mb_batch * seq_len;
 
@@ -3942,7 +3942,8 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 };
             }
         }
-        let plan = build_rlvr_batch_plan(&rows, &advs)?;
+        let rlvr_max_ntok = if d >= 2048 { 1024 } else { 12_288 };
+        let plan = build_rlvr_batch_plan(&rows, &advs, rlvr_max_ntok)?;
         println!(
             "[RLVR] Loaded {} rollouts ({} pass, {} fail) from {} | seq_len={} mb_batch={} num_mb={} kl_beta={:.4} neg_scale={:.4} replay_data={} replay_every={} lr={:.6}",
             plan.num_rollouts, plan.pass_rollouts, plan.fail_rollouts, rpath,

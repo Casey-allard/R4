@@ -1,0 +1,274 @@
+{
+  "model": "/mnt/nvme2tb/claude/uor-native/runs/p6b2d-muse-rlvr/P6B2D-RLVR-Stage2.uor-lut",
+  "vocab": 32768,
+  "parity_hex": "0x452b16cb685959ec",
+  "pass_at_1": 0,
+  "total_tasks": 30,
+  "pass_at_1_pct": 0,
+  "by_language": {
+    "python": {
+      "pass": 0,
+      "total": 10
+    },
+    "rustc": {
+      "pass": 0,
+      "total": 10
+    },
+    "node": {
+      "pass": 0,
+      "total": 10
+    }
+  },
+  "non_code_collapse_count": 4,
+  "non_code_total": 5,
+  "wall_s": 18.03,
+  "prose_checks": [
+    {
+      "prompt": "The quick brown fox",
+      "text": " is a bamt, and the bamt, the bamt, the bamt, the bamt, the bamt, the bamt, the bamt, the bamt, the",
+      "max_repeat_run": 1,
+      "unique_bigram_ratio": 0.175,
+      "collapsed": true
+    },
+    {
+      "prompt": "What is the capital of France?",
+      "text": "\nThe most commonly known is the most commonly used in the most commonly known is the most commonly known is the most common in the most commonly known is known ",
+      "max_repeat_run": 2,
+      "unique_bigram_ratio": 0.148,
+      "collapsed": true
+    },
+    {
+      "prompt": "Explain the Hopf fibration.",
+      "text": " The two-fibonacci is a number of the two-fibonacci sequence up to the two-fibonacci sequence up to the two-fibonacci sequence up to the two-",
+      "max_repeat_run": 2,
+      "unique_bigram_ratio": 0.331,
+      "collapsed": false
+    },
+    {
+      "prompt": "Write a short poem about the sea.",
+      "text": "\nThe first two main three main three main three main three main three main three main three main three main three main three main three main three main three ma",
+      "max_repeat_run": 2,
+      "unique_bigram_ratio": 0.087,
+      "collapsed": true
+    },
+    {
+      "prompt": "In mathematics, a prime number is",
+      "text": " a bicc, and is a bicc, which is a bicc, and a bicc, and a bicc, and a bicc, and a bicc, and a bicc",
+      "max_repeat_run": 2,
+      "unique_bigram_ratio": 0.196,
+      "collapsed": true
+    }
+  ],
+  "details": [
+    {
+      "task_id": "py_ho_max2",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_oPQzAs/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 6)",
+      "cand": "def second_max(xs):\n    \"\"\"\n    Returns the second largest element in the second if the second if the second third is the second if the second third is the second third third third third third third third third third third third third third"
+    },
+    {
+      "task_id": "py_ho_digit_sum",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_KYJBex/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 11)",
+      "cand": "def digit_sum(n):\n    \"\"\"\n    Calculate the sum of all the sum of all the sum of all the sum of all the sum of all the sum of all the sum of all the sum of all the sum of all the first and the second of all the sum of all the sum of all the"
+    },
+    {
+      "task_id": "py_ho_title_case",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_IZEpgC/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 16)",
+      "cand": "def title_words(s):\n    \"\"\"\n    Returns a list of words that are not in the same number as a list.\n    \n    : A list of words: A list of words.\n    : A list of words.\n    : A list of words.\n    : A list of words.\n    : A list of words.\n    "
+    },
+    {
+      "task_id": "py_ho_min_idx",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_Bl5Ll3/sol.py\", line 15\n    for n in the first place.\n                 ^^^^^\nSyntaxError: invalid syntax",
+      "cand": "def argmin(xs):\n    \"\"\"\n    Calculate the minimum number of a maximum number of 1s.\n    \n    Parameters:\n    n (int): The minimum number of the minimum.\n    \n    Returns:\n    list: A list containing the minimum.\n    \"\"\"\n    if not stack:\n  "
+    },
+    {
+      "task_id": "py_ho_intersect",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_UDPyLE/sol.py\", line 5\n    return a list of two-sides.\n             ^^^^\nSyntaxError: invalid syntax",
+      "cand": "def intersect(a, b):\n    \"\"\"\n    Returns a list of all the two-sides in the two-sides.\n    \"\"\"\n    return a list of two-sides.\n"
+    },
+    {
+      "task_id": "py_ho_max_sub",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_tlnXPS/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 25)",
+      "cand": "def max_sub(xs):\n    \"\"\"\n    Returns the maximum number of a maximum number in a maximum number in a 2000.\n    \n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n    :1\n"
+    },
+    {
+      "task_id": "py_ho_is_even",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_G5TOin/sol.py\", line 11\n    return [interv, for the second time.\n                            ^^^^^^\nSyntaxError: 'in' expected after for-loop variables",
+      "cand": "def is_even(n):\n    \"\"\"\n    Dent a list of all even the most even the most even of the most.\n\n    Parameters:\n    n (list of the first time to be in the second time.\n\n    Returns:\n    list of the first time.\n    \"\"\"\n    return [interv, for "
+    },
+    {
+      "task_id": "py_ho_fib_list",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_8v25rZ/sol.py\", line 14\n    for n in n in n if n == 1\n             ^^^^^^^^^^^^^^^^\nSyntaxError: expected 'else' after 'if' expression",
+      "cand": "def fib_list(k):\n    \"\"\"\n    Calculate the n = 1\n    for n in n in 1):\n        for n in n in n in n in n in n in n in n.\n    \n    Parameters:\n    n (int): The number of terms in n (int).\n    \n    Returns:\n    list: A list of the n in n.\n   "
+    },
+    {
+      "task_id": "py_ho_invert_dict",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_iDHgC1/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 6)",
+      "cand": "def invert(d):\n    \"\"\"\n    D = 0,000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n"
+    },
+    {
+      "task_id": "py_ho_zip_add",
+      "language": "python",
+      "passed": false,
+      "err": "File \"/tmp/uor_p4c_eval_LafhMk/sol.py\", line 2\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 20)",
+      "cand": "def zip_add(a, b):\n    \"\"\"\n    Convert a b = 0, 1\n    for a b = 0, a b\n    for a b = 0, a b\n    for a b\n    for a b\n    for a b\n    for a b\n    for a b\n    for a b\n    for a b\n    for a b\n    for a b\n    for a b\n    for a b\n    for a b\n"
+    },
+    {
+      "task_id": "rs_ho_sub",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: prefix `let` is unknown\n --> /tmp/uor_p4c_eval_IYc4cN/main.rs:2:12\n  |\n2 |         if let's dive right in. Some of these things are:\n  |            ^^^ unknown prefix\n  |\n  = note: prefixed ide",
+      "cand": "pub fn sub(a: i64, b: i64) -> i64 {\n        if let's dive right in. Some of these things are:\n            let's explore the bamt. Some of these things include:\n            let's dive right in. Some of these things:\n            let's talk ab"
+    },
+    {
+      "task_id": "rs_ho_square",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: prefix `let` is unknown\n --> /tmp/uor_p4c_eval_jsFB1y/main.rs:2:16\n  |\n2 |             if let's dive right in!\n  |                ^^^ unknown prefix\n  |\n  = note: prefixed identifiers and liter",
+      "cand": "pub fn square(x: i64) -> i64 {\n            if let's dive right in!\n        }\n"
+    },
+    {
+      "task_id": "rs_ho_max2",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_gWxFk9/main.rs:12:67\n   |\n 1 | pub fn max2(a: i64, b: i64) -> i64 {\n   |                                    - unclosed delimiter",
+      "cand": "pub fn max2(a: i64, b: i64) -> i64 {\n                let out_index = (c) // 2\n                let out_index = []\n                let me know = (c) // 2\n                let out_index = (c) // 2\n                let out_index = (c) // 2\n      "
+    },
+    {
+      "task_id": "rs_ho_sum_odd",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: prefix `let` is unknown\n --> /tmp/uor_p4c_eval_Gnisv9/main.rs:3:16\n  |\n3 |             if let's start in the first place. Then let's explore the first place in the second place.\n  |            ",
+      "cand": "pub fn sum_odd(xs: &[i64]) -> i64 {\n                let out_index = len(arr) // 2\n            if let's start in the first place. Then let's explore the first place in the second place.\n        else:\n            if let out_index = len(arr) /"
+    },
+    {
+      "task_id": "rs_ho_count_pos",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: prefix `let` is unknown\n --> /tmp/uor_p4c_eval_Aomg4p/main.rs:2:21\n  |\n2 |                     let's explore the main()\n  |                     ^^^ unknown prefix\n  |\n  = note: prefixed identif",
+      "cand": "pub fn count_pos(xs: &[i64]) -> usize {\n                    let's explore the main()\n                    let's dive right in!\n                    let's dive right in!\n                    let's dive right in!\n                    let's dive r"
+    },
+    {
+      "task_id": "rs_ho_is_zero",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_NGg3th/main.rs:13:50\n   |\n 1 | pub fn is_zero(x: i64) -> bool {\n   |                                - unclosed delimiter\n...\n13 ",
+      "cand": "pub fn is_zero(x: i64) -> bool {\n            if let the result is a result of the result.\n                return a result\n                return a result\n                return a result\n                return a result\n                return"
+    },
+    {
+      "task_id": "rs_ho_sum_vec",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: prefix `let` is unknown\n --> /tmp/uor_p4c_eval_2Ia7LI/main.rs:2:17\n  |\n2 |                 let's explore the sum_subsequence.\n  |                 ^^^ unknown prefix\n  |\n  = note: prefixed ident",
+      "cand": "pub fn sum_vec(xs: &[i64]) -> i64 {\n                let's explore the sum_subsequence.\n                let's dive into the sum_subsequence.\n                let's dive right in.\n                let's dive right in.\n                let's expl"
+    },
+    {
+      "task_id": "rs_ho_first_last",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_3NEKdk/main.rs:13:78\n   |\n 1 | pub fn ends_sum(xs: &[i64]) -> i64 {\n   |                                    - unclosed delimiter",
+      "cand": "pub fn ends_sum(xs: &[i64]) -> i64 {\n                let out_index = 0;\n                let me know.push_index = 0;\n                let me know.push_index = 0;\n                let me_index = 0;\n                let me_index = 0;\n            "
+    },
+    {
+      "task_id": "rs_ho_neg_all",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: this file contains an unclosed delimiter\n  --> /tmp/uor_p4c_eval_QEaXk7/main.rs:11:59\n   |\n 1 | pub fn neg_all(xs: &[i64]) -> Vec<i64> {\n   |                                        - unclosed d",
+      "cand": "pub fn neg_all(xs: &[i64]) -> Vec<i64> {\n            let go = (muti) let the first place in the second place. Then, let the first place in the second place.\n        let the first place in the second place. Then the second place in the secon"
+    },
+    {
+      "task_id": "rs_ho_double_all",
+      "language": "rustc",
+      "passed": false,
+      "err": "error: prefix `let` is unknown\n --> /tmp/uor_p4c_eval_SdY3Kw/main.rs:2:16\n  |\n2 |             if let's dive right in.\n  |                ^^^ unknown prefix\n  |\n  = note: prefixed identifiers and liter",
+      "cand": "pub fn double_all(xs: &[i64]) -> Vec<i64> {\n            if let's dive right in.\n                let's explore the two main() }\n"
+    },
+    {
+      "task_id": "js_ho_sub",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_eU4qgE/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.sub = (a, b) => \n"
+    },
+    {
+      "task_id": "js_ho_square",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_la1zTi/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.square = (x) => \n"
+    },
+    {
+      "task_id": "js_ho_sum",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_VWiFoH/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.sum = (xs) => \n"
+    },
+    {
+      "task_id": "js_ho_max2",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_kS1ZGJ/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.max2 = (a, b) => \n"
+    },
+    {
+      "task_id": "js_ho_digit_sum",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_SW0U8d/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.digitSum = (n) => \n"
+    },
+    {
+      "task_id": "js_ho_count_pos",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_bZQoXr/sol.cjs:1\nexports.countPos = (xs) => This is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a ba",
+      "cand": "exports.countPos = (xs) => This is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bamt. It is a bam\n"
+    },
+    {
+      "task_id": "js_ho_neg_all",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_5jEy49/sol.cjs:1\nexports.negAll = (xs) => 1.replace(/('s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s\n                         ^^\n\nSyntax",
+      "cand": "exports.negAll = (xs) => 1.replace(/('s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s/s\n"
+    },
+    {
+      "task_id": "js_ho_double_all",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_acChX9/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.doubleAll = (xs) => \n"
+    },
+    {
+      "task_id": "js_ho_is_zero",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_IyZ4If/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.isZero = (x) => \n"
+    },
+    {
+      "task_id": "js_ho_sum_odd",
+      "language": "node",
+      "passed": false,
+      "err": "/tmp/uor_p4c_eval_rWv3qA/sol.cjs:2\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (node:internal/modules/cjs/loader:1755:20)\n",
+      "cand": "exports.sumOdd = (xs) => \n"
+    }
+  ]
+}

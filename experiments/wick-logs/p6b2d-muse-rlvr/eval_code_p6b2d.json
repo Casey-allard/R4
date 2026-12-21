@@ -1,0 +1,281 @@
+{
+  "BASE": {
+    "parity_hex": "0x2e38bb8b8df505a3",
+    "heldout_ref_pass_top1_hit": 102,
+    "heldout_ref_pass_top1_tot": 549,
+    "heldout_ref_pass_top1_pct": 18.58,
+    "by_lang_top1": {
+      "python": {
+        "hit": 61,
+        "tot": 281
+      },
+      "rustc": {
+        "hit": 17,
+        "tot": 135
+      },
+      "node": {
+        "hit": 24,
+        "tot": 133
+      }
+    },
+    "pen64_pass_at_1": 0,
+    "pen64_by_lang": {
+      "python": {
+        "pass": 0,
+        "total": 10
+      },
+      "rustc": {
+        "pass": 0,
+        "total": 10
+      },
+      "node": {
+        "pass": 0,
+        "total": 10
+      }
+    },
+    "pen64_prose_collapse": 0,
+    "pen64_prose": [
+      {
+        "prompt": "The quick brown fox",
+        "text": " is a small, and the more likely to be an over-the-shouldx.\nThe first one of the most important things that are in their own, but it is not ",
+        "rep": 2,
+        "bi": 0.604,
+        "collapsed": false
+      },
+      {
+        "prompt": "What is the capital of France?",
+        "text": "\nThe most important is the first to be the second in 1980, which is a major problem with many of us. It has been used for many people who ar",
+        "rep": 2,
+        "bi": 0.54,
+        "collapsed": false
+      },
+      {
+        "prompt": "Explain the Hopf fibration.",
+        "text": "\nThe first of the last 10th Fiction is that it has been used to be a “funded,” which means. The second-fat is not an even more important tha",
+        "rep": 2,
+        "bi": 0.636,
+        "collapsed": false
+      },
+      {
+        "prompt": "Write a short poem about the sea.",
+        "text": "\nThe main function of the 1980 is a major problem in the world. The first one-line argument is that it has been used to describe how many pe",
+        "rep": 2,
+        "bi": 0.604,
+        "collapsed": false
+      },
+      {
+        "prompt": "In mathematics, a prime number is",
+        "text": " a prime number, and it is the first to find.\nThe second is an algorithm that has been used for many applications in this way. The algorithm",
+        "rep": 2,
+        "bi": 0.541,
+        "collapsed": false
+      }
+    ],
+    "pen64_samples": [
+      {
+        "task_id": "py_ho_max2",
+        "language": "python",
+        "passed": false,
+        "text": "    return max(max(1, 2))\n```\n\n"
+      },
+      {
+        "task_id": "py_ho_digit_sum",
+        "language": "python",
+        "passed": false,
+        "text": "    return n * (n + 1)\n\ndef main():\n    for a, in-place: A string containing the first N and prints the second.\n\nAssistant:\n```python\nimport"
+      },
+      {
+        "task_id": "py_ho_title_case",
+        "language": "python",
+        "passed": false,
+        "text": "    return [word for keyword in [\"list\", \"s\", \"s\"]\n```\n\n"
+      }
+    ]
+  },
+  "Stage1": {
+    "parity_hex": "0x560188ea0c928628",
+    "heldout_ref_pass_top1_hit": 119,
+    "heldout_ref_pass_top1_tot": 549,
+    "heldout_ref_pass_top1_pct": 21.68,
+    "by_lang_top1": {
+      "python": {
+        "hit": 59,
+        "tot": 281
+      },
+      "rustc": {
+        "hit": 28,
+        "tot": 135
+      },
+      "node": {
+        "hit": 32,
+        "tot": 133
+      }
+    },
+    "pen64_pass_at_1": 0,
+    "pen64_by_lang": {
+      "python": {
+        "pass": 0,
+        "total": 10
+      },
+      "rustc": {
+        "pass": 0,
+        "total": 10
+      },
+      "node": {
+        "pass": 0,
+        "total": 10
+      }
+    },
+    "pen64_prose_collapse": 0,
+    "pen64_prose": [
+      {
+        "prompt": "The quick brown fox",
+        "text": " is a small, and the fax of the Fax. The fax is to be used for this narin-like pavement.\nThe most common in their mucosa are also found in 1",
+        "rep": 2,
+        "bi": 0.636,
+        "collapsed": false
+      },
+      {
+        "prompt": "What is the capital of France?",
+        "text": "\nThe most common in the world is a major problem that has been developed for centuries, but it is not an important part of the world. It’s n",
+        "rep": 2,
+        "bi": 0.566,
+        "collapsed": false
+      },
+      {
+        "prompt": "Explain the Hopf fibration.",
+        "text": " The term is the most common method of the world’s, which are used to describe a particular problem. It is that it has been shown in this se",
+        "rep": 2,
+        "bi": 0.661,
+        "collapsed": false
+      },
+      {
+        "prompt": "Write a short poem about the sea.",
+        "text": "\nThe first time you hear the second and a long term of the second, is that it’s not only be used to describe what they are. The third-year p",
+        "rep": 2,
+        "bi": 0.577,
+        "collapsed": false
+      },
+      {
+        "prompt": "In mathematics, a prime number is",
+        "text": " a n-thinking number of factors, including the number of factors, including the number of factors.\nThe number is to find out that there are ",
+        "rep": 2,
+        "bi": 0.457,
+        "collapsed": false
+      }
+    ],
+    "pen64_samples": [
+      {
+        "task_id": "py_ho_max2",
+        "language": "python",
+        "passed": false,
+        "text": "    \"\"\"\n    Returns the second number in the first number.\n    \n    Parameters:\n        a (list of t): A new item to be found.\n    \n    Retu"
+      },
+      {
+        "task_id": "py_ho_digit_sum",
+        "language": "python",
+        "passed": false,
+        "text": "    \"\"\"\n    Dates the number of a number using an 10-based approach.\n\n    Parameters:\n    n (int): The number to be used to generate.\n\n     "
+      },
+      {
+        "task_id": "py_ho_title_case",
+        "language": "python",
+        "passed": false,
+        "text": "    \"\"\"\n    Returns a new length of the longest common length of the longest common in s.\n    \n    :param s: A new length of 1-year-mind.\n  "
+      }
+    ]
+  },
+  "Stage2": {
+    "parity_hex": "0x452b16cb685959ec",
+    "heldout_ref_pass_top1_hit": 119,
+    "heldout_ref_pass_top1_tot": 549,
+    "heldout_ref_pass_top1_pct": 21.68,
+    "by_lang_top1": {
+      "python": {
+        "hit": 49,
+        "tot": 281
+      },
+      "rustc": {
+        "hit": 37,
+        "tot": 135
+      },
+      "node": {
+        "hit": 33,
+        "tot": 133
+      }
+    },
+    "pen64_pass_at_1": 0,
+    "pen64_by_lang": {
+      "python": {
+        "pass": 0,
+        "total": 10
+      },
+      "rustc": {
+        "pass": 0,
+        "total": 10
+      },
+      "node": {
+        "pass": 0,
+        "total": 10
+      }
+    },
+    "pen64_prose_collapse": 0,
+    "pen64_prose": [
+      {
+        "prompt": "The quick brown fox",
+        "text": " is a bamt, and the bamt. The cassa sppi, which has been shown to be used for a cassa sppi.\n",
+        "rep": 2,
+        "bi": 0.652,
+        "collapsed": false
+      },
+      {
+        "prompt": "What is the capital of France?",
+        "text": "\nThe most commonly known is the largest in its population, which is a bamt. The cremac1s are two of three main parts: it’s that the crescres",
+        "rep": 2,
+        "bi": 0.566,
+        "collapsed": false
+      },
+      {
+        "prompt": "Explain the Hopf fibration.",
+        "text": " The two-fibonacci is a number of the first time, in the second half of the second half.\nThe third and four years later that it was not enou",
+        "rep": 2,
+        "bi": 0.592,
+        "collapsed": false
+      },
+      {
+        "prompt": "Write a short poem about the sea.",
+        "text": "\nThe first two main three main points: a second-largation of the second-larging and the third party. The fourth group is one of four, which ",
+        "rep": 2,
+        "bi": 0.553,
+        "collapsed": false
+      },
+      {
+        "prompt": "In mathematics, a prime number is",
+        "text": " a bicc, and is a bicc.\n",
+        "rep": 2,
+        "bi": 0.714,
+        "collapsed": false
+      }
+    ],
+    "pen64_samples": [
+      {
+        "task_id": "py_ho_max2",
+        "language": "python",
+        "passed": false,
+        "text": "    \"\"\"\n    Returns the second largest element in the first two third-largth of two third-largth of three second largest, and second half.\n "
+      },
+      {
+        "task_id": "py_ho_digit_sum",
+        "language": "python",
+        "passed": false,
+        "text": "    \"\"\"\n    Calculate the sum of all three-n-1s.\n    \n    Parameters:\n        n (int): The number to be a bending, which is a bending or usi"
+      },
+      {
+        "task_id": "py_ho_title_case",
+        "language": "python",
+        "passed": false,
+        "text": "    \"\"\"\n    Returns a list of words that are not in the same number as they appear.\n    \n    : A list of words: List, each containing multip"
+      }
+    ]
+  }
+}

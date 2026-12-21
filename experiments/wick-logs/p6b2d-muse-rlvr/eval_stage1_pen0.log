@@ -1,0 +1,9 @@
+[P4C-EVAL] model=P6B2D-RLVR-Stage1.uor-lut parity=0x560188ea0c928628 pass@1=0/30 (0%) | collapse=4/5 | 22.24s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> " is a small, and the fax is a fax, and the fax is a fax, and the fax is a fax, and the fax" (rep=2, bi=0.202)
+  [PROSE COLLAPSE] "What is the capital of France?" -> "\nThe most common in the world is the most common in the world. It is the most common in th" (rep=2, bi=0.155)
+  [PROSE OK] "Explain the Hopf fibration." -> " The term is the term that describes the term of the period. The term is the term that the" (rep=1, bi=0.25)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> "\nThe first time you hear the second time you hear the second time you hear the second time" (rep=1, bi=0.124)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " a n-thinking number of factors, including the number of factors, including the number of " (rep=1, bi=0.153)

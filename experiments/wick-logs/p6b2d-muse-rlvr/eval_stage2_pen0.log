@@ -1,0 +1,9 @@
+[P4C-EVAL] model=P6B2D-RLVR-Stage2.uor-lut parity=0x452b16cb685959ec pass@1=0/30 (0%) | collapse=4/5 | 18.03s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> " is a bamt, and the bamt, the bamt, the bamt, the bamt, the bamt, the bamt, the bamt, the " (rep=1, bi=0.175)
+  [PROSE COLLAPSE] "What is the capital of France?" -> "\nThe most commonly known is the most commonly used in the most commonly known is the most " (rep=2, bi=0.148)
+  [PROSE OK] "Explain the Hopf fibration." -> " The two-fibonacci is a number of the two-fibonacci sequence up to the two-fibonacci seque" (rep=2, bi=0.331)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> "\nThe first two main three main three main three main three main three main three main thre" (rep=2, bi=0.087)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " a bicc, and is a bicc, which is a bicc, and a bicc, and a bicc, and a bicc, and a bicc, a" (rep=2, bi=0.196)
