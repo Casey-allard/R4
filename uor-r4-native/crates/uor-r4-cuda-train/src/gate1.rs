@@ -145,6 +145,8 @@ pub struct Gate1Config {
     pub mem_mode: u8,
     /// Stage 3 ablation: override tier.num_blocks (for equal-FLOP flat baselines F8 / F9).
     pub num_blocks_override: Option<usize>,
+    /// Option A (P6-B5A): override default_v5_shared_inter(&cfg) (multiple of 64, <= 4096).
+    pub shared_inter_override: Option<usize>,
     /// Stage 3A: spatial causal threshold gate after `stage3a_split_block` blocks (0 = off).
     pub stage3a_split_block: usize,
     pub stage3a_target_frac: f32,
@@ -246,6 +248,7 @@ pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
         v10_run: None,
         v10_data: None,
         num_blocks_override: None,
+        shared_inter_override: None,
         stage3a_split_block: 0,
         stage3a_target_frac: 1.0,
         stage3a_random: false,
@@ -2294,6 +2297,7 @@ fn download_model_from_gpu(
             let mut h = UorlV2Header::from_config(&cfg, train_steps, val_bpb_x1000, parity_checksum);
             h.sh_modes = shm as u32;
             h.ro_dim = ro_dim as u32;
+            h.shared_inter = s_inter as u32;
             h
         },
         embed_q8,
@@ -3853,6 +3857,7 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         w_sh_out_init_q10: 2048,
         mem_mode: 10,
         num_blocks_override: Some(2),
+        shared_inter_override: None,
         stage3a_split_block: 0,
         stage3a_target_frac: 1.0,
         stage3a_random: false,
@@ -4236,7 +4241,10 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     }
     let d = cfg.d_model;
     let inter = cfg.expert_inter;
-    let s_inter = default_v5_shared_inter(&cfg);
+    let s_inter = gcfg.shared_inter_override.unwrap_or_else(|| default_v5_shared_inter(&cfg));
+    if s_inter > 4096 || (s_inter > 0 && s_inter % 64 != 0) {
+        return Err(format!("--shared-inter must be a multiple of 64 in 64..=4096 (got {s_inter})").into());
+    }
     let ro_dim = if gcfg.direct_readout { d } else { default_v5_ro_dim(&cfg) };
     let direct_readout = gcfg.direct_readout;
     if direct_readout && (ro_dim != d || d % 64 != 0) {
@@ -4784,6 +4792,13 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 blk.w_gate = TernaryBitPlaneMatrix::new_deterministic(eff_ne_skel, d, 0x240 ^ (bi as u64));
             }
         }
+        if skeleton.header.shared_inter as usize != s_inter {
+            skeleton.header.shared_inter = s_inter as u32;
+            for (bi, blk) in skeleton.blocks.iter_mut().enumerate() {
+                blk.shared_up = TernaryBitPlaneMatrix::new_deterministic(s_inter, d, 0x5147_0100u64 ^ (bi as u64));
+                blk.shared_down = TernaryBitPlaneMatrix::new_deterministic(d, s_inter, 0x5147_0200u64 ^ (bi as u64));
+            }
+        }
         if resume_s3_primary.is_some() {
             let qk_dim_skel = nh * kernels.shm;
             for (bi, blk) in skeleton.blocks.iter_mut().enumerate() {
@@ -4891,6 +4906,17 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         (loaded, ps)
     } else {
         let mut m = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008);
+        if m.header.shared_inter as usize != s_inter {
+            m.header.shared_inter = s_inter as u32;
+            for (bi, blk) in m.blocks.iter_mut().enumerate() {
+                let mut su = TernaryBitPlaneMatrix::new_deterministic(s_inter, d, 0x5147_0100u64 ^ (bi as u64));
+                su.row_scale_q15.fill(128);
+                blk.shared_up = su;
+                let mut sd = TernaryBitPlaneMatrix::new_deterministic(d, s_inter, 0x5147_0200u64 ^ (bi as u64));
+                sd.row_scale_q15.fill(128);
+                blk.shared_down = sd;
+            }
+        }
         if direct_readout {
             m.header.ro_dim = ro_dim as u32;
             m.direct_readout = true;
@@ -4960,14 +4986,87 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         let mut wq_sc_sum = 0.0f64;
         let mut blk_shs = Vec::with_capacity(nb);
         for (bi, blk) in init_model.blocks.iter_mut().enumerate() {
-            let m = bi % 10;
-            let sh_up_f = read_f32_file_exact(&bp.join(format!("blk{m}_shared_up.f32")), s_inter * d)?;
-            let (m_su, sh_su) =
-                quantize_f32_to_ternary_with_shadow(&sh_up_f, s_inter, d, 128.0, 256);
+            let m = if nb <= 10 { bi } else { (bi * 9) / (nb - 1) };
+            let sh_up_path = bp.join(format!("blk{m}_shared_up.f32"));
+            let sh_dn_path = bp.join(format!("blk{m}_shared_down.f32"));
+            let sh_up_bytes = std::fs::metadata(&sh_up_path)?.len() as usize;
+            let (m_su, sh_su, m_sd, sh_sd) = if sh_up_bytes == s_inter * d * 4 {
+                let sh_up_f = read_f32_file_exact(&sh_up_path, s_inter * d)?;
+                let (m_su, sh_su) =
+                    quantize_f32_to_ternary_with_shadow(&sh_up_f, s_inter, d, 128.0, 256);
+                let sh_dn_f = read_f32_file_exact(&sh_dn_path, d * s_inter)?;
+                let (m_sd, sh_sd) =
+                    quantize_f32_to_ternary_with_shadow(&sh_dn_f, d, s_inter, 20.0, 192);
+                (m_su, sh_su, m_sd, sh_sd)
+            } else if s_inter > 512 && sh_up_bytes == 512 * d * 4 {
+                let base_up = read_f32_file_exact(&sh_up_path, 512 * d)?;
+                let base_dn = read_f32_file_exact(&sh_dn_path, d * 512)?;
+                let (m_su_base, sh_su_base) =
+                    quantize_f32_to_ternary_with_shadow(&base_up, 512, d, 128.0, 256);
+                let base_up_rms = (base_up.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>()
+                    / (base_up.len().max(1) as f64))
+                    .sqrt() as f32;
+                let extra_rows = s_inter - 512;
+                let extra_m = TernaryBitPlaneMatrix::new_deterministic(
+                    extra_rows,
+                    d,
+                    0x5147_5749u64 ^ (bi as u64),
+                );
+                let mut extra_up = bitplane_to_shadow_f32(&extra_m);
+                normalize_rms_inplace(&mut extra_up, base_up_rms.max(1e-4));
+                let (m_su_ext, sh_su_ext) =
+                    quantize_f32_to_ternary_with_shadow(&extra_up, extra_rows, d, 128.0, 256);
+                let mut m_su_pos = Vec::with_capacity(s_inter * wpr_d);
+                m_su_pos.extend_from_slice(&m_su_base.pos_bits);
+                m_su_pos.extend_from_slice(&m_su_ext.pos_bits);
+                let mut m_su_neg = Vec::with_capacity(s_inter * wpr_d);
+                m_su_neg.extend_from_slice(&m_su_base.neg_bits);
+                m_su_neg.extend_from_slice(&m_su_ext.neg_bits);
+                let mut m_su_sc = Vec::with_capacity(s_inter);
+                m_su_sc.extend_from_slice(&m_su_base.row_scale_q15);
+                m_su_sc.extend_from_slice(&m_su_ext.row_scale_q15);
+                let m_su = TernaryBitPlaneMatrix {
+                    rows: s_inter,
+                    cols: d,
+                    words_per_row: wpr_d,
+                    pos_bits: m_su_pos,
+                    neg_bits: m_su_neg,
+                    row_scale_q15: m_su_sc,
+                };
+                let mut sh_su = Vec::with_capacity(s_inter * d);
+                sh_su.extend_from_slice(&sh_su_base);
+                sh_su.extend_from_slice(&sh_su_ext);
+
+                // Quantize base_dn[d, 512] first for exact 1.0x scale preservation, then zero-pad cols 512..s_inter.
+                let (m_sd_base, sh_sd_base) =
+                    quantize_f32_to_ternary_with_shadow(&base_dn, d, 512, 20.0, 192);
+                let wpr_sh = s_inter / 64;
+                let wpr_base = 512 / 64;
+                let mut m_sd_pos = vec![0u64; d * wpr_sh];
+                let mut m_sd_neg = vec![0u64; d * wpr_sh];
+                let mut sh_sd = vec![0.0f32; d * s_inter];
+                for r in 0..d {
+                    m_sd_pos[r * wpr_sh..r * wpr_sh + wpr_base]
+                        .copy_from_slice(&m_sd_base.pos_bits[r * wpr_base..(r + 1) * wpr_base]);
+                    m_sd_neg[r * wpr_sh..r * wpr_sh + wpr_base]
+                        .copy_from_slice(&m_sd_base.neg_bits[r * wpr_base..(r + 1) * wpr_base]);
+                    sh_sd[r * s_inter..r * s_inter + 512]
+                        .copy_from_slice(&sh_sd_base[r * 512..(r + 1) * 512]);
+                }
+                let m_sd = TernaryBitPlaneMatrix {
+                    rows: d,
+                    cols: s_inter,
+                    words_per_row: wpr_sh,
+                    pos_bits: m_sd_pos,
+                    neg_bits: m_sd_neg,
+                    row_scale_q15: m_sd_base.row_scale_q15,
+                };
+                println!("[TRANSPLANT-QWEN4-GROW] blk{bi}<-m{m}: shared_inter 512->{s_inter} (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms={:.4})", base_up_rms);
+                (m_su, sh_su, m_sd, sh_sd)
+            } else {
+                return Err(format!("Unexpected shared_up byte size {sh_up_bytes} for s_inter={s_inter} d={d}").into());
+            };
             blk.shared_up = m_su;
-            let sh_dn_f = read_f32_file_exact(&bp.join(format!("blk{m}_shared_down.f32")), d * s_inter)?;
-            let (m_sd, sh_sd) =
-                quantize_f32_to_ternary_with_shadow(&sh_dn_f, d, s_inter, 20.0, 192);
             blk.shared_down = m_sd;
             let wk_f = read_f32_file_exact(&bp.join(format!("blk{m}_wk.f32")), qk_dim * d)?;
             let (m_wk, sh_wk) =
@@ -5391,7 +5490,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             let mut d_tmp_qsh = drv.alloc_zeros::<f32>(if gcfg.opt_low_state { up_q_len.max(dn_q_len) } else { 1 })?;
             for (bi, blk) in init_model.blocks.iter().enumerate() {
                 let (up_sh, dn_sh) = if let Some(ref bdir) = gcfg.init_qwen4_bundle {
-                    let m = bi % 10;
+                    let m = if nb <= 10 { bi } else { (bi * 9) / (nb - 1) };
                     let bp = std::path::Path::new(bdir);
                     let mut u = read_f32_file_exact(&bp.join(format!("blk{m}_exp_up.f32")), eff_ne * eff_inter * d)?;
                     let mut dn = read_f32_file_exact(&bp.join(format!("blk{m}_exp_down.f32")), eff_ne * d * eff_inter)?;
@@ -5604,7 +5703,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             let mut ub4 = UorAddr4Block::alloc(&drv, eff_ne, eff_inter, d, ua4_tbl.k_tiles, gcfg.opt_low_state)?;
             if gcfg.opt_low_state {
                 let (up_sh, dn_sh) = if let Some(ref bdir) = gcfg.init_qwen4_bundle {
-                    let m = bi % 10;
+                    let m = if nb <= 10 { bi } else { (bi * 9) / (nb - 1) };
                     let bp = std::path::Path::new(bdir);
                     let mut u = read_f32_file_exact(&bp.join(format!("blk{m}_exp_up.f32")), eff_ne * eff_inter * d)?;
                     let mut dn = read_f32_file_exact(&bp.join(format!("blk{m}_exp_down.f32")), eff_ne * d * eff_inter)?;
@@ -5764,9 +5863,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     if b1 && (inter > 256 || d > 2048) {
         return Err(format!("the expert backward needs expert_inter <= 256 and d_model <= 2048 (inter={inter} d={d})").into());
     }
-    // The input-gradient kernels hold d_model <= 2048 and shared_inter <= 512 in shared memory.
-    if s_inter > 512 || d > 2048 {
-        return Err(format!("the input-gradient kernels need shared_inter <= 512 and d_model <= 2048 (s_inter={s_inter} d={d})").into());
+    // Legacy non-TC input-gradient kernels hold d_model <= 2048 and shared_inter <= 512 in shared memory.
+    if (s_inter > 512 && !gcfg.tc_trunk) || d > 2048 {
+        return Err(format!("the input-gradient kernels need shared_inter <= 512 (or --tc-trunk) and d_model <= 2048 (s_inter={s_inter} d={d})").into());
     }
     if b1 && ne > 256 {
         return Err(format!("the expert route buckets support at most 256 experts ({ne})").into());
@@ -12673,6 +12772,7 @@ pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         w_sh_out_init_q10: 2048,
         mem_mode: 10,
         num_blocks_override: Some(2),
+        shared_inter_override: None,
         stage3a_split_block: 0,
         stage3a_target_frac: 1.0,
         stage3a_random: false,

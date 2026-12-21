@@ -6111,8 +6111,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void moe_2i2i_combine_fwd_kernel
     const int wpr_sh = s_inter >> 6;
     __shared__ uint64_t s_ap[96];
     __shared__ uint64_t s_an[96];
-    __shared__ int32_t s_hid[512];
-    __shared__ uint64_t s_hp[48];
+    __shared__ int32_t s_hid[4096];
+    __shared__ uint64_t s_hp[192];
     __shared__ int32_t s_exp_out[2048];
 
     const int total_ap = 3 * wpr_d;

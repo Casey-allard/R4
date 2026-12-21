@@ -585,6 +585,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut v10_run: Option<String> = None;
     let mut v10_data: Option<String> = None;
     let mut num_blocks_override: Option<usize> = None;
+    let mut shared_inter_override: Option<usize> = None;
     let mut stage3a_split_block: usize = 0;
     let mut stage3a_target_frac: f32 = 1.0 / 3.0;
     let mut stage3a_random: bool = false;
@@ -881,6 +882,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--num-blocks" if i + 1 < args.len() => {
                 num_blocks_override = Some(args[i + 1].parse().expect("--num-blocks takes an integer"));
+                i += 2;
+            }
+            "--shared-inter" if i + 1 < args.len() => {
+                shared_inter_override = Some(args[i + 1].parse().expect("--shared-inter takes an integer"));
                 i += 2;
             }
             "--stage3a-split-block" if i + 1 < args.len() => {
@@ -1354,6 +1359,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mid_norm_penalty = 4.0;
         conv_gain_max = 1.20;
         direct_readout = loaded.base.direct_readout;
+        shared_inter_override = Some(h.shared_inter as usize);
         if cfg.d_model >= 2048 {
             if clip_norm <= 0.0 {
                 clip_norm = 1.0;
@@ -1526,6 +1532,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             v10_run,
             v10_data,
             num_blocks_override,
+            shared_inter_override,
             stage3a_split_block,
             stage3a_target_frac,
             stage3a_random,

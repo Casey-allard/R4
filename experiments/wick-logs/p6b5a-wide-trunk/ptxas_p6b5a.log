@@ -1,0 +1,5 @@
+ptxas info    : Compiling entry function 'moe_2i2i_combine_fwd_kernel' for 'sm_89'
+ptxas info    : Function properties for moe_2i2i_combine_fwd_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 68 registers, used 1 barriers, 27648 bytes smem, 460 bytes cmem[0]
+ptxas info    : Compile time = 14.377 ms
