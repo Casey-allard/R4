@@ -30,7 +30,7 @@ Every agent, new conversation, subagent, or automated workflow operating in this
 
 ---
 
-## 3. The 7 Non-Negotiable Operating Laws
+## 3. The 8 Non-Negotiable Operating Laws
 
 1. **Anti-Proxy / No-Silent-Kill Law:** NO agent may declare any North Star pillar "closed", "falsified", or "ruled out". Only **Casey** can retire a pillar or lower a target. Every experiment MUST declare `NATIVE` vs `PROXY (CANNOT FALSIFY PILLAR)`. A failed proxy or implementation variant retires ONLY that specific variant — the pillar stays `REQUIRED / OPEN`. *(Note: `stage2b-hopf2i` and `stage2c-lie-holonomy` were PROXY variants only and did NOT falsify Pillars 2, 3, or 5.)*
 2. **Never Assume, Never Rush, Never Guess, Always Check:** Verify exact file paths, line numbers, git commits, and logs before citing or acting; strictly separate `VERIFIED` from `PLANNED`.
@@ -46,6 +46,8 @@ Every agent, new conversation, subagent, or automated workflow operating in this
    - Always push verified commits to `origin/main` promptly — never leave completed work stranded locally.
    - Always update `docs/uor-r4-complete-roadmap.md` (and `README.md` / `docs/uor-r4-architecture-diagram.md` when milestones shift) in the same commit or immediately after any milestone lands.
    - Never stage or commit `package-lock.json` or `uor-r4-native/target/`.
+8. **Zero-Python Engineering Policy (Rust / CUDA / TypeScript Only):**
+   - NEVER author new `.py` scripts for R4 tooling, data/rollout builders, verifiers, or `wick` harnesses. Write all native/host tooling in **Rust** (inside `uor-r4-native`), GPU kernels in **CUDA C++**, and browser/Node harnesses in **TypeScript** (with minimal POSIX bash launchers). *(Running `python3` strictly as an external target interpreter inside multi-language coding benchmarks that grade model-generated Python/Rust/JS code is permitted; never use Python for R4's own tooling.)*
 
 ---
 

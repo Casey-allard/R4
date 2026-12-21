@@ -230,6 +230,11 @@ pub struct P13Kernels {
     pub teacher_logprob_topk: CUfunction,
     pub mtp_draft_fwd: CUfunction,
     pub rlvr_adv_readout_bwd: CUfunction,
+    pub bmma_int4_proj_fwd: CUfunction,
+    pub bmma_shared_up_fwd: CUfunction,
+    pub pack_uint4_hidden: CUfunction,
+    pub bmma_shared_dn_combine_fwd: CUfunction,
+    pub grad_sumsq_fused: CUfunction,
 }
 
 impl P13Kernels {
@@ -336,6 +341,11 @@ impl P13Kernels {
             teacher_logprob_topk: drv.get_function(m, "teacher_logprob_topk_kernel")?,
             mtp_draft_fwd: drv.get_function(m, "mtp_draft_fwd_kernel")?,
             rlvr_adv_readout_bwd: drv.get_function(m, "rlvr_adv_readout_bwd_kernel")?,
+            bmma_int4_proj_fwd: drv.get_function(m, "bmma_int4_proj_fwd_kernel")?,
+            bmma_shared_up_fwd: drv.get_function(m, "bmma_shared_up_fwd_kernel")?,
+            pack_uint4_hidden: drv.get_function(m, "pack_uint4_hidden_kernel")?,
+            bmma_shared_dn_combine_fwd: drv.get_function(m, "bmma_shared_dn_combine_fwd_kernel")?,
+            grad_sumsq_fused: drv.get_function(m, "grad_sumsq_fused_kernel")?,
         })
     }
 }
@@ -5086,6 +5096,8 @@ pub unsafe fn launch_uor_addr_init_matrix(
 /// Shared `4x4 B_4` (`384`-sym, `1.125 bpw`) GPU permutation tables for `--uor-addr-tile4`.
 pub struct UorAddr4Tables<'a> {
     pub b4_perm: DeviceBuf<'a, u8>,
+    pub d_cb_changed: DeviceBuf<'a, u32>,
+    pub d_dirty_exp: DeviceBuf<'a, u8>,
     pub k_tiles: usize,
 }
 
@@ -5099,6 +5111,8 @@ impl<'a> UorAddr4Tables<'a> {
         }
         Ok(Self {
             b4_perm: drv.htod_copy(&perm_flat)?,
+            d_cb_changed: drv.alloc_zeros::<u32>(1)?,
+            d_dirty_exp: drv.alloc_zeros::<u8>(256)?,
             k_tiles: k_tiles.clamp(1, DEFAULT_TILE4_CODEBOOK_K),
         })
     }
@@ -5242,6 +5256,8 @@ pub unsafe fn launch_uor_addr4_init_lowstate_matrix(
     let mut cp = [d_tmp_sh.as_param(), w_q15.as_param(), arg_ptr(&mut elems_i64)];
     drv.launch(pk.f32_to_q15, (elems.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp)?;
 
+    let null_ptr: CUdeviceptr = 0;
+    let mut spe_zero = 0i32;
     let num_slots = (rows / 4) * (cols / 4);
     let mut qp = [
         w_q15.as_param(),
@@ -5258,6 +5274,9 @@ pub unsafe fn launch_uor_addr4_init_lowstate_matrix(
         arg_ptr(&mut n_i),
         arg_ptr(&mut k_i),
         arg_ptr(&mut kt_i),
+        null_param(&null_ptr),
+        null_param(&null_ptr),
+        arg_ptr(&mut spe_zero),
     ];
     drv.launch(pk.uor_addr4_quantize_expand_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
@@ -5314,6 +5333,25 @@ pub unsafe fn launch_uor_addr4_commit_lowstate_matrix(
     ];
     drv.launch(pk.uor_addr4_cb_bwd_accum, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut bp)?;
 
+    let eff_opt_rows = ((rows * cols) / opt_cols).min(opt_rows);
+    let (rows_per_exp, slots_per_exp) = if rows == eff_opt_rows && rows % 240 == 0 {
+        let rpe = rows / 240;
+        let spe = (rpe / 4) * (cols / 4);
+        if rpe >= 4 && rpe % 4 == 0 && cols % 4 == 0 && spe > 0 && spe % 256 == 0 {
+            (rpe, spe)
+        } else {
+            (0usize, 0usize)
+        }
+    } else {
+        (0usize, 0usize)
+    };
+    let use_dirty = rows_per_exp > 0 && slots_per_exp > 0;
+    if use_dirty {
+        drv.zero_buf(&mut tbl.d_cb_changed)?;
+        drv.zero_buf(&mut tbl.d_dirty_exp)?;
+    }
+    let null_ptr: CUdeviceptr = 0;
+
     let (mut lr_c, mut it_c, mut b1_c, mut b2_c, mut cbm_c, mut cbw_c) = (lr, inv_tokens, bc1_inv, bc2_inv, cb_lr_mult, cb_wd);
     let mut cp = [
         cb_f32.as_param(),
@@ -5330,11 +5368,13 @@ pub unsafe fn launch_uor_addr4_commit_lowstate_matrix(
         arg_ptr(&mut cbm_c),
         arg_ptr(&mut cbw_c),
         arg_ptr(&mut kt_i),
+        if use_dirty { tbl.d_cb_changed.as_param() } else { null_param(&null_ptr) },
     ];
     drv.launch(pk.uor_addr4_cb_adamw_commit, (tbl.k_tiles as u32, 1, 1), (16, 1, 1), 0, &mut cp)?;
 
-    let eff_opt_rows = ((rows * cols) / opt_cols).min(opt_rows);
     let (mut or_i, mut oc_i) = (eff_opt_rows as i32, opt_cols as i32);
+    let mut rpe_i = rows_per_exp as i32;
+    let mut spe_i = slots_per_exp as i32;
     let (mut lr_w, mut it_w, mut wd_w, mut b1_w, mut b2_w, mut max_w) = (lr, inv_tokens, weight_decay, bc1_inv, bc2_inv, 0.75f32);
     let mut wp = [
         w_q15.as_param(),
@@ -5350,10 +5390,11 @@ pub unsafe fn launch_uor_addr4_commit_lowstate_matrix(
         arg_ptr(&mut b1_w),
         arg_ptr(&mut b2_w),
         arg_ptr(&mut max_w),
+        if use_dirty { tbl.d_dirty_exp.as_param() } else { null_param(&null_ptr) },
+        arg_ptr(&mut rpe_i),
     ];
     drv.launch(pk.lowstate_adamw_row_update, (eff_opt_rows as u32, 1, 1), (256, 1, 1), 0, &mut wp)?;
 
-    let null_ptr: CUdeviceptr = 0;
     let rec_p = d_recon_opt.map(|b| b.as_param()).unwrap_or_else(|| null_param(&null_ptr));
     let mut qp = [
         w_q15.as_param(),
@@ -5370,6 +5411,9 @@ pub unsafe fn launch_uor_addr4_commit_lowstate_matrix(
         arg_ptr(&mut n_i),
         arg_ptr(&mut k_i),
         arg_ptr(&mut kt_i),
+        if use_dirty { tbl.d_cb_changed.as_param() } else { null_param(&null_ptr) },
+        if use_dirty { tbl.d_dirty_exp.as_param() } else { null_param(&null_ptr) },
+        arg_ptr(&mut spe_i),
     ];
     drv.launch(pk.uor_addr4_quantize_expand_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
@@ -5408,6 +5452,8 @@ pub unsafe fn launch_uor_addr4_init_matrix(
     ];
     drv.launch(pk.uor_addr4_init_cb, (tbl.k_tiles as u32, 1, 1), (16, 1, 1), 0, &mut ip)?;
 
+    let null_ptr: CUdeviceptr = 0;
+    let mut spe_zero = 0i32;
     let num_slots = (rows / 4) * (cols / 4);
     let mut qp = [
         w_shadow.as_param(),
@@ -5424,6 +5470,9 @@ pub unsafe fn launch_uor_addr4_init_matrix(
         arg_ptr(&mut n_i),
         arg_ptr(&mut k_i),
         arg_ptr(&mut kt_i),
+        null_param(&null_ptr),
+        null_param(&null_ptr),
+        arg_ptr(&mut spe_zero),
     ];
     drv.launch(pk.uor_addr4_quantize_expand, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
@@ -5616,6 +5665,8 @@ pub unsafe fn launch_uor_addr4_commit_matrix(
     ];
     drv.launch(pk.uor_addr4_cb_bwd_accum, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut bp)?;
 
+    let null_ptr: CUdeviceptr = 0;
+    let mut spe_zero = 0i32;
     let (mut lr_c, mut it_c, mut b1_c, mut b2_c, mut cbm_c, mut cbw_c) = (lr, inv_tokens, bc1_inv, bc2_inv, cb_lr_mult, cb_wd);
     let mut cp = [
         cb_f32.as_param(),
@@ -5632,6 +5683,7 @@ pub unsafe fn launch_uor_addr4_commit_matrix(
         arg_ptr(&mut cbm_c),
         arg_ptr(&mut cbw_c),
         arg_ptr(&mut kt_i),
+        null_param(&null_ptr),
     ];
     drv.launch(pk.uor_addr4_cb_adamw_commit, (tbl.k_tiles as u32, 1, 1), (16, 1, 1), 0, &mut cp)?;
 
@@ -5651,7 +5703,6 @@ pub unsafe fn launch_uor_addr4_commit_matrix(
     ];
     drv.launch(pk.uor_addr_adamw_update, (rows as u32, 1, 1), (256, 1, 1), 0, &mut wp)?;
 
-    let null_ptr: CUdeviceptr = 0;
     let rec_p = d_recon_opt.map(|b| b.as_param()).unwrap_or_else(|| null_param(&null_ptr));
     let mut qp = [
         w_shadow.as_param(),
@@ -5668,6 +5719,9 @@ pub unsafe fn launch_uor_addr4_commit_matrix(
         arg_ptr(&mut n_i),
         arg_ptr(&mut k_i),
         arg_ptr(&mut kt_i),
+        null_param(&null_ptr),
+        null_param(&null_ptr),
+        arg_ptr(&mut spe_zero),
     ];
     drv.launch(pk.uor_addr4_quantize_expand, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
@@ -5887,16 +5941,19 @@ pub struct MoE2I2IScratch<'a> {
     pub u_raw_i64: DeviceBuf<'a, i64>,
     pub d_weights: DeviceBuf<'a, f32>,
     pub dw_scores: DeviceBuf<'a, f32>,
+    pub sh_hp: DeviceBuf<'a, u64>,
 }
 
 impl<'a> MoE2I2IScratch<'a> {
-    pub fn alloc(drv: &'a CudaDriver, n_tok: usize) -> Result<Self, String> {
+    pub fn alloc(drv: &'a CudaDriver, n_tok: usize, s_inter: usize) -> Result<Self, String> {
         let n_slots = n_tok * MOE_2I2I_ACTIVE_K;
         let n_routes = n_slots * 2;
+        let wpr_sh = (s_inter / 64).max(1);
         Ok(Self {
             u_raw_i64: drv.alloc_zeros::<i64>(n_routes * MOE_2I2I_MICRO_INTER)?,
             d_weights: drv.alloc_zeros::<f32>(n_slots)?,
             dw_scores: drv.alloc_zeros::<f32>(n_slots)?,
+            sh_hp: drv.alloc_zeros::<u64>(n_tok * 3 * wpr_sh)?,
         })
     }
 }
@@ -7445,11 +7502,13 @@ pub fn run_verify_p2b() -> Result<(), Box<dyn std::error::Error>> {
         let mut d_ci8 = drv.alloc_zeros::<i8>(n_el)?;
         let mut d_col = drv.alloc_zeros::<i32>(k_tiles * 4)?;
         let mut d_inv = drv.alloc_zeros::<f32>(k_tiles)?;
+        let null_ptr: CUdeviceptr = 0;
         let (mut lra, mut ita, mut b1a, mut b2a, mut lma, mut wda, mut kta) = (lr, inv_tok, bc1, bc2, cb_lr_mult, cb_wd, k_tiles as i32);
         let mut cp = [
             d_cbf.as_param(), d_cbm.as_param(), d_cbv.as_param(), d_dcb.as_param(),
             d_ci8.as_param(), d_col.as_param(), d_inv.as_param(),
             arg_ptr(&mut lra), arg_ptr(&mut ita), arg_ptr(&mut b1a), arg_ptr(&mut b2a), arg_ptr(&mut lma), arg_ptr(&mut wda), arg_ptr(&mut kta),
+            null_param(&null_ptr),
         ];
         unsafe { drv.launch(pk.uor_addr4_cb_adamw_commit, (k_tiles as u32, 1, 1), (16, 1, 1), 0, &mut cp)?; }
         drv.synchronize()?;
@@ -8028,12 +8087,15 @@ pub fn run_verify_p2c() -> Result<(), Box<dyn std::error::Error>> {
             let mut d_ms = drv.htod_copy(&m_scale)?;
             let mut d_vr = drv.htod_copy(&v_row)?;
             let mut d_g = drv.htod_copy(&grad)?;
+            let null_ptr: CUdeviceptr = 0;
+            let mut rpe_zero = 0i32;
             let (mut ri, mut ci, mut lri, mut iti, mut wdi, mut b1i, mut b2i, mut mwi) =
                 (rows as i32, cols as i32, lr, inv_t, wd, b1, b2, max_w);
             let mut p = [
                 d_w.as_param(), d_m.as_param(), d_ms.as_param(), d_vr.as_param(), d_g.as_param(),
                 arg_ptr(&mut ri), arg_ptr(&mut ci), arg_ptr(&mut lri), arg_ptr(&mut iti), arg_ptr(&mut wdi),
                 arg_ptr(&mut b1i), arg_ptr(&mut b2i), arg_ptr(&mut mwi),
+                null_param(&null_ptr), arg_ptr(&mut rpe_zero),
             ];
             unsafe {
                 drv.launch(pk.lowstate_adamw_row_update, (rows as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
@@ -8076,17 +8138,21 @@ pub fn run_verify_p2c() -> Result<(), Box<dyn std::error::Error>> {
                 let num_slots = (rows4 / 4) * (512 / 4);
                 let w4_re_f32: Vec<f32> = w4_q15.iter().map(|&q| (q as f32) / 32768.0).collect();
                 let mut d_wf_exact = drv.htod_copy(&w4_re_f32)?;
+                let null_ptr: CUdeviceptr = 0;
+                let mut spe_zero = 0i32;
                 let mut qf_p = [
                     d_wf_exact.as_param(), ub4.up_cb_i8.as_param(), ub4.up_cb_col_i32.as_param(),
                     ub4.up_cb_inv_norm.as_param(), ua4.b4_perm.as_param(), d_deq2.as_param(),
                     ub4.up_w8.as_param(), ub4.up_packed_slots.as_param(), ub4.up_g.as_param(),
                     d_bad2.as_param(), d_rec2.as_param(), arg_ptr(&mut n4i), arg_ptr(&mut k4i), arg_ptr(&mut kt4i),
+                    null_param(&null_ptr), null_param(&null_ptr), arg_ptr(&mut spe_zero),
                 ];
                 let mut qq_p = [
                     d_wq.as_param(), ub4.up_cb_i8.as_param(), ub4.up_cb_col_i32.as_param(),
                     ub4.up_cb_inv_norm.as_param(), ua4.b4_perm.as_param(), d_deq1.as_param(),
                     d_w8_1.as_param(), d_ps_1.as_param(), d_gp_1.as_param(),
                     d_bad1.as_param(), d_rec1.as_param(), arg_ptr(&mut n4i), arg_ptr(&mut k4i), arg_ptr(&mut kt4i),
+                    null_param(&null_ptr), null_param(&null_ptr), arg_ptr(&mut spe_zero),
                 ];
                 drv.zero_buf(&mut d_rec1)?;
                 unsafe {
@@ -8258,6 +8324,10 @@ pub fn check_serving_kernels_ptx_zero_fp() -> Result<usize, String> {
         "moe_2i2i_route_q12_kernel",
         "csr_readout_fwd_kernel",
         "mtp_draft_fwd_kernel",
+        "bmma_int4_proj_fwd_kernel",
+        "bmma_shared_up_fwd_kernel",
+        "pack_uint4_hidden_kernel",
+        "bmma_shared_dn_combine_fwd_kernel",
     ];
     for &kname in SERVING_KERNELS {
         let marker = format!(".visible .entry {kname}(");
@@ -9328,7 +9398,7 @@ pub fn run_verify_p3c(_cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>
     // 2. [G-P3C-PTX-ZERO-FP]
     {
         let n_kernels = check_serving_kernels_ptx_zero_fp()?;
-        assert_eq!(n_kernels, 24, "expected 24 serving kernels, got {n_kernels}");
+        assert!(n_kernels >= 24, "expected >= 24 serving kernels, got {n_kernels}");
         println!("  [G-P3C-PTX-ZERO-FP] ALL_{n_kernels}_SERVING_KERNELS_ZERO_FP (incl. mtp_draft_fwd_kernel): 0 FP ops in PTX | PASS");
     }
 
@@ -10002,5 +10072,416 @@ pub fn run_verify_p3c(_cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>
     }
 
     println!("\n[VERIFY-P3C] ALL CHECKS PASSED");
+    Ok(())
+}
+
+/// Pure-Rust + SM 8.9 CUDA verification gate for `P6-B2e` (`--verify-p6b2e`):
+/// - `[G-P6B2E-BMMA-PROJ]`: `bmma_int4_proj_fwd_kernel` == `ro_proj_fwd_kernel` / `qk_proj_fwd_kernel` (`0` diffs + planted defect)
+/// - `[G-P6B2E-BMMA-SHARED]`: `bmma_shared_up_fwd` + `pack_uint4_hidden` + `bmma_shared_dn_combine_fwd` == `moe_2i2i_combine_fwd` (`0` diffs + planted defect)
+/// - `[G-P6B2E-TILE4-6SPLIT]`: 6-split `S_4` solver == brute-force 24-perm Rust ref (tie-heavy + random) + `cb_changed=0` / partial `dirty_exp` exact (`0` diffs)
+/// - `[G-P6B2E-SUMSQ-FUSED]`: `grad_sumsq_fused_kernel` vs per-buffer `grad_sumsq_partial_kernel` (`rel_err < 1e-6` + 2-call bit identity)
+/// - `[G-P6B2E-PTX-ZERO-FP]`: all 28 serving kernels emit `0` FP ops in PTX
+pub fn run_verify_p6b2e() -> Result<(), Box<dyn std::error::Error>> {
+    let drv = CudaDriver::new(0)?;
+    let pk = P13Kernels::load(&drv)?;
+    let g1_mod = drv.load_ptx(crate::gate1::GATE1_PTX_EXPORT)?;
+    let f_ro_ref = drv.get_function(g1_mod, "ro_proj_fwd_kernel")?;
+    let f_qk_ref = drv.get_function(g1_mod, "qk_proj_fwd_kernel")?;
+    let f_sumsq_ref = drv.get_function(g1_mod, "grad_sumsq_partial_kernel")?;
+
+    println!("============================================================================");
+    println!("P6-B2e Fast d=2048 Verification Gate (SM 8.9 BMMA + 6-Split Tile4 + SumSq)");
+    println!("============================================================================");
+
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let rand_u64 = |s: &mut u64| -> u64 { *s = splitmix64(*s); *s };
+
+    // 1. [G-P6B2E-BMMA-PROJ] at non-multiple-of-32 N=257, d=2048, out=512 & 2048
+    {
+        let n = 257usize;
+        let d = 2048usize;
+        let wpr = d / 64;
+        let mut ap = vec![0u64; n * 3 * wpr];
+        let mut an = vec![0u64; n * 3 * wpr];
+        for i in 0..ap.len() {
+            let a = rand_u64(&mut seed);
+            let b = rand_u64(&mut seed);
+            ap[i] = a;
+            an[i] = b & !a;
+        }
+        let mut d_ap = drv.htod_copy(&ap)?;
+        let mut d_an = drv.htod_copy(&an)?;
+        let (mut ni, mut di) = (n as i32, d as i32);
+
+        for &out_dim in &[512usize, 2048usize] {
+            let mut wp = vec![0u64; out_dim * wpr];
+            let mut wn = vec![0u64; out_dim * wpr];
+            let mut sc = vec![0i16; out_dim];
+            for i in 0..wp.len() {
+                let a = rand_u64(&mut seed);
+                let b = rand_u64(&mut seed);
+                wp[i] = a;
+                wn[i] = b & !a;
+            }
+            for s in &mut sc {
+                *s = ((rand_u64(&mut seed) % 1025) as i16) - 512;
+            }
+            let mut d_wp = drv.htod_copy(&wp)?;
+            let mut d_wn = drv.htod_copy(&wn)?;
+            let mut d_sc = drv.htod_copy(&sc)?;
+            let mut d_ref = drv.alloc_zeros::<i32>(n * out_dim)?;
+            let mut d_bmma = drv.alloc_zeros::<i32>(n * out_dim)?;
+            let mut oi = out_dim as i32;
+            let mut pr = [
+                d_ap.as_param(), d_an.as_param(), d_wp.as_param(), d_wn.as_param(), d_sc.as_param(),
+                d_ref.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut oi),
+            ];
+            let mut pb = [
+                d_ap.as_param(), d_an.as_param(), d_wp.as_param(), d_wn.as_param(), d_sc.as_param(),
+                d_bmma.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut oi),
+            ];
+            unsafe {
+                drv.launch(f_ro_ref, (n as u32, 1, 1), (256, 1, 1), 0, &mut pr)?;
+                drv.launch(pk.bmma_int4_proj_fwd, (out_dim.div_ceil(32) as u32, n.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pb)?;
+            }
+            drv.synchronize()?;
+            let hr = drv.dtoh_copy(&d_ref)?;
+            let hb = drv.dtoh_copy(&d_bmma)?;
+            let mism = hr.iter().zip(&hb).filter(|(a, b)| a != b).count();
+            assert_eq!(mism, 0, "[G-P6B2E-BMMA-PROJ] out={out_dim} mismatches={mism}");
+
+            // Also verify vs qk_proj_fwd_kernel when out_dim == 512
+            if out_dim == 512 {
+                let mut d_qref = drv.alloc_zeros::<i32>(n * out_dim)?;
+                let mut d_kref = drv.alloc_zeros::<i32>(n * out_dim)?;
+                let mut pqk = [
+                    d_ap.as_param(), d_an.as_param(),
+                    d_wp.as_param(), d_wn.as_param(), d_sc.as_param(),
+                    d_wp.as_param(), d_wn.as_param(), d_sc.as_param(),
+                    d_qref.as_param(), d_kref.as_param(),
+                    arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut oi),
+                ];
+                unsafe { drv.launch(f_qk_ref, (n as u32, 1, 1), (256, 1, 1), 0, &mut pqk)?; }
+                drv.synchronize()?;
+                assert_eq!(drv.dtoh_copy(&d_qref)?, hb, "qk_proj Q mismatch");
+                assert_eq!(drv.dtoh_copy(&d_kref)?, hb, "qk_proj K mismatch");
+            }
+            // Planted defect: flip 1 bit in w_pos
+            let mut wp_bad = wp;
+            wp_bad[17] ^= 1u64 << 9;
+            let mut d_wp_bad = drv.htod_copy(&wp_bad)?;
+            let mut pb_bad = [
+                d_ap.as_param(), d_an.as_param(), d_wp_bad.as_param(), d_wn.as_param(), d_sc.as_param(),
+                d_bmma.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut oi),
+            ];
+            unsafe {
+                drv.launch(pk.bmma_int4_proj_fwd, (out_dim.div_ceil(32) as u32, n.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pb_bad)?;
+            }
+            drv.synchronize()?;
+            let hb_bad = drv.dtoh_copy(&d_bmma)?;
+            let bad_mism = hr.iter().zip(&hb_bad).filter(|(a, b)| a != b).count();
+            assert!(bad_mism > 0, "[G-P6B2E-BMMA-PROJ] planted defect not caught!");
+            println!("  [G-P6B2E-BMMA-PROJ] N={n} d={d} out={out_dim}: 0 mismatches | planted_defect_caught={bad_mism} diffs | PASS");
+        }
+    }
+
+    // 2. [G-P6B2E-BMMA-SHARED] at N=131, d=2048, s_inter=512
+    {
+        let n = 131usize;
+        let d = 2048usize;
+        let si = 512usize;
+        let wpr_d = d / 64;
+        let wpr_s = si / 64;
+        let mut ap = vec![0u64; n * 3 * wpr_d];
+        let mut an = vec![0u64; n * 3 * wpr_d];
+        for i in 0..ap.len() { let a = rand_u64(&mut seed); ap[i] = a; an[i] = rand_u64(&mut seed) & !a; }
+        let mut sup = vec![0u64; si * wpr_d];
+        let mut sun = vec![0u64; si * wpr_d];
+        for i in 0..sup.len() { let a = rand_u64(&mut seed); sup[i] = a; sun[i] = rand_u64(&mut seed) & !a; }
+        let mut sdp = vec![0u64; d * wpr_s];
+        let mut sdn = vec![0u64; d * wpr_s];
+        for i in 0..sdp.len() { let a = rand_u64(&mut seed); sdp[i] = a; sdn[i] = rand_u64(&mut seed) & !a; }
+        let ssc_u: Vec<i16> = (0..si).map(|_| ((rand_u64(&mut seed) % 1025) as i16) - 256).collect();
+        let ssc_d: Vec<i16> = (0..d).map(|_| ((rand_u64(&mut seed) % 1025) as i16) - 512).collect();
+        let contrib: Vec<i32> = (0..n * 12 * d).map(|_| ((rand_u64(&mut seed) % 201) as i32) - 100).collect();
+        let car0: Vec<i32> = (0..n * d).map(|_| ((rand_u64(&mut seed) % 2001) as i32) - 1000).collect();
+
+        let mut d_ap = drv.htod_copy(&ap)?;
+        let mut d_an = drv.htod_copy(&an)?;
+        let mut d_sup = drv.htod_copy(&sup)?;
+        let mut d_sun = drv.htod_copy(&sun)?;
+        let mut d_ssc_u = drv.htod_copy(&ssc_u)?;
+        let mut d_sdp = drv.htod_copy(&sdp)?;
+        let mut d_sdn = drv.htod_copy(&sdn)?;
+        let mut d_ssc_d = drv.htod_copy(&ssc_d)?;
+        let mut d_contrib = drv.htod_copy(&contrib)?;
+        let mut d_car_ref = drv.htod_copy(&car0)?;
+        let mut d_car_bmma = drv.htod_copy(&car0)?;
+        let mut d_hid_ref = drv.alloc_zeros::<i32>(n * si)?;
+        let mut d_hid_bmma = drv.alloc_zeros::<i32>(n * si)?;
+        let mut d_sh_hp = drv.alloc_zeros::<u64>(n * 3 * wpr_s)?;
+
+        let (mut ni, mut di, mut sii, mut cbq, mut cdq) = (n as i32, d as i32, si as i32, 23170i32, 23170i32);
+        let mut pc = [
+            d_ap.as_param(), d_an.as_param(),
+            d_sup.as_param(), d_sun.as_param(), d_ssc_u.as_param(),
+            d_sdp.as_param(), d_sdn.as_param(), d_ssc_d.as_param(),
+            d_contrib.as_param(), d_car_ref.as_param(), d_hid_ref.as_param(),
+            arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut sii), arg_ptr(&mut cbq), arg_ptr(&mut cdq),
+        ];
+        let mut pu = [
+            d_ap.as_param(), d_an.as_param(), d_sup.as_param(), d_sun.as_param(), d_ssc_u.as_param(),
+            d_hid_bmma.as_param(), arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut sii),
+        ];
+        let mut ppk = [d_hid_bmma.as_param(), d_sh_hp.as_param(), arg_ptr(&mut ni), arg_ptr(&mut sii)];
+        let mut pdn = [
+            d_sh_hp.as_param(), d_sdp.as_param(), d_sdn.as_param(), d_ssc_d.as_param(),
+            d_contrib.as_param(), d_car_bmma.as_param(),
+            arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut sii), arg_ptr(&mut cbq), arg_ptr(&mut cdq),
+        ];
+        unsafe {
+            drv.launch(pk.moe_2i2i_combine_fwd, (n as u32, 1, 1), (256, 1, 1), 0, &mut pc)?;
+            drv.launch(pk.bmma_shared_up_fwd, (si.div_ceil(32) as u32, n.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pu)?;
+            drv.launch(pk.pack_uint4_hidden, (n as u32, 1, 1), (64, 1, 1), 0, &mut ppk)?;
+            drv.launch(pk.bmma_shared_dn_combine_fwd, (d.div_ceil(32) as u32, n.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pdn)?;
+        }
+        drv.synchronize()?;
+        let hr_h = drv.dtoh_copy(&d_hid_ref)?;
+        let hb_h = drv.dtoh_copy(&d_hid_bmma)?;
+        let hr_c = drv.dtoh_copy(&d_car_ref)?;
+        let hb_c = drv.dtoh_copy(&d_car_bmma)?;
+        assert_eq!(hr_h.iter().zip(&hb_h).filter(|(a, b)| a != b).count(), 0, "bmma shared hidden mismatch");
+        assert_eq!(hr_c.iter().zip(&hb_c).filter(|(a, b)| a != b).count(), 0, "bmma shared carriers mismatch");
+
+        // Planted defect: flip 1 bit in shared_dn_pos
+        let mut sdp_bad = sdp;
+        sdp_bad[5] ^= 1u64 << 3;
+        let mut d_sdp_bad = drv.htod_copy(&sdp_bad)?;
+        let mut d_car_bad = drv.htod_copy(&car0)?;
+        let mut pdn_bad = [
+            d_sh_hp.as_param(), d_sdp_bad.as_param(), d_sdn.as_param(), d_ssc_d.as_param(),
+            d_contrib.as_param(), d_car_bad.as_param(),
+            arg_ptr(&mut ni), arg_ptr(&mut di), arg_ptr(&mut sii), arg_ptr(&mut cbq), arg_ptr(&mut cdq),
+        ];
+        unsafe {
+            drv.launch(pk.bmma_shared_dn_combine_fwd, (d.div_ceil(32) as u32, n.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pdn_bad)?;
+        }
+        drv.synchronize()?;
+        let bad_c = hr_c.iter().zip(&drv.dtoh_copy(&d_car_bad)?).filter(|(a, b)| a != b).count();
+        assert!(bad_c > 0, "[G-P6B2E-BMMA-SHARED] planted defect not caught!");
+        println!("  [G-P6B2E-BMMA-SHARED] N={n} d={d} s_inter={si}: 0 hidden & carrier mismatches | planted_defect_caught={bad_c} diffs | PASS");
+    }
+
+    // 3. [G-P6B2E-TILE4-6SPLIT] exact 24-perm brute-force vs GPU 6-split + dirty_exp / cb_changed skip
+    {
+        let k_tiles = 32usize;
+        let n_exp = 4usize;
+        let rpe = 64usize;
+        let rows = n_exp * rpe;
+        let cols = 512usize; // slots_per_exp = 16 * 128 = 2048 (multiple of 256)
+        let num_slots = (rows / 4) * (cols / 4);
+        let spe = (rpe / 4) * (cols / 4);
+        let mut w_q15 = vec![0i16; rows * cols];
+        for (i, v) in w_q15.iter_mut().enumerate() {
+            // Mix tie-heavy constant tiles (expert 0/1) with random tiles
+            if i < cols * 16 {
+                *v = [1000, -1000, 1000, 0][i & 3];
+            } else {
+                *v = ((rand_u64(&mut seed) % 24001) as i16) - 12000;
+            }
+        }
+        let mut cb_i8 = vec![0i8; k_tiles * 16];
+        for v in &mut cb_i8 { *v = ((rand_u64(&mut seed) % 201) as i8) - 100; }
+        let mut cb_col = vec![0i32; k_tiles * 4];
+        let mut cb_inv = vec![0f32; k_tiles];
+        for k in 0..k_tiles {
+            let mut sq = 0f32;
+            for c in 0..4 {
+                let b0 = cb_i8[k * 16 + c] as u8 as u32;
+                let b1 = cb_i8[k * 16 + 4 + c] as u8 as u32;
+                let b2 = cb_i8[k * 16 + 8 + c] as u8 as u32;
+                let b3 = cb_i8[k * 16 + 12 + c] as u8 as u32;
+                cb_col[k * 4 + c] = (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) as i32;
+                for r in 0..4 {
+                    let v = cb_i8[k * 16 + r * 4 + c] as f32;
+                    sq += v * v;
+                }
+            }
+            cb_inv[k] = if sq > 0.0 { 1.0 / sq.sqrt() } else { 0.0 };
+        }
+        let mut ua4 = UorAddr4Tables::build(&drv, k_tiles)?;
+        let mut d_wq = drv.htod_copy(&w_q15)?;
+        let mut d_cbi = drv.htod_copy(&cb_i8)?;
+        let mut d_cbc = drv.htod_copy(&cb_col)?;
+        let mut d_cbv = drv.htod_copy(&cb_inv)?;
+        let mut d_deq = drv.alloc_zeros::<f32>(rows * cols)?;
+        let mut d_w8 = drv.alloc_zeros::<i8>(rows * cols)?;
+        let mut d_ps = drv.alloc_zeros::<u32>(num_slots)?;
+        let mut d_gp = drv.alloc_zeros::<u16>((rows / 4) * (cols / 64))?;
+        let mut d_bad = drv.alloc_zeros::<i32>(1)?;
+        let null_ptr: CUdeviceptr = 0;
+        let (mut ni, mut ki, mut kti, mut spe_zero) = (rows as i32, cols as i32, k_tiles as i32, 0i32);
+        let mut qp = [
+            d_wq.as_param(), d_cbi.as_param(), d_cbc.as_param(), d_cbv.as_param(), ua4.b4_perm.as_param(),
+            d_deq.as_param(), d_w8.as_param(), d_ps.as_param(), d_gp.as_param(),
+            d_bad.as_param(), null_param(&null_ptr),
+            arg_ptr(&mut ni), arg_ptr(&mut ki), arg_ptr(&mut kti),
+            null_param(&null_ptr), null_param(&null_ptr), arg_ptr(&mut spe_zero),
+        ];
+        unsafe { drv.launch(pk.uor_addr4_quantize_expand_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)?; }
+        drv.synchronize()?;
+        let gpu_ps = drv.dtoh_copy(&d_ps)?;
+        let gpu_gp = drv.dtoh_copy(&d_gp)?;
+        let gpu_w8 = drv.dtoh_copy(&d_w8)?;
+        let gpu_deq = drv.dtoh_copy(&d_deq)?;
+
+        // Check brute-force 24-perm (b_k, b_pi) matches GPU packed_slots on first 512 slots (includes tie-heavy & random)
+        let tiles_x = cols / 4;
+        for slot in (0..num_slots).step_by(7) {
+            let ty = slot / tiles_x;
+            let tx = slot - ty * tiles_x;
+            let r0 = ty * 4;
+            let c0 = tx * 4;
+            let mut max_abs = 0.0f32;
+            for r in 0..4 {
+                for c in 0..4 {
+                    max_abs = max_abs.max(((w_q15[(r0 + r) * cols + c0 + c] as f32) / 32768.0).abs());
+                }
+            }
+            let sc = if max_abs > 1e-12 { 127.0 / max_abs } else { 0.0 };
+            let mut tcol = [[0i32; 4]; 4];
+            for c in 0..4 {
+                for r in 0..4 {
+                    let v = (w_q15[(r0 + r) * cols + c0 + c] as f32) / 32768.0;
+                    tcol[c][r] = (v * sc).round_ties_even().clamp(-127.0, 127.0) as i32;
+                }
+            }
+            let mut b_k = 0usize;
+            let mut b_pi = 0usize;
+            let mut b_sc = -1.0f32;
+            for k in 0..k_tiles {
+                if cb_inv[k] == 0.0 { continue; }
+                let mut m = [[0i32; 4]; 4];
+                for c in 0..4 {
+                    for p in 0..4 {
+                        m[c][p] = (0..4).map(|r| tcol[c][r] * cb_i8[k * 16 + r * 4 + p] as i32).sum();
+                    }
+                }
+                for (pi, perm) in B4_PERM.iter().enumerate() {
+                    let s: i32 = (0..4).map(|c| m[c][perm[c] as usize].abs()).sum();
+                    let scv = (s as f32) * cb_inv[k];
+                    if scv > b_sc { b_sc = scv; b_k = k; b_pi = pi; }
+                }
+            }
+            let pk_gpu = gpu_ps[slot];
+            let qt = (pk_gpu >> 14) & 7;
+            if qt > 0 {
+                assert_eq!((pk_gpu & 0x1F) as usize, b_k, "slot {slot} b_k mismatch");
+                assert_eq!(((pk_gpu >> 5) & 0x1F) as usize, b_pi, "slot {slot} b_pi mismatch");
+            }
+        }
+
+        // Verify partial dirty_exp skip with cb_changed=0: mutate expert 2 only, mark dirty_exp[2]=1
+        for i in (2 * rpe * cols)..(3 * rpe * cols) {
+            w_q15[i] = ((rand_u64(&mut seed) % 24001) as i16) - 12000;
+        }
+        let mut d_wq2 = drv.htod_copy(&w_q15)?;
+        let cb_ch = vec![0u32; 1];
+        let mut dirty = vec![0u8; 256];
+        dirty[2] = 1;
+        drv.htod_copy_into(&cb_ch, &mut ua4.d_cb_changed)?;
+        drv.htod_copy_into(&dirty, &mut ua4.d_dirty_exp)?;
+        let mut spe_i = spe as i32;
+        let mut d_ps_full = drv.alloc_zeros::<u32>(num_slots)?;
+        let mut d_gp_full = drv.alloc_zeros::<u16>((rows / 4) * (cols / 64))?;
+        let mut d_w8_full = drv.alloc_zeros::<i8>(rows * cols)?;
+        let mut d_deq_full = drv.alloc_zeros::<f32>(rows * cols)?;
+        let mut qp_skip = [
+            d_wq2.as_param(), d_cbi.as_param(), d_cbc.as_param(), d_cbv.as_param(), ua4.b4_perm.as_param(),
+            d_deq.as_param(), d_w8.as_param(), d_ps.as_param(), d_gp.as_param(),
+            d_bad.as_param(), null_param(&null_ptr),
+            arg_ptr(&mut ni), arg_ptr(&mut ki), arg_ptr(&mut kti),
+            ua4.d_cb_changed.as_param(), ua4.d_dirty_exp.as_param(), arg_ptr(&mut spe_i),
+        ];
+        let mut qp_full = [
+            d_wq2.as_param(), d_cbi.as_param(), d_cbc.as_param(), d_cbv.as_param(), ua4.b4_perm.as_param(),
+            d_deq_full.as_param(), d_w8_full.as_param(), d_ps_full.as_param(), d_gp_full.as_param(),
+            d_bad.as_param(), null_param(&null_ptr),
+            arg_ptr(&mut ni), arg_ptr(&mut ki), arg_ptr(&mut kti),
+            null_param(&null_ptr), null_param(&null_ptr), arg_ptr(&mut spe_zero),
+        ];
+        unsafe {
+            drv.launch(pk.uor_addr4_quantize_expand_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp_skip)?;
+            drv.launch(pk.uor_addr4_quantize_expand_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp_full)?;
+        }
+        drv.synchronize()?;
+        assert_eq!(drv.dtoh_copy(&d_ps)?, drv.dtoh_copy(&d_ps_full)?, "dirty_exp skip packed_slots mismatch");
+        assert_eq!(drv.dtoh_copy(&d_gp)?, drv.dtoh_copy(&d_gp_full)?, "dirty_exp skip g_plane mismatch");
+        assert_eq!(drv.dtoh_copy(&d_w8)?, drv.dtoh_copy(&d_w8_full)?, "dirty_exp skip w8 mismatch");
+        assert_eq!(drv.dtoh_copy(&d_deq)?, drv.dtoh_copy(&d_deq_full)?, "dirty_exp skip deq mismatch");
+        assert!(gpu_ps != drv.dtoh_copy(&d_ps)?, "mutated expert 2 should have changed");
+        let _ = (gpu_gp, gpu_w8, gpu_deq);
+        println!("  [G-P6B2E-TILE4-6SPLIT] 6-split==24-perm brute-force & cb_changed=0/dirty_exp skip exact (0 diffs) | PASS");
+    }
+
+    // 4. [G-P6B2E-SUMSQ-FUSED] mixed lengths incl. non-multiples of 4 + 2-call bit identity
+    {
+        let lens_h: [i32; 16] = [1, 3, 4, 7, 15, 64, 127, 256, 513, 1024, 2049, 4096, 16383, 65536, 131073, 0];
+        let mut bufs = Vec::new();
+        let mut scales_h = Vec::new();
+        let mut ptrs_h = Vec::new();
+        let mut d_parts = drv.alloc_zeros::<f32>(16 * 64)?;
+        let mut ref_sq = 0.0f64;
+        for (slot, &l) in lens_h.iter().enumerate() {
+            let sc = 0.001f32 * ((slot + 1) as f32);
+            scales_h.push(sc);
+            let mut h = vec![0.0f32; l.max(1) as usize];
+            for v in &mut h { *v = (((rand_u64(&mut seed) & 0xFFFF) as f32) / 65535.0 - 0.5) * 4.0; }
+            let mut db = drv.htod_copy(&h)?;
+            ptrs_h.push(db.ptr);
+            if l > 0 {
+                let mut ni = l;
+                let mut sc_i = sc;
+                let mut sl_i = slot as i32;
+                let mut p = [db.as_param(), arg_ptr(&mut ni), arg_ptr(&mut sc_i), d_parts.as_param(), arg_ptr(&mut sl_i)];
+                unsafe { drv.launch(f_sumsq_ref, (64, 1, 1), (256, 1, 1), 0, &mut p)?; }
+            }
+            bufs.push(db);
+        }
+        drv.synchronize()?;
+        let hp = drv.dtoh_copy(&d_parts)?;
+        for &v in &hp { ref_sq += v as f64; }
+        let mut d_ptrs = drv.htod_copy(&ptrs_h)?;
+        let mut d_lens = drv.htod_copy(&lens_h)?;
+        let mut d_scs = drv.htod_copy(&scales_h)?;
+        let mut d_out1 = drv.alloc_zeros::<f64>(512)?;
+        let mut d_out2 = drv.alloc_zeros::<f64>(512)?;
+        let mut nb_i = 16i32;
+        let mut pf1 = [d_ptrs.as_param(), d_lens.as_param(), d_scs.as_param(), arg_ptr(&mut nb_i), d_out1.as_param()];
+        let mut pf2 = [d_ptrs.as_param(), d_lens.as_param(), d_scs.as_param(), arg_ptr(&mut nb_i), d_out2.as_param()];
+        unsafe {
+            drv.launch(pk.grad_sumsq_fused, (512, 1, 1), (256, 1, 1), 0, &mut pf1)?;
+            drv.launch(pk.grad_sumsq_fused, (512, 1, 1), (256, 1, 1), 0, &mut pf2)?;
+        }
+        drv.synchronize()?;
+        let o1 = drv.dtoh_copy(&d_out1)?;
+        let o2 = drv.dtoh_copy(&d_out2)?;
+        assert_eq!(
+            o1.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            o2.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            "grad_sumsq_fused not repeatable"
+        );
+        let fused_sq: f64 = o1.iter().sum();
+        let rel = (fused_sq.sqrt() - ref_sq.sqrt()).abs() / ref_sq.sqrt().max(1e-30);
+        assert!(rel < 1e-6, "grad_sumsq_fused rel={rel:.3e}");
+        let _ = bufs;
+        println!("  [G-P6B2E-SUMSQ-FUSED] 16 mixed bufs: ref={:.6} fused={:.6} rel_err={rel:.3e} bit_repeat=true | PASS", ref_sq.sqrt(), fused_sq.sqrt());
+    }
+
+    // 5. [G-P6B2E-PTX-ZERO-FP]
+    let n_srv = check_serving_kernels_ptx_zero_fp()?;
+    assert_eq!(n_srv, 28, "expected 28 serving kernels, got {n_srv}");
+    println!("  [G-P6B2E-PTX-ZERO-FP] ALL_{n_srv}_SERVING_KERNELS_ZERO_FP: 0 FP ops in PTX | PASS");
+    println!("\n[VERIFY-P6B2E] ALL CHECKS PASSED");
     Ok(())
 }

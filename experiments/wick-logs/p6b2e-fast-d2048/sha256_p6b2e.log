@@ -1,0 +1,17 @@
+29c941fdfe930593fb55b8460f531de43e562fdf8501a729a708390ec00498fb  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/after_20step.uor-lut
+cd29760922a814bf0ac6d5ca7349eb653d37d77aad94ccf2e98bbe1ff961aa1b  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/baseline_20step.uor-lut
+588bad71f8d98c52c872ecbe9edaf6a1701600c44124eb5e8fcaf97a09298633  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/build_p6b2e.log
+89d6f29604d290630ed1d5ef4398ff92b6e44bdd70e293adced8192b4ebd28f8  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/ptxas_audit.log
+5e590647d7bd37a0baba71c3554da0741d4efc7d1e792488d7218393673aed1c  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/core_tests.log
+78f286625a47851222d45eac46d4a0faca7de6112fc9460196b2e2eaafd7374c  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/verify_p6b2e.log
+18f25f903a78eeb8effd2e9878ee961c79b5fbe8cff00a609b8b8dfdddea05fc  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/verify_p3c.log
+9ce7fc6182d2f1c1e26277828d715ef3c78cf5a21ed90065ab4e1af46c23cc49  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/verify_p3b.log
+82825fa6302327236fd0b02e67b66267f00b2cb9e208c7b678642c846304899e  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/r1_zero_p6b2e.log
+8777f566fb543bdc557a8b579e9de41e99176e1a2880b967485ae48ad5b85fa0  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/baseline_20step.log
+67deef7ce2dbd1bb450b2db815a3d84118847eb4e58556abff30c3fc5ee3a491  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/after_20step.log
+5acc5fb590f383e7f6a3cc26dbb706dfcdd91c2036a0d7bd3375ac8158fa8dd6  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/peak_vram_p6b2e.log
+6fdfb88206e4e0385096ab65887cc3e489550bafe79f9d52893e295f27876d8d  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/gradcmp_d2048.log
+1c301ca76c0c8d63bf6e831c973d28c6a0b5423b709f5ce49214cd822b4a671a  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/nsys_before.txt
+4c9b13cb05aadf9446b5c227e59ce2da832de8fb36009b23fd847adc8eda6a29  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/nsys_after.txt
+ae03e147e9e5bdaab1d2bbc41a17f1753f8e0e2560e5e18de7e14e45b75e5a8b  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/contract_p6b2e.log
+53e784401dc4eee5669f8942be6ec9e0d9aa8c43763d2debfddab97a554b09fb  /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/wo04_p6b2e.log

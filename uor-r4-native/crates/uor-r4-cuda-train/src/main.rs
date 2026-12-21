@@ -642,6 +642,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut csr_topk_list: Vec<usize> = vec![4, 8];
     let mut csr_eval_batches: usize = 8;
     let mut verify_p3c = false;
+    let mut verify_p6b2e = false;
     let mut train_csr_centroids = false;
     let mut mtp_heads: usize = 0;
     let mut eval_mtp = false;
@@ -1001,6 +1002,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 verify_p3c = true;
                 i += 1;
             }
+            "--verify-p6b2e" => {
+                verify_p6b2e = true;
+                i += 1;
+            }
             "--train-csr-centroids" => {
                 train_csr_centroids = true;
                 i += 1;
@@ -1241,6 +1246,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if verify_p3c {
         return p13_native::run_verify_p3c(cfg);
+    }
+    if verify_p6b2e {
+        return p13_native::run_verify_p6b2e();
     }
     if eval_mtp {
         let mpath = pop_model_path.as_deref().ok_or("--eval-mtp requires --model <model.uor-lut>")?;

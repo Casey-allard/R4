@@ -1,0 +1,240 @@
+[DATA] Loaded UORT v1 stream: 656250223 tokens (header_vocab=32768, max_tok=32765, vocab=32768) in 1.01s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=STAGE-3B-R4-ON-R4 | Tier=uor-qwen4-2048 | blocks=10 d=2048 qk_dim=512 ro_dim=2048 shared=512 expert=192 experts=120 vocab=32768
+Batch=8 x Seq=512 (4096 tok/step) | Steps=1 | EvalEvery=1 | Peak AdamW LR=0.0080 | Out=/mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/gradcmp_tmp.uor-lut
+============================================================================
+[SPLIT] Train=654250223 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/corpus_p5_clean/tokenizer32k.json
+[RUNG 2 BASELINES] (1.32s, n=1573189) Uniform: NLL=10.397 BPB=4.455 | Unigram: NLL=7.552 BPB=3.236 | Bigram: NLL=5.235 BPB=2.243 Top1=18.16%
+[STAGE3B] layout=(3,4,3) | stride=8 (T_up=64) | avg_active_blocks=6.50/10
+[RESUME] Loaded UORL v10 /mnt/nvme2tb/claude/uor-native/runs/p6b2c-b-650m/p6b2c_b_10b_s3b_650m.uor-lut (mem_mode 10, weight_code tile4, moe_2i2i=true, run p6b2c_b_10b_s3b_650m, data corpus_p5_clean, prev_steps=176000, val_nll=3.3796, parity=0x2e38bb8b8df505a3, start_cursor=0) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded Tile4 planes); AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps 1; router EMA starts fresh
+[RESUME] routed experts: the file's Tile4 B_4 v10 planes (packed_slots/g/codebooks) are the live planes; w8/deq expanded directly (no starting quantization)
+[P2C-OPT] --opt-low-state ON (uor-addr-tile4) | w_q15+m_i4+row_rms=1505.9 MiB vs FP32 AdamW=7200.0 MiB (4.78x compression)
+[P2C-SCAN] --chunk-bwd-scan ON | W=256 C=2 (2-pass exact V11-F parallel backward scan)
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=8 (grow=[0, 0, 0] sobolev=false) | null=none | grad_route=all | tc_trunk=true
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (37.75B addressable) | RESUMED q12 router + SO(2)=(23170,23170)
+[P2B] grow_steps=[0, 0, 0] sobolev=false | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=0 ramp=200 lr_mult=1.00 step0_q15=(23170,23170)
+[VAL step=   0] NLL=3.3796 (Uniform=10.397) | BPT=4.876 | est_BPB=1.448 | Serve_Top1=39.83%
+[XRAY  step=   0] embed_rms=143.8 | carrier_rms=247.8 | carrier_mean=-6.2
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=0 (0 = model default, commit bound 2048)
+[P0] turn_aligned=false | clip_norm=1 | warmup_steps=5 (v19 rule) | router_ema=true | log_every=1
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.2251/0.0955/0.0480/0.0376 | b1 0.1152/0.0731/0.0343/0.0295 | b2 0.1153/0.0812/0.0392/0.0344 | b3 0.1127/0.0761/0.0594/0.0635 | b4 0.1028/0.0736/0.0550/0.0605 | b5 0.0942/0.0737/0.0539/0.0595 | b6 0.0889/0.0753/0.0524/0.0562 | b7 0.1301/0.0873/0.0425/0.0366 | b8 0.1320/0.0955/0.0456/0.0332 | b9 0.1341/0.0972/0.0413/0.0281
+[GRAD-COMPARE-B3] step=1 block=0 fwd_carriers bit_mismatches=0/8388608
+[GRAD-COMPARE-B3] step=1 block=0 fwd_kq_sh bit_mismatches=0/4194304
+[GRAD-COMPARE-B3] step=1 block=0 fwd_kq_r bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=0 fwd_hmem bit_mismatches=0/134217728
+[GRAD-COMPARE-B3] step=1 block=1 fwd_carriers bit_mismatches=0/8388608
+[GRAD-COMPARE-B3] step=1 block=1 fwd_kq_sh bit_mismatches=0/4194304
+[GRAD-COMPARE-B3] step=1 block=1 fwd_kq_r bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=1 fwd_hmem bit_mismatches=0/134217728
+[GRAD-COMPARE-B3] step=1 block=2 fwd_carriers bit_mismatches=0/8388608
+[GRAD-COMPARE-B3] step=1 block=2 fwd_kq_sh bit_mismatches=0/4194304
+[GRAD-COMPARE-B3] step=1 block=2 fwd_kq_r bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=2 fwd_hmem bit_mismatches=0/134217728
+[GRAD-COMPARE-B3] step=1 block=3 fwd_carriers bit_mismatches=0/1048576
+[GRAD-COMPARE-B3] step=1 block=3 fwd_kq_sh bit_mismatches=3498712/4194304
+[GRAD-COMPARE-B3] step=1 block=3 fwd_kq_r bit_mismatches=0/32768 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=3 fwd_hmem bit_mismatches=0/134217728
+[GRAD-COMPARE-B3] step=1 block=4 fwd_carriers bit_mismatches=0/1048576
+[GRAD-COMPARE-B3] step=1 block=4 fwd_kq_sh bit_mismatches=3498712/4194304
+[GRAD-COMPARE-B3] step=1 block=4 fwd_kq_r bit_mismatches=0/32768 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=4 fwd_hmem bit_mismatches=0/134217728
+[GRAD-COMPARE-B3] step=1 block=5 fwd_carriers bit_mismatches=0/1048576
+[GRAD-COMPARE-B3] step=1 block=5 fwd_kq_sh bit_mismatches=3498712/4194304
+[GRAD-COMPARE-B3] step=1 block=5 fwd_kq_r bit_mismatches=0/32768 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=5 fwd_hmem bit_mismatches=0/134217728
+[GRAD-COMPARE-B3] step=1 block=6 fwd_carriers bit_mismatches=0/1048576
+[GRAD-COMPARE-B3] step=1 block=6 fwd_kq_sh bit_mismatches=3498712/4194304
+[GRAD-COMPARE-B3] step=1 block=6 fwd_kq_r bit_mismatches=0/32768 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=6 fwd_hmem bit_mismatches=0/134217728
+[GRAD-COMPARE-B3] step=1 block=7 fwd_carriers bit_mismatches=0/8388608
+[GRAD-COMPARE-B3] step=1 block=7 fwd_kq_sh bit_mismatches=0/4194304
+[GRAD-COMPARE-B3] step=1 block=7 fwd_kq_r bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=7 fwd_hmem bit_mismatches=0/134217728
+[GRAD-COMPARE-B3] step=1 block=8 fwd_carriers bit_mismatches=0/8388608
+[GRAD-COMPARE-B3] step=1 block=8 fwd_kq_sh bit_mismatches=0/4194304
+[GRAD-COMPARE-B3] step=1 block=8 fwd_kq_r bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=8 fwd_hmem bit_mismatches=0/134217728
+[GRAD-COMPARE-B3] step=1 block=9 fwd_carriers bit_mismatches=0/8388608
+[GRAD-COMPARE-B3] step=1 block=9 fwd_kq_sh bit_mismatches=0/4194304
+[GRAD-COMPARE-B3] step=1 block=9 fwd_kq_r bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=9 fwd_hmem bit_mismatches=0/134217728
+[GRAD-COMPARE-B2] step=1 block=-1 readout_voc bit_mismatches=0/67108864 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=-1 readout_bias bit_mismatches=0/32768 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=9 tc_shared_dhid bit_mismatches=275167/2097152 rel_l2=3.254e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=9 tc_shared_din bit_mismatches=3999402/8388608 rel_l2=4.465e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=9 shared_up bit_mismatches=1047584/1048576 rel_l2=3.298e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=9 shared_down bit_mismatches=1047704/1048576 rel_l2=3.121e-5 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=9 bwd_dcarrier bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=9 bwd_dv bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=9 bwd_dq bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=9 bwd_dk bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=9 bwd_grad_w_conv bit_mismatches=7510/8192 rel_l2=3.540e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=9 bwd_grad_w_sh_out bit_mismatches=1881/2048 rel_l2=3.581e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=9 bwd_grad_w_sh_q bit_mismatches=12/12800 rel_l2=4.258e-8 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=9 tc_qk_dcarrier bit_mismatches=8340798/8388608 rel_l2=1.082e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=9 tc_v_dcarrier bit_mismatches=8328803/8388608 rel_l2=4.395e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=9 wq bit_mismatches=540491/1048576 rel_l2=9.366e-5 cos=0.999999996
+[GRAD-COMPARE-B2] step=1 block=9 wk bit_mismatches=1048181/1048576 rel_l2=8.424e-5 cos=0.999999996
+[GRAD-COMPARE-B2] step=1 block=9 wv bit_mismatches=4191595/4194304 rel_l2=4.190e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=8 tc_shared_dhid bit_mismatches=1690602/2097152 rel_l2=6.135e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=8 tc_shared_din bit_mismatches=8338750/8388608 rel_l2=5.222e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=8 shared_up bit_mismatches=1046400/1048576 rel_l2=1.285e-4 cos=0.999999992
+[GRAD-COMPARE-B2] step=1 block=8 shared_down bit_mismatches=1045832/1048576 rel_l2=4.042e-5 cos=0.999999999
+[GRAD-COMPARE-B3] step=1 block=8 bwd_dcarrier bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=8 bwd_dv bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=8 bwd_dq bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=8 bwd_dk bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=8 bwd_grad_w_conv bit_mismatches=7580/8192 rel_l2=4.056e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=8 bwd_grad_w_sh_out bit_mismatches=1893/2048 rel_l2=4.914e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=8 bwd_grad_w_sh_q bit_mismatches=20/12800 rel_l2=9.686e-8 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=8 tc_qk_dcarrier bit_mismatches=8350219/8388608 rel_l2=3.535e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=8 tc_v_dcarrier bit_mismatches=8313264/8388608 rel_l2=2.793e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=8 wq bit_mismatches=540445/1048576 rel_l2=4.415e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=8 wk bit_mismatches=1048200/1048576 rel_l2=8.165e-5 cos=0.999999997
+[GRAD-COMPARE-B2] step=1 block=8 wv bit_mismatches=4189366/4194304 rel_l2=2.066e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=7 tc_shared_dhid bit_mismatches=1588136/2097152 rel_l2=6.201e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=7 tc_shared_din bit_mismatches=8352743/8388608 rel_l2=1.209e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=7 shared_up bit_mismatches=1047925/1048576 rel_l2=4.067e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=7 shared_down bit_mismatches=1047938/1048576 rel_l2=4.638e-5 cos=0.999999999
+[GRAD-COMPARE-B3] step=1 block=7 bwd_dcarrier bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=7 bwd_dv bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=7 bwd_dq bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=7 bwd_dk bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=7 bwd_grad_w_conv bit_mismatches=7553/8192 rel_l2=4.076e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=7 bwd_grad_w_sh_out bit_mismatches=1885/2048 rel_l2=3.508e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=7 bwd_grad_w_sh_q bit_mismatches=20/12800 rel_l2=7.763e-8 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=7 tc_qk_dcarrier bit_mismatches=8312929/8388608 rel_l2=4.823e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=7 tc_v_dcarrier bit_mismatches=8318785/8388608 rel_l2=3.487e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=7 wq bit_mismatches=540511/1048576 rel_l2=9.126e-5 cos=0.999999996
+[GRAD-COMPARE-B2] step=1 block=7 wk bit_mismatches=1048208/1048576 rel_l2=5.850e-5 cos=0.999999998
+[GRAD-COMPARE-B2] step=1 block=7 wv bit_mismatches=4189320/4194304 rel_l2=2.104e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=6 tc_shared_dhid bit_mismatches=172121/262144 rel_l2=2.140e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=6 tc_shared_din bit_mismatches=1029236/1048576 rel_l2=2.906e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=6 shared_up bit_mismatches=910404/1048576 rel_l2=6.755e-5 cos=0.999999998
+[GRAD-COMPARE-B2] step=1 block=6 shared_down bit_mismatches=903544/1048576 rel_l2=5.549e-5 cos=0.999999998
+[GRAD-COMPARE-B3] step=1 block=6 bwd_dcarrier bit_mismatches=0/1048576 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=6 bwd_dv bit_mismatches=0/1048576 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=6 bwd_dq bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=6 bwd_dk bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=6 bwd_grad_w_conv bit_mismatches=4506/8192 rel_l2=7.187e-8 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=6 bwd_grad_w_sh_out bit_mismatches=1069/2048 rel_l2=7.000e-8 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=6 bwd_grad_w_sh_q bit_mismatches=13/12800 rel_l2=7.161e-8 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=6 tc_qk_dcarrier bit_mismatches=1015662/1048576 rel_l2=1.673e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=6 tc_v_dcarrier bit_mismatches=1026785/1048576 rel_l2=5.208e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=6 wq bit_mismatches=540479/1048576 rel_l2=8.222e-5 cos=0.999999997
+[GRAD-COMPARE-B2] step=1 block=6 wk bit_mismatches=1048345/1048576 rel_l2=1.010e-4 cos=0.999999995
+[GRAD-COMPARE-B2] step=1 block=6 wv bit_mismatches=4189241/4194304 rel_l2=2.185e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=5 tc_shared_dhid bit_mismatches=186948/262144 rel_l2=2.129e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=5 tc_shared_din bit_mismatches=1029260/1048576 rel_l2=2.979e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=5 shared_up bit_mismatches=974691/1048576 rel_l2=5.852e-5 cos=0.999999998
+[GRAD-COMPARE-B2] step=1 block=5 shared_down bit_mismatches=968153/1048576 rel_l2=4.363e-5 cos=0.999999999
+[GRAD-COMPARE-B3] step=1 block=5 bwd_dcarrier bit_mismatches=0/1048576 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=5 bwd_dv bit_mismatches=0/1048576 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=5 bwd_dq bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=5 bwd_dk bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=5 bwd_grad_w_conv bit_mismatches=4683/8192 rel_l2=7.482e-8 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=5 bwd_grad_w_sh_out bit_mismatches=1182/2048 rel_l2=6.640e-8 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=5 bwd_grad_w_sh_q bit_mismatches=16/12800 rel_l2=4.158e-8 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=5 tc_qk_dcarrier bit_mismatches=1015621/1048576 rel_l2=1.748e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=5 tc_v_dcarrier bit_mismatches=1026311/1048576 rel_l2=5.022e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=5 wq bit_mismatches=540530/1048576 rel_l2=1.126e-4 cos=0.999999994
+[GRAD-COMPARE-B2] step=1 block=5 wk bit_mismatches=1048239/1048576 rel_l2=9.025e-5 cos=0.999999996
+[GRAD-COMPARE-B2] step=1 block=5 wv bit_mismatches=4188813/4194304 rel_l2=2.016e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=4 tc_shared_dhid bit_mismatches=221895/262144 rel_l2=2.356e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=4 tc_shared_din bit_mismatches=1029293/1048576 rel_l2=3.375e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=4 shared_up bit_mismatches=1025018/1048576 rel_l2=5.532e-5 cos=0.999999998
+[GRAD-COMPARE-B2] step=1 block=4 shared_down bit_mismatches=1025043/1048576 rel_l2=3.570e-5 cos=0.999999999
+[GRAD-COMPARE-B3] step=1 block=4 bwd_dcarrier bit_mismatches=0/1048576 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=4 bwd_dv bit_mismatches=0/1048576 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=4 bwd_dq bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=4 bwd_dk bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=4 bwd_grad_w_conv bit_mismatches=4264/8192 rel_l2=6.901e-8 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=4 bwd_grad_w_sh_out bit_mismatches=1021/2048 rel_l2=6.285e-8 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=4 bwd_grad_w_sh_q bit_mismatches=18/12800 rel_l2=5.635e-8 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=4 tc_qk_dcarrier bit_mismatches=1023887/1048576 rel_l2=2.284e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=4 tc_v_dcarrier bit_mismatches=1034288/1048576 rel_l2=5.214e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=4 wq bit_mismatches=540441/1048576 rel_l2=7.838e-5 cos=0.999999997
+[GRAD-COMPARE-B2] step=1 block=4 wk bit_mismatches=1048204/1048576 rel_l2=5.039e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=4 wv bit_mismatches=4188873/4194304 rel_l2=1.988e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=3 tc_shared_dhid bit_mismatches=238850/262144 rel_l2=2.270e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=3 tc_shared_din bit_mismatches=1037386/1048576 rel_l2=2.935e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=3 shared_up bit_mismatches=1015231/1048576 rel_l2=5.687e-5 cos=0.999999998
+[GRAD-COMPARE-B2] step=1 block=3 shared_down bit_mismatches=1014848/1048576 rel_l2=3.307e-5 cos=0.999999999
+[GRAD-COMPARE-B3] step=1 block=3 bwd_dcarrier bit_mismatches=0/1048576 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=3 bwd_dv bit_mismatches=0/1048576 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=3 bwd_dq bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=3 bwd_dk bit_mismatches=0/262144 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=3 bwd_grad_w_conv bit_mismatches=4642/8192 rel_l2=7.014e-8 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=3 bwd_grad_w_sh_out bit_mismatches=1122/2048 rel_l2=6.923e-8 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=3 bwd_grad_w_sh_q bit_mismatches=15/12800 rel_l2=5.237e-8 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=3 tc_qk_dcarrier bit_mismatches=1020663/1048576 rel_l2=1.403e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=3 tc_v_dcarrier bit_mismatches=1036339/1048576 rel_l2=5.379e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=3 wq bit_mismatches=470870/1048576 rel_l2=8.900e-5 cos=0.999999996
+[GRAD-COMPARE-B2] step=1 block=3 wk bit_mismatches=1048237/1048576 rel_l2=5.931e-5 cos=0.999999998
+[GRAD-COMPARE-B2] step=1 block=3 wv bit_mismatches=4187529/4194304 rel_l2=1.581e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=2 tc_shared_dhid bit_mismatches=1709810/2097152 rel_l2=1.052e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=2 tc_shared_din bit_mismatches=8363186/8388608 rel_l2=1.857e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=2 shared_up bit_mismatches=1047816/1048576 rel_l2=3.967e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=2 shared_down bit_mismatches=1047769/1048576 rel_l2=3.640e-5 cos=0.999999999
+[GRAD-COMPARE-B3] step=1 block=2 bwd_dcarrier bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=2 bwd_dv bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=2 bwd_dq bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=2 bwd_dk bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=2 bwd_grad_w_conv bit_mismatches=7539/8192 rel_l2=3.956e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=2 bwd_grad_w_sh_out bit_mismatches=1881/2048 rel_l2=3.426e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=2 bwd_grad_w_sh_q bit_mismatches=16/12800 rel_l2=7.075e-8 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=2 tc_qk_dcarrier bit_mismatches=8317023/8388608 rel_l2=4.053e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=2 tc_v_dcarrier bit_mismatches=8329628/8388608 rel_l2=4.274e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=2 wq bit_mismatches=540498/1048576 rel_l2=9.267e-5 cos=0.999999996
+[GRAD-COMPARE-B2] step=1 block=2 wk bit_mismatches=1048165/1048576 rel_l2=7.506e-5 cos=0.999999997
+[GRAD-COMPARE-B2] step=1 block=2 wv bit_mismatches=4189664/4194304 rel_l2=2.151e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=1 tc_shared_dhid bit_mismatches=1776343/2097152 rel_l2=1.630e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=1 tc_shared_din bit_mismatches=8364377/8388608 rel_l2=2.335e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=1 shared_up bit_mismatches=1047957/1048576 rel_l2=4.825e-5 cos=0.999999999
+[GRAD-COMPARE-B2] step=1 block=1 shared_down bit_mismatches=1047582/1048576 rel_l2=2.939e-5 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=1 bwd_dcarrier bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=1 bwd_dv bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=1 bwd_dq bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=1 bwd_dk bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=1 bwd_grad_w_conv bit_mismatches=7581/8192 rel_l2=4.022e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=1 bwd_grad_w_sh_out bit_mismatches=1881/2048 rel_l2=3.814e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=1 bwd_grad_w_sh_q bit_mismatches=14/12800 rel_l2=6.563e-8 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=1 tc_qk_dcarrier bit_mismatches=8339690/8388608 rel_l2=5.231e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=1 tc_v_dcarrier bit_mismatches=8343016/8388608 rel_l2=5.277e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=1 wq bit_mismatches=540491/1048576 rel_l2=9.103e-5 cos=0.999999996
+[GRAD-COMPARE-B2] step=1 block=1 wk bit_mismatches=1048153/1048576 rel_l2=7.821e-5 cos=0.999999997
+[GRAD-COMPARE-B2] step=1 block=1 wv bit_mismatches=4189764/4194304 rel_l2=2.128e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=0 tc_shared_dhid bit_mismatches=2041789/2097152 rel_l2=1.783e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=0 tc_shared_din bit_mismatches=8369753/8388608 rel_l2=1.448e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=0 shared_up bit_mismatches=1048283/1048576 rel_l2=8.868e-5 cos=0.999999996
+[GRAD-COMPARE-B2] step=1 block=0 shared_down bit_mismatches=1047608/1048576 rel_l2=2.794e-5 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=0 bwd_dcarrier bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=0 bwd_dv bit_mismatches=0/8388608 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=0 bwd_dq bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=0 bwd_dk bit_mismatches=0/2097152 rel_l2=0.000e0 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=0 bwd_grad_w_conv bit_mismatches=7591/8192 rel_l2=4.044e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=0 bwd_grad_w_sh_out bit_mismatches=1904/2048 rel_l2=4.186e-7 cos=1.000000000
+[GRAD-COMPARE-B3] step=1 block=0 bwd_grad_w_sh_q bit_mismatches=22/12800 rel_l2=1.036e-7 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=0 tc_qk_dcarrier bit_mismatches=8374984/8388608 rel_l2=2.492e-5 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=0 tc_v_dcarrier bit_mismatches=8361038/8388608 rel_l2=6.956e-6 cos=1.000000000
+[GRAD-COMPARE-B2] step=1 block=0 wq bit_mismatches=540521/1048576 rel_l2=1.144e-4 cos=0.999999993
+[GRAD-COMPARE-B2] step=1 block=0 wk bit_mismatches=1048172/1048576 rel_l2=7.578e-5 cos=0.999999997
+[GRAD-COMPARE-B2] step=1 block=0 wv bit_mismatches=4192111/4194304 rel_l2=5.017e-5 cos=0.999999999
+[TRAIN step=   1/1] NLL=3.0064 | BPT=4.337 | Top1=44.48% | H4_alive=169.8/240 | lr=0.00160 | 423 tok/s
+[STAGE3B step=   1] w_up_inj mean=+0.2432 rms=0.3397 max|w|=1.4355 (stride=8, T_up=64)
+[S3-P13 step=   1] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.620e-3 grad_c=5.912e-4 grad_rotor=6.504e-3 (oh=3.202e-3 wrot=5.661e-3 om_blk0=1.672e-3) grad_gate=1.714e-3
+[P0    step=   1] route_entropy mean=0.8449 min_block_step=0.6279 (1.0=uniform over 120 experts, 10 samples) | grad_norm mean=26.0090 max=26.0090 clipped=1/1 steps
+[VAL   step=   1/1] NLL=3.4274 | BPT=4.945 | est_BPB=1.468 (vs Uni=-1.767, Bi=-0.774) | Serve_Top1=38.90% (n=26144)
+[XRAY  step=   1] embed_rms=143.8 | carrier_rms=244.1 | carrier_mean=-6.4 | b9_max|hmem|=1408 (sat=0.00%) | b9_max|w_conv|=0.521 | b9_max|w_sh_out|=2.000 | b9_q/k_sc=70.5/33.0 | b9_v/g_sc=76.5/2048.0 | b9_up_sc=255.7 | b9_dn_sc=26.4 | voc_sc=35.9
+[V10] step=1 overflow_groups=0 (cumulative since start)
+[BEST  step=   1/1] New best val NLL=3.4274 (est_BPB=1.468) | weight code 7 (no export)
+[DONE TRAIN] 1 steps (0.00M tokens, next_cursor=4096) in 10.2s (401 train tok/s) | train NLL 3.0064 -> 3.0064 | val NLL 3.3796 -> 3.4274
+[P13-SPEED] steps=1 | 10226.88 ms/step | 401 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/gradcmp_tmp.uor-lut | groups: 2457600 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 9: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b2e-fast-d2048/gradcmp_tmp.uor-lut | 267784192 bytes | weight_code=tile4 | steps=176001 val_nll=3.4274 val_bpb=1.4685 | GPU==CPU parity=0x4732bfbef0f62c44 | disk reload parity=0x4732bfbef0f62c44 | overflow_groups=0 | trainer_commit=2b267c9ba58caac953d388ca1f191ca79ab84634 | mem_mode=10 (from the file) | stage3b=(3,4,3)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170)

@@ -69,6 +69,7 @@ use uor_r4_core::weight_codes::Hopf2ICodebook;
 use uor_r4_core::{SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, E8_CELLS, SPHERICAL_HARMONICS_L4};
 
 pub(crate) const GATE1_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_gate1.ptx"));
+pub(crate) const GATE1_PTX_EXPORT: &str = GATE1_PTX;
 
 #[derive(Clone, Debug)]
 pub struct Gate1Config {
@@ -985,7 +986,43 @@ unsafe fn launch_moe_2i2i_fwd(
         arg_ptr(&mut cbq_i),
         arg_ptr(&mut cdq_i),
     ];
-    drv.launch(pk.moe_2i2i_combine_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pc)
+    if s_inter > 0 && s_inter % 64 == 0 && d >= 512 && d % 64 == 0 && ms.sh_hp.len >= n_tok * 3 * (s_inter / 64) {
+        let mut pu = [
+            gb.saved_act_pos.as_param(),
+            gb.saved_act_neg.as_param(),
+            gb.shared_up_pos.as_param(),
+            gb.shared_up_neg.as_param(),
+            gb.shared_up_scale.as_param(),
+            gb.saved_shared_hidden.as_param(),
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut d_i),
+            arg_ptr(&mut s_i),
+        ];
+        drv.launch(pk.bmma_shared_up_fwd, (s_inter.div_ceil(32) as u32, n_tok.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pu)?;
+        let mut ppk = [
+            gb.saved_shared_hidden.as_param(),
+            ms.sh_hp.as_param(),
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut s_i),
+        ];
+        drv.launch(pk.pack_uint4_hidden, (n_tok as u32, 1, 1), (64, 1, 1), 0, &mut ppk)?;
+        let mut pdn = [
+            ms.sh_hp.as_param(),
+            gb.shared_dn_pos.as_param(),
+            gb.shared_dn_neg.as_param(),
+            gb.shared_dn_scale.as_param(),
+            fb.contrib.as_param(),
+            cur_car,
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut d_i),
+            arg_ptr(&mut s_i),
+            arg_ptr(&mut cbq_i),
+            arg_ptr(&mut cdq_i),
+        ];
+        drv.launch(pk.bmma_shared_dn_combine_fwd, (d.div_ceil(32) as u32, n_tok.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pdn)
+    } else {
+        drv.launch(pk.moe_2i2i_combine_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pc)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2300,6 +2337,7 @@ fn run_eval_pass<'a>(
     mut hopf_eval: Option<(&P13Kernels, &mut [Hopf2IHamBlock<'a>], &mut B1Bufs<'a>, &mut FwdI8Bufs<'a>)>,
     mut s3c_eval: Option<Stage3CEval<'a, '_>>,
     p13_readout: Option<&P13Kernels>,
+    mut tc_ro_eval: Option<(&mut DeviceBuf<'_, i8>, &mut DeviceBuf<'_, i8>, &mut DeviceBuf<'_, i8>)>,
 ) -> Result<EvalMetrics, String> {
     let n_tok = b_size * seq_len;
     let mut h_in = vec![0u16; n_tok];
@@ -2324,6 +2362,24 @@ fn run_eval_pass<'a>(
     let mut ov_yes = 1i32;
     let mut ov_no = 0i32;
 
+    let use_tc_eval_ro = cfg.vocab_size > 4096
+        && ro_dim <= 2048
+        && p13_readout.is_some()
+        && tc_ro_eval.as_ref().map(|(_, _, vi8)| vi8.len >= cfg.vocab_size * ro_dim).unwrap_or(false);
+    if use_tc_eval_ro {
+        if let (Some(pk), Some((_, _, d_vi8))) = (p13_readout, tc_ro_eval.as_mut()) {
+            let mut up_p = [
+                d_voc_pos.as_param(),
+                d_voc_neg.as_param(),
+                d_vi8.as_param(),
+                arg_ptr(&mut vocab_i32),
+                arg_ptr(&mut ro_i32),
+            ];
+            unsafe {
+                drv.launch(pk.unpack_voc_ternary_i8, (cfg.vocab_size.div_ceil(4) as u32, 1, 1), (256, 1, 1), 0, &mut up_p)?;
+            }
+        }
+    }
     let stride = (val_tokens.len().saturating_sub(seq_len + 2)) / eval_batches.max(1);
     for eb in 0..eval_batches {
         if let Some(starts) = turn_starts {
@@ -2502,38 +2558,61 @@ fn run_eval_pass<'a>(
                 drv.launch(k.pack_rms_int4, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut pre_pack_params)?;
             }
 
-            let mut qk_params = [
-                gb.saved_pre_act_pos.as_param(),
-                gb.saved_pre_act_neg.as_param(),
-                gb.wq_pos.as_param(),
-                gb.wq_neg.as_param(),
-                gb.wq_scale.as_param(),
-                gb.wk_pos.as_param(),
-                gb.wk_neg.as_param(),
-                gb.wk_scale.as_param(),
-                d_q_proj.as_param(),
-                d_k_proj.as_param(),
-                arg_ptr(&mut n_blk_i32),
-                arg_ptr(&mut d_i32),
-                arg_ptr(&mut qk_i32),
-            ];
-            unsafe {
-                drv.launch(k.qk_proj_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut qk_params)?;
-            }
+            if let Some(pk) = p13_readout.filter(|_| cfg.d_model >= 128 && cfg.d_model % 64 == 0) {
+                let mut pq = [
+                    gb.saved_pre_act_pos.as_param(), gb.saved_pre_act_neg.as_param(),
+                    gb.wq_pos.as_param(), gb.wq_neg.as_param(), gb.wq_scale.as_param(),
+                    d_q_proj.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut qk_i32),
+                ];
+                let mut pk_p = [
+                    gb.saved_pre_act_pos.as_param(), gb.saved_pre_act_neg.as_param(),
+                    gb.wk_pos.as_param(), gb.wk_neg.as_param(), gb.wk_scale.as_param(),
+                    d_k_proj.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut qk_i32),
+                ];
+                let mut pv = [
+                    gb.saved_pre_act_pos.as_param(), gb.saved_pre_act_neg.as_param(),
+                    gb.wv_pos.as_param(), gb.wv_neg.as_param(), gb.wv_scale.as_param(),
+                    gb.saved_v_proj.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(pk.bmma_int4_proj_fwd, ((qk_i32 as usize).div_ceil(32) as u32, n_blk.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pq)?;
+                    drv.launch(pk.bmma_int4_proj_fwd, ((qk_i32 as usize).div_ceil(32) as u32, n_blk.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pk_p)?;
+                    drv.launch(pk.bmma_int4_proj_fwd, (cfg.d_model.div_ceil(32) as u32, n_blk.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pv)?;
+                }
+            } else {
+                let mut qk_params = [
+                    gb.saved_pre_act_pos.as_param(),
+                    gb.saved_pre_act_neg.as_param(),
+                    gb.wq_pos.as_param(),
+                    gb.wq_neg.as_param(),
+                    gb.wq_scale.as_param(),
+                    gb.wk_pos.as_param(),
+                    gb.wk_neg.as_param(),
+                    gb.wk_scale.as_param(),
+                    d_q_proj.as_param(),
+                    d_k_proj.as_param(),
+                    arg_ptr(&mut n_blk_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut qk_i32),
+                ];
+                unsafe {
+                    drv.launch(k.qk_proj_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut qk_params)?;
+                }
 
-            let mut v_params = [
-                gb.saved_pre_act_pos.as_param(),
-                gb.saved_pre_act_neg.as_param(),
-                gb.wv_pos.as_param(),
-                gb.wv_neg.as_param(),
-                gb.wv_scale.as_param(),
-                gb.saved_v_proj.as_param(),
-                arg_ptr(&mut n_blk_i32),
-                arg_ptr(&mut d_i32),
-                arg_ptr(&mut d_i32),
-            ];
-            unsafe {
-                drv.launch(k.ro_proj_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut v_params)?;
+                let mut v_params = [
+                    gb.saved_pre_act_pos.as_param(),
+                    gb.saved_pre_act_neg.as_param(),
+                    gb.wv_pos.as_param(),
+                    gb.wv_neg.as_param(),
+                    gb.wv_scale.as_param(),
+                    gb.saved_v_proj.as_param(),
+                    arg_ptr(&mut n_blk_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(k.ro_proj_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut v_params)?;
+                }
             }
 
             let mut hopf_params = [
@@ -2739,7 +2818,7 @@ fn run_eval_pass<'a>(
             d_carriers.as_param(),
             d_final_act_pos.as_param(),
             d_final_act_neg.as_param(),
-            null_param(&null_ptr),
+            if use_tc_eval_ro { tc_ro_eval.as_mut().unwrap().0.as_param() } else { null_param(&null_ptr) },
             null_param(&null_ptr),
             arg_ptr(&mut ov_no),
             arg_ptr(&mut n_i32),
@@ -2750,8 +2829,9 @@ fn run_eval_pass<'a>(
         }
 
         let is_direct_ro = d_ro_scale.len == 0;
-        let (eval_rap, eval_ran) = if is_direct_ro {
-            (d_final_act_pos.as_param(), d_final_act_neg.as_param())
+        let (eval_rap, eval_ran, eval_ri8) = if is_direct_ro {
+            let ri8 = if use_tc_eval_ro { tc_ro_eval.as_mut().unwrap().0.as_param() } else { null_param(&null_ptr) };
+            (d_final_act_pos.as_param(), d_final_act_neg.as_param(), ri8)
         } else {
             let mut rop_params = [
                 d_final_act_pos.as_param(),
@@ -2765,14 +2845,19 @@ fn run_eval_pass<'a>(
                 arg_ptr(&mut ro_i32),
             ];
             unsafe {
-                drv.launch(k.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop_params)?;
+                if let Some(pk) = p13_readout.filter(|_| cfg.d_model >= 128 && cfg.d_model % 64 == 0) {
+                    drv.launch(pk.bmma_int4_proj_fwd, (ro_dim.div_ceil(32) as u32, n_tok.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut rop_params)?;
+                } else {
+                    drv.launch(k.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop_params)?;
+                }
             }
 
+            let ri8 = if use_tc_eval_ro { tc_ro_eval.as_mut().unwrap().1.as_param() } else { null_param(&null_ptr) };
             let mut rpack_params = [
                 d_ro_vec.as_param(),
                 d_ro_act_pos.as_param(),
                 d_ro_act_neg.as_param(),
-                null_param(&null_ptr),
+                ri8,
                 null_param(&null_ptr),
                 arg_ptr(&mut ov_no),
                 arg_ptr(&mut n_i32),
@@ -2781,10 +2866,44 @@ fn run_eval_pass<'a>(
             unsafe {
                 drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rpack_params)?;
             }
-            (d_ro_act_pos.as_param(), d_ro_act_neg.as_param())
+            (d_ro_act_pos.as_param(), d_ro_act_neg.as_param(), ri8)
         };
 
-        if cfg.vocab_size > 4096 {
+        if use_tc_eval_ro {
+            let pk = p13_readout.ok_or("TC eval readout requires P13Kernels")?;
+            let vi8_p = tc_ro_eval.as_mut().unwrap().2.as_param();
+            let mut k0_i32 = 0i32;
+            let mut a0_f32 = 0.0f32;
+            let mut t1_f32 = 1.0f32;
+            if ro_dim > 256 {
+                let mut ro_tc = [
+                    eval_ri8, d_targets.as_param(), d_mask.as_param(), vi8_p,
+                    d_voc_scale.as_param(), d_voc_bias.as_param(),
+                    null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                    null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                    d_pred_tok.as_param(), d_accum_loss.as_param(), null_param(&null_ptr),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                    arg_ptr(&mut k0_i32), arg_ptr(&mut a0_f32), arg_ptr(&mut t1_f32),
+                ];
+                unsafe {
+                    drv.launch(pk.tc_readout_fwd_distill_wide, (n_tok.div_ceil(64) as u32, 1, 1), (256, 1, 1), 0, &mut ro_tc)?;
+                }
+            } else {
+                let mut ro_tc = [
+                    eval_ri8, d_targets.as_param(), d_mask.as_param(), vi8_p,
+                    d_voc_scale.as_param(), d_voc_bias.as_param(),
+                    null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                    null_param(&null_ptr), null_param(&null_ptr), null_param(&null_ptr),
+                    null_param(&null_ptr), // d_ro_act_out (nullable)
+                    d_pred_tok.as_param(), d_accum_loss.as_param(), null_param(&null_ptr),
+                    arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
+                    arg_ptr(&mut k0_i32), arg_ptr(&mut a0_f32), arg_ptr(&mut t1_f32),
+                ];
+                unsafe {
+                    drv.launch(pk.tc_readout_fwd_distill, (n_tok.div_ceil(64) as u32, 1, 1), (256, 1, 1), 0, &mut ro_tc)?;
+                }
+            }
+        } else if cfg.vocab_size > 4096 {
             let pk = p13_readout.ok_or("vocab > 4096 eval requires P13Kernels")?;
             let mut k0_i32 = 0i32;
             let mut a0_f32 = 0.0f32;
@@ -5612,6 +5731,15 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         });
     }
     let mut d_norm_partials = drv.alloc_zeros::<f32>((4 + 12 * nb.max(1)) * NORM_GRID)?;
+    let sumsq_cap = 4 + 12 * nb.max(1);
+    let mut d_sumsq_ptrs = drv.alloc_zeros::<u64>(sumsq_cap)?;
+    let mut d_sumsq_lens = drv.alloc_zeros::<i32>(sumsq_cap)?;
+    let mut d_sumsq_scales = drv.alloc_zeros::<f32>(sumsq_cap)?;
+    let mut d_sumsq_partial = drv.alloc_zeros::<f64>(512)?;
+    let mut sumsq_ptrs_h: Vec<u64> = Vec::with_capacity(sumsq_cap);
+    let mut sumsq_lens_h: Vec<i32> = Vec::with_capacity(sumsq_cap);
+    let mut sumsq_scales_h: Vec<f32> = Vec::with_capacity(sumsq_cap);
+    let mut sumsq_meta_ready = false;
     let mut clip_hits = 0usize;
     let mut gnorm_sum = 0.0f64;
     let mut gnorm_max = 0.0f64;
@@ -5795,7 +5923,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             }
             m_blks.push(mb);
         }
-        let ms = MoE2I2IScratch::alloc(&drv, n_tok)?;
+        let ms = MoE2I2IScratch::alloc(&drv, n_tok, s_inter)?;
         let addr_p = s3c_addressable_params(nb, d, eff_inter);
         println!(
             "[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x {} = 384 active) | 240 physical experts ({:.2}B addressable){}",
@@ -5860,6 +5988,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             hopf_ev_init,
             s3c_ev_init,
             p13_kernels.as_ref(),
+            Some((&mut d_final_act_i8, &mut d_ro_act_i8, &mut d_voc_i8)),
         )?;
         if rlvr_plan.is_some() {
             if !ev.nll.is_finite() {
@@ -5926,6 +6055,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             hopf_ev_vt,
             s3c_ev_vt,
             p13_kernels.as_ref(),
+            Some((&mut d_final_act_i8, &mut d_ro_act_i8, &mut d_voc_i8)),
         )?;
         println!(
             "[VALT step=   0] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={})",
@@ -6344,38 +6474,61 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 drv.launch(kernels.pack_rms_int4, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut pre_pack_params)?;
             }
 
-            let mut qk_params = [
-                gb.saved_pre_act_pos.as_param(),
-                gb.saved_pre_act_neg.as_param(),
-                gb.wq_pos.as_param(),
-                gb.wq_neg.as_param(),
-                gb.wq_scale.as_param(),
-                gb.wk_pos.as_param(),
-                gb.wk_neg.as_param(),
-                gb.wk_scale.as_param(),
-                d_q_proj.as_param(),
-                d_k_proj.as_param(),
-                arg_ptr(&mut n_blk_i32),
-                arg_ptr(&mut d_i32),
-                arg_ptr(&mut qk_i32),
-            ];
-            unsafe {
-                drv.launch(kernels.qk_proj_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut qk_params)?;
-            }
+            if let Some(pk) = p13_kernels.as_ref().filter(|_| gcfg.tc_trunk && d >= 128 && d % 64 == 0) {
+                let mut pq = [
+                    gb.saved_pre_act_pos.as_param(), gb.saved_pre_act_neg.as_param(),
+                    gb.wq_pos.as_param(), gb.wq_neg.as_param(), gb.wq_scale.as_param(),
+                    d_q_proj.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut qk_i32),
+                ];
+                let mut pk_p = [
+                    gb.saved_pre_act_pos.as_param(), gb.saved_pre_act_neg.as_param(),
+                    gb.wk_pos.as_param(), gb.wk_neg.as_param(), gb.wk_scale.as_param(),
+                    d_k_proj.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut qk_i32),
+                ];
+                let mut pv = [
+                    gb.saved_pre_act_pos.as_param(), gb.saved_pre_act_neg.as_param(),
+                    gb.wv_pos.as_param(), gb.wv_neg.as_param(), gb.wv_scale.as_param(),
+                    gb.saved_v_proj.as_param(), arg_ptr(&mut n_blk_i32), arg_ptr(&mut d_i32), arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(pk.bmma_int4_proj_fwd, ((qk_i32 as usize).div_ceil(32) as u32, n_blk.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pq)?;
+                    drv.launch(pk.bmma_int4_proj_fwd, ((qk_i32 as usize).div_ceil(32) as u32, n_blk.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pk_p)?;
+                    drv.launch(pk.bmma_int4_proj_fwd, (d.div_ceil(32) as u32, n_blk.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut pv)?;
+                }
+            } else {
+                let mut qk_params = [
+                    gb.saved_pre_act_pos.as_param(),
+                    gb.saved_pre_act_neg.as_param(),
+                    gb.wq_pos.as_param(),
+                    gb.wq_neg.as_param(),
+                    gb.wq_scale.as_param(),
+                    gb.wk_pos.as_param(),
+                    gb.wk_neg.as_param(),
+                    gb.wk_scale.as_param(),
+                    d_q_proj.as_param(),
+                    d_k_proj.as_param(),
+                    arg_ptr(&mut n_blk_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut qk_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.qk_proj_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut qk_params)?;
+                }
 
-            let mut v_params = [
-                gb.saved_pre_act_pos.as_param(),
-                gb.saved_pre_act_neg.as_param(),
-                gb.wv_pos.as_param(),
-                gb.wv_neg.as_param(),
-                gb.wv_scale.as_param(),
-                gb.saved_v_proj.as_param(),
-                arg_ptr(&mut n_blk_i32),
-                arg_ptr(&mut d_i32),
-                arg_ptr(&mut d_i32),
-            ];
-            unsafe {
-                drv.launch(kernels.ro_proj_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut v_params)?;
+                let mut v_params = [
+                    gb.saved_pre_act_pos.as_param(),
+                    gb.saved_pre_act_neg.as_param(),
+                    gb.wv_pos.as_param(),
+                    gb.wv_neg.as_param(),
+                    gb.wv_scale.as_param(),
+                    gb.saved_v_proj.as_param(),
+                    arg_ptr(&mut n_blk_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.ro_proj_fwd, (n_blk as u32, 1, 1), (256, 1, 1), 0, &mut v_params)?;
+                }
             }
 
             let fwd_cmp = gcfg.grad_compare && step <= gcfg.grad_compare_steps;
@@ -6828,7 +6981,11 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 arg_ptr(&mut ro_i32),
             ];
             unsafe {
-                drv.launch(kernels.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop_params)?;
+                if let Some(pk) = p13_kernels.as_ref().filter(|_| gcfg.tc_trunk && d >= 128 && d % 64 == 0) {
+                    drv.launch(pk.bmma_int4_proj_fwd, (ro_dim.div_ceil(32) as u32, n_tok.div_ceil(32) as u32, 1), (128, 1, 1), 0, &mut rop_params)?;
+                } else {
+                    drv.launch(kernels.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rop_params)?;
+                }
             }
 
             let mut rpack_params = [
@@ -8672,28 +8829,77 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             let it = inv_tok_arg;
             let ie = inv_exp_tok;
             let mut slot = 0i32;
-            launch_sumsq(&drv, &kernels, &mut d_grad_voc, it, &mut d_norm_partials, &mut slot)?;
-            launch_sumsq(&drv, &kernels, &mut d_grad_voc_bias, it, &mut d_norm_partials, &mut slot)?;
-            launch_sumsq(&drv, &kernels, &mut d_grad_ro, it, &mut d_norm_partials, &mut slot)?;
-            launch_sumsq(&drv, &kernels, &mut d_grad_embed, it, &mut d_norm_partials, &mut slot)?;
-            if !gcfg.freeze_blocks {
-                for bg in blk_grads.iter_mut() {
-                    launch_sumsq(&drv, &kernels, &mut bg.shared_up, it, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.shared_dn, it, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.wgate, ie, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.up, ie, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.down, ie, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.wq, it, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.wk, it, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.wv, it, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.w_conv, it, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.sh_out, it, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.sh_q, it, &mut d_norm_partials, &mut slot)?;
-                    launch_sumsq(&drv, &kernels, &mut bg.sh_k, it, &mut d_norm_partials, &mut slot)?;
+            let (parts, gnorm) = if let (false, Some(pk)) = (diag_now, p13_kernels.as_ref()) {
+                if !sumsq_meta_ready {
+                    sumsq_ptrs_h.clear();
+                    sumsq_lens_h.clear();
+                    sumsq_ptrs_h.push(d_grad_voc.ptr); sumsq_lens_h.push(d_grad_voc.len as i32);
+                    sumsq_ptrs_h.push(d_grad_voc_bias.ptr); sumsq_lens_h.push(d_grad_voc_bias.len as i32);
+                    sumsq_ptrs_h.push(d_grad_ro.ptr); sumsq_lens_h.push(d_grad_ro.len as i32);
+                    sumsq_ptrs_h.push(d_grad_embed.ptr); sumsq_lens_h.push(d_grad_embed.len as i32);
+                    if !gcfg.freeze_blocks {
+                        for bg in blk_grads.iter() {
+                            sumsq_ptrs_h.push(bg.shared_up.ptr); sumsq_lens_h.push(bg.shared_up.len as i32);
+                            sumsq_ptrs_h.push(bg.shared_dn.ptr); sumsq_lens_h.push(bg.shared_dn.len as i32);
+                            sumsq_ptrs_h.push(bg.wgate.ptr); sumsq_lens_h.push(bg.wgate.len as i32);
+                            sumsq_ptrs_h.push(bg.up.ptr); sumsq_lens_h.push(bg.up.len as i32);
+                            sumsq_ptrs_h.push(bg.down.ptr); sumsq_lens_h.push(bg.down.len as i32);
+                            sumsq_ptrs_h.push(bg.wq.ptr); sumsq_lens_h.push(bg.wq.len as i32);
+                            sumsq_ptrs_h.push(bg.wk.ptr); sumsq_lens_h.push(bg.wk.len as i32);
+                            sumsq_ptrs_h.push(bg.wv.ptr); sumsq_lens_h.push(bg.wv.len as i32);
+                            sumsq_ptrs_h.push(bg.w_conv.ptr); sumsq_lens_h.push(bg.w_conv.len as i32);
+                            sumsq_ptrs_h.push(bg.sh_out.ptr); sumsq_lens_h.push(bg.sh_out.len as i32);
+                            sumsq_ptrs_h.push(bg.sh_q.ptr); sumsq_lens_h.push(bg.sh_q.len as i32);
+                            sumsq_ptrs_h.push(bg.sh_k.ptr); sumsq_lens_h.push(bg.sh_k.len as i32);
+                        }
+                    }
+                    drv.htod_copy_into(&sumsq_ptrs_h, &mut d_sumsq_ptrs)?;
+                    drv.htod_copy_into(&sumsq_lens_h, &mut d_sumsq_lens)?;
+                    sumsq_meta_ready = true;
                 }
-            }
-            let parts = drv.dtoh_copy_prefix(&d_norm_partials, (slot as usize) * NORM_GRID)?;
-            let gnorm = parts.iter().map(|&v| v as f64).sum::<f64>().sqrt();
+                sumsq_scales_h.clear();
+                sumsq_scales_h.extend_from_slice(&[it, it, it, it]);
+                if !gcfg.freeze_blocks {
+                    for _ in 0..blk_grads.len() {
+                        sumsq_scales_h.extend_from_slice(&[it, it, ie, ie, ie, it, it, it, it, it, it, it]);
+                    }
+                }
+                drv.htod_copy_into(&sumsq_scales_h, &mut d_sumsq_scales)?;
+                let mut nb_i = sumsq_ptrs_h.len() as i32;
+                let mut pf = [
+                    d_sumsq_ptrs.as_param(), d_sumsq_lens.as_param(), d_sumsq_scales.as_param(),
+                    arg_ptr(&mut nb_i), d_sumsq_partial.as_param(),
+                ];
+                unsafe {
+                    drv.launch(pk.grad_sumsq_fused, (512, 1, 1), (256, 1, 1), 0, &mut pf)?;
+                }
+                let parts64 = drv.dtoh_copy(&d_sumsq_partial)?;
+                (Vec::new(), parts64.iter().sum::<f64>().sqrt())
+            } else {
+                launch_sumsq(&drv, &kernels, &mut d_grad_voc, it, &mut d_norm_partials, &mut slot)?;
+                launch_sumsq(&drv, &kernels, &mut d_grad_voc_bias, it, &mut d_norm_partials, &mut slot)?;
+                launch_sumsq(&drv, &kernels, &mut d_grad_ro, it, &mut d_norm_partials, &mut slot)?;
+                launch_sumsq(&drv, &kernels, &mut d_grad_embed, it, &mut d_norm_partials, &mut slot)?;
+                if !gcfg.freeze_blocks {
+                    for bg in blk_grads.iter_mut() {
+                        launch_sumsq(&drv, &kernels, &mut bg.shared_up, it, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.shared_dn, it, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.wgate, ie, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.up, ie, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.down, ie, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.wq, it, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.wk, it, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.wv, it, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.w_conv, it, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.sh_out, it, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.sh_q, it, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut bg.sh_k, it, &mut d_norm_partials, &mut slot)?;
+                    }
+                }
+                let p = drv.dtoh_copy_prefix(&d_norm_partials, (slot as usize) * NORM_GRID)?;
+                let g = p.iter().map(|&v| v as f64).sum::<f64>().sqrt();
+                (p, g)
+            };
             if !gnorm.is_finite() {
                 return Err(format!("Non-finite global grad norm at step {step}").into());
             }
@@ -9930,6 +10136,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 hopf_ev_val,
                 s3c_ev_val,
                 p13_kernels.as_ref(),
+                Some((&mut d_final_act_i8, &mut d_ro_act_i8, &mut d_voc_i8)),
             )?;
             let val_bpb = last_val.bpt / avg_bytes_per_tok;
             println!(
@@ -9985,6 +10192,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     hopf_ev_vt2,
                     s3c_ev_vt2,
                     p13_kernels.as_ref(),
+                    Some((&mut d_final_act_i8, &mut d_ro_act_i8, &mut d_voc_i8)),
                 )?;
                 println!(
                     "[VALT  step={:4}/{}] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={:.0})",
@@ -10207,6 +10415,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             hopf_ev_post,
             s3c_ev_post,
             p13_kernels.as_ref(),
+            Some((&mut d_final_act_i8, &mut d_ro_act_i8, &mut d_voc_i8)),
         )?;
         if !ev_after.nll.is_finite() {
             return Err("NaN/Inf in RLVR prose val after".into());
@@ -10412,12 +10621,14 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     drv.zero_buf(d_recon)?;
                     let (mut n_i32, mut k_i32) = (rows as i32, cols as i32);
                     let num_slots = (rows / 4) * (cols / 4);
+                    let mut spe_zero = 0i32;
                     let mut qp = [
                         w_sh_param, cb_i8.as_param(), cb_col.as_param(), cb_inv.as_param(),
                         ua4_tbl.b4_perm.as_param(),
                         dq.as_param(), w8.as_param(), pslots.as_param(), gp.as_param(),
                         fwd_i8.bad.as_param(), d_recon.as_param(),
                         arg_ptr(&mut n_i32), arg_ptr(&mut k_i32), arg_ptr(&mut kt_i32),
+                        null_param(&null_ptr), null_param(&null_ptr), arg_ptr(&mut spe_zero),
                     ];
                     let f_qe = if ub4.opt_low_state { pk.uor_addr4_quantize_expand_q15 } else { pk.uor_addr4_quantize_expand };
                     unsafe {
@@ -12632,7 +12843,7 @@ fn build_v10_forward_kernels<'a>(
                     b2_q12: drv.htod_copy(&bp.b2_q12)?,
                 });
             }
-            let ms = MoE2I2IScratch::alloc(drv, n_tok)?;
+            let ms = MoE2I2IScratch::alloc(drv, n_tok, s_inter)?;
             Some((m_tbl, q12_blks, ms, (m2.c_base_q15 as i32, m2.c_delta_q15 as i32)))
         } else {
             None
