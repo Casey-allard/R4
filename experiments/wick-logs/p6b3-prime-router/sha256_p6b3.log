@@ -1,0 +1,5 @@
+715799707d2887783ba776b1bf606d320675add8e26341960a61d4bbe16d0f22  /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/p6b3_knowledge.uorpk
+a13f87cb82a10950c561cf060ba3a1b7eefb6842eaf532f402a9ec278d23e4bc  /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/arm1_base.uor-lut
+13ec48c14e5113c33908c12913946337191539935bbbb0e18ee9cfd1f6452687  /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/arm2_tile4_l2.uor-lut
+e4e2b5468921f7e27455d2e2cab8f155f23373e93cff1a392a2bab4b61d125f1  /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/arm3_tiera_on_v2.uor-lut
+fd277c150ee36eb354035e3016d210b583ced11674dd6c09cfa39b19482f3c77  /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/arm4_tiera_null_v2.uor-lut

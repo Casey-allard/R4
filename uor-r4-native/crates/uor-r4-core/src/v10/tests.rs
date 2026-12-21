@@ -402,7 +402,7 @@ fn v10_v7_rejects_bad_ext_fields() {
         (1usize, 2u32, "weight_code"),
         (2, 32, "group_size"),
         (3, 16, "gscale_shift"),
-        (4, 1 << 17, "flags"),
+        (4, 1 << 18, "flags"),
     ] {
         let mut b2 = b.clone();
         b2[64 + 4 * word..68 + 4 * word].copy_from_slice(&value.to_le_bytes());
@@ -926,7 +926,7 @@ fn mem_mode_rejects_unknown_misfit_and_half_set_flags() {
     assert_eq!(with(10 << 8), bad(10), "a mode without bit 7");
     assert!(matches!(with(0x80 | 6 << 8), Some(V10Error::ShapeMismatch(_))));
     assert!(matches!(with(0x80), Some(V10Error::ShapeMismatch(_))));
-    assert!(matches!(with(1 << 17), Some(V10Error::BadExtField { field: "flags", .. })));
+    assert!(matches!(with(1 << 18), Some(V10Error::BadExtField { field: "flags", .. })));
     let mut m = mode_fixture(9);
     m.base.mem_mode = 4;
     assert!(matches!(m.to_bytes(), Err(V10Error::ShapeMismatch(_))));
@@ -981,6 +981,68 @@ fn stage3b_round_trips_in_v10_and_rejects_bad_trailer() {
         Err(V10Error::BadExtField { field: "body_bytes", .. })
     ));
     let _ = &mut f;
+}
+
+#[test]
+fn engram_round_trips_in_v10_and_stage3b_guard() {
+    use crate::prime_router::{
+        next_four_primes, EngramParams, EngramSiteParams, ENGRAM_DIM, ENGRAM_HEAD_DIM,
+        ENGRAM_VERSION,
+    };
+    let mut cfg = small_cfg();
+    cfg.num_blocks = 3;
+    let mut m = fixture(cfg, 19, false, None);
+    m.base.to_v11c(19);
+    m.base.mem_mode = 10;
+    m.mem_mode_recorded = true;
+    let d = m.base.header.d_model as usize;
+    let primes = next_four_primes(17);
+    let total_rows: usize = primes.iter().map(|&p| p as usize).sum();
+    let w_k = crate::TernaryBitPlaneMatrix::new_deterministic(ENGRAM_DIM, d, 0xE101);
+    let w_v = crate::TernaryBitPlaneMatrix::new_deterministic(d, ENGRAM_DIM, 0xE102);
+    let tables_i8: Vec<i8> = (0..total_rows * ENGRAM_HEAD_DIM)
+        .map(|i| (((i * 23 + 5) % 127) as i32 - 63) as i8)
+        .collect();
+    m.base.stage3b = Some(crate::stage3::Stage3BParams {
+        n_low: 1,
+        n_up: 1,
+        n_post: 1,
+        stride: 4,
+        w_up_inj_q10: vec![256; d],
+    });
+    m.base.engram = Some(EngramParams {
+        version: ENGRAM_VERSION,
+        d_model: d as u32,
+        sites: vec![
+            EngramSiteParams {
+                after_block: 0,
+                primes,
+                gate_bias_q8: -128,
+                w_k: w_k.clone(),
+                w_v: w_v.clone(),
+                tables_i8: tables_i8.clone(),
+            },
+            EngramSiteParams {
+                after_block: 2,
+                primes,
+                gate_bias_q8: 64,
+                w_k,
+                w_v,
+                tables_i8,
+            },
+        ],
+    });
+    let bytes = m.to_bytes().unwrap();
+    assert_ne!(flags_of(&bytes) & V10_FLAG_ENGRAM, 0);
+    let back = UorlV10Model::from_bytes(&bytes).unwrap();
+    assert_eq!(back.base.engram, m.base.engram);
+    assert_eq!(back.to_bytes().unwrap(), bytes);
+    assert_eq!(back.parity_probe(), m.parity_probe());
+
+    // Placing an Engram site inside Stage 3B upper blocks must fail validation.
+    let mut bad = m.clone();
+    bad.base.engram.as_mut().unwrap().sites[0].after_block = 1;
+    assert!(matches!(bad.to_bytes(), Err(V10Error::ShapeMismatch(_))));
 }
 
 fn s3_primary_fixture(nb: usize, seed: u64, with_s3b: bool) -> UorlV10Model {
@@ -1141,7 +1203,7 @@ fn s3_primary_round_trips_in_v10_and_rejects_bad_trailer() {
 
     // Unknown flag bit remains rejected
     let mut bad_flag = bytes.clone();
-    let uf = flags_of(&bad_flag) | (1 << 17);
+    let uf = flags_of(&bad_flag) | (1 << 18);
     bad_flag[80..84].copy_from_slice(&uf.to_le_bytes());
     assert!(matches!(
         UorlV10Model::from_bytes(&bad_flag),

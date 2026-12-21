@@ -1509,6 +1509,19 @@ impl UorAddrTile4CodebookQat {
         rows: usize,
         cols: usize,
     ) -> Result<UorAddrTile4Matrix, String> {
+        self.quantize_matrix_4x4_ex(weights, rows, cols, false)
+    }
+
+    /// Quantizes `weights` into `4×4 B_4` tiles. When `l2_scale` is true (`M10` fidelity upgrade),
+    /// each 16-slot group picks the L2-optimal scale from `{0.60, 0.70, 0.80, 0.88, 0.94, 1.00} * max_g`
+    /// (zero wire-format or serving-decode change).
+    pub fn quantize_matrix_4x4_ex(
+        &self,
+        weights: &[f32],
+        rows: usize,
+        cols: usize,
+        l2_scale: bool,
+    ) -> Result<UorAddrTile4Matrix, String> {
         if rows == 0 || cols == 0 || rows % TILE4_SIDE != 0 || cols % 64 != 0 {
             return Err(format!(
                 "quantize_matrix_4x4 shape ({rows}x{cols}) must satisfy rows % 4 == 0 and cols % 64 == 0"
@@ -1615,9 +1628,38 @@ impl UorAddrTile4CodebookQat {
                     let slot = ty * tiles_x + tx0 + stx;
                     mg = mg.max(alpha_opt[slot]);
                 }
-                let g_u16 = (mg * ((TILE4_Q_DENOM as f32) / (TILE4_Q_MAX as f32)) * TILE4_GSCALE_SHIFT)
-                    .round()
-                    .clamp(0.0, 32767.0) as u16;
+                let base_g_f = mg * ((TILE4_Q_DENOM as f32) / (TILE4_Q_MAX as f32)) * TILE4_GSCALE_SHIFT;
+                let g_u16 = if !l2_scale {
+                    base_g_f.round().clamp(0.0, 32767.0) as u16
+                } else {
+                    const MULTS: [f32; 6] = [0.60, 0.70, 0.80, 0.88, 0.94, 1.00];
+                    let mut best_g = base_g_f.round().clamp(0.0, 32767.0) as u16;
+                    let mut best_err = f32::INFINITY;
+                    for &m in &MULTS {
+                        let gc = (m * base_g_f).round().clamp(0.0, 32767.0) as u16;
+                        let gsc = (gc as f32) / TILE4_GSCALE_SHIFT;
+                        let mut err = 0.0f32;
+                        for stx in 0..TILE4_GROUP_SLOTS {
+                            let slot = ty * tiles_x + tx0 + stx;
+                            let a_opt = alpha_opt[slot];
+                            let q_t = if gsc > 0.0 {
+                                ((a_opt * (TILE4_Q_DENOM as f32)) / gsc)
+                                    .round()
+                                    .clamp(0.0, TILE4_Q_MAX as f32)
+                            } else {
+                                0.0
+                            };
+                            let diff = a_opt - (q_t * gsc) / (TILE4_Q_DENOM as f32);
+                            err += norm2_c[best_tid[slot] as usize] * diff * diff;
+                        }
+                        // Tie-break prefers larger mult (strict `<=` since MULTS is ascending).
+                        if err <= best_err {
+                            best_err = err;
+                            best_g = gc;
+                        }
+                    }
+                    best_g
+                };
                 let gs = (g_u16 as f32) / TILE4_GSCALE_SHIFT;
                 let mut any_nz = false;
                 for stx in 0..TILE4_GROUP_SLOTS {
@@ -1650,6 +1692,102 @@ impl UorAddrTile4CodebookQat {
             packed_slots,
             g_plane,
         })
+    }
+
+    /// `B_4`-equivariant Lloyd codebook refinement with dead-tile rescue from highest-residual slots.
+    pub fn lloyd_refine_codebook_4x4(
+        &mut self,
+        weights: &[f32],
+        rows: usize,
+        cols: usize,
+        iters: usize,
+    ) -> Result<f32, String> {
+        let k_len = self.codebook.len();
+        let mut last_err = 0.0f32;
+        for _ in 0..iters {
+            let mat = self.quantize_matrix_4x4_ex(weights, rows, cols, true)?;
+            let mut accum = vec![[0.0f64; TILE4_ELEMS]; k_len];
+            let mut wt_sum = vec![0.0f64; k_len];
+            let mut slot_errs: Vec<(f32, usize, usize)> = Vec::new();
+            let mut total_err = 0.0f64;
+            let mut total_ref = 0.0f64;
+            for ty in 0..mat.tiles_y {
+                let r0 = ty * TILE4_SIDE;
+                for tx in 0..mat.tiles_x {
+                    let c0 = tx * TILE4_SIDE;
+                    let slot = ty * mat.tiles_x + tx;
+                    let (tid, perm_id, sign_mask, q_tile) = unpack_slot_4x4(mat.packed_slots[slot]);
+                    let g = (mat.g_plane[ty * mat.ngr + (tx >> 4)] as f64) / (TILE4_GSCALE_SHIFT as f64);
+                    let eff = g * (q_tile as f64) / (TILE4_Q_DENOM as f64);
+                    let dec = decode_tile_4x4(&self.codebook[tid as usize], perm_id, sign_mask);
+                    let mut se = 0.0f64;
+                    let mut inv_tile = [0.0f64; TILE4_ELEMS];
+                    let p = &B4_PERM[perm_id as usize];
+                    for r in 0..TILE4_SIDE {
+                        for c in 0..TILE4_SIDE {
+                            let wv = weights[(r0 + r) * cols + (c0 + c)] as f64;
+                            let dv = (dec[r * TILE4_SIDE + c] as f64) * eff;
+                            let e = dv - wv;
+                            se += e * e;
+                            total_ref += wv * wv;
+                            let sgn = if ((sign_mask >> c) & 1) != 0 { -1.0 } else { 1.0 };
+                            inv_tile[r * TILE4_SIDE + (p[c] as usize)] = wv * sgn;
+                        }
+                    }
+                    total_err += se;
+                    slot_errs.push((se as f32, ty, tx));
+                    if q_tile > 0 && eff > 0.0 {
+                        let k = tid as usize;
+                        for i in 0..TILE4_ELEMS {
+                            accum[k][i] += eff * inv_tile[i];
+                        }
+                        wt_sum[k] += eff * eff;
+                    }
+                }
+            }
+            last_err = if total_ref > 0.0 { (total_err / total_ref) as f32 } else { 0.0 };
+            // Sort highest residual first for dead-tile rescue.
+            slot_errs.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut rescue_idx = 0usize;
+            for k in 0..k_len {
+                if wt_sum[k] > 1e-12 {
+                    let mut max_a = 0.0f64;
+                    let mut c_f = [0.0f64; TILE4_ELEMS];
+                    for i in 0..TILE4_ELEMS {
+                        let v = accum[k][i] / wt_sum[k];
+                        c_f[i] = v;
+                        max_a = max_a.max(v.abs());
+                    }
+                    if max_a > 1e-12 {
+                        let s = 108.0 / max_a;
+                        for i in 0..TILE4_ELEMS {
+                            self.codebook[k][i] = (c_f[i] * s).round().clamp(-127.0, 127.0) as i8;
+                        }
+                    }
+                } else if rescue_idx < slot_errs.len() {
+                    let (_, ty, tx) = slot_errs[rescue_idx];
+                    rescue_idx += 1;
+                    let r0 = ty * TILE4_SIDE;
+                    let c0 = tx * TILE4_SIDE;
+                    let mut max_a = 0.0f32;
+                    let mut tile_f = [0.0f32; TILE4_ELEMS];
+                    for r in 0..TILE4_SIDE {
+                        for c in 0..TILE4_SIDE {
+                            let v = weights[(r0 + r) * cols + (c0 + c)];
+                            tile_f[r * TILE4_SIDE + c] = v;
+                            max_a = max_a.max(v.abs());
+                        }
+                    }
+                    if max_a > 1e-12 {
+                        let s = 108.0 / max_a;
+                        for i in 0..TILE4_ELEMS {
+                            self.codebook[k][i] = (tile_f[i] * s).round().clamp(-127.0, 127.0) as i8;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(last_err)
     }
 }
 
@@ -2146,5 +2284,54 @@ mod tests {
         let rel_l2 = (diff_sq / num_sq.max(1e-30)).sqrt();
         println!("TILE4_CODEBOOK_FD_REL_L2={rel_l2:.3e}");
         assert!(rel_l2 < 1e-5, "uor_addr4_codebook_bwd_accum rel_l2={rel_l2}");
+    }
+
+    #[test]
+    fn tile4_l2_scale_and_lloyd_refine_reduce_error_canonically() {
+        let rows = 32usize;
+        let cols = 128usize;
+        let mut weights = vec![0.0f32; rows * cols];
+        let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next_f = || -> f32 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((rng >> 40) as f32 / (1u32 << 24) as f32) * 2.0 - 1.0
+        };
+        for r in 0..rows {
+            for c in 0..cols {
+                // Heavy-tailed: 1 outlier tile per 64-col group, moderate magnitude elsewhere
+                let mut v = next_f() * 0.01;
+                if (c % 64) < 4 && (r % 4) < 4 {
+                    v *= 4.5;
+                }
+                weights[r * cols + c] = v;
+            }
+        }
+        let mut qat = UorAddrTile4CodebookQat::init_codebook(DEFAULT_TILE4_CODEBOOK_K, 0x1234_5678);
+        let err_of = |cb: &[[i8; TILE4_ELEMS]], mat: &UorAddrTile4Matrix| -> f32 {
+            let deq = mat.dequant_f32(cb);
+            let mut e2 = 0.0f64;
+            let mut r2 = 0.0f64;
+            for i in 0..weights.len() {
+                let d = (deq[i] - weights[i]) as f64;
+                e2 += d * d;
+                r2 += (weights[i] as f64) * (weights[i] as f64);
+            }
+            (e2 / r2) as f32
+        };
+        let m_max = qat.quantize_matrix_4x4_ex(&weights, rows, cols, false).unwrap();
+        let m_l2 = qat.quantize_matrix_4x4_ex(&weights, rows, cols, true).unwrap();
+        let e_max = err_of(&qat.codebook, &m_max);
+        let e_l2 = err_of(&qat.codebook, &m_l2);
+        assert!(
+            e_l2 < e_max,
+            "expected L2 scale err {e_l2:.6} < max scale err {e_max:.6}"
+        );
+        let v10_m = crate::v10::UorAddrTile4ExpertMatrix::from_tile4_matrix(&m_l2, DEFAULT_TILE4_CODEBOOK_K).unwrap();
+        assert!(v10_m.validate_canonical(DEFAULT_TILE4_CODEBOOK_K).is_ok());
+        let e_lloyd = qat.lloyd_refine_codebook_4x4(&weights, rows, cols, 3).unwrap();
+        assert!(
+            e_lloyd < e_l2,
+            "expected Lloyd refined err {e_lloyd:.6} < initial L2 err {e_l2:.6}"
+        );
     }
 }

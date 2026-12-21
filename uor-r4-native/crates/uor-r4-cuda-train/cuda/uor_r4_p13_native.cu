@@ -6762,7 +6762,7 @@ extern "C" __global__ __launch_bounds__(16) void uor_addr4_init_codebook_kernel(
 /// Fast `__dp4a`-accelerated 4x4 B_4 (`384`-sym, `1.125 bpw`) quantize + expand kernel (`0` stack spills).
 /// Half-warp (`16` threads) handles one `4x64` (`g_plane`) group via `__shfl_xor_sync(0xFFFFFFFFU, ...)`.
 /// Grid: (ceil(num_slots / 256), 1, 1), Block: (256, 1, 1).
-template <typename ShadowT>
+template <typename ShadowT, bool L2_SCALE = false>
 __device__ __forceinline__ void uor_addr4_quantize_expand_body(
     const ShadowT* __restrict__ w_shadow,   // [N, K]
     const int8_t* __restrict__ cb_i8,       // [K_tiles, 16]
@@ -6900,6 +6900,7 @@ __device__ __forceinline__ void uor_addr4_quantize_expand_body(
 
     int b_sgn = 0;
     float alpha = 0.0f;
+    float b_norm2 = 0.0f;
     if (active) {
         const int p0 = s_perm[b_pi][0], p1 = s_perm[b_pi][1], p2 = s_perm[b_pi][2], p3 = s_perm[b_pi][3];
         const int8_t* cb = cb_i8 + static_cast<size_t>(b_k) * 16;
@@ -6921,6 +6922,7 @@ __device__ __forceinline__ void uor_addr4_quantize_expand_body(
         if (df2 < 0.0f) b_sgn |= 4;
         if (df3 < 0.0f) b_sgn |= 8;
         const float b_tot = fabsf(df0) + fabsf(df1) + fabsf(df2) + fabsf(df3);
+        b_norm2 = norm2;
         alpha = (norm2 > 0.0f) ? (b_tot / norm2) : 0.0f;
     }
 
@@ -6929,8 +6931,33 @@ __device__ __forceinline__ void uor_addr4_quantize_expand_body(
     for (int d = 8; d >= 1; d >>= 1) {
         mg = fmaxf(mg, __shfl_xor_sync(0xFFFFFFFFU, mg, d));
     }
-    const int64_t g_i64 = llrintf(mg * (8.0f / 7.0f) * 524288.0f);
-    const uint16_t g_u16 = static_cast<uint16_t>(p13_clamp_i32(g_i64, 0, 32767));
+    const float base_g_f = mg * (8.0f / 7.0f) * 524288.0f;
+    uint16_t g_u16 = static_cast<uint16_t>(p13_clamp_i32(llrintf(base_g_f), 0, 32767));
+    if (L2_SCALE) {
+        const float mults[6] = {0.60f, 0.70f, 0.80f, 0.88f, 0.94f, 1.00f};
+        float best_err = 3.4e38f;
+        uint16_t best_g = g_u16;
+        #pragma unroll
+        for (int mi = 0; mi < 6; ++mi) {
+            const uint16_t gc = static_cast<uint16_t>(p13_clamp_i32(llrintf(mults[mi] * base_g_f), 0, 32767));
+            const float gsc = static_cast<float>(gc) * (1.0f / 524288.0f);
+            float e_lane = 0.0f;
+            if (active) {
+                const float q_t = (gsc > 0.0f) ? static_cast<float>(p13_clamp_i32(llrintf((alpha * 8.0f) / gsc), 0, 7)) : 0.0f;
+                const float diff = alpha - (q_t * gsc) * 0.125f;
+                e_lane = b_norm2 * diff * diff;
+            }
+            #pragma unroll
+            for (int d = 8; d >= 1; d >>= 1) {
+                e_lane += __shfl_xor_sync(0xFFFFFFFFU, e_lane, d);
+            }
+            if (e_lane <= best_err) {
+                best_err = e_lane;
+                best_g = gc;
+            }
+        }
+        g_u16 = best_g;
+    }
     const float gs = static_cast<float>(g_u16) * (1.0f / 524288.0f);
     const int q_tile = (active && gs > 0.0f) ? p13_clamp_i32(llrintf((alpha * 8.0f) / gs), 0, 7) : 0;
 
@@ -7038,7 +7065,59 @@ extern "C" __global__ __launch_bounds__(256) void uor_addr4_quantize_expand_q15_
     const uint8_t* __restrict__ dirty_exp,
     int32_t slots_per_exp
 ) {
-    uor_addr4_quantize_expand_body<int16_t>(
+    uor_addr4_quantize_expand_body<int16_t, false>(
+        w_q15, cb_i8, cb_col_i32, cb_inv_norm, b4_perm,
+        deq, w8_out, packed_slots, g_plane, bad_bound, recon_accum,
+        N, K, K_tiles, cb_changed, dirty_exp, slots_per_exp
+    );
+}
+
+extern "C" __global__ __launch_bounds__(256) void uor_addr4_quantize_expand_l2_kernel(
+    const float* __restrict__ w_shadow,
+    const int8_t* __restrict__ cb_i8,
+    const int32_t* __restrict__ cb_col_i32,
+    const float* __restrict__ cb_inv_norm,
+    const uint8_t* __restrict__ b4_perm,
+    float* __restrict__ deq,
+    int8_t* __restrict__ w8_out,
+    uint32_t* __restrict__ packed_slots,
+    uint16_t* __restrict__ g_plane,
+    int32_t* __restrict__ bad_bound,
+    float* __restrict__ recon_accum,
+    int32_t N,
+    int32_t K,
+    int32_t K_tiles,
+    const uint32_t* __restrict__ cb_changed,
+    const uint8_t* __restrict__ dirty_exp,
+    int32_t slots_per_exp
+) {
+    uor_addr4_quantize_expand_body<float, true>(
+        w_shadow, cb_i8, cb_col_i32, cb_inv_norm, b4_perm,
+        deq, w8_out, packed_slots, g_plane, bad_bound, recon_accum,
+        N, K, K_tiles, cb_changed, dirty_exp, slots_per_exp
+    );
+}
+
+extern "C" __global__ __launch_bounds__(256) void uor_addr4_quantize_expand_q15_l2_kernel(
+    const int16_t* __restrict__ w_q15,
+    const int8_t* __restrict__ cb_i8,
+    const int32_t* __restrict__ cb_col_i32,
+    const float* __restrict__ cb_inv_norm,
+    const uint8_t* __restrict__ b4_perm,
+    float* __restrict__ deq,
+    int8_t* __restrict__ w8_out,
+    uint32_t* __restrict__ packed_slots,
+    uint16_t* __restrict__ g_plane,
+    int32_t* __restrict__ bad_bound,
+    float* __restrict__ recon_accum,
+    int32_t N,
+    int32_t K,
+    int32_t K_tiles,
+    const uint32_t* __restrict__ cb_changed,
+    const uint8_t* __restrict__ dirty_exp,
+    int32_t slots_per_exp
+) {
+    uor_addr4_quantize_expand_body<int16_t, true>(
         w_q15, cb_i8, cb_col_i32, cb_inv_norm, b4_perm,
         deq, w8_out, packed_slots, g_plane, bad_bound, recon_accum,
         N, K, K_tiles, cb_changed, dirty_exp, slots_per_exp
@@ -10862,5 +10941,409 @@ extern "C" __global__ __launch_bounds__(256) void grad_sumsq_fused_kernel(
     }
     if (tid == 0) partial_out[blockIdx.x] = s_red[0];
 }
+
+// ============================================================================
+// MECHANISM 11 / TIER-A ENGRAM (V10_FLAG_ENGRAM = 1 << 17)
+// - Pure-integer, zero-FP serving kernels:
+//     * engram_gather_gate_fwd_kernel
+//     * engram_val_inject_fwd_kernel
+// - Training backward & sparse AdamW table commit kernels (zero-atomic except sparse d_table/bias):
+//     * engram_bwd_val_tok_kernel
+//     * engram_bwd_dwv_kernel
+//     * engram_bwd_gate_table_kernel
+//     * engram_bwd_dwk_kernel
+//     * engram_bwd_dcarrier_kernel
+//     * engram_table_adamw_commit_kernel
+// ============================================================================
+
+__device__ __constant__ uint64_t ENGRAM_PRIMES_MUL_DEV[4][3] = {
+    {1000000007ULL, 1000000009ULL, 0ULL},
+    {1000000021ULL, 1000000033ULL, 0ULL},
+    {1000000087ULL, 1000000093ULL, 1000000097ULL},
+    {1000000103ULL, 1000000123ULL, 1000000181ULL},
+};
+
+__device__ __constant__ uint64_t ENGRAM_SALTS_DEV[4] = {
+    0x517CC1B727220A95ULL,
+    0x9E3779B97F4A7C15ULL,
+    0xBF58476D1CE4E5B9ULL,
+    0x94D049BB133111EBULL,
+};
+
+/// Pure-integer, zero-FP Tier-A Engram gather + rational gate forward kernel.
+/// Grid: (N, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void engram_gather_gate_fwd_kernel(
+    const uint16_t* __restrict__ tokens,      // [N]
+    const int8_t* __restrict__ tables_i8,     // [total_rows * 64]
+    const int32_t* __restrict__ q_eng,        // [N * 256] (from w_k INT4 projection)
+    const uint32_t* __restrict__ primes,      // [4]
+    int32_t seq_len,
+    int32_t N,
+    int32_t vocab_size,
+    int32_t gate_bias_q8,
+    uint64_t null_salt,
+    int8_t* __restrict__ e_out,               // [N * 256]
+    int32_t* __restrict__ rows_out,           // [N * 4] (global row idx, or -1 if unavailable)
+    int32_t* __restrict__ gate_q10_out,       // [N]
+    int32_t* __restrict__ z_unclamped_out     // [N] (optional nullable, training backward)
+) {
+    __shared__ int64_t s_dot[256];
+    const int32_t n = static_cast<int32_t>(blockIdx.x);
+    if (n >= N) return;
+    const int32_t tid = static_cast<int32_t>(threadIdx.x);
+    const int32_t h = tid >> 6;
+    const int32_t d64 = tid & 63;
+
+    const int32_t pos = (seq_len > 0) ? (n % seq_len) : n;
+    const uint32_t raw_t0 = static_cast<uint32_t>(tokens[n]);
+    const uint32_t t0 = (vocab_size > 0) ? (raw_t0 % static_cast<uint32_t>(vocab_size)) : raw_t0;
+    const uint32_t raw_t1 = (pos >= 1) ? static_cast<uint32_t>(tokens[n - 1]) : 0xFFFFFFFFU;
+    const uint32_t t1 = (pos >= 1 && vocab_size > 0) ? (raw_t1 % static_cast<uint32_t>(vocab_size)) : raw_t1;
+    const uint32_t raw_t2 = (pos >= 2) ? static_cast<uint32_t>(tokens[n - 2]) : 0xFFFFFFFFU;
+    const uint32_t t2 = (pos >= 2 && vocab_size > 0) ? (raw_t2 % static_cast<uint32_t>(vocab_size)) : raw_t2;
+
+    uint32_t row_base = 0U;
+    for (int i = 0; i < h; ++i) row_base += primes[i];
+    const uint32_t pm = primes[h];
+
+    int32_t global_row = -1;
+    int8_t ev = 0;
+    if (pm > 0U) {
+        bool valid = (h < 2) ? (t1 != 0xFFFFFFFFU) : (t2 != 0xFFFFFFFFU && t1 != 0xFFFFFFFFU);
+        if (valid) {
+            uint64_t x;
+            if (h < 2) {
+                x = (static_cast<uint64_t>(t1) + 1ULL) * ENGRAM_PRIMES_MUL_DEV[h][0]
+                  ^ (static_cast<uint64_t>(t0) + 1ULL) * ENGRAM_PRIMES_MUL_DEV[h][1]
+                  ^ ENGRAM_SALTS_DEV[h]
+                  ^ null_salt;
+            } else {
+                x = (static_cast<uint64_t>(t2) + 1ULL) * ENGRAM_PRIMES_MUL_DEV[h][0]
+                  ^ (static_cast<uint64_t>(t1) + 1ULL) * ENGRAM_PRIMES_MUL_DEV[h][1]
+                  ^ (static_cast<uint64_t>(t0) + 1ULL) * ENGRAM_PRIMES_MUL_DEV[h][2]
+                  ^ ENGRAM_SALTS_DEV[h]
+                  ^ null_salt;
+            }
+            x ^= x >> 33;
+            x *= 0xFF51AFD7ED558CCDULL;
+            x ^= x >> 33;
+            const uint32_t r = static_cast<uint32_t>(x % static_cast<uint64_t>(pm));
+            global_row = static_cast<int32_t>(row_base + r);
+            ev = tables_i8[static_cast<size_t>(global_row) * 64ULL + static_cast<size_t>(d64)];
+        }
+    }
+    e_out[static_cast<size_t>(n) * 256ULL + static_cast<size_t>(tid)] = ev;
+    if (d64 == 0) {
+        rows_out[static_cast<size_t>(n) * 4ULL + static_cast<size_t>(h)] = global_row;
+    }
+
+    const int64_t qv = static_cast<int64_t>(q_eng[static_cast<size_t>(n) * 256ULL + static_cast<size_t>(tid)]);
+    s_dot[tid] = qv * static_cast<int64_t>(ev);
+    __syncthreads();
+    for (int st = 128; st > 0; st >>= 1) {
+        if (tid < st) s_dot[tid] += s_dot[tid + st];
+        __syncthreads();
+    }
+    if (tid == 0) {
+        const int64_t z_raw = (s_dot[0] >> 13) + static_cast<int64_t>(gate_bias_q8);
+        int64_t z_q8 = z_raw;
+        if (z_q8 < -2048LL) z_q8 = -2048LL;
+        if (z_q8 > 2048LL) z_q8 = 2048LL;
+        const int64_t abs_z = (z_q8 < 0LL) ? -z_q8 : z_q8;
+        int64_t gate_q10 = 512LL + (512LL * z_q8) / (256LL + abs_z);
+        if (gate_q10 < 0LL) gate_q10 = 0LL;
+        if (gate_q10 > 1024LL) gate_q10 = 1024LL;
+        gate_q10_out[n] = static_cast<int32_t>(gate_q10);
+        if (z_unclamped_out != nullptr) {
+            int64_t zr_cl = z_raw;
+            if (zr_cl < -1000000000LL) zr_cl = -1000000000LL;
+            if (zr_cl > 1000000000LL) zr_cl = 1000000000LL;
+            z_unclamped_out[n] = static_cast<int32_t>(zr_cl);
+        }
+    }
+}
+
+/// Pure-integer, zero-FP Tier-A Engram value projection via exact Z/256Z 8-plane AND+POPCNT+shift
+/// & gated residual carrier injection.
+/// Grid: (N, ceil(d_model / 256), 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void engram_val_inject_fwd_kernel(
+    const int8_t* __restrict__ e_in,          // [N * 256]
+    const uint64_t* __restrict__ wv_pos,      // [d_model * 4]
+    const uint64_t* __restrict__ wv_neg,      // [d_model * 4]
+    const int16_t* __restrict__ wv_scale_q15, // [d_model]
+    const int32_t* __restrict__ gate_q10,     // [N]
+    int32_t* __restrict__ carrier,            // [N * d_model]
+    int32_t* __restrict__ v_raw_saved,        // [N * d_model] (nullable)
+    int32_t N,
+    int32_t d_model
+) {
+    __shared__ uint64_t s_ep[8][4];
+    __shared__ uint64_t s_en[8][4];
+    const int32_t n = static_cast<int32_t>(blockIdx.x);
+    if (n >= N) return;
+    const int32_t tid = static_cast<int32_t>(threadIdx.x);
+
+    // Encode e_in[n, 0..256] into 8 sign-magnitude bit-planes using warp ballots (zero FP, exact for -128).
+    const int32_t ev = static_cast<int32_t>(e_in[static_cast<size_t>(n) * 256ULL + static_cast<size_t>(tid)]);
+    const uint32_t mag = static_cast<uint32_t>((ev < 0) ? -ev : ev);
+    const bool is_pos = (ev > 0);
+    const bool is_neg = (ev < 0);
+    const int32_t warp_id = tid >> 5;
+    const int32_t lane = tid & 31;
+    const int32_t word_idx = warp_id >> 1;
+    const bool hi_half = (warp_id & 1) != 0;
+    #pragma unroll
+    for (int p = 0; p < 8; ++p) {
+        const bool bit = ((mag >> p) & 1U) != 0U;
+        const uint32_t bp = __ballot_sync(0xFFFFFFFFU, is_pos && bit);
+        const uint32_t bn = __ballot_sync(0xFFFFFFFFU, is_neg && bit);
+        if (lane == 0) {
+            if (!hi_half) {
+                reinterpret_cast<uint32_t*>(s_ep[p])[word_idx * 2] = bp;
+                reinterpret_cast<uint32_t*>(s_en[p])[word_idx * 2] = bn;
+            } else {
+                reinterpret_cast<uint32_t*>(s_ep[p])[word_idx * 2 + 1] = bp;
+                reinterpret_cast<uint32_t*>(s_en[p])[word_idx * 2 + 1] = bn;
+            }
+        }
+    }
+    __syncthreads();
+
+    const int32_t c = static_cast<int32_t>(blockIdx.y) * 256 + tid;
+    if (c >= d_model) return;
+    const size_t woff = static_cast<size_t>(c) * 4ULL;
+    const uint64_t wp0 = wv_pos[woff], wp1 = wv_pos[woff + 1], wp2 = wv_pos[woff + 2], wp3 = wv_pos[woff + 3];
+    const uint64_t wn0 = wv_neg[woff], wn1 = wv_neg[woff + 1], wn2 = wv_neg[woff + 2], wn3 = wv_neg[woff + 3];
+    int32_t raw_v = 0;
+    #pragma unroll
+    for (int p = 0; p < 8; ++p) {
+        int32_t rp = (__popcll(wp0 & s_ep[p][0]) + __popcll(wn0 & s_en[p][0])
+                    + __popcll(wp1 & s_ep[p][1]) + __popcll(wn1 & s_en[p][1])
+                    + __popcll(wp2 & s_ep[p][2]) + __popcll(wn2 & s_en[p][2])
+                    + __popcll(wp3 & s_ep[p][3]) + __popcll(wn3 & s_en[p][3]))
+                   - (__popcll(wp0 & s_en[p][0]) + __popcll(wn0 & s_ep[p][0])
+                    + __popcll(wp1 & s_en[p][1]) + __popcll(wn1 & s_ep[p][1])
+                    + __popcll(wp2 & s_en[p][2]) + __popcll(wn2 & s_ep[p][2])
+                    + __popcll(wp3 & s_en[p][3]) + __popcll(wn3 & s_ep[p][3]));
+        raw_v += (rp << p);
+    }
+    const size_t ci = static_cast<size_t>(n) * static_cast<size_t>(d_model) + static_cast<size_t>(c);
+    if (v_raw_saved != nullptr) {
+        v_raw_saved[ci] = raw_v;
+    }
+    const int64_t v_q8 = (static_cast<int64_t>(raw_v) * static_cast<int64_t>(wv_scale_q15[c])) >> 13;
+    const int64_t inj = (v_q8 * static_cast<int64_t>(gate_q10[n])) >> 10;
+    carrier[ci] = p13_clamp_i32(static_cast<int64_t>(carrier[ci]) + inj, -32767, 32767);
+}
+
+/// Engram backward (1/5): d_carrier -> d_gate_q10[N] and d_e_val[N, 256] (ZERO atomicAdd).
+/// Matches adamw_ste_commit_2bit_kernel (`row_scale = gamma * 512`):
+///   v_q8 = (raw_v * row_scale) >> 13  =>  wv_shadow surrogate scale = 512 / 8192 = 1/16.
+/// Grid: (N, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void engram_bwd_val_tok_kernel(
+    const float* __restrict__ d_carrier,      // [N * d_model]
+    const int32_t* __restrict__ v_raw_saved,  // [N * d_model]
+    const int32_t* __restrict__ gate_q10,     // [N]
+    const float* __restrict__ wv_shadow,      // [d_model * 256]
+    const int16_t* __restrict__ wv_scale_q15, // [d_model]
+    float* __restrict__ d_gate_q10,           // [N]
+    float* __restrict__ d_e_out,              // [N * 256]
+    int32_t N,
+    int32_t d_model
+) {
+    __shared__ float s_red[256];
+    const int32_t n = static_cast<int32_t>(blockIdx.x);
+    if (n >= N) return;
+    const int32_t j = static_cast<int32_t>(threadIdx.x);
+    const float gate_f = static_cast<float>(gate_q10[n]) * (1.0f / 1024.0f);
+    const float* dc_row = d_carrier + static_cast<size_t>(n) * static_cast<size_t>(d_model);
+    const int32_t* vr_row = v_raw_saved + static_cast<size_t>(n) * static_cast<size_t>(d_model);
+
+    float dg_local = 0.0f;
+    for (int32_t c = j; c < d_model; c += 256) {
+        const float v_q8 = static_cast<float>(vr_row[c]) * static_cast<float>(wv_scale_q15[c]) * (1.0f / 8192.0f);
+        dg_local += dc_row[c] * (v_q8 * (1.0f / 1024.0f));
+    }
+    s_red[j] = dg_local;
+    __syncthreads();
+    for (int st = 128; st > 0; st >>= 1) {
+        if (j < st) s_red[j] += s_red[j + st];
+        __syncthreads();
+    }
+    if (j == 0) {
+        d_gate_q10[n] = s_red[0];
+    }
+
+    const float g_sc = gate_f * (1.0f / 16.0f);
+    float de_acc = 0.0f;
+    for (int32_t c = 0; c < d_model; ++c) {
+        const float dy = dc_row[c] * g_sc;
+        de_acc += dy * wv_shadow[static_cast<size_t>(c) * 256ULL + static_cast<size_t>(j)];
+    }
+    d_e_out[static_cast<size_t>(n) * 256ULL + static_cast<size_t>(j)] = de_acc;
+}
+
+/// Engram backward (2/5): d_wv[d_model, 256] (ZERO atomicAdd, registers across N).
+/// Grid: (d_model, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void engram_bwd_dwv_kernel(
+    const float* __restrict__ d_carrier,      // [N * d_model]
+    const int32_t* __restrict__ gate_q10,     // [N]
+    const int8_t* __restrict__ e_in,          // [N * 256]
+    float* __restrict__ d_wv,                 // [d_model * 256]
+    int32_t N,
+    int32_t d_model
+) {
+    const int32_t c = static_cast<int32_t>(blockIdx.x);
+    if (c >= d_model) return;
+    const int32_t j = static_cast<int32_t>(threadIdx.x);
+    float acc = 0.0f;
+    for (int32_t n = 0; n < N; ++n) {
+        const float dy = d_carrier[static_cast<size_t>(n) * static_cast<size_t>(d_model) + static_cast<size_t>(c)]
+            * (static_cast<float>(gate_q10[n]) * (1.0f / 1024.0f) * (1.0f / 16.0f));
+        const float ev = static_cast<float>(e_in[static_cast<size_t>(n) * 256ULL + static_cast<size_t>(j)]);
+        acc += dy * ev;
+    }
+    d_wv[static_cast<size_t>(c) * 256ULL + static_cast<size_t>(j)] += acc;
+}
+
+/// Engram backward (3/5): gate_q10 -> d_gate_bias_q8, d_q_eng[N, 256], and sparse d_table scatter.
+/// Grid: (N, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void engram_bwd_gate_table_kernel(
+    const float* __restrict__ d_gate_q10,       // [N]
+    const int32_t* __restrict__ z_unclamped,    // [N]
+    const int32_t* __restrict__ q_eng,          // [N * 256]
+    const int8_t* __restrict__ e_in,            // [N * 256]
+    const int32_t* __restrict__ rows_in,        // [N * 4]
+    float* __restrict__ d_e_inout,              // [N * 256] (in: d_e_val; out: total d_e)
+    float* __restrict__ d_q_eng_out,            // [N * 256]
+    float* __restrict__ d_gate_bias_q8,         // [1] (atomicAdd)
+    float* __restrict__ d_table,                // [total_rows * 64] (sparse atomicAdd)
+    int32_t N
+) {
+    const int32_t n = static_cast<int32_t>(blockIdx.x);
+    if (n >= N) return;
+    const int32_t j = static_cast<int32_t>(threadIdx.x);
+    const int32_t h = j >> 6;
+    const int32_t d64 = j & 63;
+
+    const int32_t z_raw = z_unclamped[n];
+    float dz = 0.0f;
+    if (z_raw > -2048 && z_raw < 2048) {
+        const float denom = 256.0f + fabsf(static_cast<float>(z_raw));
+        const float dg_dz = (512.0f * 256.0f) / (denom * denom);
+        dz = d_gate_q10[n] * dg_dz;
+    }
+    if (j == 0 && dz != 0.0f) {
+        atomicAdd(d_gate_bias_q8, dz);
+    }
+
+    const float ddot = dz * (1.0f / 8192.0f);
+    const size_t idx = static_cast<size_t>(n) * 256ULL + static_cast<size_t>(j);
+    const int32_t qi = q_eng[idx];
+    const float ev = static_cast<float>(e_in[idx]);
+    const float de_total = d_e_inout[idx] + ddot * static_cast<float>(qi);
+    d_e_inout[idx] = de_total;
+
+    const int32_t g_row = rows_in[static_cast<size_t>(n) * 4ULL + static_cast<size_t>(h)];
+    if (g_row >= 0 && de_total != 0.0f) {
+        atomicAdd(&d_table[static_cast<size_t>(g_row) * 64ULL + static_cast<size_t>(d64)], de_total);
+    }
+
+    const float dq = (qi > -4096 && qi < 4096) ? (ddot * ev) : 0.0f;
+    d_q_eng_out[idx] = dq;
+}
+
+/// Engram backward (4/5): d_wk[256, d_model] (ZERO atomicAdd, registers across N).
+/// Forward q_eng = (dot_int4 * row_scale) >> 8 with row_scale = gamma * 512, act_q4 = normed / 32
+/// => surrogate scale = (512 / 256) / 32 = 1/16.
+/// Grid: (d_model, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void engram_bwd_dwk_kernel(
+    const float* __restrict__ d_q_eng,          // [N * 256]
+    const int32_t* __restrict__ normed_in,      // [N * d_model]
+    float* __restrict__ d_wk,                   // [256 * d_model]
+    int32_t N,
+    int32_t d_model
+) {
+    const int32_t c = static_cast<int32_t>(blockIdx.x);
+    if (c >= d_model) return;
+    const int32_t j = static_cast<int32_t>(threadIdx.x);
+    float acc = 0.0f;
+    for (int32_t n = 0; n < N; ++n) {
+        const float dq = d_q_eng[static_cast<size_t>(n) * 256ULL + static_cast<size_t>(j)];
+        const float x_q = static_cast<float>(normed_in[static_cast<size_t>(n) * static_cast<size_t>(d_model) + static_cast<size_t>(c)]) * (1.0f / 16.0f);
+        acc += dq * x_q;
+    }
+    d_wk[static_cast<size_t>(j) * static_cast<size_t>(d_model) + static_cast<size_t>(c)] += acc;
+}
+
+/// Engram backward (5/5): d_carrier_norm[N, d_model] += (d_q_eng @ wk_shadow) * (1/16) (ZERO atomicAdd).
+/// Grid: (N, ceil(d_model / 256), 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void engram_bwd_dcarrier_kernel(
+    const float* __restrict__ d_q_eng,          // [N * 256]
+    const float* __restrict__ wk_shadow,        // [256 * d_model]
+    float* __restrict__ d_carrier_norm,         // [N * d_model]
+    int32_t N,
+    int32_t d_model
+) {
+    __shared__ float s_dq[256];
+    const int32_t n = static_cast<int32_t>(blockIdx.x);
+    if (n >= N) return;
+    const int32_t tid = static_cast<int32_t>(threadIdx.x);
+    s_dq[tid] = d_q_eng[static_cast<size_t>(n) * 256ULL + static_cast<size_t>(tid)];
+    __syncthreads();
+
+    const int32_t c = static_cast<int32_t>(blockIdx.y) * 256 + tid;
+    if (c >= d_model) return;
+    float acc = 0.0f;
+    for (int32_t j = 0; j < 256; ++j) {
+        acc += s_dq[j] * wk_shadow[static_cast<size_t>(j) * static_cast<size_t>(d_model) + static_cast<size_t>(c)];
+    }
+    d_carrier_norm[static_cast<size_t>(n) * static_cast<size_t>(d_model) + static_cast<size_t>(c)] += acc * (1.0f / 16.0f);
+}
+
+/// Sparse AdamW commit over Tier-A Engram tables (`total_rows x 64`). Skips untouched rows.
+/// Grid: (total_rows, 1, 1), Block: (64, 1, 1).
+extern "C" __global__ __launch_bounds__(64) void engram_table_adamw_commit_kernel(
+    float* __restrict__ table_f32,
+    float* __restrict__ table_m,
+    float* __restrict__ table_v,
+    float* __restrict__ d_table,
+    int8_t* __restrict__ table_i8,
+    int32_t total_rows,
+    float lr,
+    float inv_tokens,
+    float bc1_inv,
+    float bc2_inv,
+    float weight_decay,
+    float lr_mult
+) {
+    __shared__ float s_abs[64];
+    const int32_t r = static_cast<int32_t>(blockIdx.x);
+    if (r >= total_rows) return;
+    const int32_t k = static_cast<int32_t>(threadIdx.x);
+    const size_t idx = static_cast<size_t>(r) * 64ULL + static_cast<size_t>(k);
+    const float g_raw = d_table[idx];
+    s_abs[k] = fabsf(g_raw);
+    __syncthreads();
+    for (int st = 32; st > 0; st >>= 1) {
+        if (k < st) s_abs[k] += s_abs[k + st];
+        __syncthreads();
+    }
+    if (s_abs[0] == 0.0f) return;
+
+    float g = fminf(fmaxf(g_raw * inv_tokens, -2.0f), 2.0f);
+    float m = 0.9f * table_m[idx] + 0.1f * g;
+    float v = 0.999f * table_v[idx] + 0.001f * g * g;
+    table_m[idx] = m;
+    table_v[idx] = v;
+    const float mh = m * bc1_inv;
+    const float vh = v * bc2_inv;
+    float w = table_f32[idx] * (1.0f - lr * weight_decay) - (lr * lr_mult * 128.0f) * mh / (sqrtf(vh) + 1e-10f);
+    w = fminf(fmaxf(w, -127.0f), 127.0f);
+    table_f32[idx] = w;
+    table_i8[idx] = static_cast<int8_t>(p13_clamp_i32(static_cast<int64_t>(rintf(w)), -127, 127));
+    d_table[idx] = 0.0f;
+}
+
 
 

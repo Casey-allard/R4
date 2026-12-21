@@ -1346,10 +1346,10 @@ test('S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 
     /gate_s3_q10/
   );
   expectReject(
-    'unknown flag bit 17',
+    'unknown flag bit 18',
     (c) => {
       const dv = new DataView(c.buffer);
-      dv.setUint32(80, dv.getUint32(80, true) | (1 << 17), true);
+      dv.setUint32(80, dv.getUint32(80, true) | (1 << 18), true);
     },
     /unknown flags/
   );
@@ -2844,4 +2844,149 @@ test('Direct readout (UORL_V10_FLAG_DIRECT_READOUT): round-trips, rejects roDim 
   mMtpW.fullWasmEngine!.flushState(stSp);
   assert.deepEqual(sp.tokens, seqToks, 'directReadout MTP batch4 != scalar BigInt!');
   assert.deepEqual(Array.from(stSp.carrier), Array.from(stSeq.carrier));
+});
+
+test('UORL v10 Engram round-trips bit-exact and runs deterministic forward steps', () => {
+  const bytes = buildSyntheticV10ModelBytes({ embedTokenizer: true }).bytes;
+  const parsed = parseUorlV2Model(bytes, { mountWasmSimd: false });
+  const d = parsed.header.dModel;
+  const wprK = Math.ceil(d / 64);
+  const primes = new Uint32Array([11, 13, 17, 19]);
+  const totalRows = 11 + 13 + 17 + 19;
+  const wkPos = new Uint32Array(256 * wprK * 2);
+  const wkNeg = new Uint32Array(256 * wprK * 2);
+  const wkSc = new Int16Array(256);
+  for (let r = 0; r < 256; r++) {
+    wkSc[r] = 192 + (r % 64);
+    wkPos[r * wprK * 2] = 0x55555555 >>> 0;
+    wkNeg[r * wprK * 2] = 0x0a0a0a0a >>> 0;
+  }
+  const wvPos = new Uint32Array(d * 8);
+  const wvNeg = new Uint32Array(d * 8);
+  const wvSc = new Int16Array(d);
+  for (let r = 0; r < d; r++) {
+    wvSc[r] = 1024 + (r % 64);
+    wvPos[r * 8] = 0x55555555 >>> 0;
+    wvPos[r * 8 + 1] = 0x55555555 >>> 0;
+    wvNeg[r * 8 + 2] = 0x00000001 >>> 0;
+  }
+  const tablesI8 = new Int8Array(totalRows * 64);
+  for (let i = 0; i < tablesI8.length; i++) tablesI8[i] = ((i * 23 + 7) % 127) - 63;
+
+  const engBytes = serializeUorlV10Model({
+    ...parsed,
+    engram: {
+      version: 1,
+      dModel: d,
+      sites: [
+        {
+          afterBlock: 0,
+          gateBiasQ8: 256,
+          primes,
+          wK: { rows: 256, cols: d, wordsPerRow: wprK, posU32: wkPos, negU32: wkNeg, rowScaleQ15: wkSc },
+          wV: { rows: d, cols: 256, wordsPerRow: 4, posU32: wvPos, negU32: wvNeg, rowScaleQ15: wvSc },
+          tablesI8,
+        },
+      ],
+    },
+  });
+  const m1 = parseUorlV2Model(engBytes, { mountWasmSimd: true });
+  const m2 = parseUorlV2Model(engBytes, { mountWasmSimd: false });
+  assert.ok(m1.fullWasmEngine, 'Engram model must mount full WASM SIMD128 engine');
+  assert.ok(m1.engram);
+  assert.equal(m1.v10Ext?.engram, true);
+  assert.equal(m1.engram!.sites[0].gateBiasQ8, 256);
+  assert.deepEqual(Array.from(m1.engram!.sites[0].tablesI8), Array.from(tablesI8));
+
+  const s1 = new UorlV2RuntimeState(m1.header);
+  const s2 = new UorlV2RuntimeState(m2.header);
+  let t1 = 5;
+  let t2 = 5;
+  for (let i = 0; i < 12; i++) {
+    t1 = forwardStepExactUorlV2(m1, s1, t1, true, false);
+    t2 = forwardStepExactUorlV2(m2, s2, t2, true, true);
+    assert.equal(t1, t2, `WASM SIMD128 vs scalar token mismatch at step ${i}`);
+  }
+  m1.fullWasmEngine!.flushState(s1);
+  assert.deepEqual(Array.from(s1.carrier), Array.from(s2.carrier), 'WASM SIMD128 vs scalar carrier mismatch');
+  assert.equal(s1.engramPrevTok1, s2.engramPrevTok1);
+  assert.equal(s1.engramPrevTok2, s2.engramPrevTok2);
+
+  // Mutating tablesI8 must change forward carrier state after warmup (t >= 1)
+  const mutated = parseUorlV2Model(engBytes, { mountWasmSimd: false });
+  mutated.engram!.sites[0].tablesI8.fill(100);
+  const s3 = new UorlV2RuntimeState(mutated.header);
+  let t3 = 5;
+  for (let i = 0; i < 12; i++) {
+    t3 = forwardStepExactUorlV2(mutated, s3, t3, true, true);
+  }
+  assert.notDeepEqual(Array.from(s3.carrier), Array.from(s2.carrier));
+
+  // Verify Stage-3B + Engram WASM SIMD128 === Scalar BigInt and upper-block guard
+  const s3bBytes = buildSyntheticV10ModelBytes({
+    embedTokenizer: true,
+    stage3b: true,
+  }).bytes;
+  const s3bParsed = parseUorlV2Model(s3bBytes, { mountWasmSimd: false });
+  const upperBlk = s3bParsed.stage3b!.nLow;
+  const postBlk = s3bParsed.stage3b!.nLow + s3bParsed.stage3b!.nUp;
+  const s3bEngBytes = serializeUorlV10Model({
+    ...s3bParsed,
+    engram: {
+      version: 1,
+      dModel: d,
+      sites: [
+        {
+          afterBlock: 0,
+          gateBiasQ8: 256,
+          primes,
+          wK: { rows: 256, cols: d, wordsPerRow: wprK, posU32: wkPos, negU32: wkNeg, rowScaleQ15: wkSc },
+          wV: { rows: d, cols: 256, wordsPerRow: 4, posU32: wvPos, negU32: wvNeg, rowScaleQ15: wvSc },
+          tablesI8,
+        },
+        {
+          afterBlock: postBlk,
+          gateBiasQ8: 128,
+          primes,
+          wK: { rows: 256, cols: d, wordsPerRow: wprK, posU32: wkPos, negU32: wkNeg, rowScaleQ15: wkSc },
+          wV: { rows: d, cols: 256, wordsPerRow: 4, posU32: wvPos, negU32: wvNeg, rowScaleQ15: wvSc },
+          tablesI8,
+        },
+      ],
+    },
+  });
+  const ms1 = parseUorlV2Model(s3bEngBytes, { mountWasmSimd: true });
+  const ms2 = parseUorlV2Model(s3bEngBytes, { mountWasmSimd: false });
+  assert.ok(ms1.fullWasmEngine, 'Stage-3B + Engram model must mount full WASM SIMD128 engine');
+  const ss1 = new UorlV2RuntimeState(ms1.header);
+  const ss2 = new UorlV2RuntimeState(ms2.header);
+  let ts1 = 3;
+  let ts2 = 3;
+  for (let i = 0; i < 12; i++) {
+    ts1 = forwardStepExactUorlV2(ms1, ss1, ts1, true, false);
+    ts2 = forwardStepExactUorlV2(ms2, ss2, ts2, true, true);
+    assert.equal(ts1, ts2, `Stage-3B+Engram WASM vs scalar mismatch at step ${i}`);
+  }
+  ms1.fullWasmEngine!.flushState(ss1);
+  assert.deepEqual(Array.from(ss1.carrier), Array.from(ss2.carrier));
+
+  // Placing an Engram site on upper block must be rejected on parse
+  const badS3bEngBytes = serializeUorlV10Model({
+    ...s3bParsed,
+    engram: {
+      version: 1,
+      dModel: d,
+      sites: [
+        {
+          afterBlock: upperBlk,
+          gateBiasQ8: 128,
+          primes,
+          wK: { rows: 256, cols: d, wordsPerRow: wprK, posU32: wkPos, negU32: wkNeg, rowScaleQ15: wkSc },
+          wV: { rows: d, cols: 256, wordsPerRow: 4, posU32: wvPos, negU32: wvNeg, rowScaleQ15: wvSc },
+          tablesI8,
+        },
+      ],
+    },
+  });
+  assert.throws(() => parseUorlV2Model(badS3bEngBytes, { mountWasmSimd: false }), /upper blocks/);
 });

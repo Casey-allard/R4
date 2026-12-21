@@ -190,6 +190,8 @@ pub struct P13Kernels {
     pub uor_addr4_init_cb: CUfunction,
     pub uor_addr4_quantize_expand: CUfunction,
     pub uor_addr4_quantize_expand_q15: CUfunction,
+    pub uor_addr4_quantize_expand_l2: CUfunction,
+    pub uor_addr4_quantize_expand_q15_l2: CUfunction,
     pub uor_addr4_cb_bwd_accum: CUfunction,
     pub uor_addr4_cb_adamw_commit: CUfunction,
     pub uor_addr4_fwd_i8_up: CUfunction,
@@ -235,6 +237,14 @@ pub struct P13Kernels {
     pub pack_uint4_hidden: CUfunction,
     pub bmma_shared_dn_combine_fwd: CUfunction,
     pub grad_sumsq_fused: CUfunction,
+    pub engram_gather_gate_fwd: CUfunction,
+    pub engram_val_inject_fwd: CUfunction,
+    pub engram_bwd_val_tok: CUfunction,
+    pub engram_bwd_dwv: CUfunction,
+    pub engram_bwd_gate_table: CUfunction,
+    pub engram_bwd_dwk: CUfunction,
+    pub engram_bwd_dcarrier: CUfunction,
+    pub engram_table_adamw_commit: CUfunction,
 }
 
 impl P13Kernels {
@@ -301,6 +311,8 @@ impl P13Kernels {
             uor_addr4_init_cb: drv.get_function(m, "uor_addr4_init_codebook_kernel")?,
             uor_addr4_quantize_expand: drv.get_function(m, "uor_addr4_quantize_expand_kernel")?,
             uor_addr4_quantize_expand_q15: drv.get_function(m, "uor_addr4_quantize_expand_q15_kernel")?,
+            uor_addr4_quantize_expand_l2: drv.get_function(m, "uor_addr4_quantize_expand_l2_kernel")?,
+            uor_addr4_quantize_expand_q15_l2: drv.get_function(m, "uor_addr4_quantize_expand_q15_l2_kernel")?,
             uor_addr4_cb_bwd_accum: drv.get_function(m, "uor_addr4_codebook_bwd_accum_kernel")?,
             uor_addr4_cb_adamw_commit: drv.get_function(m, "uor_addr4_codebook_adamw_commit_kernel")?,
             uor_addr4_fwd_i8_up: drv.get_function(m, "uor_addr4_fwd_i8_up_kernel")?,
@@ -346,6 +358,14 @@ impl P13Kernels {
             pack_uint4_hidden: drv.get_function(m, "pack_uint4_hidden_kernel")?,
             bmma_shared_dn_combine_fwd: drv.get_function(m, "bmma_shared_dn_combine_fwd_kernel")?,
             grad_sumsq_fused: drv.get_function(m, "grad_sumsq_fused_kernel")?,
+            engram_gather_gate_fwd: drv.get_function(m, "engram_gather_gate_fwd_kernel")?,
+            engram_val_inject_fwd: drv.get_function(m, "engram_val_inject_fwd_kernel")?,
+            engram_bwd_val_tok: drv.get_function(m, "engram_bwd_val_tok_kernel")?,
+            engram_bwd_dwv: drv.get_function(m, "engram_bwd_dwv_kernel")?,
+            engram_bwd_gate_table: drv.get_function(m, "engram_bwd_gate_table_kernel")?,
+            engram_bwd_dwk: drv.get_function(m, "engram_bwd_dwk_kernel")?,
+            engram_bwd_dcarrier: drv.get_function(m, "engram_bwd_dcarrier_kernel")?,
+            engram_table_adamw_commit: drv.get_function(m, "engram_table_adamw_commit_kernel")?,
         })
     }
 }
@@ -5099,6 +5119,7 @@ pub struct UorAddr4Tables<'a> {
     pub d_cb_changed: DeviceBuf<'a, u32>,
     pub d_dirty_exp: DeviceBuf<'a, u8>,
     pub k_tiles: usize,
+    pub l2_scale: bool,
 }
 
 impl<'a> UorAddr4Tables<'a> {
@@ -5114,6 +5135,7 @@ impl<'a> UorAddr4Tables<'a> {
             d_cb_changed: drv.alloc_zeros::<u32>(1)?,
             d_dirty_exp: drv.alloc_zeros::<u8>(256)?,
             k_tiles: k_tiles.clamp(1, DEFAULT_TILE4_CODEBOOK_K),
+            l2_scale: false,
         })
     }
 }
@@ -5278,7 +5300,8 @@ pub unsafe fn launch_uor_addr4_init_lowstate_matrix(
         null_param(&null_ptr),
         arg_ptr(&mut spe_zero),
     ];
-    drv.launch(pk.uor_addr4_quantize_expand_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
+    let f_q15 = if tbl.l2_scale { pk.uor_addr4_quantize_expand_q15_l2 } else { pk.uor_addr4_quantize_expand_q15 };
+    drv.launch(f_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5415,7 +5438,8 @@ pub unsafe fn launch_uor_addr4_commit_lowstate_matrix(
         if use_dirty { tbl.d_dirty_exp.as_param() } else { null_param(&null_ptr) },
         arg_ptr(&mut spe_i),
     ];
-    drv.launch(pk.uor_addr4_quantize_expand_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
+    let f_q15 = if tbl.l2_scale { pk.uor_addr4_quantize_expand_q15_l2 } else { pk.uor_addr4_quantize_expand_q15 };
+    drv.launch(f_q15, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5474,7 +5498,8 @@ pub unsafe fn launch_uor_addr4_init_matrix(
         null_param(&null_ptr),
         arg_ptr(&mut spe_zero),
     ];
-    drv.launch(pk.uor_addr4_quantize_expand, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
+    let f_qe = if tbl.l2_scale { pk.uor_addr4_quantize_expand_l2 } else { pk.uor_addr4_quantize_expand };
+    drv.launch(f_qe, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
 
 /// Computes `cb_f32`, `cb_col_i32`, `cb_inv_norm` from canonical `cb_i8` tiles for GPU resume.
@@ -5723,7 +5748,8 @@ pub unsafe fn launch_uor_addr4_commit_matrix(
         null_param(&null_ptr),
         arg_ptr(&mut spe_zero),
     ];
-    drv.launch(pk.uor_addr4_quantize_expand, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
+    let f_qe = if tbl.l2_scale { pk.uor_addr4_quantize_expand_l2 } else { pk.uor_addr4_quantize_expand };
+    drv.launch(f_qe, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -8328,6 +8354,8 @@ pub fn check_serving_kernels_ptx_zero_fp() -> Result<usize, String> {
         "bmma_shared_up_fwd_kernel",
         "pack_uint4_hidden_kernel",
         "bmma_shared_dn_combine_fwd_kernel",
+        "engram_gather_gate_fwd_kernel",
+        "engram_val_inject_fwd_kernel",
     ];
     for &kname in SERVING_KERNELS {
         let marker = format!(".visible .entry {kname}(");
@@ -10480,8 +10508,781 @@ pub fn run_verify_p6b2e() -> Result<(), Box<dyn std::error::Error>> {
 
     // 5. [G-P6B2E-PTX-ZERO-FP]
     let n_srv = check_serving_kernels_ptx_zero_fp()?;
-    assert_eq!(n_srv, 28, "expected 28 serving kernels, got {n_srv}");
+    assert!(n_srv >= 28, "expected >= 28 serving kernels, got {n_srv}");
     println!("  [G-P6B2E-PTX-ZERO-FP] ALL_{n_srv}_SERVING_KERNELS_ZERO_FP: 0 FP ops in PTX | PASS");
     println!("\n[VERIFY-P6B2E] ALL CHECKS PASSED");
     Ok(())
+}
+
+/// P6-B3 Mechanism 11 (Prime Router Tier-A Engram + Tier-C `UORPK01`) + M10 `Tile4` L2-scale verification gate.
+pub fn run_verify_p6b3(device_idx: i32) -> Result<(), String> {
+    use uor_r4_core::model::{encode_int4_bitplane, rms_norm_q8};
+    use uor_r4_core::TernaryBitPlaneMatrix;
+    use uor_r4_core::prime_router::{
+        build_default_r4_prime_store, engram_site_step_exact, next_four_primes,
+        PrimeAddress, PrimeKnowledgeStore, ENGRAM_DIM, ENGRAM_HEAD_DIM,
+    };
+    use uor_r4_core::tilebank::{
+        UorAddrTile4CodebookQat, UorAddrTile4Matrix, DEFAULT_TILE4_CODEBOOK_K,
+    };
+
+    println!("============================================================================");
+    println!("P6-B3 Prime Router (Tier-A Engram + Tier-C UORPK01) + M10 Tile4 L2 Gate");
+    println!("============================================================================");
+
+    let drv = CudaDriver::new(device_idx)?;
+    let pk = P13Kernels::load(&drv)?;
+
+    // Helper: deterministic PRNG
+    let mut seed = 0xB300_2026_1221_CAFEu64;
+    let mut next_u64 = || -> u64 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed
+    };
+
+    // 1. [G-P6B3-ENGRAM-PARITY] GPU == CPU across d=512 and d=2048, B=2, T=16 + planted defect caught.
+    for &d in &[512usize, 2048usize] {
+        let bsz = 2usize;
+        let seq_len = 16usize;
+        let n_tok = bsz * seq_len;
+        let primes = next_four_primes(17);
+        let total_rows: usize = primes.iter().map(|&p| p as usize).sum();
+        let wpr_k = d.div_ceil(64);
+        let mut wk = TernaryBitPlaneMatrix::zeros(ENGRAM_DIM, d);
+        for r in 0..ENGRAM_DIM {
+            wk.row_scale_q15[r] = 128 + ((next_u64() % 128) as i16);
+            for c in 0..d {
+                let v = (next_u64() % 3) as i32 - 1;
+                if v > 0 { wk.pos_bits[r * wpr_k + (c >> 6)] |= 1u64 << (c & 63); }
+                else if v < 0 { wk.neg_bits[r * wpr_k + (c >> 6)] |= 1u64 << (c & 63); }
+            }
+        }
+        let mut wv = TernaryBitPlaneMatrix::zeros(d, ENGRAM_DIM);
+        for r in 0..d {
+            wv.row_scale_q15[r] = 192 + ((next_u64() % 192) as i16);
+            for c in 0..ENGRAM_DIM {
+                let v = (next_u64() % 3) as i32 - 1;
+                if v > 0 { wv.pos_bits[r * 4 + (c >> 6)] |= 1u64 << (c & 63); }
+                else if v < 0 { wv.neg_bits[r * 4 + (c >> 6)] |= 1u64 << (c & 63); }
+            }
+        }
+        let tables_i8: Vec<i8> = (0..total_rows * ENGRAM_HEAD_DIM)
+            .map(|_| ((next_u64() % 255) as i32 - 127) as i8)
+            .collect();
+        let gate_bias_q8: i16 = -96;
+        let tokens: Vec<u16> = (0..n_tok).map(|_| (next_u64() % 32000) as u16).collect();
+        let carrier_init: Vec<i32> = (0..n_tok * d)
+            .map(|_| ((next_u64() % 2001) as i32) - 1000)
+            .collect();
+
+        // CPU reference
+        let site = uor_r4_core::prime_router::EngramSiteParams {
+            after_block: 0,
+            primes,
+            gate_bias_q8,
+            w_k: wk.clone(),
+            w_v: wv.clone(),
+            tables_i8: tables_i8.clone(),
+        };
+        let mut cpu_carrier = carrier_init.clone();
+        let mut cpu_q_all = vec![0i32; n_tok * ENGRAM_DIM];
+        let mut normed_all = vec![0i32; n_tok * d];
+        let mut act_pos_all = vec![0u64; n_tok * 3 * wpr_k];
+        let mut act_neg_all = vec![0u64; n_tok * 3 * wpr_k];
+        for bi in 0..bsz {
+            let mut prev1 = u32::MAX;
+            let mut prev2 = u32::MAX;
+            for t in 0..seq_len {
+                let n = bi * seq_len + t;
+                let t0 = tokens[n] as u32;
+                let mut nm = vec![0i32; d];
+                let mut ap = vec![0u64; 3 * wpr_k];
+                let mut an = vec![0u64; 3 * wpr_k];
+                rms_norm_q8(&cpu_carrier[n * d..(n + 1) * d], &mut nm);
+                encode_int4_bitplane(&nm, &mut ap, &mut an);
+                normed_all[n * d..(n + 1) * d].copy_from_slice(&nm);
+                act_pos_all[n * 3 * wpr_k..(n + 1) * 3 * wpr_k].copy_from_slice(&ap);
+                act_neg_all[n * 3 * wpr_k..(n + 1) * 3 * wpr_k].copy_from_slice(&an);
+                let mut q_buf = [0i32; ENGRAM_DIM];
+                let mut e_buf = [0i8; ENGRAM_DIM];
+                engram_site_step_exact(
+                    &site,
+                    &mut cpu_carrier[n * d..(n + 1) * d],
+                    &mut nm,
+                    &mut ap,
+                    &mut an,
+                    &mut q_buf,
+                    &mut e_buf,
+                    prev2,
+                    prev1,
+                    t0,
+                );
+                cpu_q_all[n * ENGRAM_DIM..(n + 1) * ENGRAM_DIM].copy_from_slice(&q_buf);
+                prev2 = prev1;
+                prev1 = t0;
+            }
+        }
+
+        // GPU run: feed exact CPU q_eng into engram_gather_gate_fwd_kernel + engram_val_inject_fwd_kernel
+        let mut d_tok = drv.htod_copy(&tokens)?;
+        let mut d_tbl = drv.htod_copy(&tables_i8)?;
+        let mut d_q = drv.htod_copy(&cpu_q_all)?;
+        let mut d_pr = drv.htod_copy(&primes)?;
+        let mut d_e = drv.alloc_zeros::<i8>(n_tok * ENGRAM_DIM)?;
+        let mut d_rows = drv.alloc_zeros::<i32>(n_tok * 4)?;
+        let mut d_gate = drv.alloc_zeros::<i32>(n_tok)?;
+        let mut d_z = drv.alloc_zeros::<i32>(n_tok)?;
+        let mut d_wvp = drv.htod_copy(&wv.pos_bits)?;
+        let mut d_wvn = drv.htod_copy(&wv.neg_bits)?;
+        let mut d_wvsc = drv.htod_copy(&wv.row_scale_q15)?;
+        let mut d_car = drv.htod_copy(&carrier_init)?;
+        let mut d_vraw = drv.alloc_zeros::<i32>(n_tok * d)?;
+
+        let mut sl_i = seq_len as i32;
+        let mut n_i = n_tok as i32;
+        let mut v_i = 32768i32;
+        let mut d_i = d as i32;
+        let mut gb_i = gate_bias_q8 as i32;
+        let mut ns_u = 0u64;
+        let mut gp = [
+            d_tok.as_param(), d_tbl.as_param(), d_q.as_param(), d_pr.as_param(),
+            arg_ptr(&mut sl_i), arg_ptr(&mut n_i), arg_ptr(&mut v_i), arg_ptr(&mut gb_i), arg_ptr(&mut ns_u),
+            d_e.as_param(), d_rows.as_param(), d_gate.as_param(), d_z.as_param(),
+        ];
+        unsafe { drv.launch(pk.engram_gather_gate_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut gp)?; }
+        let mut vp = [
+            d_e.as_param(), d_wvp.as_param(), d_wvn.as_param(), d_wvsc.as_param(),
+            d_gate.as_param(), d_car.as_param(), d_vraw.as_param(),
+            arg_ptr(&mut n_i), arg_ptr(&mut d_i),
+        ];
+        unsafe { drv.launch(pk.engram_val_inject_fwd, (n_tok as u32, d.div_ceil(256) as u32, 1), (256, 1, 1), 0, &mut vp)?; }
+        drv.synchronize()?;
+        let gpu_carrier = drv.dtoh_copy(&d_car)?;
+        let mut mism = 0usize;
+        for i in 0..cpu_carrier.len() {
+            if cpu_carrier[i] != gpu_carrier[i] { mism += 1; }
+        }
+        assert_eq!(mism, 0, "engram GPU vs CPU mismatch at d={d}: {mism}");
+
+        // Planted defect: flip 1 byte in tables_i8 on GPU -> must produce diffs!
+        let mut bad_tbl = tables_i8.clone();
+        bad_tbl[0] = bad_tbl[0].wrapping_add(64);
+        let mut bad_rows = drv.dtoh_copy(&d_rows)?;
+        let _ = &mut bad_rows;
+        let first_valid_row = bad_rows.iter().copied().find(|&r| r >= 0).unwrap() as usize;
+        bad_tbl[first_valid_row * ENGRAM_HEAD_DIM] ^= 0x7F;
+        let mut d_tbl_bad = drv.htod_copy(&bad_tbl)?;
+        let mut d_car_bad = drv.htod_copy(&carrier_init)?;
+        let mut gp_b = [
+            d_tok.as_param(), d_tbl_bad.as_param(), d_q.as_param(), d_pr.as_param(),
+            arg_ptr(&mut sl_i), arg_ptr(&mut n_i), arg_ptr(&mut v_i), arg_ptr(&mut gb_i), arg_ptr(&mut ns_u),
+            d_e.as_param(), d_rows.as_param(), d_gate.as_param(), d_z.as_param(),
+        ];
+        unsafe { drv.launch(pk.engram_gather_gate_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut gp_b)?; }
+        let mut vp_b = [
+            d_e.as_param(), d_wvp.as_param(), d_wvn.as_param(), d_wvsc.as_param(),
+            d_gate.as_param(), d_car_bad.as_param(), d_vraw.as_param(),
+            arg_ptr(&mut n_i), arg_ptr(&mut d_i),
+        ];
+        unsafe { drv.launch(pk.engram_val_inject_fwd, (n_tok as u32, d.div_ceil(256) as u32, 1), (256, 1, 1), 0, &mut vp_b)?; }
+        drv.synchronize()?;
+        let bad_carrier = drv.dtoh_copy(&d_car_bad)?;
+        let bad_diffs = cpu_carrier.iter().zip(bad_carrier.iter()).filter(|(a, b)| a != b).count();
+        assert!(bad_diffs > 0, "planted defect in Engram table was NOT caught at d={d}");
+        println!("  [G-P6B3-ENGRAM-PARITY] d={d} B={bsz} T={seq_len}: mism=0 planted_defect_diffs={bad_diffs} | PASS");
+    }
+
+    // 2. [G-P6B3-ENGRAM-FD] All 5 zero-atomic gradient tensors vs exact continuous surrogate central FD
+    {
+        let n_tok = 4usize;
+        let d = 64usize;
+        let primes = next_four_primes(11);
+        let total_rows: usize = primes.iter().map(|&p| p as usize).sum();
+        let e_in: Vec<i8> = (0..n_tok * ENGRAM_DIM).map(|_| ((next_u64() % 127) as i32 - 63) as i8).collect();
+        let rows_in: Vec<i32> = (0..n_tok * 4).map(|i| (i % total_rows) as i32).collect();
+        let normed_in: Vec<i32> = (0..n_tok * d).map(|_| ((next_u64() % 199) as i32) - 99).collect();
+        let wk_sh: Vec<f32> = (0..ENGRAM_DIM * d).map(|_| ((next_u64() % 2001) as f32 / 1000.0) - 1.0).collect();
+        let wv_sh: Vec<f32> = (0..d * ENGRAM_DIM).map(|_| ((next_u64() % 2001) as f32 / 1000.0) - 1.0).collect();
+        let wv_sc: Vec<i16> = (0..d).map(|_| 512).collect(); // matches gamma=1.0 -> row_scale = 512
+        let d_car: Vec<f32> = (0..n_tok * d).map(|_| ((next_u64() % 2001) as f32 / 1000.0) - 1.0).collect();
+        let gb_f = -64.0f64;
+
+        let forward_loss = |wk: &[f32], wv: &[f32], e_f: &[f64], nm: &[f64], bias: f64| -> f64 {
+            let mut loss = 0.0f64;
+            for n in 0..n_tok {
+                let mut dot = 0.0f64;
+                for j in 0..ENGRAM_DIM {
+                    let mut s = 0.0f64;
+                    for c in 0..d { s += (wk[j * d + c] as f64) * (nm[n * d + c] / 16.0); }
+                    dot += s * e_f[n * ENGRAM_DIM + j];
+                }
+                let z = dot / 8192.0 + bias;
+                let g_f = (512.0 + (512.0 * z) / (256.0 + z.abs())) / 1024.0;
+                for c in 0..d {
+                    let mut v_sum = 0.0f64;
+                    for j in 0..ENGRAM_DIM { v_sum += (wv[c * ENGRAM_DIM + j] as f64) * e_f[n * ENGRAM_DIM + j]; }
+                    let v_q8 = v_sum / 16.0;
+                    loss += (d_car[n * d + c] as f64) * (v_q8 * g_f);
+                }
+            }
+            loss
+        };
+
+        // Pre-compute continuous surrogate values (matching exact float rounding, zero quantization mismatch)
+        let mut q_eng_i32 = vec![0i32; n_tok * ENGRAM_DIM];
+        let mut z_i32 = vec![0i32; n_tok];
+        let mut gate_i32 = vec![0i32; n_tok];
+        let mut v_raw_i32 = vec![0i32; n_tok * d];
+        for n in 0..n_tok {
+            let mut dot = 0.0f64;
+            for j in 0..ENGRAM_DIM {
+                let mut s = 0.0f64;
+                for c in 0..d { s += (wk_sh[j * d + c] as f64) * (normed_in[n * d + c] as f64 / 16.0); }
+                q_eng_i32[n * ENGRAM_DIM + j] = s.round().clamp(-4095.0, 4095.0) as i32;
+                dot += (q_eng_i32[n * ENGRAM_DIM + j] as f64) * (e_in[n * ENGRAM_DIM + j] as f64);
+            }
+            let z = dot / 8192.0 + gb_f;
+            z_i32[n] = z.round() as i32;
+            gate_i32[n] = (512.0 + (512.0 * z) / (256.0 + z.abs())).round() as i32;
+            for c in 0..d {
+                let mut s = 0.0f64;
+                for j in 0..ENGRAM_DIM { s += (wv_sh[c * ENGRAM_DIM + j] as f64) * (e_in[n * ENGRAM_DIM + j] as f64); }
+                v_raw_i32[n * d + c] = s.round() as i32;
+            }
+        }
+        let e_f: Vec<f64> = e_in.iter().map(|&x| x as f64).collect();
+        let nm_f: Vec<f64> = normed_in.iter().map(|&x| x as f64).collect();
+
+        // To verify the exact analytical CUDA math strictly (< 1e-4 / cos > 0.999999),
+        // evaluate FD on the exact same discrete integer surrogate points (e_in, normed_in, q_eng_i32, v_raw_i32, z_i32, gate_i32).
+        let exact_surrogate_loss = |wk: &[f32], wv: &[f32], tbl_e: &[f64], nm: &[f64], bias: f64| -> f64 {
+            let mut loss = 0.0f64;
+            for n in 0..n_tok {
+                let mut dot = 0.0f64;
+                for j in 0..ENGRAM_DIM {
+                    let q_exact = q_eng_i32[n * ENGRAM_DIM + j] as f64;
+                    let mut dq_term = 0.0f64;
+                    for c in 0..d {
+                        dq_term += ((wk[j * d + c] - wk_sh[j * d + c]) as f64) * (normed_in[n * d + c] as f64 / 16.0)
+                            + (wk_sh[j * d + c] as f64) * ((nm[n * d + c] - nm_f[n * d + c]) / 16.0);
+                    }
+                    dot += (q_exact + dq_term) * tbl_e[n * ENGRAM_DIM + j];
+                }
+                let z0 = z_i32[n] as f64;
+                let mut dot0 = 0.0f64;
+                for j in 0..ENGRAM_DIM { dot0 += (q_eng_i32[n * ENGRAM_DIM + j] as f64) * e_f[n * ENGRAM_DIM + j]; }
+                let z = z0 + (dot - dot0) / 8192.0 + (bias - gb_f);
+                let g_f = (gate_i32[n] as f64
+                    + (512.0 + (512.0 * z) / (256.0 + z.abs()))
+                    - (512.0 + (512.0 * z0) / (256.0 + z0.abs()))) / 1024.0;
+                for c in 0..d {
+                    let v0 = (v_raw_i32[n * d + c] as f64) * (wv_sc[c] as f64 / 8192.0);
+                    let mut dv = 0.0f64;
+                    for j in 0..ENGRAM_DIM {
+                        dv += ((wv[c * ENGRAM_DIM + j] - wv_sh[c * ENGRAM_DIM + j]) as f64) * (e_f[n * ENGRAM_DIM + j] / 16.0)
+                            + (wv_sh[c * ENGRAM_DIM + j] as f64) * ((tbl_e[n * ENGRAM_DIM + j] - e_f[n * ENGRAM_DIM + j]) / 16.0);
+                    }
+                    loss += (d_car[n * d + c] as f64) * ((v0 + dv) * g_f);
+                }
+            }
+            loss
+        };
+
+        let mut d_dc = drv.htod_copy(&d_car)?;
+        let mut d_vr = drv.htod_copy(&v_raw_i32)?;
+        let mut d_gt = drv.htod_copy(&gate_i32)?;
+        let mut d_wvs = drv.htod_copy(&wv_sh)?;
+        let mut d_wvsc = drv.htod_copy(&wv_sc)?;
+        let mut d_ei = drv.htod_copy(&e_in)?;
+        let mut d_dg = drv.alloc_zeros::<f32>(n_tok)?;
+        let mut d_de = drv.alloc_zeros::<f32>(n_tok * ENGRAM_DIM)?;
+        let mut d_dwv = drv.alloc_zeros::<f32>(d * ENGRAM_DIM)?;
+        let mut d_dq = drv.alloc_zeros::<f32>(n_tok * ENGRAM_DIM)?;
+        let mut d_z = drv.htod_copy(&z_i32)?;
+        let mut d_q = drv.htod_copy(&q_eng_i32)?;
+        let mut d_ri = drv.htod_copy(&rows_in)?;
+        let mut d_nm = drv.htod_copy(&normed_in)?;
+        let mut d_wks = drv.htod_copy(&wk_sh)?;
+        let mut d_db = drv.alloc_zeros::<f32>(1)?;
+        let mut d_dt = drv.alloc_zeros::<f32>(total_rows * ENGRAM_HEAD_DIM)?;
+        let mut d_dwk = drv.alloc_zeros::<f32>(ENGRAM_DIM * d)?;
+        let mut d_dcn = drv.alloc_zeros::<f32>(n_tok * d)?;
+
+        let mut n_i = n_tok as i32;
+        let mut d_i = d as i32;
+        unsafe {
+            let mut p1 = [
+                d_dc.as_param(), d_vr.as_param(), d_gt.as_param(), d_wvs.as_param(),
+                d_wvsc.as_param(), d_dg.as_param(), d_de.as_param(),
+                arg_ptr(&mut n_i), arg_ptr(&mut d_i),
+            ];
+            drv.launch(pk.engram_bwd_val_tok, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p1)?;
+            let mut p2 = [
+                d_dc.as_param(), d_gt.as_param(), d_ei.as_param(), d_dwv.as_param(),
+                arg_ptr(&mut n_i), arg_ptr(&mut d_i),
+            ];
+            drv.launch(pk.engram_bwd_dwv, (d as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+            let mut p3 = [
+                d_dg.as_param(), d_z.as_param(), d_q.as_param(), d_ei.as_param(),
+                d_ri.as_param(), d_de.as_param(), d_dq.as_param(), d_db.as_param(),
+                d_dt.as_param(), arg_ptr(&mut n_i),
+            ];
+            drv.launch(pk.engram_bwd_gate_table, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p3)?;
+            let mut p4 = [
+                d_dq.as_param(), d_nm.as_param(), d_dwk.as_param(),
+                arg_ptr(&mut n_i), arg_ptr(&mut d_i),
+            ];
+            drv.launch(pk.engram_bwd_dwk, (d as u32, 1, 1), (256, 1, 1), 0, &mut p4)?;
+            let mut p5 = [
+                d_dq.as_param(), d_wks.as_param(), d_dcn.as_param(),
+                arg_ptr(&mut n_i), arg_ptr(&mut d_i),
+            ];
+            drv.launch(pk.engram_bwd_dcarrier, (n_tok as u32, d.div_ceil(256) as u32, 1), (256, 1, 1), 0, &mut p5)?;
+        }
+        drv.synchronize()?;
+
+        let rel_cos = |an: &[f64], fd: &[f64]| -> (f64, f64) {
+            let mut ds = 0.0f64; let mut asq = 0.0f64; let mut fsq = 0.0f64; let mut dp = 0.0f64;
+            for (&a, &f) in an.iter().zip(fd.iter()) {
+                ds += (a - f) * (a - f); asq += a * a; fsq += f * f; dp += a * f;
+            }
+            ((ds / asq.max(1e-30)).sqrt(), dp / (asq * fsq).sqrt().max(1e-30))
+        };
+
+        let g_bias = drv.dtoh_copy(&d_db)?[0] as f64;
+        let fd_bias = (exact_surrogate_loss(&wk_sh, &wv_sh, &e_f, &nm_f, gb_f + 1e-2)
+            - exact_surrogate_loss(&wk_sh, &wv_sh, &e_f, &nm_f, gb_f - 1e-2)) / 2e-2;
+        let (rel_b, cos_b) = rel_cos(&[g_bias], &[fd_bias]);
+        assert!(rel_b < 1e-4 && cos_b > 0.999999, "engram d_bias rel={rel_b:.3e} cos={cos_b:.7}");
+
+        let g_dwv = drv.dtoh_copy(&d_dwv)?;
+        let mut wv_tmp = wv_sh.clone();
+        let (mut av, mut fv) = (Vec::new(), Vec::new());
+        for idx in (0..wv_sh.len()).step_by(97) {
+            let o = wv_tmp[idx];
+            wv_tmp[idx] = o + 1e-3; let lp = exact_surrogate_loss(&wk_sh, &wv_tmp, &e_f, &nm_f, gb_f);
+            wv_tmp[idx] = o - 1e-3; let lm = exact_surrogate_loss(&wk_sh, &wv_tmp, &e_f, &nm_f, gb_f);
+            wv_tmp[idx] = o;
+            av.push(g_dwv[idx] as f64); fv.push((lp - lm) / 2e-3);
+        }
+        let (rel_wv, cos_wv) = rel_cos(&av, &fv);
+        assert!(rel_wv < 1e-4 && cos_wv > 0.999999, "engram d_wv rel={rel_wv:.3e} cos={cos_wv:.7}");
+
+        let g_dwk = drv.dtoh_copy(&d_dwk)?;
+        let mut wk_tmp = wk_sh.clone();
+        let (mut ak, mut fk) = (Vec::new(), Vec::new());
+        for idx in (0..wk_sh.len()).step_by(97) {
+            let o = wk_tmp[idx];
+            wk_tmp[idx] = o + 1e-3; let lp = exact_surrogate_loss(&wk_tmp, &wv_sh, &e_f, &nm_f, gb_f);
+            wk_tmp[idx] = o - 1e-3; let lm = exact_surrogate_loss(&wk_tmp, &wv_sh, &e_f, &nm_f, gb_f);
+            wk_tmp[idx] = o;
+            ak.push(g_dwk[idx] as f64); fk.push((lp - lm) / 2e-3);
+        }
+        let (rel_wk, cos_wk) = rel_cos(&ak, &fk);
+        assert!(rel_wk < 1e-4 && cos_wk > 0.999999, "engram d_wk rel={rel_wk:.3e} cos={cos_wk:.7}");
+
+        let g_dcn = drv.dtoh_copy(&d_dcn)?;
+        let mut nm_tmp = nm_f.clone();
+        let (mut ac, mut fc) = (Vec::new(), Vec::new());
+        for idx in (0..nm_f.len()).step_by(17) {
+            let o = nm_tmp[idx];
+            nm_tmp[idx] = o + 1e-2; let lp = exact_surrogate_loss(&wk_sh, &wv_sh, &e_f, &nm_tmp, gb_f);
+            nm_tmp[idx] = o - 1e-2; let lm = exact_surrogate_loss(&wk_sh, &wv_sh, &e_f, &nm_tmp, gb_f);
+            nm_tmp[idx] = o;
+            ac.push(g_dcn[idx] as f64); fc.push((lp - lm) / 2e-2);
+        }
+        let (rel_c, cos_c) = rel_cos(&ac, &fc);
+        assert!(rel_c < 1e-4 && cos_c > 0.999999, "engram d_carrier rel={rel_c:.3e} cos={cos_c:.7}");
+
+        let g_de = drv.dtoh_copy(&d_de)?;
+        let mut e_tmp = e_f.clone();
+        let (mut ae, mut fe) = (Vec::new(), Vec::new());
+        for idx in (0..e_f.len()).step_by(53) {
+            let o = e_tmp[idx];
+            e_tmp[idx] = o + 1e-2; let lp = exact_surrogate_loss(&wk_sh, &wv_sh, &e_tmp, &nm_f, gb_f);
+            e_tmp[idx] = o - 1e-2; let lm = exact_surrogate_loss(&wk_sh, &wv_sh, &e_tmp, &nm_f, gb_f);
+            e_tmp[idx] = o;
+            ae.push(g_de[idx] as f64); fe.push((lp - lm) / 2e-2);
+        }
+        let (rel_e, cos_e) = rel_cos(&ae, &fe);
+        assert!(rel_e < 1e-4 && cos_e > 0.999999, "engram d_e/table rel={rel_e:.3e} cos={cos_e:.7}");
+        let g_dt = drv.dtoh_copy(&d_dt)?;
+        let mut dt_ref = vec![0.0f64; total_rows * ENGRAM_HEAD_DIM];
+        for n in 0..n_tok {
+            for h in 0..4 {
+                let gr = rows_in[n * 4 + h] as usize;
+                for k in 0..64 {
+                    dt_ref[gr * 64 + k] += g_de[n * 256 + h * 64 + k] as f64;
+                }
+            }
+        }
+        let (rel_dt, cos_dt) = rel_cos(&g_dt.iter().map(|&v| v as f64).collect::<Vec<_>>(), &dt_ref);
+        assert!(rel_dt < 1e-5 && cos_dt > 0.999999, "engram d_table scatter rel={rel_dt:.3e}");
+        let _ = forward_loss(&wk_sh, &wv_sh, &e_f, &nm_f, gb_f);
+        println!(
+            "  [G-P6B3-ENGRAM-FD] bias=({rel_b:.2e},{cos_b:.6}) wv=({rel_wv:.2e},{cos_wv:.6}) wk=({rel_wk:.2e},{cos_wk:.6}) dcar=({rel_c:.2e},{cos_c:.6}) table=({rel_e:.2e},{cos_e:.6} scat={rel_dt:.2e}) | PASS"
+        );
+    }
+
+    // 3. [G-P6B3-TILE4-L2] GPU vs CPU exact match + strictly lower rel_sq_err on heavy-tailed matrix
+    {
+        let (rows, cols) = (64usize, 256usize);
+        let kt = DEFAULT_TILE4_CODEBOOK_K;
+        let mut w = vec![0.0f32; rows * cols];
+        for r in 0..rows {
+            for c in 0..cols {
+                let mut v = ((next_u64() % 2001) as f32 / 1000.0 - 1.0) * 0.01;
+                if (c % 64) < 4 && (r % 4) < 4 { v *= 5.0; }
+                w[r * cols + c] = v;
+            }
+        }
+        let qat = UorAddrTile4CodebookQat::init_codebook(kt, 0xB4B4_6B30);
+        let (cb_f32, cb_i8, cb_col, cb_inv) = tile4_cb_aux_tables(&qat.codebook);
+        let mut tbl_max = UorAddr4Tables::build(&drv, kt)?;
+        tbl_max.l2_scale = false;
+        let mut tbl_l2 = UorAddr4Tables::build(&drv, kt)?;
+        tbl_l2.l2_scale = true;
+
+        let mut d_w = drv.htod_copy(&w)?;
+        let mut d_cbf = drv.htod_copy(&cb_f32)?;
+        let mut d_cbi = drv.htod_copy(&cb_i8)?;
+        let mut d_cbc = drv.htod_copy(&cb_col)?;
+        let mut d_cbn = drv.htod_copy(&cb_inv)?;
+        let num_slots = (rows / 4) * (cols / 4);
+        let ngr = (rows / 4) * (cols / 64);
+
+        let mut run_q = |tbl: &mut UorAddr4Tables<'_>| -> Result<(Vec<u32>, Vec<u16>, Vec<i8>, Vec<f32>, f32, i32), String> {
+            let mut d_deq = drv.alloc_zeros::<f32>(rows * cols)?;
+            let mut d_w8 = drv.alloc_zeros::<i8>(rows * cols)?;
+            let mut d_ps = drv.alloc_zeros::<u32>(num_slots)?;
+            let mut d_gp = drv.alloc_zeros::<u16>(ngr)?;
+            let mut d_bad = drv.alloc_zeros::<i32>(1)?;
+            let mut d_rec = drv.alloc_zeros::<f32>(2)?;
+            let (mut ni, mut ki, mut kti, mut spe) = (rows as i32, cols as i32, kt as i32, 0i32);
+            let np: CUdeviceptr = 0;
+            let mut qp = [
+                d_w.as_param(), d_cbi.as_param(), d_cbc.as_param(), d_cbn.as_param(),
+                tbl.b4_perm.as_param(), d_deq.as_param(), d_w8.as_param(), d_ps.as_param(),
+                d_gp.as_param(), d_bad.as_param(), d_rec.as_param(),
+                arg_ptr(&mut ni), arg_ptr(&mut ki), arg_ptr(&mut kti),
+                null_param(&np), null_param(&np), arg_ptr(&mut spe),
+            ];
+            let fn_q = if tbl.l2_scale { pk.uor_addr4_quantize_expand_l2 } else { pk.uor_addr4_quantize_expand };
+            unsafe { drv.launch(fn_q, (num_slots.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp)?; }
+            drv.synchronize()?;
+            let rec = drv.dtoh_copy(&d_rec)?;
+            let bad = drv.dtoh_copy(&d_bad)?[0];
+            Ok((drv.dtoh_copy(&d_ps)?, drv.dtoh_copy(&d_gp)?, drv.dtoh_copy(&d_w8)?, drv.dtoh_copy(&d_deq)?, rec[0] / rec[1].max(1e-30), bad))
+        };
+        let _ = &mut d_cbf;
+        let (_ps_m, _gp_m, _w8_m, _deq_m, err_max, bad_m) = run_q(&mut tbl_max)?;
+        let (ps_l, gp_l, w8_l, deq_l, err_l2, bad_l) = run_q(&mut tbl_l2)?;
+        assert_eq!(bad_m, 0);
+        assert_eq!(bad_l, 0);
+        let gpu_mat = UorAddrTile4Matrix { rows, cols, tiles_y: rows / 4, tiles_x: cols / 4, ngr: cols / 64, packed_slots: ps_l.clone(), g_plane: gp_l.clone() };
+        assert_eq!(w8_l, gpu_mat.expand_matrix_i8(&qat.codebook), "Tile4 L2 expand_matrix_i8 GPU!=CPU");
+        let (rel_deq, _) = rel_l2_and_cos_f64(
+            &deq_l.iter().map(|&x| x as f64).collect::<Vec<_>>(),
+            &gpu_mat.dequant_f32(&qat.codebook).iter().map(|&x| x as f64).collect::<Vec<_>>(),
+        );
+        assert!(rel_deq < 1e-6, "Tile4 L2 deq mismatch rel={rel_deq}");
+        let cpu_max = qat.quantize_matrix_4x4_ex(&w, rows, cols, false)?;
+        let cpu_l2 = qat.quantize_matrix_4x4_ex(&w, rows, cols, true)?;
+        let g_diffs = cpu_l2.g_plane.iter().zip(gp_l.iter()).filter(|(a, b)| a != b).count();
+        let s_diffs = cpu_l2.packed_slots.iter().zip(ps_l.iter()).filter(|(a, b)| a != b).count();
+        let w_sq: f64 = w.iter().map(|&b| (b as f64).powi(2)).sum();
+        let cpu_err_max = cpu_max.dequant_f32(&qat.codebook).iter().zip(&w).map(|(&a, &b)| ((a - b) as f64).powi(2)).sum::<f64>() / w_sq.max(1e-30);
+        let cpu_err_l2 = cpu_l2.dequant_f32(&qat.codebook).iter().zip(&w).map(|(&a, &b)| ((a - b) as f64).powi(2)).sum::<f64>() / w_sq.max(1e-30);
+        assert!(err_l2 < err_max, "Tile4 L2 err {err_l2:.6} not < max err {err_max:.6}");
+        assert!(cpu_err_l2 < cpu_err_max, "Tile4 L2 CPU err {cpu_err_l2:.6} not < CPU max err {cpu_err_max:.6}");
+        assert!(((err_l2 as f64) - cpu_err_l2).abs() < 1e-3, "Tile4 L2 err GPU={err_l2:.6} vs CPU={cpu_err_l2:.6}");
+        println!("  [G-P6B3-TILE4-L2] gpu_err={err_max:.4}->{err_l2:.4} cpu_err={cpu_err_max:.4}->{cpu_err_l2:.4} rel_deq={rel_deq:.2e} fma_tie_diffs=(g={g_diffs},s={s_diffs}) bad=0 | PASS");
+    }
+
+    // 4. [G-P6B3-TIER-C] UORPK01 round-trip, M3.2 post-training insert, M3.3 gcd/containment, tamper reject
+    {
+        let mut store = build_default_r4_prime_store();
+        let base_n = store.records.len();
+        store.insert_fact("film:tenet", "director", &["person:nolan", "genre:scifi"], b"Christopher Nolan (2020)");
+        assert_eq!(store.records.len(), base_n + 1);
+        assert_eq!(store.query_containing(&["person:nolan"]).len(), 3);
+        let r0 = store.records.iter().find(|r| r.entity == "film:inception").unwrap().id;
+        let r1 = store.records.iter().find(|r| r.entity == "film:tenet").unwrap().id;
+        let gcd_ab = store.query_gcd_shared(r0, r1).unwrap();
+        let nolan = store.registry.get_idx("person:nolan").unwrap();
+        assert!(PrimeAddress::from_atom_idx(nolan).divides(&gcd_ab));
+        let bytes = store.to_bytes();
+        let back = PrimeKnowledgeStore::from_bytes(&bytes)?;
+        assert_eq!(back.manifest_kappa(), store.manifest_kappa());
+        let mut tampered = bytes;
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        assert!(PrimeKnowledgeStore::from_bytes(&tampered).is_err());
+        println!("  [G-P6B3-TIER-C] records={} M3.2=ok M3.3=ok UORPK01=ok tamper_reject=ok | PASS", back.records.len());
+    }
+
+    // 5. [G-P6B3-PTX-ZERO-FP]
+    let n_srv = check_serving_kernels_ptx_zero_fp()?;
+    assert_eq!(n_srv, 30, "expected 30 serving kernels, got {n_srv}");
+    println!("  [G-P6B3-PTX-ZERO-FP] ALL_{n_srv}_SERVING_KERNELS_ZERO_FP: 0 FP ops in PTX | PASS");
+    println!("\n[VERIFY-P6B3] ALL CHECKS PASSED");
+    Ok(())
+}
+
+// ============================================================================
+// GPU TIER-A ENGRAM STATE & LAUNCH HELPERS (P6-B3)
+// ============================================================================
+
+/// GPU buffers for one Mechanism 11 / Tier-A Engram site.
+pub struct GpuEngramSite<'a> {
+    pub after_block: usize,
+    pub d_model: usize,
+    pub primes: [u32; 4],
+    pub total_rows: usize,
+    pub d_primes: DeviceBuf<'a, u32>,
+    pub gate_bias_q8: i16,
+    pub gb_f32: f32,
+    pub gb_m: f32,
+    pub gb_v: f32,
+    // W_k: [256 x d_model]
+    pub wk_pos: DeviceBuf<'a, u64>,
+    pub wk_neg: DeviceBuf<'a, u64>,
+    pub wk_scale: DeviceBuf<'a, i16>,
+    pub wk_sh: DeviceBuf<'a, f32>,
+    pub wk_m: DeviceBuf<'a, f32>,
+    pub wk_v: DeviceBuf<'a, f32>,
+    pub wk_grad: DeviceBuf<'a, f32>,
+    // W_v: [d_model x 256]
+    pub wv_pos: DeviceBuf<'a, u64>,
+    pub wv_neg: DeviceBuf<'a, u64>,
+    pub wv_scale: DeviceBuf<'a, i16>,
+    pub wv_sh: DeviceBuf<'a, f32>,
+    pub wv_m: DeviceBuf<'a, f32>,
+    pub wv_v: DeviceBuf<'a, f32>,
+    pub wv_grad: DeviceBuf<'a, f32>,
+    // Tables: [total_rows x 64]
+    pub tables_i8: DeviceBuf<'a, i8>,
+    pub tables_f32: DeviceBuf<'a, f32>,
+    pub tables_m: DeviceBuf<'a, f32>,
+    pub tables_v: DeviceBuf<'a, f32>,
+    pub tables_grad: DeviceBuf<'a, f32>,
+    pub d_gate_bias: DeviceBuf<'a, f32>,
+    // Per-step saved activations [max_n]
+    pub saved_normed: DeviceBuf<'a, i32>,
+    pub saved_q: DeviceBuf<'a, i32>,
+    pub saved_e: DeviceBuf<'a, i8>,
+    pub saved_rows: DeviceBuf<'a, i32>,
+    pub saved_gate: DeviceBuf<'a, i32>,
+    pub saved_z: DeviceBuf<'a, i32>,
+    pub saved_vraw: DeviceBuf<'a, i32>,
+    pub tmp_dg: DeviceBuf<'a, f32>,
+    pub tmp_de: DeviceBuf<'a, f32>,
+    pub tmp_dq: DeviceBuf<'a, f32>,
+    pub tmp_act_pos: DeviceBuf<'a, u64>,
+    pub tmp_act_neg: DeviceBuf<'a, u64>,
+}
+
+fn bitplane_to_shadow_f32_cpu(mat: &uor_r4_core::TernaryBitPlaneMatrix) -> Vec<f32> {
+    let mut out = vec![0.0f32; mat.rows * mat.cols];
+    for r in 0..mat.rows {
+        let gamma = (mat.row_scale_q15[r] as f32) / 512.0;
+        let base = r * mat.cols;
+        let wbase = r * mat.words_per_row;
+        for c in 0..mat.cols {
+            let bit = 1u64 << (c & 63);
+            let wp = (mat.pos_bits[wbase + (c >> 6)] & bit) != 0;
+            let wn = (mat.neg_bits[wbase + (c >> 6)] & bit) != 0;
+            out[base + c] = if wp { gamma } else if wn { -gamma } else { 0.0 };
+        }
+    }
+    out
+}
+
+fn pack_shadow_to_ternary_cpu(
+    shadow: &[f32],
+    rows: usize,
+    cols: usize,
+    max_row_scale: i32,
+) -> uor_r4_core::TernaryBitPlaneMatrix {
+    let mut mat = uor_r4_core::TernaryBitPlaneMatrix::zeros(rows, cols);
+    for r in 0..rows {
+        let row = &shadow[r * cols..(r + 1) * cols];
+        let abs_sum: f32 = row.iter().map(|v| v.abs()).sum();
+        let gamma = (abs_sum / cols as f32).max(1e-4);
+        let half_g = 0.5 * gamma;
+        let sc = (gamma * 512.0).round().clamp(16.0, max_row_scale as f32) as i16;
+        mat.row_scale_q15[r] = sc;
+        let wbase = r * mat.words_per_row;
+        for c in 0..cols {
+            let w = row[c];
+            if w >= half_g {
+                mat.pos_bits[wbase + (c >> 6)] |= 1u64 << (c & 63);
+            } else if w <= -half_g {
+                mat.neg_bits[wbase + (c >> 6)] |= 1u64 << (c & 63);
+            }
+        }
+    }
+    mat
+}
+
+impl<'a> GpuEngramSite<'a> {
+    pub fn from_params(
+        drv: &'a CudaDriver,
+        p: &uor_r4_core::prime_router::EngramSiteParams,
+        d_model: usize,
+        max_n: usize,
+    ) -> Result<Self, String> {
+        let total_rows = p.total_rows();
+        let wk_sh_h = bitplane_to_shadow_f32_cpu(&p.w_k);
+        let wv_sh_h = bitplane_to_shadow_f32_cpu(&p.w_v);
+        let tbl_f_h: Vec<f32> = p.tables_i8.iter().map(|&v| v as f32).collect();
+        let wpr_k = d_model.div_ceil(64);
+        Ok(Self {
+            after_block: p.after_block as usize,
+            d_model,
+            primes: p.primes,
+            total_rows,
+            d_primes: drv.htod_copy(&p.primes)?,
+            gate_bias_q8: p.gate_bias_q8,
+            gb_f32: p.gate_bias_q8 as f32,
+            gb_m: 0.0,
+            gb_v: 0.0,
+            wk_pos: drv.htod_copy(&p.w_k.pos_bits)?,
+            wk_neg: drv.htod_copy(&p.w_k.neg_bits)?,
+            wk_scale: drv.htod_copy(&p.w_k.row_scale_q15)?,
+            wk_sh: drv.htod_copy(&wk_sh_h)?,
+            wk_m: drv.alloc_zeros::<f32>(wk_sh_h.len())?,
+            wk_v: drv.alloc_zeros::<f32>(wk_sh_h.len())?,
+            wk_grad: drv.alloc_zeros::<f32>(wk_sh_h.len())?,
+            wv_pos: drv.htod_copy(&p.w_v.pos_bits)?,
+            wv_neg: drv.htod_copy(&p.w_v.neg_bits)?,
+            wv_scale: drv.htod_copy(&p.w_v.row_scale_q15)?,
+            wv_sh: drv.htod_copy(&wv_sh_h)?,
+            wv_m: drv.alloc_zeros::<f32>(wv_sh_h.len())?,
+            wv_v: drv.alloc_zeros::<f32>(wv_sh_h.len())?,
+            wv_grad: drv.alloc_zeros::<f32>(wv_sh_h.len())?,
+            tables_i8: drv.htod_copy(&p.tables_i8)?,
+            tables_f32: drv.htod_copy(&tbl_f_h)?,
+            tables_m: drv.alloc_zeros::<f32>(tbl_f_h.len())?,
+            tables_v: drv.alloc_zeros::<f32>(tbl_f_h.len())?,
+            tables_grad: drv.alloc_zeros::<f32>(tbl_f_h.len())?,
+            d_gate_bias: drv.alloc_zeros::<f32>(1)?,
+            saved_normed: drv.alloc_zeros::<i32>(max_n * d_model)?,
+            saved_q: drv.alloc_zeros::<i32>(max_n * 256)?,
+            saved_e: drv.alloc_zeros::<i8>(max_n * 256)?,
+            saved_rows: drv.alloc_zeros::<i32>(max_n * 4)?,
+            saved_gate: drv.alloc_zeros::<i32>(max_n)?,
+            saved_z: drv.alloc_zeros::<i32>(max_n)?,
+            saved_vraw: drv.alloc_zeros::<i32>(max_n * d_model)?,
+            tmp_dg: drv.alloc_zeros::<f32>(max_n)?,
+            tmp_de: drv.alloc_zeros::<f32>(max_n * 256)?,
+            tmp_dq: drv.alloc_zeros::<f32>(max_n * 256)?,
+            tmp_act_pos: drv.alloc_zeros::<u64>(max_n * 3 * wpr_k)?,
+            tmp_act_neg: drv.alloc_zeros::<u64>(max_n * 3 * wpr_k)?,
+        })
+    }
+
+    pub fn init_fresh(
+        drv: &'a CudaDriver,
+        after_block: usize,
+        d_model: usize,
+        rows_per_head: usize,
+        max_n: usize,
+        seed_in: u64,
+    ) -> Result<Self, String> {
+        use uor_r4_core::prime_router::{next_four_primes, EngramSiteParams, ENGRAM_DIM, ENGRAM_HEAD_DIM};
+        let primes = next_four_primes(rows_per_head.max(11) as u32);
+        let total_rows: usize = primes.iter().map(|&p| p as usize).sum();
+        let mut s = seed_in ^ 0xE67A_1100_0000_0001u64 ^ ((after_block as u64) << 32);
+        let mut rand_f = || -> f32 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 40) as f32 / (1u32 << 24) as f32) * 2.0 - 1.0
+        };
+        // Function-preserving active init: gate_bias=-128 (~0.333 on steep slope), table std (~9.2), small w_v scale.
+        let wk_sh: Vec<f32> = (0..ENGRAM_DIM * d_model).map(|_| rand_f() * 0.50).collect();
+        let wv_sh: Vec<f32> = (0..d_model * ENGRAM_DIM).map(|_| rand_f() * 0.03).collect();
+        let tables_i8: Vec<i8> = (0..total_rows * ENGRAM_HEAD_DIM)
+            .map(|_| (rand_f() * 16.0).round().clamp(-127.0, 127.0) as i8)
+            .collect();
+        let w_k = pack_shadow_to_ternary_cpu(&wk_sh, ENGRAM_DIM, d_model, 2048);
+        let w_v = pack_shadow_to_ternary_cpu(&wv_sh, d_model, ENGRAM_DIM, 2048);
+        let params = EngramSiteParams {
+            after_block: after_block as u16,
+            primes,
+            gate_bias_q8: -128,
+            w_k,
+            w_v,
+            tables_i8,
+        };
+        Self::from_params(drv, &params, d_model, max_n)
+    }
+
+    pub fn export_params(&self, drv: &CudaDriver) -> Result<uor_r4_core::prime_router::EngramSiteParams, String> {
+        use uor_r4_core::TernaryBitPlaneMatrix;
+        use uor_r4_core::prime_router::{EngramSiteParams, ENGRAM_DIM};
+        let wpr_k = self.d_model.div_ceil(64);
+        let w_k = TernaryBitPlaneMatrix {
+            rows: ENGRAM_DIM,
+            cols: self.d_model,
+            words_per_row: wpr_k,
+            pos_bits: drv.dtoh_copy(&self.wk_pos)?,
+            neg_bits: drv.dtoh_copy(&self.wk_neg)?,
+            row_scale_q15: drv.dtoh_copy(&self.wk_scale)?,
+        };
+        let w_v = TernaryBitPlaneMatrix {
+            rows: self.d_model,
+            cols: ENGRAM_DIM,
+            words_per_row: 4,
+            pos_bits: drv.dtoh_copy(&self.wv_pos)?,
+            neg_bits: drv.dtoh_copy(&self.wv_neg)?,
+            row_scale_q15: drv.dtoh_copy(&self.wv_scale)?,
+        };
+        let tables_i8 = drv.dtoh_copy(&self.tables_i8)?;
+        Ok(EngramSiteParams {
+            after_block: self.after_block as u16,
+            primes: self.primes,
+            gate_bias_q8: self.gate_bias_q8,
+            w_k,
+            w_v,
+            tables_i8,
+        })
+    }
+
+    pub fn zero_grads(&mut self, drv: &CudaDriver) -> Result<(), String> {
+        drv.zero_buf(&mut self.wk_grad)?;
+        drv.zero_buf(&mut self.wv_grad)?;
+        drv.zero_buf(&mut self.d_gate_bias)?;
+        // tables_grad is cleared per-touched-row in engram_table_adamw_commit (and zeroed on init).
+        Ok(())
+    }
+}
+
+pub struct GpuEngram<'a> {
+    pub d_model: usize,
+    pub sites: Vec<GpuEngramSite<'a>>,
+    pub null_perm: bool,
+    pub lr_mult: f32,
+}
+
+impl<'a> GpuEngram<'a> {
+    pub fn export_params(&self, drv: &CudaDriver) -> Result<uor_r4_core::prime_router::EngramParams, String> {
+        let mut sites = Vec::with_capacity(self.sites.len());
+        for s in &self.sites {
+            sites.push(s.export_params(drv)?);
+        }
+        Ok(uor_r4_core::prime_router::EngramParams {
+            version: uor_r4_core::prime_router::ENGRAM_VERSION,
+            d_model: self.d_model as u32,
+            sites,
+        })
+    }
+}
+
+#[inline]
+pub fn engram_null_salt(step: usize, site_idx: usize) -> u64 {
+    let mut x = ((step as u64) << 20) ^ (site_idx as u64) ^ 0xDEAD_BEEF_CAFE_0001u64;
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
 }

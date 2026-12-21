@@ -67,6 +67,8 @@ pub const V10_MEM_MODE_MASK: u32 = 0xFF << V10_MEM_MODE_SHIFT;
 pub const V10_MEM_MODE_MAX: u8 = 10;
 /// The file omits `ro_proj` and feeds final `rms_norm + encode_int4` directly into `vocab_rows` (`ro_dim == d_model`).
 pub const V10_FLAG_DIRECT_READOUT: u32 = 1 << 16;
+/// The file appends the Mechanism 11 / Tier-A Engram prime-modulus N-gram trailer after `[MTP]`.
+pub const V10_FLAG_ENGRAM: u32 = 1 << 17;
 /// Seed of the 32-token parity probe for v10 files (spec §7).
 pub const V10_PARITY_SEED: u64 = 0x554F_524C_000A_0000;
 pub const V10_WEIGHT_CODE_NAME: &str = "e8-2level-sharehalf-g64";
@@ -1554,6 +1556,22 @@ impl UorlV10Model {
                 .map_err(V10Error::ShapeMismatch)?;
             body.extend_from_slice(&mtp.to_bytes());
         }
+        if let Some(ref eng) = self.base.engram {
+            eng.validate(d, nb).map_err(V10Error::ShapeMismatch)?;
+            if let Some(ref s3b) = self.base.stage3b {
+                for s in &eng.sites {
+                    let ab = s.after_block as usize;
+                    if ab >= s3b.n_low && ab < s3b.n_low + s3b.n_up {
+                        return Err(V10Error::ShapeMismatch(format!(
+                            "engram after_block={ab} cannot sit inside Stage 3B upper blocks {}..{}",
+                            s3b.n_low,
+                            s3b.n_low + s3b.n_up
+                        )));
+                    }
+                }
+            }
+            eng.write_trailer(&mut body);
+        }
         let total = v10_total_groups_for(h, wc).ok_or(V10Error::UnsupportedShape {
             what: "routed-expert group count",
             value: u64::MAX,
@@ -1581,6 +1599,7 @@ impl UorlV10Model {
             + (self.base.s3_primary.is_some() as u32) * V10_FLAG_S3_PRIMARY
             + (self.base.stage3b.is_some() as u32) * V10_FLAG_STAGE3B
             + (self.base.direct_readout as u32) * V10_FLAG_DIRECT_READOUT
+            + (self.base.engram.is_some() as u32) * V10_FLAG_ENGRAM
             + (self.mem_mode_recorded as u32)
                 * (V10_FLAG_MEM_MODE | (self.base.mem_mode as u32) << V10_MEM_MODE_SHIFT);
         let group_size = match wc {
@@ -1747,7 +1766,8 @@ impl UorlV10Model {
             | V10_FLAG_STAGE3B
             | V10_FLAG_MEM_MODE
             | V10_MEM_MODE_MASK
-            | V10_FLAG_DIRECT_READOUT;
+            | V10_FLAG_DIRECT_READOUT
+            | V10_FLAG_ENGRAM;
         if ext.flags & !known != 0 {
             return Err(V10Error::BadExtField {
                 field: "flags",
@@ -1777,6 +1797,7 @@ impl UorlV10Model {
         let has_moe_2i2i = ext.flags & V10_FLAG_MOE_2I2I != 0;
         let has_csr = ext.flags & V10_FLAG_CSR_READOUT != 0;
         let has_mtp = ext.flags & V10_FLAG_MTP != 0;
+        let has_engram = ext.flags & V10_FLAG_ENGRAM != 0;
         if has_csr && (header.ro_dim == 0 || header.ro_dim % 64 != 0) {
             return Err(V10Error::ShapeMismatch(format!(
                 "csr_readout requires ro_dim % 64 == 0, got {}",
@@ -1876,11 +1897,11 @@ impl UorlV10Model {
         check_zero(bytes, lay.i_offset + lay.i_bytes, lay.q_offset)?;
         check_zero(bytes, lay.q_offset + lay.q_bytes, lay.g_offset)?;
 
-        let (core_body_end, tile4_start, moe_start, csr_start, mtp_start) =
-            if !has_tile4 && !has_moe_2i2i && !has_mtp {
+        let (core_body_end, tile4_start, moe_start, csr_start, mtp_start, engram_start) =
+            if !has_tile4 && !has_moe_2i2i && !has_mtp && !has_engram {
                 let csr_off = body_end - csr_trailer_bytes;
                 let core_end = csr_off - fixed_trailer_bytes;
-                (core_end, csr_off, csr_off, csr_off, body_end)
+                (core_end, csr_off, csr_off, csr_off, body_end, body_end)
             } else {
                 let nb = header.num_blocks as usize;
                 let nh = header.num_heads as usize;
@@ -1899,7 +1920,7 @@ impl UorlV10Model {
                     let p = off as usize;
                     u32::from_le_bytes([bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]])
                 };
-                let mut resolved: Option<(u64, u64, u64, u64, u64)> = None;
+                let mut resolved: Option<(u64, u64, u64, u64, u64, u64)> = None;
                 let mut last_err: Option<V10Error> = None;
                 for gate_rows in candidates {
                     let core_len =
@@ -2089,6 +2110,22 @@ impl UorlV10Model {
                         }
                         cur += mtp_b;
                     }
+                    let eng_off = cur;
+                    if has_engram {
+                        match crate::prime_router::EngramParams::parse_trailer(
+                            &bytes[cur as usize..body_end as usize],
+                            header.d_model as usize,
+                            nb,
+                        ) {
+                            Ok((_ep, used)) => {
+                                cur += used as u64;
+                            }
+                            Err(msg) => {
+                                last_err = Some(V10Error::ShapeMismatch(msg));
+                                continue;
+                            }
+                        }
+                    }
                     if cur != body_end {
                         last_err = Some(V10Error::OffsetMismatch {
                             what: "body_bytes",
@@ -2097,7 +2134,7 @@ impl UorlV10Model {
                         });
                         continue;
                     }
-                    resolved = Some((core_end, t4_off, m2_off, csr_off, mtp_off));
+                    resolved = Some((core_end, t4_off, m2_off, csr_off, mtp_off, eng_off));
                     break;
                 }
                 match resolved {
@@ -2304,14 +2341,44 @@ impl UorlV10Model {
                 d_model,
             )
             .map_err(V10Error::ShapeMismatch)?;
-            if mtp_start + (used as u64) != body_end {
+            if mtp_start + (used as u64) != engram_start {
                 return Err(V10Error::OffsetMismatch {
                     what: "mtp.trailer_bytes",
                     expected: used as u64,
-                    found: body_end - mtp_start,
+                    found: engram_start - mtp_start,
                 });
             }
             base.mtp = Some(mtp);
+        }
+        if has_engram {
+            let d_model = base.header.d_model as usize;
+            let num_blocks = base.header.num_blocks as usize;
+            let (eng, used) = crate::prime_router::EngramParams::parse_trailer(
+                &bytes[engram_start as usize..body_end as usize],
+                d_model,
+                num_blocks,
+            )
+            .map_err(V10Error::ShapeMismatch)?;
+            if engram_start + (used as u64) != body_end {
+                return Err(V10Error::OffsetMismatch {
+                    what: "engram.trailer_bytes",
+                    expected: used as u64,
+                    found: body_end - engram_start,
+                });
+            }
+            if let Some(ref s3b) = base.stage3b {
+                for s in &eng.sites {
+                    let ab = s.after_block as usize;
+                    if ab >= s3b.n_low && ab < s3b.n_low + s3b.n_up {
+                        return Err(V10Error::ShapeMismatch(format!(
+                            "engram after_block={ab} cannot sit inside Stage 3B upper blocks {}..{}",
+                            s3b.n_low,
+                            s3b.n_low + s3b.n_up
+                        )));
+                    }
+                }
+            }
+            base.engram = Some(eng);
         }
         if mem_mode_recorded {
             check_mem_mode(&base, mem_mode)?;

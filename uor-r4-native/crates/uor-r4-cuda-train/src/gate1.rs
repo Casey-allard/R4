@@ -21,7 +21,8 @@ use crate::p13_native::{
     launch_uor_addr4_commit_matrix, launch_uor_addr4_init_lowstate_matrix,
     launch_uor_addr4_init_matrix, launch_uor_addr4_resume_expand, launch_uor_addr_commit_matrix,
     launch_uor_addr_init_matrix, pack_slots_from_tile4_mats, split_tile4_planes_from_gpu,
-    tile4_cb_aux_tables, CsrReadoutGpu, Hopf2IHamBlock, Hopf2IHamTables, MoE2I2IBlock,
+    tile4_cb_aux_tables, engram_null_salt, CsrReadoutGpu, GpuEngram, GpuEngramSite,
+    Hopf2IHamBlock, Hopf2IHamTables, MoE2I2IBlock,
     MoE2I2IScratch, MoE2I2ITables, MtpGpu, P13Kernels, S3GradRoute, S3NativeBlock,
     S3NativeScratch, S3NativeTables, S3NullMode, UorAddr4Block, UorAddr4Tables, UorAddrBlock,
     UorAddrTables,
@@ -197,6 +198,14 @@ pub struct Gate1Config {
     pub init_qwen4_bundle: Option<String>,
     /// Phase 6B-2a: skip `embed`, `vocab_rows`, and `vocab_bias` AdamW commits for the first N steps.
     pub freeze_embed_readout_steps: usize,
+    /// Mechanism 11 / Tier-A Engram prime-modulus N-gram lookup (`V10_FLAG_ENGRAM`).
+    pub engram_on: bool,
+    pub engram_rows: usize,
+    pub engram_sites: Vec<usize>,
+    pub engram_null_perm: bool,
+    pub engram_lr_mult: f32,
+    /// Mechanism 10: L2-optimal group scale selection inside Tile4 quantizer.
+    pub tile4_l2_scale: bool,
 }
 
 pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
@@ -278,6 +287,12 @@ pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
         direct_readout: false,
         init_qwen4_bundle: None,
         freeze_embed_readout_steps: 0,
+        engram_on: false,
+        engram_rows: 16384,
+        engram_sites: Vec::new(),
+        engram_null_perm: false,
+        engram_lr_mult: 4.0,
+        tile4_l2_scale: false,
     }
 }
 
@@ -2293,7 +2308,190 @@ fn download_model_from_gpu(
         csr_readout: None,
         mtp: None,
         direct_readout: is_direct_ro,
+        engram: None,
     })
+}
+
+/// Helper: run all Tier-A Engram sites attached immediately after `after_block` in pure-integer forward mode.
+#[allow(clippy::too_many_arguments)]
+unsafe fn launch_engram_fwd_after_block(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    pk: &P13Kernels,
+    eng: &mut GpuEngram<'_>,
+    after_block: usize,
+    tokens: &mut DeviceBuf<'_, u16>,
+    carrier: &mut DeviceBuf<'_, i32>,
+    seq_len: usize,
+    n_tok: usize,
+    d_model: usize,
+    vocab_size: usize,
+    null_salt: u64,
+    save_for_bwd: bool,
+) -> Result<(), String> {
+    let mut ov_no = 0i32;
+    let mut n_i = n_tok as i32;
+    let mut d_i = d_model as i32;
+    let mut sl_i = seq_len as i32;
+    let mut v_i = vocab_size as i32;
+    let mut eng_d = 256i32;
+    let null_ptr: CUdeviceptr = 0;
+    for site in eng.sites.iter_mut() {
+        if site.after_block != after_block {
+            continue;
+        }
+        let mut pack_p = [
+            carrier.as_param(),
+            site.tmp_act_pos.as_param(),
+            site.tmp_act_neg.as_param(),
+            null_param(&null_ptr),
+            site.saved_normed.as_param(),
+            arg_ptr(&mut ov_no),
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut d_i),
+        ];
+        drv.launch(k.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pack_p)?;
+
+        let mut kp = [
+            site.tmp_act_pos.as_param(),
+            site.tmp_act_neg.as_param(),
+            site.wk_pos.as_param(),
+            site.wk_neg.as_param(),
+            site.wk_scale.as_param(),
+            site.saved_q.as_param(),
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut d_i),
+            arg_ptr(&mut eng_d),
+        ];
+        if d_model >= 128 && d_model % 64 == 0 && n_tok >= 8 {
+            drv.launch(
+                pk.bmma_int4_proj_fwd,
+                (256u32.div_ceil(32), n_tok.div_ceil(32) as u32, 1),
+                (128, 1, 1),
+                0,
+                &mut kp,
+            )?;
+        } else {
+            drv.launch(k.ro_proj_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut kp)?;
+        }
+
+        let mut gb_i = site.gate_bias_q8 as i32;
+        let mut ns_u = null_salt;
+        let z_param = if save_for_bwd { site.saved_z.as_param() } else { null_param(&null_ptr) };
+        let mut gp = [
+            tokens.as_param(),
+            site.tables_i8.as_param(),
+            site.saved_q.as_param(),
+            site.d_primes.as_param(),
+            arg_ptr(&mut sl_i),
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut v_i),
+            arg_ptr(&mut gb_i),
+            arg_ptr(&mut ns_u),
+            site.saved_e.as_param(),
+            site.saved_rows.as_param(),
+            site.saved_gate.as_param(),
+            z_param,
+        ];
+        drv.launch(pk.engram_gather_gate_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut gp)?;
+
+        let vr_param = if save_for_bwd { site.saved_vraw.as_param() } else { null_param(&null_ptr) };
+        let mut vp = [
+            site.saved_e.as_param(),
+            site.wv_pos.as_param(),
+            site.wv_neg.as_param(),
+            site.wv_scale.as_param(),
+            site.saved_gate.as_param(),
+            carrier.as_param(),
+            vr_param,
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut d_i),
+        ];
+        drv.launch(
+            pk.engram_val_inject_fwd,
+            (n_tok as u32, d_model.div_ceil(256) as u32, 1),
+            (256, 1, 1),
+            0,
+            &mut vp,
+        )?;
+    }
+    Ok(())
+}
+
+/// Helper: zero-atomic backward for all Tier-A Engram sites attached after `after_block`.
+unsafe fn launch_engram_bwd_after_block(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    eng: &mut GpuEngram<'_>,
+    after_block: usize,
+    d_carrier: &mut DeviceBuf<'_, f32>,
+    n_tok: usize,
+    d_model: usize,
+) -> Result<(), String> {
+    let mut n_i = n_tok as i32;
+    let mut d_i = d_model as i32;
+    for site in eng.sites.iter_mut() {
+        if site.after_block != after_block {
+            continue;
+        }
+        let mut p1 = [
+            d_carrier.as_param(),
+            site.saved_vraw.as_param(),
+            site.saved_gate.as_param(),
+            site.wv_sh.as_param(),
+            site.wv_scale.as_param(),
+            site.tmp_dg.as_param(),
+            site.tmp_de.as_param(),
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut d_i),
+        ];
+        drv.launch(pk.engram_bwd_val_tok, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p1)?;
+        let mut p2 = [
+            d_carrier.as_param(),
+            site.saved_gate.as_param(),
+            site.saved_e.as_param(),
+            site.wv_grad.as_param(),
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut d_i),
+        ];
+        drv.launch(pk.engram_bwd_dwv, (d_model as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+        let mut p3 = [
+            site.tmp_dg.as_param(),
+            site.saved_z.as_param(),
+            site.saved_q.as_param(),
+            site.saved_e.as_param(),
+            site.saved_rows.as_param(),
+            site.tmp_de.as_param(),
+            site.tmp_dq.as_param(),
+            site.d_gate_bias.as_param(),
+            site.tables_grad.as_param(),
+            arg_ptr(&mut n_i),
+        ];
+        drv.launch(pk.engram_bwd_gate_table, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p3)?;
+        let mut p4 = [
+            site.tmp_dq.as_param(),
+            site.saved_normed.as_param(),
+            site.wk_grad.as_param(),
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut d_i),
+        ];
+        drv.launch(pk.engram_bwd_dwk, (d_model as u32, 1, 1), (256, 1, 1), 0, &mut p4)?;
+        let mut p5 = [
+            site.tmp_dq.as_param(),
+            site.wk_sh.as_param(),
+            d_carrier.as_param(),
+            arg_ptr(&mut n_i),
+            arg_ptr(&mut d_i),
+        ];
+        drv.launch(
+            pk.engram_bwd_dcarrier,
+            (n_tok as u32, d_model.div_ceil(256) as u32, 1),
+            (256, 1, 1),
+            0,
+            &mut p5,
+        )?;
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2338,6 +2536,7 @@ fn run_eval_pass<'a>(
     mut s3c_eval: Option<Stage3CEval<'a, '_>>,
     p13_readout: Option<&P13Kernels>,
     mut tc_ro_eval: Option<(&mut DeviceBuf<'_, i8>, &mut DeviceBuf<'_, i8>, &mut DeviceBuf<'_, i8>)>,
+    mut engram_eval: Option<(&P13Kernels, &mut GpuEngram<'a>)>,
 ) -> Result<EvalMetrics, String> {
     let n_tok = b_size * seq_len;
     let mut h_in = vec![0u16; n_tok];
@@ -2767,6 +2966,16 @@ fn run_eval_pass<'a>(
                 }
             }
 
+            if !use_s3b_up && !use_s3a_sub {
+                if let Some((pk, ref mut eng)) = engram_eval.as_mut() {
+                    let ns = if eng.null_perm { engram_null_salt(1_000_000 + eb, fbi) } else { 0 };
+                    unsafe {
+                        launch_engram_fwd_after_block(
+                            drv, k, pk, eng, fbi, d_tokens, cur_car, seq_len, n_tok, cfg.d_model, cfg.vocab_size, ns, false,
+                        )?;
+                    }
+                }
+            }
             if let Some(s3) = stage3.as_deref_mut() {
                 if s3.s3b_active && fbi + 1 == s3.s3b_n_low + s3.s3b_n_up {
                     let mut st_i = s3.s3b_stride as i32;
@@ -3013,6 +3222,7 @@ fn verify_full_model_gpu_cpu_parity(
     p13_readout: Option<&P13Kernels>,
     mut csr_gpu: Option<&mut CsrReadoutGpu<'_>>,
     mut mtp_gpu: Option<&mut MtpGpu<'_>>,
+    mut engram_gpu: Option<(&P13Kernels, &mut GpuEngram<'_>)>,
 ) -> Result<u64, String> {
     let t_len = 32usize;
     let d = cfg.d_model;
@@ -3377,6 +3587,15 @@ fn verify_full_model_gpu_cpu_parity(
             }
         }
 
+        if !use_s3b_up {
+            if let Some((pk, ref mut eng)) = engram_gpu.as_mut() {
+                unsafe {
+                    launch_engram_fwd_after_block(
+                        drv, k, pk, eng, fbi, &mut d_toks, cur_car, t_len, t_len, d, cfg.vocab_size, 0, false,
+                    )?;
+                }
+            }
+        }
         if let Some((s3b, d_w_up_inj)) = s3b_gpu.as_mut() {
             if fbi + 1 == s3b.n_low + s3b.n_up {
                 let mut st_i = s3b.stride as i32;
@@ -3675,6 +3894,12 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         direct_readout: false,
         init_qwen4_bundle: None,
         freeze_embed_readout_steps: 0,
+        engram_on: false,
+        engram_rows: 16384,
+        engram_sites: Vec::new(),
+        engram_null_perm: false,
+        engram_lr_mult: 4.0,
+        tile4_l2_scale: false,
     };
     let tensor_rel_cos = |a: &[f32], b: &[f32]| -> (f64, f64, f64) {
         let mut num = 0.0f64;
@@ -4412,6 +4637,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let mut resume_moe_2i2i: Option<MoE2I2IParams> = None;
     let mut resume_w_up_inj: Option<Vec<i16>> = None;
     let mut resume_s3_primary: Option<S3PrimaryParams> = None;
+    let mut resume_engram: Option<uor_r4_core::prime_router::EngramParams> = None;
     let mut resume_csr: Option<CsrReadoutParams> = None;
     let mut resume_mtp: Option<MtpParams> = None;
     let mut resume_manifest: Option<V10Manifest> = None;
@@ -4484,6 +4710,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 ).into());
             }
             (None, None) => {}
+        }
+        if let Some(ref ep) = loaded.base.engram {
+            resume_engram = Some(ep.clone());
         }
         match (&loaded.base.s3_primary, gcfg.s3_primary) {
             (Some(s3p), true) => {
@@ -5309,6 +5538,10 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             gcfg.uor_addr_tiles
         };
         let mut ua4_tbl = UorAddr4Tables::build(&drv, k_req)?;
+        ua4_tbl.l2_scale = gcfg.tile4_l2_scale;
+        if gcfg.tile4_l2_scale {
+            println!("[P6B3] --tile4-l2-scale ON (6-candidate L2-optimal group scale, zero wire-format change)");
+        }
         let mut u4_blks = Vec::with_capacity(nb);
         let mut d_init_bad = drv.alloc_zeros::<i32>(1)?;
         let mut d_recon = drv.alloc_zeros::<f32>(2)?;
@@ -5730,8 +5963,15 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             sh_k: drv.alloc_zeros::<f32>(qk_dim * SPHERICAL_HARMONICS_L4)?,
         });
     }
-    let mut d_norm_partials = drv.alloc_zeros::<f32>((4 + 12 * nb.max(1)) * NORM_GRID)?;
-    let sumsq_cap = 4 + 12 * nb.max(1);
+    let n_eng_sites = if let Some(ref ep) = resume_engram {
+        ep.sites.len()
+    } else if gcfg.engram_on {
+        if gcfg.engram_sites.is_empty() { 2 } else { gcfg.engram_sites.len() }
+    } else {
+        0
+    };
+    let sumsq_cap = 4 + 12 * nb.max(1) + 3 * n_eng_sites;
+    let mut d_norm_partials = drv.alloc_zeros::<f32>(sumsq_cap * NORM_GRID)?;
     let mut d_sumsq_ptrs = drv.alloc_zeros::<u64>(sumsq_cap)?;
     let mut d_sumsq_lens = drv.alloc_zeros::<i32>(sumsq_cap)?;
     let mut d_sumsq_scales = drv.alloc_zeros::<f32>(sumsq_cap)?;
@@ -5941,6 +6181,61 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             cb_q0, cd_q0
         );
     }
+    let mut engram_state: Option<GpuEngram<'_>> = if gcfg.engram_on || resume_engram.is_some() {
+        let pk = p13_kernels.as_ref().expect("p13_kernels loaded for --engram");
+        let _ = pk;
+        let sites = if let Some(ref ep) = resume_engram {
+            let mut v = Vec::with_capacity(ep.sites.len());
+            for sp in &ep.sites {
+                v.push(GpuEngramSite::from_params(&drv, sp, d, n_tok.max(32))?);
+            }
+            println!(
+                "[ENGRAM] RESUMED {} site(s) from checkpoint (after_blocks={:?}, total_rows={:?}, null_perm={}, lr_mult={:.1})",
+                v.len(),
+                v.iter().map(|s| s.after_block).collect::<Vec<_>>(),
+                v.iter().map(|s| s.total_rows).collect::<Vec<_>>(),
+                gcfg.engram_null_perm,
+                gcfg.engram_lr_mult,
+            );
+            v
+        } else {
+            let site_blocks: Vec<usize> = if !gcfg.engram_sites.is_empty() {
+                gcfg.engram_sites.clone()
+            } else if let Some((nl, nu, _)) = gcfg.stage3b_layout {
+                vec![1.min(nl.saturating_sub(1)), (nl + nu).min(nb.saturating_sub(1))]
+            } else {
+                vec![1.min(nb.saturating_sub(1)), (nb / 2).min(nb.saturating_sub(1))]
+            };
+            let mut v = Vec::with_capacity(site_blocks.len());
+            for (si, &ab) in site_blocks.iter().enumerate() {
+                if let Some((nl, nu, _)) = gcfg.stage3b_layout {
+                    if ab >= nl && ab < nl + nu {
+                        return Err(format!("--engram-sites block {ab} sits inside Stage 3B upper blocks {nl}..{}", nl + nu).into());
+                    }
+                }
+                v.push(GpuEngramSite::init_fresh(&drv, ab, d, gcfg.engram_rows, n_tok.max(32), 0xE67A_2026_0000_0000 + si as u64)?);
+            }
+            println!(
+                "[ENGRAM] INIT {} fresh site(s) (after_blocks={:?}, rows/head~{}, total_rows={:?}, null_perm={}, lr_mult={:.1})",
+                v.len(),
+                v.iter().map(|s| s.after_block).collect::<Vec<_>>(),
+                gcfg.engram_rows,
+                v.iter().map(|s| s.total_rows).collect::<Vec<_>>(),
+                gcfg.engram_null_perm,
+                gcfg.engram_lr_mult,
+            );
+            v
+        };
+        Some(GpuEngram {
+            d_model: d,
+            sites,
+            null_perm: gcfg.engram_null_perm,
+            lr_mult: gcfg.engram_lr_mult,
+        })
+    } else {
+        None
+    };
+
     let (init_cb_q15, init_cd_q15) = if let Some(ref m2) = resume_moe_2i2i {
         (m2.c_base_q15 as i32, m2.c_delta_q15 as i32)
     } else {
@@ -5989,6 +6284,10 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             s3c_ev_init,
             p13_kernels.as_ref(),
             Some((&mut d_final_act_i8, &mut d_ro_act_i8, &mut d_voc_i8)),
+            match (&p13_kernels, &mut engram_state) {
+                (Some(pk), Some(eng)) => Some((pk, eng)),
+                _ => None,
+            },
         )?;
         if rlvr_plan.is_some() {
             if !ev.nll.is_finite() {
@@ -6056,6 +6355,10 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             s3c_ev_vt,
             p13_kernels.as_ref(),
             Some((&mut d_final_act_i8, &mut d_ro_act_i8, &mut d_voc_i8)),
+            match (&p13_kernels, &mut engram_state) {
+                (Some(pk), Some(eng)) => Some((pk, eng)),
+                _ => None,
+            },
         )?;
         println!(
             "[VALT step=   0] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={})",
@@ -6336,6 +6639,11 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         }
         if s3b_active {
             drv.zero_buf(&mut s3_state.grad_w_up_inj)?;
+        }
+        if let Some(ref mut eng) = engram_state {
+            for s in &mut eng.sites {
+                s.zero_grads(&drv)?;
+            }
         }
 
         // --- FORWARD PASS ---
@@ -6908,6 +7216,20 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 }
             }
 
+            let eng_block_ok = !(s3b_active
+                && fbi >= s3_state.s3b_n_low
+                && fbi < s3_state.s3b_n_low + s3_state.s3b_n_up)
+                && !(s3a_active && fbi >= s3_state.s3a_split);
+            if eng_block_ok {
+                if let (Some(pk), Some(ref mut eng)) = (&p13_kernels, &mut engram_state) {
+                    let ns = if eng.null_perm { engram_null_salt(step, fbi) } else { 0 };
+                    unsafe {
+                        launch_engram_fwd_after_block(
+                            &drv, &kernels, pk, eng, fbi, &mut d_tokens, cur_car, gcfg.seq_len, n_tok, d, vocab, ns, true,
+                        )?;
+                    }
+                }
+            }
             if s3b_active && fbi + 1 == s3_state.s3b_n_low + s3_state.s3b_n_up {
                 let mut st_i = s3_state.s3b_stride as i32;
                 let mut inj_params = [
@@ -7796,6 +8118,13 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 let mut sl = bi as i32;
                 launch_sumsq(&drv, &kernels, cur_dc, 1.0, &mut d_car_sq, &mut sl)?;
                 launch_absmax(&drv, &kernels, cur_dc, 1.0, 3.999, &mut d_car_max, &mut d_car_cnt, bi as i32)?;
+            }
+            if !surprise_compacted && !(s3a_active && bi >= s3_state.s3a_split) && !(s3b_active && bi >= s3_state.s3b_n_low && bi < s3_state.s3b_n_low + s3_state.s3b_n_up) {
+                if let (Some(pk), Some(ref mut eng)) = (&p13_kernels, &mut engram_state) {
+                    unsafe {
+                        launch_engram_bwd_after_block(&drv, pk, eng, bi, cur_dc, n_tok, d)?;
+                    }
+                }
             }
 
             let sh_dc_params = [
@@ -8853,6 +9182,13 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                             sumsq_ptrs_h.push(bg.sh_k.ptr); sumsq_lens_h.push(bg.sh_k.len as i32);
                         }
                     }
+                    if let Some(ref eng) = engram_state {
+                        for s in &eng.sites {
+                            sumsq_ptrs_h.push(s.wk_grad.ptr); sumsq_lens_h.push(s.wk_grad.len as i32);
+                            sumsq_ptrs_h.push(s.wv_grad.ptr); sumsq_lens_h.push(s.wv_grad.len as i32);
+                            sumsq_ptrs_h.push(s.tables_grad.ptr); sumsq_lens_h.push(s.tables_grad.len as i32);
+                        }
+                    }
                     drv.htod_copy_into(&sumsq_ptrs_h, &mut d_sumsq_ptrs)?;
                     drv.htod_copy_into(&sumsq_lens_h, &mut d_sumsq_lens)?;
                     sumsq_meta_ready = true;
@@ -8862,6 +9198,11 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 if !gcfg.freeze_blocks {
                     for _ in 0..blk_grads.len() {
                         sumsq_scales_h.extend_from_slice(&[it, it, ie, ie, ie, it, it, it, it, it, it, it]);
+                    }
+                }
+                if let Some(ref eng) = engram_state {
+                    for _ in 0..eng.sites.len() {
+                        sumsq_scales_h.extend_from_slice(&[it, it, it]);
                     }
                 }
                 drv.htod_copy_into(&sumsq_scales_h, &mut d_sumsq_scales)?;
@@ -8894,6 +9235,13 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                         launch_sumsq(&drv, &kernels, &mut bg.sh_out, it, &mut d_norm_partials, &mut slot)?;
                         launch_sumsq(&drv, &kernels, &mut bg.sh_q, it, &mut d_norm_partials, &mut slot)?;
                         launch_sumsq(&drv, &kernels, &mut bg.sh_k, it, &mut d_norm_partials, &mut slot)?;
+                    }
+                }
+                if let Some(ref mut eng) = engram_state {
+                    for s in &mut eng.sites {
+                        launch_sumsq(&drv, &kernels, &mut s.wk_grad, it, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut s.wv_grad, it, &mut d_norm_partials, &mut slot)?;
+                        launch_sumsq(&drv, &kernels, &mut s.tables_grad, it, &mut d_norm_partials, &mut slot)?;
                     }
                 }
                 let p = drv.dtoh_copy_prefix(&d_norm_partials, (slot as usize) * NORM_GRID)?;
@@ -9808,6 +10156,64 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 drv.launch(kernels.adamw_i16, (((d + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut s3b_commit_params)?;
             }
         }
+        if let (Some(pk), Some(ref mut eng)) = (&p13_kernels, &mut engram_state) {
+            let mut eng_d = 256i32;
+            let mut max_sc_eng = 2048i32;
+            let mut lr_eng = lr_arg;
+            let mut lr_proj = lr_arg * eng.lr_mult;
+            let mut lr_mult_eng = eng.lr_mult;
+            let mut log_parts = Vec::new();
+            let do_log = step == 1 || step % gcfg.log_every.max(1) == 0 || step == gcfg.steps;
+            for s in &mut eng.sites {
+                let mut wk_p = [
+                    s.wk_sh.as_param(), s.wk_m.as_param(), s.wk_v.as_param(), s.wk_grad.as_param(),
+                    s.wk_pos.as_param(), s.wk_neg.as_param(), s.wk_scale.as_param(),
+                    arg_ptr(&mut eng_d), arg_ptr(&mut d_i32),
+                    arg_ptr(&mut lr_proj), arg_ptr(&mut inv_tok_arg), arg_ptr(&mut wd_arg),
+                    arg_ptr(&mut bc1_inv), arg_ptr(&mut bc2_inv), arg_ptr(&mut max_sc_eng),
+                ];
+                let mut wv_p = [
+                    s.wv_sh.as_param(), s.wv_m.as_param(), s.wv_v.as_param(), s.wv_grad.as_param(),
+                    s.wv_pos.as_param(), s.wv_neg.as_param(), s.wv_scale.as_param(),
+                    arg_ptr(&mut d_i32), arg_ptr(&mut eng_d),
+                    arg_ptr(&mut lr_proj), arg_ptr(&mut inv_tok_arg), arg_ptr(&mut wd_arg),
+                    arg_ptr(&mut bc1_inv), arg_ptr(&mut bc2_inv), arg_ptr(&mut max_sc_eng),
+                ];
+                let mut tr_i = s.total_rows as i32;
+                let mut tb_p = [
+                    s.tables_f32.as_param(), s.tables_m.as_param(), s.tables_v.as_param(),
+                    s.tables_grad.as_param(), s.tables_i8.as_param(),
+                    arg_ptr(&mut tr_i), arg_ptr(&mut lr_eng), arg_ptr(&mut inv_tok_arg),
+                    arg_ptr(&mut bc1_inv), arg_ptr(&mut bc2_inv), arg_ptr(&mut wd_zero),
+                    arg_ptr(&mut lr_mult_eng),
+                ];
+                unsafe {
+                    drv.launch(kernels.adamw_ste_2bit, (256u32, 1, 1), (256, 1, 1), 0, &mut wk_p)?;
+                    drv.launch(kernels.adamw_ste_2bit, (d as u32, 1, 1), (256, 1, 1), 0, &mut wv_p)?;
+                    drv.launch(pk.engram_table_adamw_commit, (s.total_rows as u32, 1, 1), (64, 1, 1), 0, &mut tb_p)?;
+                }
+                let db_raw = drv.dtoh_copy(&s.d_gate_bias)?[0];
+                let gb_g = (db_raw * inv_tok_arg).clamp(-2.0, 2.0);
+                s.gb_m = 0.9 * s.gb_m + 0.1 * gb_g;
+                s.gb_v = 0.999 * s.gb_v + 0.001 * gb_g * gb_g;
+                let gb_step = (s.gb_m * bc1_inv) / ((s.gb_v * bc2_inv).sqrt() + 1e-10);
+                s.gb_f32 = (s.gb_f32 - (lr_arg * eng.lr_mult * 256.0) * gb_step).clamp(-1024.0, 1024.0);
+                s.gate_bias_q8 = s.gb_f32.round() as i16;
+                if do_log {
+                    let gs = drv.dtoh_copy(&s.saved_gate)?;
+                    let g_mean = gs.iter().map(|&x| x as f64 / 1024.0).sum::<f64>() / (gs.len().max(1) as f64);
+                    let g_var = gs.iter().map(|&x| { let d = x as f64 / 1024.0 - g_mean; d * d }).sum::<f64>() / (gs.len().max(1) as f64);
+                    let tbl = drv.dtoh_copy(&s.tables_i8)?;
+                    let t_rms = (tbl.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>() / (tbl.len().max(1) as f64)).sqrt();
+                    let wv_sc = drv.dtoh_copy(&s.wv_scale)?;
+                    let wv_mean = wv_sc.iter().map(|&x| x as f64).sum::<f64>() / (wv_sc.len().max(1) as f64);
+                    log_parts.push(format!("b{}:gate={:.3}+-{:.3}/bias={}/tbl_rms={:.2}/wv_sc={:.1}", s.after_block, g_mean, g_var.sqrt(), s.gate_bias_q8, t_rms, wv_mean));
+                }
+            }
+            if do_log {
+                println!("[ENGRAM step={:4}] {}", step, log_parts.join(" | "));
+            }
+        }
 
         // Auxiliary-loss-free H4 load balancing. v19: every 20 steps, +-4 from that one step's
         // hits. P0 (router_ema): every step, +-ROUTER_GAMMA from an EMA of per-step hits, with
@@ -10137,6 +10543,10 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 s3c_ev_val,
                 p13_kernels.as_ref(),
                 Some((&mut d_final_act_i8, &mut d_ro_act_i8, &mut d_voc_i8)),
+                match (&p13_kernels, &mut engram_state) {
+                    (Some(pk), Some(eng)) => Some((pk, eng)),
+                    _ => None,
+                },
             )?;
             let val_bpb = last_val.bpt / avg_bytes_per_tok;
             println!(
@@ -10193,6 +10603,10 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     s3c_ev_vt2,
                     p13_kernels.as_ref(),
                     Some((&mut d_final_act_i8, &mut d_ro_act_i8, &mut d_voc_i8)),
+                    match (&p13_kernels, &mut engram_state) {
+                        (Some(pk), Some(eng)) => Some((pk, eng)),
+                        _ => None,
+                    },
                 )?;
                 println!(
                     "[VALT  step={:4}/{}] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={:.0})",
@@ -10301,10 +10715,17 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     (prev_steps + step) as u32, cand_bpb_x1000, 0,
                 )?;
                 cand.mem_mode = gcfg.mem_mode;
+                if let Some(ref eng) = engram_state {
+                    cand.engram = Some(eng.export_params(&drv)?);
+                }
                 let cand_chk = verify_full_model_gpu_cpu_parity(
                     &drv, &kernels, cfg, s_inter, ro_dim, &cand, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
                     None, None, None, None, None, p13_kernels.as_ref(), None, None,
+                    match (&p13_kernels, &mut engram_state) {
+                        (Some(pk), Some(eng)) => Some((pk, eng)),
+                        _ => None,
+                    },
                 )?;
                 cand.header.parity_checksum = cand_chk;
                 println!(
@@ -10367,6 +10788,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 false,
                 None,
                 resume_manifest.as_ref(),
+                engram_state.as_mut(),
             )?;
         }
         if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
@@ -10416,6 +10838,10 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             s3c_ev_post,
             p13_kernels.as_ref(),
             Some((&mut d_final_act_i8, &mut d_ro_act_i8, &mut d_voc_i8)),
+            match (&p13_kernels, &mut engram_state) {
+                (Some(pk), Some(eng)) => Some((pk, eng)),
+                _ => None,
+            },
         )?;
         if !ev_after.nll.is_finite() {
             return Err("NaN/Inf in RLVR prose val after".into());
@@ -10495,6 +10921,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 gcfg.train_csr_centroids,
                 if csr_samp_tgts.is_empty() { None } else { Some((&csr_samp_i8, &csr_samp_tgts)) },
                 resume_manifest.as_ref(),
+                engram_state.as_mut(),
             )?;
             if mtp_train.is_some() && !gcfg.smoke_test {
                 if let Some(ref dpath) = gcfg.tokens_path {
@@ -10773,7 +11200,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             let parity_checksum = verify_full_model_gpu_cpu_parity(
                 &drv, &kernels, cfg, s_inter, ro_dim, &reloaded, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                None, None, None, None, None, p13_kernels.as_ref(), None, None,
+                None, None, None, None, None, p13_kernels.as_ref(), None, None, None,
             )?;
             exported.header.parity_checksum = parity_checksum;
             let final_bytes = exported.save_file(&gcfg.out_path)?;
@@ -11039,6 +11466,7 @@ fn export_v10<'a>(
     train_csr_centroids: bool,
     csr_samples: Option<(&[i8], &[u32])>,
     preserve_manifest: Option<&V10Manifest>,
+    mut engram_export: Option<&mut GpuEngram<'a>>,
 ) -> Result<u64, Box<dyn std::error::Error>> {
     let (d, inter, ne, nb) = (cfg.d_model, cfg.expert_inter, cfg.num_experts, gpu_blocks.len());
     let has_moe = moe_export.is_some();
@@ -11532,6 +11960,9 @@ fn export_v10<'a>(
         tile4_down: tile4_down_opt,
         mem_mode_recorded: true,
     };
+    if let Some(eng) = engram_export.as_deref() {
+        model.base.engram = Some(eng.export_params(drv)?);
+    }
     let s3b_parity_ref = s3b_export.and_then(|(_, _, buf)| model.base.stage3b.as_ref().map(|p| (p, buf)));
     let s3p_parity_ref = match (s3p_export.as_mut(), model.base.s3_primary.as_ref()) {
         (Some((pk, tbl, blks)), Some(p)) => Some((p, *pk, &mut **tbl, &mut **blks)),
@@ -11569,6 +12000,10 @@ fn export_v10<'a>(
         p13_readout,
         csr_gpu_opt.as_mut(),
         mtp_gpu_opt.as_mut(),
+        match (p13_readout, engram_export.as_deref_mut()) {
+            (Some(pk), Some(eng)) => Some((pk, eng)),
+            _ => None,
+        },
     )?;
     model.base.header.parity_checksum = chk;
     let bytes = model.save_file(out_path)?;
@@ -11591,6 +12026,9 @@ fn export_v10<'a>(
     }
     if reloaded.base.mtp != model.base.mtp {
         return Err("V10 EXPORT: reloaded MTP config does not match exported model".into());
+    }
+    if reloaded.base.engram != model.base.engram {
+        return Err("V10 EXPORT: reloaded Engram config does not match exported model".into());
     }
     let disk_chk = reloaded.parity_probe();
     if disk_chk != chk {
@@ -11616,10 +12054,17 @@ fn export_v10<'a>(
         Some(m) => format!(" | mtp(gamma={})", 1 + m.num_heads),
         None => String::new(),
     };
+    let eng_tag = match &reloaded.base.engram {
+        Some(e) => format!(
+            " | engram(sites={:?})",
+            e.sites.iter().map(|s| s.after_block).collect::<Vec<_>>()
+        ),
+        None => String::new(),
+    };
     println!(
-        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}{}{}",
+        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}{}{}{}",
         out_path, bytes, wc_tag, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
-        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag, moe_tag, csr_tag, mtp_tag
+        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag, moe_tag, csr_tag, mtp_tag, eng_tag
     );
     Ok(chk)
 }
@@ -12269,6 +12714,12 @@ pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         direct_readout: false,
         init_qwen4_bundle: None,
         freeze_embed_readout_steps: 0,
+        engram_on: false,
+        engram_rows: 16384,
+        engram_sites: Vec::new(),
+        engram_null_perm: false,
+        engram_lr_mult: 4.0,
+        tile4_l2_scale: false,
     };
     run_gate1(train_cfg.clone())?;
 

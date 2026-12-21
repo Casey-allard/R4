@@ -1,0 +1,49 @@
+=== START arm1_base (2026-12-21T17:20:22Z) ===
+PEAK_VRAM_MIB=20398 rc=0
+[VAL step=   0] NLL=3.3796 (Uniform=10.397) | BPT=4.876 | est_BPB=1.448 | Serve_Top1=39.83%
+[VAL   step= 250/1000] NLL=3.4130 | BPT=4.924 | est_BPB=1.462 (vs Uni=-1.773, Bi=-0.780) | Serve_Top1=39.26% (n=26144)
+[VAL   step= 500/1000] NLL=3.4029 | BPT=4.909 | est_BPB=1.458 (vs Uni=-1.778, Bi=-0.785) | Serve_Top1=39.43% (n=26144)
+[VAL   step= 750/1000] NLL=3.3937 | BPT=4.896 | est_BPB=1.454 (vs Uni=-1.782, Bi=-0.789) | Serve_Top1=39.53% (n=26144)
+[VAL   step=1000/1000] NLL=3.3887 | BPT=4.889 | est_BPB=1.452 (vs Uni=-1.784, Bi=-0.791) | Serve_Top1=39.67% (n=26144)
+[DONE TRAIN] 1000 steps (4.10M tokens, next_cursor=4096000) in 258.5s (15847 train tok/s) | train NLL 3.0064 -> 3.0783 | val NLL 3.3796 -> 3.3887
+[P13-SPEED] steps=1000 | 258.48 ms/step | 15847 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/arm1_base.uor-lut | 267784192 bytes | weight_code=tile4 | steps=177000 val_nll=3.3887 val_bpb=1.4519 | GPU==CPU parity=0xa67d03dbc643c692 | disk reload parity=0xa67d03dbc643c692 | overflow_groups=0 | trainer_commit=c0ad24c5b4121eb287f434f2fcfa544e7e9e8761 | mem_mode=10 (from the file) | stage3b=(3,4,3)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170)
+=== START arm2_tile4_l2 (2026-12-21T17:24:54Z) ===
+PEAK_VRAM_MIB=20398 rc=0
+[VAL step=   0] NLL=3.3796 (Uniform=10.397) | BPT=4.876 | est_BPB=1.448 | Serve_Top1=39.83%
+[VAL   step= 250/1000] NLL=3.4113 | BPT=4.921 | est_BPB=1.462 (vs Uni=-1.774, Bi=-0.781) | Serve_Top1=39.21% (n=26144)
+[VAL   step= 500/1000] NLL=3.4026 | BPT=4.909 | est_BPB=1.458 (vs Uni=-1.778, Bi=-0.785) | Serve_Top1=39.37% (n=26144)
+[VAL   step= 750/1000] NLL=3.3958 | BPT=4.899 | est_BPB=1.455 (vs Uni=-1.781, Bi=-0.788) | Serve_Top1=39.55% (n=26144)
+[VAL   step=1000/1000] NLL=3.3873 | BPT=4.887 | est_BPB=1.451 (vs Uni=-1.784, Bi=-0.792) | Serve_Top1=39.61% (n=26144)
+[DONE TRAIN] 1000 steps (4.10M tokens, next_cursor=4096000) in 259.0s (15814 train tok/s) | train NLL 3.0064 -> 3.0813 | val NLL 3.3796 -> 3.3873
+[P13-SPEED] steps=1000 | 259.02 ms/step | 15814 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/arm2_tile4_l2.uor-lut | 267784192 bytes | weight_code=tile4 | steps=177000 val_nll=3.3873 val_bpb=1.4513 | GPU==CPU parity=0x12dbad6c7ed23891 | disk reload parity=0x12dbad6c7ed23891 | overflow_groups=0 | trainer_commit=c0ad24c5b4121eb287f434f2fcfa544e7e9e8761 | mem_mode=10 (from the file) | stage3b=(3,4,3)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170)
+=== START arm3_tiera_on (2026-12-21T17:29:26Z) ===
+PEAK_VRAM_MIB=20756 rc=0
+[ENGRAM step= 500] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[VAL   step= 500/1000] NLL=3.3998 | BPT=4.905 | est_BPB=1.457 (vs Uni=-1.779, Bi=-0.786) | Serve_Top1=39.41% (n=26144)
+[ENGRAM step= 600] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[ENGRAM step= 700] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[VAL   step= 750/1000] NLL=3.3940 | BPT=4.897 | est_BPB=1.454 (vs Uni=-1.781, Bi=-0.789) | Serve_Top1=39.63% (n=26144)
+[ENGRAM step= 800] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[ENGRAM step= 900] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[ENGRAM step=1000] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[VAL   step=1000/1000] NLL=3.3882 | BPT=4.888 | est_BPB=1.452 (vs Uni=-1.784, Bi=-0.791) | Serve_Top1=39.47% (n=26144)
+[DONE TRAIN] 1000 steps (4.10M tokens, next_cursor=4096000) in 273.3s (14990 train tok/s) | train NLL 3.0044 -> 3.0779 | val NLL 3.3798 -> 3.3882
+[P13-SPEED] steps=1000 | 273.26 ms/step | 14990 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/arm3_tiera_on.uor-lut | 276725760 bytes | weight_code=tile4 | steps=177000 val_nll=3.3882 val_bpb=1.4517 | GPU==CPU parity=0xc0f1be3dd3af95fb | disk reload parity=0xc0f1be3dd3af95fb | overflow_groups=0 | trainer_commit=c0ad24c5b4121eb287f434f2fcfa544e7e9e8761 | mem_mode=10 (from the file) | stage3b=(3,4,3)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | engram(sites=[1, 7])
+=== START arm4_tiera_null (2026-12-21T17:34:13Z) ===
+PEAK_VRAM_MIB=20756 rc=0
+[ENGRAM step= 500] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[VAL   step= 500/1000] NLL=3.4064 | BPT=4.914 | est_BPB=1.459 (vs Uni=-1.776, Bi=-0.783) | Serve_Top1=39.39% (n=26144)
+[ENGRAM step= 600] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[ENGRAM step= 700] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[VAL   step= 750/1000] NLL=3.3958 | BPT=4.899 | est_BPB=1.455 (vs Uni=-1.781, Bi=-0.788) | Serve_Top1=39.68% (n=26144)
+[ENGRAM step= 800] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[ENGRAM step= 900] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[ENGRAM step=1000] b1:gate=0.250+-0.000/bias=-256/tbl_rms=3.49 | b7:gate=0.250+-0.000/bias=-256/tbl_rms=3.49
+[VAL   step=1000/1000] NLL=3.3854 | BPT=4.884 | est_BPB=1.450 (vs Uni=-1.785, Bi=-0.792) | Serve_Top1=39.64% (n=26144)
+[DONE TRAIN] 1000 steps (4.10M tokens, next_cursor=4096000) in 273.3s (14989 train tok/s) | train NLL 3.0022 -> 3.0816 | val NLL 3.3802 -> 3.3854
+[P13-SPEED] steps=1000 | 273.27 ms/step | 14989 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/arm4_tiera_null.uor-lut | 276725760 bytes | weight_code=tile4 | steps=177000 val_nll=3.3854 val_bpb=1.4505 | GPU==CPU parity=0xf5438ef58a60df9d | disk reload parity=0xf5438ef58a60df9d | overflow_groups=0 | trainer_commit=c0ad24c5b4121eb287f434f2fcfa544e7e9e8761 | mem_mode=10 (from the file) | stage3b=(3,4,3)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | engram(sites=[1, 7])
+=== BAKEOFF COMPLETE (2026-12-21T17:39:00Z) ===

@@ -643,6 +643,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut csr_eval_batches: usize = 8;
     let mut verify_p3c = false;
     let mut verify_p6b2e = false;
+    let mut verify_p6b3 = false;
+    let mut export_prime_store: Option<String> = None;
+    let mut engram_on = false;
+    let mut engram_rows: usize = 16384;
+    let mut engram_sites: Vec<usize> = Vec::new();
+    let mut engram_null_perm = false;
+    let mut engram_lr_mult: f32 = 4.0;
+    let mut tile4_l2_scale = false;
     let mut train_csr_centroids = false;
     let mut mtp_heads: usize = 0;
     let mut eval_mtp = false;
@@ -1166,6 +1174,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 freeze_embed_readout_steps = args[i + 1].parse().expect("--freeze-embed-readout-steps takes a non-negative integer");
                 i += 2;
             }
+            "--engram" => {
+                engram_on = true;
+                i += 1;
+            }
+            "--engram-rows" if i + 1 < args.len() => {
+                engram_rows = args[i + 1].parse().expect("--engram-rows takes a positive integer");
+                i += 2;
+            }
+            "--engram-sites" if i + 1 < args.len() => {
+                engram_sites = args[i + 1]
+                    .split(',')
+                    .map(|s| s.trim().parse::<usize>().expect("--engram-sites takes comma-separated block indices"))
+                    .collect();
+                i += 2;
+            }
+            "--engram-null-perm" => {
+                engram_null_perm = true;
+                i += 1;
+            }
+            "--engram-lr-mult" if i + 1 < args.len() => {
+                engram_lr_mult = args[i + 1].parse().expect("--engram-lr-mult takes a float > 0");
+                assert!(engram_lr_mult.is_finite() && engram_lr_mult > 0.0);
+                i += 2;
+            }
+            "--tile4-l2-scale" => {
+                tile4_l2_scale = true;
+                i += 1;
+            }
+            "--verify-p6b3" => {
+                verify_p6b3 = true;
+                i += 1;
+            }
+            "--export-prime-store" if i + 1 < args.len() => {
+                export_prime_store = Some(args[i + 1].clone());
+                i += 2;
+            }
             "--tc-trunk" => {
                 tc_trunk = true;
                 i += 1;
@@ -1249,6 +1293,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if verify_p6b2e {
         return p13_native::run_verify_p6b2e();
+    }
+    if verify_p6b3 {
+        return Ok(p13_native::run_verify_p6b3(0)?);
+    }
+    if let Some(ref ppath) = export_prime_store {
+        use uor_r4_core::prime_router::{build_default_r4_prime_store, format_kappa};
+        let store = build_default_r4_prime_store();
+        let bytes = store.to_bytes();
+        if let Some(parent) = Path::new(ppath).parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        std::fs::write(ppath, &bytes)?;
+        println!(
+            "[EXPORT-PRIME-STORE] path={ppath} records={} bytes={} manifest_kappa={}",
+            store.records.len(),
+            bytes.len(),
+            format_kappa(&store.manifest_kappa())
+        );
+        return Ok(());
     }
     if eval_mtp {
         let mpath = pop_model_path.as_deref().ok_or("--eval-mtp requires --model <model.uor-lut>")?;
@@ -1496,6 +1561,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             direct_readout,
             init_qwen4_bundle,
             freeze_embed_readout_steps,
+            engram_on,
+            engram_rows,
+            engram_sites,
+            engram_null_perm,
+            engram_lr_mult,
+            tile4_l2_scale,
             vocab_size_override,
             build_csr_topk,
             distill_uord,

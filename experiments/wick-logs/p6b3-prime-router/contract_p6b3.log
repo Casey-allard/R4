@@ -1,0 +1,20 @@
+model v10 vocab 32768 | parity_probe=0xe97fe2b19fede53c header_parity=0xe97fe2b19fede53c
+case 0: prompt_ids=[760, 3841, 13477, 11419, 87]
+  reply(per-piece)=".\n- **The quick brown fox jumps**: **The quick brown fox jumps over the lazy dog**.\n- **The quick"
+  joint_decode_equal_prefix=true
+case 1: prompt_ids=[1421, 25, 3437, 369, 279, 6511, 314, 9338, 30, 198, 5439, 10876, 25]
+  reply(per-piece)="\n**The capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the"
+  joint_decode_equal_prefix=true
+case 2: prompt_ids=[1421, 25, 17467, 456, 279, 24740, 69, 15336, 2096, 13, 198, 5439, 10876, 25]
+  reply(per-piece)="\n"
+  joint_decode_equal_prefix=true
+case 3: prompt_ids=[1421, 25, 9357, 264, 2716, 31708, 883, 279, 9117, 13, 198, 5439, 10876, 25]
+  reply(per-piece)="\n**Title:**Title:**\n\n**Title:**\n**Title:**\n**Title:**\n**Title:**\n**Title:**\n**Title:**\n**Title:**\n**Title:"
+  joint_decode_equal_prefix=true
+case 4: prompt_ids=[1421, 25, 220, 17, 478, 220, 17, 283, 198, 5439, 10876, 25]
+  reply(per-piece)="\n\\[\n\\boxed{\\text{(A)}\n\\"
+  joint_decode_equal_prefix=true
+val slice: tail offsets 3395..3770 (375 tokens, 1234 chars); trainer re-encode equal=false first_diff=Some(9) reenc_len=350
+--- val slice text (first 300 chars) ---
+<|bos|>User:
+You are given an "inverted binary tree" where each node has a value between 1 and \(10^6\), and each child node's value is less than or equal to its parent node's value. Your task is to determine the maximum depth of this tree. The depth of a tree is defined as the number of nodes along

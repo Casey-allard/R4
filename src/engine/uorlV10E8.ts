@@ -53,6 +53,8 @@ export const UORL_V10_MEM_MODE_MASK = 0xff << UORL_V10_MEM_MODE_SHIFT;
 export const UORL_V10_MEM_MODE_MAX = 10;
 /** Flags bit 16: direct readout (omits `ro_proj`; requires `ro_dim == d_model`). */
 export const UORL_V10_FLAG_DIRECT_READOUT = 1 << 16;
+/** Flags bit 17: appends Mechanism 11 / Tier-A Engram prime-modulus N-gram trailer after `[MTP]`. */
+export const UORL_V10_FLAG_ENGRAM = 1 << 17;
 export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_TRAINED |
   UORL_V10_FLAG_TOKENIZER_EMBEDDED |
@@ -63,7 +65,8 @@ export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_STAGE3B |
   UORL_V10_FLAG_MEM_MODE |
   UORL_V10_MEM_MODE_MASK |
-  UORL_V10_FLAG_DIRECT_READOUT;
+  UORL_V10_FLAG_DIRECT_READOUT |
+  UORL_V10_FLAG_ENGRAM;
 
 /** Flags word of a v10 file that records `memMode`. */
 export function withMemModeFlag(flags: number, memMode: number): number {
@@ -432,6 +435,7 @@ export interface UorlV10ExtHeader {
   readonly s3Primary: boolean;
   readonly stage3b: boolean;
   readonly directReadout?: boolean;
+  readonly engram?: boolean;
   /** The memory mode the file records, or undefined for files from before flags bit 7. */
   readonly memMode?: number;
   readonly valNllX10000: number;
@@ -833,6 +837,7 @@ export function parseUorlV10Sections(
     s3Primary: (flags & UORL_V10_FLAG_S3_PRIMARY) !== 0,
     stage3b: (flags & UORL_V10_FLAG_STAGE3B) !== 0,
     directReadout: (flags & UORL_V10_FLAG_DIRECT_READOUT) !== 0,
+    engram: (flags & UORL_V10_FLAG_ENGRAM) !== 0,
     memMode,
     valNllX10000,
     manifestBytes,
@@ -4434,4 +4439,287 @@ export function speculativeVerifyStepRef(
     }
   }
   return { emitted, accepted };
+}
+
+// ============================================================================
+// MECHANISM 11 / TIER-A ENGRAM (UORL_V10_FLAG_ENGRAM = 1 << 17)
+// ============================================================================
+
+export const ENGRAM_VERSION = 1;
+export const ENGRAM_HEADS = 4;
+export const ENGRAM_HEAD_DIM = 64;
+export const ENGRAM_DIM = 256;
+
+const ENGRAM_PRIMES_MUL: ReadonlyArray<ReadonlyArray<bigint>> = [
+  [1000000007n, 1000000009n, 0n],
+  [1000000021n, 1000000033n, 0n],
+  [1000000087n, 1000000093n, 1000000097n],
+  [1000000103n, 1000000123n, 1000000181n],
+];
+
+const ENGRAM_SALTS: ReadonlyArray<bigint> = [
+  0x517cc1b727220a95n,
+  0x9e3779b97f4a7c15n,
+  0xbf58476d1ce4e5b9n,
+  0x94d049bb133111ebn,
+];
+
+const U64_MASK = 0xffffffffffffffffn;
+const MURMUR_MUL = 0xff51afd7ed558ccdn;
+
+function isPrimeU32Local(n: number): boolean {
+  if (n < 2) return false;
+  if (n === 2 || n === 3) return true;
+  if ((n & 1) === 0 || n % 3 === 0) return false;
+  for (let i = 5; i * i <= n; i += 6) {
+    if (n % i === 0 || n % (i + 2) === 0) return false;
+  }
+  return true;
+}
+
+export interface UorlEngramSiteConfig {
+  afterBlock: number;
+  gateBiasQ8: number;
+  primes: Uint32Array; // [4]
+  wK: UorlCsrBitPlaneMatrix; // [256 x dModel]
+  wV: UorlCsrBitPlaneMatrix; // [dModel x 256]
+  tablesI8: Int8Array; // [sum(primes) * 64]
+}
+
+export interface UorlEngramConfig {
+  version: number;
+  dModel: number;
+  sites: UorlEngramSiteConfig[];
+}
+
+export function engramHashRow(
+  head: number,
+  t2: number,
+  t1: number,
+  t0: number,
+  primeM: number,
+  nullSalt = 0n
+): number | null {
+  if (head < 0 || head >= ENGRAM_HEADS || primeM === 0) return null;
+  let x: bigint;
+  if (head < 2) {
+    if (t1 === 0xffffffff || t1 < 0) return null;
+    x =
+      ((BigInt(t1 >>> 0) + 1n) * ENGRAM_PRIMES_MUL[head][0] & U64_MASK) ^
+      ((BigInt(t0 >>> 0) + 1n) * ENGRAM_PRIMES_MUL[head][1] & U64_MASK) ^
+      ENGRAM_SALTS[head] ^
+      (nullSalt & U64_MASK);
+  } else {
+    if (t2 === 0xffffffff || t2 < 0 || t1 === 0xffffffff || t1 < 0) return null;
+    x =
+      ((BigInt(t2 >>> 0) + 1n) * ENGRAM_PRIMES_MUL[head][0] & U64_MASK) ^
+      ((BigInt(t1 >>> 0) + 1n) * ENGRAM_PRIMES_MUL[head][1] & U64_MASK) ^
+      ((BigInt(t0 >>> 0) + 1n) * ENGRAM_PRIMES_MUL[head][2] & U64_MASK) ^
+      ENGRAM_SALTS[head] ^
+      (nullSalt & U64_MASK);
+  }
+  x = (x ^ (x >> 33n)) & U64_MASK;
+  x = (x * MURMUR_MUL) & U64_MASK;
+  x = (x ^ (x >> 33n)) & U64_MASK;
+  return Number(x % BigInt(primeM >>> 0));
+}
+
+export function engramSiteTotalRows(site: UorlEngramSiteConfig): number {
+  return (site.primes[0] >>> 0) + (site.primes[1] >>> 0) + (site.primes[2] >>> 0) + (site.primes[3] >>> 0);
+}
+
+export function engramTrailerBytes(eng: UorlEngramConfig): number {
+  const d = eng.dModel;
+  const wprK = Math.ceil(d / 64);
+  const wkBytes = ENGRAM_DIM * (2 * wprK * 8 + 2);
+  const wvBytes = d * (2 * 4 * 8 + 2);
+  let total = 12;
+  for (const s of eng.sites) {
+    total += 20 + wkBytes + wvBytes + engramSiteTotalRows(s) * ENGRAM_HEAD_DIM;
+  }
+  return total;
+}
+
+function readTernaryMatU32(
+  bytes: Uint8Array,
+  dv: DataView,
+  off: number,
+  rows: number,
+  cols: number
+): { mat: UorlCsrBitPlaneMatrix; next: number } {
+  const wpr = Math.ceil(cols / 64);
+  const nU32 = rows * wpr * 2;
+  const need = 2 * nU32 * 4 + rows * 2;
+  if (off + need > bytes.length) throw new Error('engram ternary matrix truncated');
+  const posU32 = new Uint32Array(nU32);
+  const negU32 = new Uint32Array(nU32);
+  const rowScaleQ15 = new Int16Array(rows);
+  for (let i = 0; i < nU32; i++) { posU32[i] = dv.getUint32(off, true); off += 4; }
+  for (let i = 0; i < nU32; i++) { negU32[i] = dv.getUint32(off, true); off += 4; }
+  for (let i = 0; i < rows; i++) { rowScaleQ15[i] = dv.getInt16(off, true); off += 2; }
+  return { mat: { rows, cols, wordsPerRow: wpr, posU32, negU32, rowScaleQ15 }, next: off };
+}
+
+function writeTernaryMatU32(dv: DataView, off: number, mat: UorlCsrBitPlaneMatrix): number {
+  for (let i = 0; i < mat.posU32.length; i++) { dv.setUint32(off, mat.posU32[i], true); off += 4; }
+  for (let i = 0; i < mat.negU32.length; i++) { dv.setUint32(off, mat.negU32[i], true); off += 4; }
+  for (let i = 0; i < mat.rowScaleQ15.length; i++) { dv.setInt16(off, mat.rowScaleQ15[i], true); off += 2; }
+  return off;
+}
+
+export function parseEngramTrailer(
+  bytes: Uint8Array,
+  dv: DataView,
+  start: number,
+  end: number,
+  dModel: number,
+  numBlocks: number
+): { config: UorlEngramConfig; byteLength: number } {
+  if (start + 12 > end) throw new Error('engram trailer header truncated');
+  const version = dv.getUint32(start, true);
+  const dm = dv.getUint32(start + 4, true);
+  const nSites = dv.getUint32(start + 8, true);
+  if (version !== ENGRAM_VERSION) throw new Error(`engram bad version ${version}`);
+  if (dm !== dModel) throw new Error(`engram d_model ${dm} != ${dModel}`);
+  if (nSites === 0 || nSites > numBlocks) throw new Error(`engram bad num_sites ${nSites}`);
+  let off = start + 12;
+  const sites: UorlEngramSiteConfig[] = [];
+  for (let si = 0; si < nSites; si++) {
+    if (off + 20 > end) throw new Error('engram site header truncated');
+    const afterBlock = dv.getUint16(off, true);
+    const gateBiasQ8 = dv.getInt16(off + 2, true);
+    off += 4;
+    const primes = new Uint32Array(4);
+    let totalRows = 0;
+    for (let h = 0; h < 4; h++) {
+      const p = dv.getUint32(off, true);
+      off += 4;
+      if (!isPrimeU32Local(p)) throw new Error(`engram head ${h} modulus ${p} is not prime`);
+      primes[h] = p;
+      totalRows += p;
+    }
+    if (afterBlock >= numBlocks) throw new Error(`engram afterBlock ${afterBlock} >= ${numBlocks}`);
+    const rk = readTernaryMatU32(bytes, dv, off, ENGRAM_DIM, dModel);
+    off = rk.next;
+    const rv = readTernaryMatU32(bytes, dv, off, dModel, ENGRAM_DIM);
+    off = rv.next;
+    const tblBytes = totalRows * ENGRAM_HEAD_DIM;
+    if (off + tblBytes > end) throw new Error('engram tables truncated');
+    const tablesI8 = new Int8Array(tblBytes);
+    for (let i = 0; i < tblBytes; i++) tablesI8[i] = (bytes[off + i] << 24) >> 24;
+    off += tblBytes;
+    sites.push({ afterBlock, gateBiasQ8, primes, wK: rk.mat, wV: rv.mat, tablesI8 });
+  }
+  return { config: { version, dModel: dm, sites }, byteLength: off - start };
+}
+
+export function writeEngramTrailer(
+  dv: DataView,
+  start: number,
+  eng: UorlEngramConfig
+): number {
+  let off = start;
+  dv.setUint32(off, eng.version >>> 0, true); off += 4;
+  dv.setUint32(off, eng.dModel >>> 0, true); off += 4;
+  dv.setUint32(off, eng.sites.length >>> 0, true); off += 4;
+  for (const s of eng.sites) {
+    dv.setUint16(off, s.afterBlock & 0xffff, true); off += 2;
+    dv.setInt16(off, s.gateBiasQ8, true); off += 2;
+    for (let h = 0; h < 4; h++) { dv.setUint32(off, s.primes[h] >>> 0, true); off += 4; }
+    off = writeTernaryMatU32(dv, off, s.wK);
+    off = writeTernaryMatU32(dv, off, s.wV);
+    const dst = new Int8Array(dv.buffer, dv.byteOffset + off, s.tablesI8.length);
+    dst.set(s.tablesI8);
+    off += s.tablesI8.length;
+  }
+  return off - start;
+}
+
+function popcnt32Eng(x: number): number {
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+export function engramSiteStepScalar(
+  site: UorlEngramSiteConfig,
+  carrier: Int32Array,
+  normed: Int32Array,
+  actPos: Uint32Array,
+  actNeg: Uint32Array,
+  eBuf: Int8Array,
+  t2: number,
+  t1: number,
+  t0: number
+): void {
+  const d = carrier.length;
+  let rowBase = 0;
+  for (let h = 0; h < ENGRAM_HEADS; h++) {
+    const pm = site.primes[h] >>> 0;
+    const r = engramHashRow(h, t2, t1, t0, pm, 0n);
+    const dst = h * ENGRAM_HEAD_DIM;
+    if (r !== null) {
+      const src = (rowBase + r) * ENGRAM_HEAD_DIM;
+      eBuf.set(site.tablesI8.subarray(src, src + ENGRAM_HEAD_DIM), dst);
+    } else {
+      eBuf.fill(0, dst, dst + ENGRAM_HEAD_DIM);
+    }
+    rowBase += pm;
+  }
+
+  rmsNormQ8Mtp(carrier, normed);
+  encodeInt4BitPlaneMtp(normed, actPos, actNeg);
+
+  let dot = 0n;
+  for (let j = 0; j < ENGRAM_DIM; j++) {
+    const raw = dotCsrInt4RowU32(site.wK, j, actPos, actNeg);
+    let q = (BigInt(raw) * BigInt(site.wK.rowScaleQ15[j])) >> 8n;
+    if (q > 4096n) q = 4096n;
+    else if (q < -4096n) q = -4096n;
+    dot += q * BigInt(eBuf[j]);
+  }
+  let zQ8 = (dot >> 13n) + BigInt(site.gateBiasQ8);
+  if (zQ8 > 2048n) zQ8 = 2048n;
+  else if (zQ8 < -2048n) zQ8 = -2048n;
+  const absZ = zQ8 < 0n ? -zQ8 : zQ8;
+  let gateQ10 = 512n + (512n * zQ8) / (256n + absZ);
+  if (gateQ10 < 0n) gateQ10 = 0n;
+  else if (gateQ10 > 1024n) gateQ10 = 1024n;
+
+  // Exact Z/256Z 8-plane sign-magnitude dot product matching Rust & CUDA
+  const ePos = new Uint32Array(8 * 8);
+  const eNeg = new Uint32Array(8 * 8);
+  for (let j = 0; j < ENGRAM_DIM; j++) {
+    const v = eBuf[j];
+    if (v === 0) continue;
+    const w = j >>> 5;
+    const bit = (1 << (j & 31)) >>> 0;
+    const mag = v < 0 ? -v : v;
+    const arr = v > 0 ? ePos : eNeg;
+    for (let p = 0; p < 8; p++) {
+      if (((mag >>> p) & 1) !== 0) arr[p * 8 + w] = (arr[p * 8 + w] | bit) >>> 0;
+    }
+  }
+  for (let c = 0; c < d; c++) {
+    const off = c * 8;
+    let rawV = 0;
+    for (let p = 0; p < 8; p++) {
+      const pb = p * 8;
+      let rp = 0;
+      for (let w = 0; w < 8; w++) {
+        const wp = site.wV.posU32[off + w];
+        const wn = site.wV.negU32[off + w];
+        const ap = ePos[pb + w];
+        const an = eNeg[pb + w];
+        rp += popcnt32Eng(wp & ap) + popcnt32Eng(wn & an) - popcnt32Eng(wp & an) - popcnt32Eng(wn & ap);
+      }
+      rawV += rp << p;
+    }
+    const vQ8 = (BigInt(rawV) * BigInt(site.wV.rowScaleQ15[c])) >> 13n;
+    const inj = (vQ8 * gateQ10) >> 10n;
+    let nc = BigInt(carrier[c]) + inj;
+    if (nc > 32767n) nc = 32767n;
+    else if (nc < -32767n) nc = -32767n;
+    carrier[c] = Number(nc);
+  }
 }

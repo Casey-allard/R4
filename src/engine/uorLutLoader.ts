@@ -13,6 +13,7 @@ import {
   type S3PrimaryBlockState,
   UORL_V10_FLAG_CSR_READOUT,
   UORL_V10_FLAG_DIRECT_READOUT,
+  UORL_V10_FLAG_ENGRAM,
   UORL_V10_FLAG_MOE_2I2I,
   UORL_V10_FLAG_MTP,
   UORL_V10_FLAG_S3_PRIMARY,
@@ -23,6 +24,7 @@ import {
   UORL_V10_WEIGHT_CODE_HOPF2I_HAM2,
   UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4,
   type UorlCsrReadoutConfig,
+  type UorlEngramConfig,
   type UorlMoE2I2IConfig,
   type UorlMtpConfig,
   type UorlS3PrimaryConfig,
@@ -36,6 +38,10 @@ import {
   createS3PrimaryBlockState,
   csrArgmaxVocabRowsInt4Ref,
   csrTrailerBytes,
+  engramSiteStepScalar,
+  engramTrailerBytes,
+  parseEngramTrailer,
+  writeEngramTrailer,
   e8MatvecDownAccumScalarI64,
   e8MatvecUpScalarI64,
   getS3PrimaryTables,
@@ -221,6 +227,7 @@ export interface UorlV2Model {
   csrReadout?: UorlCsrReadoutConfig;
   mtp?: UorlMtpConfig;
   directReadout?: boolean;
+  engram?: UorlEngramConfig;
   fullWasmEngine?: WasmSimd128FullUorlEngine;
 }
 
@@ -554,6 +561,7 @@ export function parseUorlV2Model(
   const hasMoe2i2i = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_MOE_2I2I) !== 0);
   const hasCsr = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_CSR_READOUT) !== 0);
   const hasMtp = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_MTP) !== 0);
+  const hasEngram = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_ENGRAM) !== 0);
   const hasDirectReadout = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_DIRECT_READOUT) !== 0);
   if (hasDirectReadout && roDim !== dModel) {
     throw new Error(`direct_readout requires ro_dim == d_model, got ${roDim} != ${dModel}`);
@@ -588,11 +596,12 @@ export function parseUorlV2Model(
   let bodyBeforeCsrEnd = v10 ? bodyEndFull - csrTrailerLen : 0;
   let csrParsedInBranch: UorlCsrReadoutConfig | undefined;
   let mtpParsed: UorlMtpConfig | undefined;
+  let engramParsed: UorlEngramConfig | undefined;
   let coreBodyBytes = v10 ? v10.ext.bodyBytes - fixedTrailerBytes - csrTrailerLen : 0;
   let tile4Codebooks: UorlTile4CodebooksConfig | undefined;
   let moe2i2i: UorlMoE2I2IConfig | undefined;
 
-  if (v10 && (hasTile4 || hasMoe2i2i || hasMtp)) {
+  if (v10 && (hasTile4 || hasMoe2i2i || hasMtp || hasEngram)) {
     const candidates =
       header.version < UORL_V6_VERSION || shModes !== ASSOC_MODES_V11B
         ? [qkRows]
@@ -637,6 +646,12 @@ export function parseUorlV2Model(
           parsedMtp = r.config;
           cur += r.byteLength;
         }
+        let parsedEng: UorlEngramConfig | undefined;
+        if (hasEngram) {
+          const r = parseEngramTrailer(bytes, dv, cur, bodyEndFull, dModel, numBlocks);
+          parsedEng = r.config;
+          cur += r.byteLength;
+        }
         if (cur !== bodyEndFull) {
           throw new Error(
             `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${cur - v10.ext.bodyOffset}`
@@ -649,6 +664,7 @@ export function parseUorlV2Model(
         bodyBeforeCsrEnd = csrStartHere;
         csrParsedInBranch = parsedCsr;
         mtpParsed = parsedMtp;
+        engramParsed = parsedEng;
         break;
       } catch (err) {
         lastErr = err;
@@ -719,6 +735,15 @@ export function parseUorlV2Model(
     const wCursor = { pos: tPos + 16 };
     const wUpInjQ10 = readI16Array(dv, wCursor, dModel);
     stage3b = { nLow, nUp, nPost, stride, wUpInjQ10 };
+  }
+  if (engramParsed && stage3b) {
+    for (const s of engramParsed.sites) {
+      if (s.afterBlock >= stage3b.nLow && s.afterBlock < stage3b.nLow + stage3b.nUp) {
+        throw new Error(
+          `UORL v10 Engram site afterBlock=${s.afterBlock} cannot be placed inside Stage 3B upper blocks [${stage3b.nLow}, ${stage3b.nLow + stage3b.nUp})`
+        );
+      }
+    }
   }
 
   let s3Primary: UorlS3PrimaryConfig | undefined;
@@ -813,6 +838,7 @@ export function parseUorlV2Model(
     ...(moe2i2i ? { moe2i2i } : {}),
     ...(csrReadout ? { csrReadout } : {}),
     ...(mtp ? { mtp } : {}),
+    ...(engramParsed ? { engram: engramParsed } : {}),
     ...(hasDirectReadout ? { directReadout: true } : {}),
   };
 
@@ -994,6 +1020,9 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
   if (model.mtp) {
     bodyLen += mtpTrailerBytes(model.mtp.numHeads, h.roDim, h.dModel);
   }
+  if (model.engram) {
+    bodyLen += engramTrailerBytes(model.engram);
+  }
 
   const bodyBytes = new Uint8Array(bodyLen);
   const bdv = new DataView(bodyBytes.buffer);
@@ -1079,6 +1108,10 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
       h.dModel
     );
     extFlags = (extFlags | UORL_V10_FLAG_MTP) >>> 0;
+  }
+  if (model.engram) {
+    cursor.pos += writeEngramTrailer(bdv, cursor.pos, model.engram);
+    extFlags = (extFlags | UORL_V10_FLAG_ENGRAM) >>> 0;
   }
 
   return assembleUorlV10Bytes({
@@ -1362,6 +1395,9 @@ export class UorlV2RuntimeState {
   s3bPrevUp: Int32Array;
   s3bScratch: Int32Array;
   s3PrimaryStates?: S3PrimaryBlockState[];
+  engramPrevTok1: number;
+  engramPrevTok2: number;
+  engramEBuf: Int8Array;
 
   constructor(header: UorlV2Header) {
     const nb = header.numBlocks;
@@ -1405,6 +1441,9 @@ export class UorlV2RuntimeState {
     this.s3bChunkAccum = new BigInt64Array(d);
     this.s3bPrevUp = new Int32Array(d);
     this.s3bScratch = new Int32Array(d);
+    this.engramPrevTok1 = 0xffffffff;
+    this.engramPrevTok2 = 0xffffffff;
+    this.engramEBuf = new Int8Array(256);
   }
 
   resetS3Primary(): void {
@@ -1995,10 +2034,31 @@ export function forwardStepExactUorlV2(
     }
   };
 
+  const engT1 = state.engramPrevTok1;
+  const engT2 = state.engramPrevTok2;
+  const runEngramAfter = (b: number): void => {
+    if (!model.engram) return;
+    for (const site of model.engram.sites) {
+      if (site.afterBlock === b) {
+        engramSiteStepScalar(
+          site,
+          state.carrier,
+          state.normed,
+          state.actPos,
+          state.actNeg,
+          state.engramEBuf,
+          engT2,
+          engT1,
+          tid
+        );
+      }
+    }
+  };
   if (model.stage3b) {
     const s3b = model.stage3b;
     for (let b = 0; b < s3b.nLow; b++) {
       runBlock(b);
+      runEngramAfter(b);
     }
     for (let i = 0; i < d; i++) {
       state.s3bChunkAccum[i] += BigInt(state.carrier[i]);
@@ -2027,13 +2087,17 @@ export function forwardStepExactUorlV2(
     }
     for (let b = s3b.nLow + s3b.nUp; b < model.blocks.length; b++) {
       runBlock(b);
+      runEngramAfter(b);
     }
     state.s3bTokPos += 1;
   } else {
     for (let b = 0; b < model.blocks.length; b++) {
       runBlock(b);
+      runEngramAfter(b);
     }
   }
+  state.engramPrevTok2 = state.engramPrevTok1;
+  state.engramPrevTok1 = tid >>> 0;
 
   // Final RMSNorm + Readout
   rmsNormQ8(state.carrier, state.normed, useReciprocalRms, isV4);

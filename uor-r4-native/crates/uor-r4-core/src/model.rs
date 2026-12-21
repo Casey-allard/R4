@@ -634,6 +634,8 @@ pub struct UorlV2Model {
     /// Phase 6B direct readout (`V10_FLAG_DIRECT_READOUT`): skips `ro_proj` and feeds final
     /// `rms_norm + encode_int4` directly into `vocab_rows` / `csr_readout` (`ro_dim == d_model`).
     pub direct_readout: bool,
+    /// Mechanism 11 / Tier-A Engram prime-modulus N-gram lookup sites (`V10_FLAG_ENGRAM`).
+    pub engram: Option<crate::prime_router::EngramParams>,
 }
 
 fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16) -> TernaryBitPlaneMatrix {
@@ -779,6 +781,7 @@ impl UorlV2Model {
             csr_readout: None,
             mtp: None,
             direct_readout: false,
+            engram: None,
         }
     }
 
@@ -1052,6 +1055,7 @@ impl UorlV2Model {
             csr_readout: None,
             mtp: None,
             direct_readout,
+            engram: None,
         })
     }
 
@@ -1176,6 +1180,11 @@ pub struct UorlV2State {
     pub s3b_scratch: Vec<i32>,
     /// Per-block `--s3-primary` W=64 ring buffer + chunked SU(2)/S^1 Kuramoto rotor state (lazily sized on first use).
     pub s3_primary_states: Vec<crate::s3_harmonics::S3PrimaryBlockState>,
+    /// Mechanism 11 / Tier-A Engram rolling N-gram history (`u32::MAX` = unavailable).
+    pub engram_prev_tok1: u32,
+    pub engram_prev_tok2: u32,
+    pub engram_e: [i8; crate::prime_router::ENGRAM_DIM],
+    pub engram_q: [i32; crate::prime_router::ENGRAM_DIM],
 }
 
 impl UorlV2State {
@@ -1221,6 +1230,10 @@ impl UorlV2State {
             s3b_prev_up: vec![0i32; d],
             s3b_scratch: vec![0i32; d],
             s3_primary_states: Vec::new(),
+            engram_prev_tok1: u32::MAX,
+            engram_prev_tok2: u32::MAX,
+            engram_e: [0i8; crate::prime_router::ENGRAM_DIM],
+            engram_q: [0i32; crate::prime_router::ENGRAM_DIM],
         }
     }
 
@@ -1634,9 +1647,32 @@ pub fn forward_backbone_with<E: RoutedExperts>(
     };
 
     // 2. Geometric blocks (flat 0..nb, or Stage 3B temporal R4-on-R4 streaming O(1) schedule)
+    let eng_t1 = state.engram_prev_tok1;
+    let eng_t2 = state.engram_prev_tok2;
+    let run_engram_after = |b: usize, st: &mut UorlV2State| {
+        if let Some(ref eng) = model.engram {
+            for site in &eng.sites {
+                if (site.after_block as usize) == b {
+                    crate::prime_router::engram_site_step_exact(
+                        site,
+                        &mut st.carrier[..d],
+                        &mut st.normed[..d],
+                        &mut st.act_pos,
+                        &mut st.act_neg,
+                        &mut st.engram_q,
+                        &mut st.engram_e,
+                        eng_t2,
+                        eng_t1,
+                        tid as u32,
+                    );
+                }
+            }
+        }
+    };
     if let Some(ref s3b) = model.stage3b {
         for b in 0..s3b.n_low {
             last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
+            run_engram_after(b, state);
         }
         for i in 0..d {
             state.s3b_chunk_accum[i] += state.carrier[i] as i64;
@@ -1665,13 +1701,17 @@ pub fn forward_backbone_with<E: RoutedExperts>(
         }
         for b in (s3b.n_low + s3b.n_up)..model.blocks.len() {
             last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
+            run_engram_after(b, state);
         }
         state.s3b_tok_pos += 1;
     } else {
         for b in 0..model.blocks.len() {
             last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
+            run_engram_after(b, state);
         }
     }
+    state.engram_prev_tok2 = state.engram_prev_tok1;
+    state.engram_prev_tok1 = tid as u32;
 
     // 3. Final RMSNorm -> 3-Plane INT4 -> Readout Bottleneck (or direct bypass when `direct_readout` is set)
     rms_norm_q8(&state.carrier, &mut state.normed);

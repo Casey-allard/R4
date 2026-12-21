@@ -12,6 +12,7 @@ pub mod p2c_opt_scan;
 pub mod p2d_nvme_bank;
 pub mod p3_csr_distill;
 pub mod p3c_mtp_rlvr;
+pub mod prime_router;
 pub mod s3_harmonics;
 pub mod stage2c;
 pub mod stage3;
@@ -350,6 +351,19 @@ pub struct TernaryBitPlaneMatrix {
 }
 
 impl TernaryBitPlaneMatrix {
+    pub fn zeros(rows: usize, cols: usize) -> Self {
+        let words_per_row = (cols + 63) / 64;
+        let total_words = rows * words_per_row;
+        Self {
+            rows,
+            cols,
+            words_per_row,
+            pos_bits: vec![0u64; total_words],
+            neg_bits: vec![0u64; total_words],
+            row_scale_q15: vec![0i16; rows],
+        }
+    }
+
     pub fn new_deterministic(rows: usize, cols: usize, mut seed: u64) -> Self {
         let words_per_row = (cols + 63) / 64;
         let total_words = rows * words_per_row;

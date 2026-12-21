@@ -1,0 +1,41 @@
+=== START arm3_tiera_on_v2 (2026-12-21T17:43:10Z) ===
+PEAK_VRAM_MIB=20756 rc=0
+[ENGRAM step=   1] b1:gate=0.333+-0.001/bias=-128/tbl_rms=9.24/wv_sc=16.0 | b7:gate=0.334+-0.001/bias=-128/tbl_rms=9.25/wv_sc=16.0
+[ENGRAM step= 100] b1:gate=0.342+-0.001/bias=-117/tbl_rms=9.34/wv_sc=16.0 | b7:gate=0.339+-0.001/bias=-121/tbl_rms=9.35/wv_sc=16.0
+[ENGRAM step= 200] b1:gate=0.463+-0.001/bias=-19/tbl_rms=9.72/wv_sc=19.6 | b7:gate=0.460+-0.002/bias=-21/tbl_rms=9.73/wv_sc=20.0
+[VAL   step= 250/1000] NLL=3.4108 | BPT=4.921 | est_BPB=1.461 (vs Uni=-1.774, Bi=-0.781) | Serve_Top1=39.31% (n=26144)
+[ENGRAM step= 300] b1:gate=0.596+-0.001/bias=62/tbl_rms=10.26/wv_sc=32.6 | b7:gate=0.591+-0.001/bias=59/tbl_rms=10.27/wv_sc=33.1
+[ENGRAM step= 400] b1:gate=0.627+-0.001/bias=88/tbl_rms=10.74/wv_sc=38.5 | b7:gate=0.625+-0.001/bias=87/tbl_rms=10.75/wv_sc=39.6
+[ENGRAM step= 500] b1:gate=0.625+-0.001/bias=86/tbl_rms=11.03/wv_sc=38.5 | b7:gate=0.624+-0.001/bias=85/tbl_rms=11.05/wv_sc=39.8
+[VAL   step= 500/1000] NLL=3.4020 | BPT=4.908 | est_BPB=1.458 (vs Uni=-1.778, Bi=-0.785) | Serve_Top1=39.36% (n=26144)
+[ENGRAM step= 600] b1:gate=0.620+-0.001/bias=82/tbl_rms=11.17/wv_sc=38.1 | b7:gate=0.618+-0.002/bias=80/tbl_rms=11.19/wv_sc=39.2
+[ENGRAM step= 700] b1:gate=0.614+-0.001/bias=76/tbl_rms=11.22/wv_sc=37.1 | b7:gate=0.610+-0.002/bias=73/tbl_rms=11.24/wv_sc=38.1
+[VAL   step= 750/1000] NLL=3.3953 | BPT=4.898 | est_BPB=1.455 (vs Uni=-1.781, Bi=-0.788) | Serve_Top1=39.43% (n=26144)
+[ENGRAM step= 800] b1:gate=0.606+-0.001/bias=70/tbl_rms=11.24/wv_sc=36.0 | b7:gate=0.604+-0.002/bias=68/tbl_rms=11.26/wv_sc=37.1
+[ENGRAM step= 900] b1:gate=0.604+-0.001/bias=68/tbl_rms=11.24/wv_sc=35.7 | b7:gate=0.601+-0.002/bias=66/tbl_rms=11.26/wv_sc=36.8
+[ENGRAM step=1000] b1:gate=0.603+-0.001/bias=67/tbl_rms=11.24/wv_sc=35.5 | b7:gate=0.600+-0.002/bias=65/tbl_rms=11.26/wv_sc=36.6
+[VAL   step=1000/1000] NLL=3.3897 | BPT=4.890 | est_BPB=1.452 (vs Uni=-1.783, Bi=-0.790) | Serve_Top1=39.64% (n=26144)
+[DONE TRAIN] 1000 steps (4.10M tokens, next_cursor=4096000) in 272.8s (15013 train tok/s) | train NLL 2.9997 -> 3.0744 | val NLL 3.3808 -> 3.3897
+[P13-SPEED] steps=1000 | 272.84 ms/step | 15013 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/arm3_tiera_on_v2.uor-lut | 276725760 bytes | weight_code=tile4 | steps=177000 val_nll=3.3897 val_bpb=1.4523 | GPU==CPU parity=0xe97fe2b19fede53c | disk reload parity=0xe97fe2b19fede53c | overflow_groups=0 | trainer_commit=c0ad24c5b4121eb287f434f2fcfa544e7e9e8761 | mem_mode=10 (from the file) | stage3b=(3,4,3)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | engram(sites=[1, 7])
+=== START arm4_tiera_null_v2 (2026-12-21T17:47:56Z) ===
+PEAK_VRAM_MIB=20756 rc=0
+[ENGRAM step=   1] b1:gate=0.334+-0.001/bias=-128/tbl_rms=9.24/wv_sc=16.0 | b7:gate=0.333+-0.001/bias=-128/tbl_rms=9.25/wv_sc=16.0
+[ENGRAM step= 100] b1:gate=0.327+-0.001/bias=-137/tbl_rms=9.34/wv_sc=16.0 | b7:gate=0.317+-0.001/bias=-148/tbl_rms=9.35/wv_sc=16.0
+[ENGRAM step= 200] b1:gate=0.320+-0.001/bias=-144/tbl_rms=9.65/wv_sc=16.0 | b7:gate=0.315+-0.001/bias=-150/tbl_rms=9.66/wv_sc=16.0
+[VAL   step= 250/1000] NLL=3.4072 | BPT=4.915 | est_BPB=1.460 (vs Uni=-1.776, Bi=-0.783) | Serve_Top1=39.38% (n=26144)
+[ENGRAM step= 300] b1:gate=0.313+-0.001/bias=-153/tbl_rms=9.99/wv_sc=16.1 | b7:gate=0.309+-0.001/bias=-157/tbl_rms=10.00/wv_sc=16.2
+[ENGRAM step= 400] b1:gate=0.299+-0.001/bias=-172/tbl_rms=10.26/wv_sc=16.4 | b7:gate=0.309+-0.001/bias=-159/tbl_rms=10.28/wv_sc=16.9
+[ENGRAM step= 500] b1:gate=0.292+-0.001/bias=-183/tbl_rms=10.42/wv_sc=16.7 | b7:gate=0.306+-0.001/bias=-163/tbl_rms=10.46/wv_sc=17.4
+[VAL   step= 500/1000] NLL=3.4039 | BPT=4.911 | est_BPB=1.458 (vs Uni=-1.777, Bi=-0.784) | Serve_Top1=39.40% (n=26144)
+[ENGRAM step= 600] b1:gate=0.289+-0.001/bias=-187/tbl_rms=10.50/wv_sc=16.8 | b7:gate=0.302+-0.001/bias=-168/tbl_rms=10.56/wv_sc=17.6
+[ENGRAM step= 700] b1:gate=0.290+-0.001/bias=-186/tbl_rms=10.53/wv_sc=16.9 | b7:gate=0.298+-0.001/bias=-173/tbl_rms=10.60/wv_sc=17.5
+[VAL   step= 750/1000] NLL=3.3940 | BPT=4.897 | est_BPB=1.454 (vs Uni=-1.781, Bi=-0.789) | Serve_Top1=39.62% (n=26144)
+[ENGRAM step= 800] b1:gate=0.290+-0.001/bias=-186/tbl_rms=10.55/wv_sc=16.9 | b7:gate=0.296+-0.001/bias=-176/tbl_rms=10.61/wv_sc=17.5
+[ENGRAM step= 900] b1:gate=0.289+-0.001/bias=-187/tbl_rms=10.55/wv_sc=16.9 | b7:gate=0.296+-0.001/bias=-177/tbl_rms=10.61/wv_sc=17.5
+[ENGRAM step=1000] b1:gate=0.289+-0.001/bias=-188/tbl_rms=10.55/wv_sc=16.9 | b7:gate=0.296+-0.001/bias=-177/tbl_rms=10.61/wv_sc=17.5
+[VAL   step=1000/1000] NLL=3.3874 | BPT=4.887 | est_BPB=1.451 (vs Uni=-1.784, Bi=-0.791) | Serve_Top1=39.72% (n=26144)
+[DONE TRAIN] 1000 steps (4.10M tokens, next_cursor=4096000) in 273.1s (14998 train tok/s) | train NLL 3.0065 -> 3.0797 | val NLL 3.3801 -> 3.3874
+[P13-SPEED] steps=1000 | 273.10 ms/step | 14998 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b3-prime-router/arm4_tiera_null_v2.uor-lut | 276725760 bytes | weight_code=tile4 | steps=177000 val_nll=3.3874 val_bpb=1.4513 | GPU==CPU parity=0x69677ded37bf7e62 | disk reload parity=0x69677ded37bf7e62 | overflow_groups=0 | trainer_commit=c0ad24c5b4121eb287f434f2fcfa544e7e9e8761 | mem_mode=10 (from the file) | stage3b=(3,4,3)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | engram(sites=[1, 7])
+=== ARMS34_V2 COMPLETE (2026-12-21T17:52:42Z) ===
