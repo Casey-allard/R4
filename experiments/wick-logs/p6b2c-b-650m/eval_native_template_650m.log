@@ -1,0 +1,5 @@
+[NATIVE qa_france] tok=96 stop=len reply="The main function is **The **Russian** is **Rose**. It is **Rose**. It is **Rose**. It is **Rose**. It is **Rose**. It is **Rose**. It is **Rose**. It is **Rose**. It is **Rose**. It is **Rose**. It is **Rose**. It is **Rose**. It is **"
+[NATIVE qa_prime] tok=96 stop=len reply="### 1. **The first** is **1.** The **1** is **1**.\n\n**2** is **1**. **2** is **1**. **2** is **1**. **2** is **1**. **2** is **1**. **2** is **1**. **2** is **1**. **2** is **1**. **2** is **1"
+[NATIVE prose_poem] tok=96 stop=len reply="### 1. **The “Better”** — **“Better”** — **“Better”** — **“Better”** — **“Better”** — **“Better”** — **“Better”** — **“Better”** — **“Better”** — **“Better”** — **“Better”** — **“Better”** — **“Better”"
+[NATIVE code_py] tok=96 stop=len reply="```python\ndef add(a, a,b, b):\n    a,b,c,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d,d"
+[NATIVE code_js] tok=96 stop=len reply="### 1. `a`b`\n\n```b`\n\n```b`\n\n```b`\n\n## 2. `a`b`\n\n```b`\n\n```b`\n\n```b`c`\n\n```b`c`\n\n```b`c\n```c\n\n## 2. `a`b`\n\n```"

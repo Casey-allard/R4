@@ -1,0 +1,9 @@
+[P4C-EVAL] model=p6b2c_b_10b_s3b_650m.uor-lut parity=0x2e38bb8b8df505a3 pass@1=0/30 (0%) | collapse=3/5 | 22.23s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> " is a small, and a small, a small, and a small, a small, a small, a small, a small, a smal" (rep=2, bi=0.097)
+  [PROSE COLLAPSE] "What is the capital of France?" -> "\nThe most important is the most important in the world is the most important in the world." (rep=1, bi=0.134)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> "\nThe first of the first-fat is the second-fat is the second-fat.\nThe second-fat is the sec" (rep=1, bi=0.238)
+  [PROSE OK] "Write a short poem about the sea." -> "\n\n### 1. The main function of the 1960\n\n```\n\nThe `calm` is the first line of the 1960. The" (rep=3, bi=0.561)
+  [PROSE OK] "In mathematics, a prime number is" -> " a prime number, and a prime number is a prime number, and a prime example of a prime, a i" (rep=4, bi=0.341)

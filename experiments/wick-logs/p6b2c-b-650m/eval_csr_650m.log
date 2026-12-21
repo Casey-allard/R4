@@ -1,0 +1,5 @@
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p6b2c-b-650m/p6b2c_b_10b_s3b_650m.uor-lut V=32768 topk=8 cells=256 trailer=264212 B built in 6.559s
+[CSR-BUILD] model=/mnt/nvme2tb/claude/uor-native/runs/p6b2c-b-650m/p6b2c_b_10b_s3b_650m.uor-lut V=32768 topk=16 cells=256 trailer=264212 B built in 6.549s
+[CSR-EVAL BASE] model=/mnt/nvme2tb/claude/uor-native/runs/p6b2c-b-650m/p6b2c_b_10b_s3b_650m.uor-lut V=32768 tokens=16384 active=13156 | full_val_NLL=3.2695 full_Top1=40.24% | full_readout_time=390.97ms (0.04M tok/s)
+[CSR-EVAL EVAL topk= 8] argmax_agree_vs_full=79.20% | csr_Top1=33.86% (vs full 40.24%) | csr_time=4.91ms (3.34M tok/s) | readout_speedup=79.69x
+[CSR-EVAL EVAL topk=16] argmax_agree_vs_full=88.09% | csr_Top1=36.67% (vs full 40.24%) | csr_time=8.63ms (1.90M tok/s) | readout_speedup=45.31x
