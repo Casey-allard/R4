@@ -1,0 +1,7 @@
+=== UOR-R4 Phase 2 / P2-C Verification (`--verify-p2c`) ===
+  [G-P2C-CHUNK-SCAN] B2_T512_W128 (all 8 heads incl. Head 7): max_rel=4.223e-7 (<1e-5) min_cos=1.00000000 (>0.999999) + exact fuses | PASS
+  [G-P2C-CHUNK-SCAN] B6_T2048_W256 (all 8 heads incl. Head 7): max_rel=8.149e-7 (<1e-5) min_cos=1.00000000 (>0.999999) + exact fuses | PASS
+  [G-P2C-CPU-REF] Head 7 (decay=1023/1024) GPU chunk scan == p2c_opt_scan::seq_bwd_scan_ref: rel_l2=2.925e-7 cos=1.00000000 | PASS
+  [G-P2C-LOWSTATE-OPT] row_update + ham2_lowstate == CPU (0 i16/u8 mismatches) + q15 expand == FP32 (0 mismatches) | H2-S3P=4.79x S3C-Full=4.77x (452.8 vs 2160.0 MiB) | PASS
+
+[VERIFY-P2C] ALL CHECKS PASSED

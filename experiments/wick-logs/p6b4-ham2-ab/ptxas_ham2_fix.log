@@ -1,0 +1,5 @@
+ptxas info    : Compiling entry function 'hopf2i_ham_lowstate_adamw_update_kernel' for 'sm_89'
+ptxas info    : Function properties for hopf2i_ham_lowstate_adamw_update_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 37 registers, used 1 barriers, 33792 bytes smem, 436 bytes cmem[0]
+ptxas info    : Compile time = 24.830 ms

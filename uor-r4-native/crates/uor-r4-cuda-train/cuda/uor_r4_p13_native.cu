@@ -7620,7 +7620,7 @@ extern "C" __global__ __launch_bounds__(256, 4) void lowstate_adamw_row_update_k
 
 /// Phase 2 / P2-C: Fused Hamilton 4x4 `dq` projection + `4.77x` Low-State (`Q15 + INT4 m + Row-RMS`) AdamW update.
 /// Grid: (N / 4, 1, 1), Block: (256, 1, 1).
-extern "C" __global__ __launch_bounds__(256, 4) void hopf2i_ham_lowstate_adamw_update_kernel(
+extern "C" __global__ __launch_bounds__(256, 2) void hopf2i_ham_lowstate_adamw_update_kernel(
     int16_t* __restrict__ q_w_q15,
     uint8_t* __restrict__ q_m_i4,
     float* __restrict__ q_m_scale,
@@ -7638,11 +7638,11 @@ extern "C" __global__ __launch_bounds__(256, 4) void hopf2i_ham_lowstate_adamw_u
     float max_q
 ) {
     const int32_t rg = static_cast<int32_t>(blockIdx.x);
-    if (rg >= (N >> 2)) return;
+    if (rg >= (N >> 2) || K * r > 4096) return;
 
     __shared__ float s_red[256];
-    __shared__ float s_dq[1024];
-    __shared__ float s_m[1024];
+    __shared__ float s_dq[4096];
+    __shared__ float s_m[4096];
 
     const size_t r0 = static_cast<size_t>(rg) << 2;
     const float* g_base = grad + r0 * K;

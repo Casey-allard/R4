@@ -4249,9 +4249,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         if gcfg.resume_path.is_some() {
             return Err("--init-qwen4-bundle cannot be combined with --resume".into());
         }
-        if d != 2048 || !direct_readout || !gcfg.moe_2i2i || gcfg.weight_code != 7 {
+        if d != 2048 || !direct_readout || !gcfg.moe_2i2i || (gcfg.weight_code != 7 && gcfg.weight_code != 5) {
             return Err(
-                "--init-qwen4-bundle requires d=2048, --direct-readout, --moe-2i2i, and --weight-code uor-addr-tile4".into()
+                "--init-qwen4-bundle requires d=2048, --direct-readout, --moe-2i2i, and --weight-code uor-addr-tile4 or hopf2i-ham2".into()
             );
         }
     }

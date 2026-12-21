@@ -1,0 +1,3 @@
+2ad644dbf9c9d18c4a93630a5d489ca7d1a5547051b49ee0c946a31ab0c58f64  /mnt/nvme2tb/claude/uor-native/runs/p6b4-distill-25m/p6b4_distill_25m.uor-lut
+b071947942ec1368e682780ef96b9bd27bc63bfda289e8f90fb218d48f88f878  /mnt/nvme2tb/claude/uor-native/runs/p6b4-distill-25m/p6b4_distill_25m.step6000.uor-lut
+36919dbece4ce18e72415d8c67c47a6c21de49d9082de448b0cebc636a2bf517  /mnt/nvme2tb/claude/uor-native/runs/p6b4-distill-25m/p6b4_distill_25m.step12000.uor-lut
