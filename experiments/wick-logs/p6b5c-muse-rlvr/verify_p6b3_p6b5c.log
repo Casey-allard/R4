@@ -1,0 +1,11 @@
+============================================================================
+P6-B3 Prime Router (Tier-A Engram + Tier-C UORPK01) + M10 Tile4 L2 Gate
+============================================================================
+  [G-P6B3-ENGRAM-PARITY] d=512 B=2 T=16: mism=0 planted_defect_diffs=1529 | PASS
+  [G-P6B3-ENGRAM-PARITY] d=2048 B=2 T=16: mism=0 planted_defect_diffs=533 | PASS
+  [G-P6B3-ENGRAM-FD] bias=(3.96e-8,1.000000) wv=(1.10e-5,1.000000) wk=(1.08e-5,1.000000) dcar=(1.76e-7,1.000000) table=(9.50e-8,1.000000 scat=0.00e0) | PASS
+  [G-P6B3-TILE4-L2] gpu_err=0.3742->0.3735 cpu_err=0.3742->0.3734 rel_deq=0.00e0 fma_tie_diffs=(g=1,s=8) bad=0 | PASS
+  [G-P6B3-TIER-C] records=18 M3.2=ok M3.3=ok UORPK01=ok tamper_reject=ok | PASS
+  [G-P6B3-PTX-ZERO-FP] ALL_30_SERVING_KERNELS_ZERO_FP: 0 FP ops in PTX | PASS
+
+[VERIFY-P6B3] ALL CHECKS PASSED

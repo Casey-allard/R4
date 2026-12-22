@@ -6017,15 +6017,15 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     };
 
     let mut rlvr_gpu = if let Some(ref rp) = rlvr_plan {
-        let mut ref_mbs = Vec::with_capacity(rp.num_mb);
-        for _ in 0..rp.num_mb {
-            ref_mbs.push(drv.alloc_zeros::<f32>(if gcfg.rlvr_kl_beta > 0.0 { n_tok * vocab } else { 1 })?);
-        }
+        let ref_len = if gcfg.rlvr_kl_beta > 0.0 { n_tok * vocab } else { 1 };
+        let d_ref_mb = drv.alloc_zeros::<f32>(ref_len)?;
+        let ref_mbs_host: Vec<Vec<f32>> = vec![Vec::new(); rp.num_mb];
         Some((
             drv.alloc_zeros::<f32>(n_tok)?,
             drv.alloc_zeros::<f32>(n_tok)?,
             drv.alloc_zeros::<f32>(n_tok)?,
-            ref_mbs,
+            d_ref_mb,
+            ref_mbs_host,
         ))
     } else {
         None
@@ -6696,7 +6696,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             h_tgt.copy_from_slice(&rp.mb_tgt[rlvr_mb]);
             h_msk.copy_from_slice(&rp.mb_msk[rlvr_mb]);
             h_spk.copy_from_slice(&rp.mb_spk[rlvr_mb]);
-            if let Some((ref mut d_adv, _, _, _)) = rlvr_gpu {
+            if let Some((ref mut d_adv, _, _, _, _)) = rlvr_gpu {
                 drv.htod_copy_into(&rp.mb_adv[rlvr_mb], d_adv)?;
             }
         } else if gcfg.turn_aligned {
@@ -7430,7 +7430,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             d_ro_dact.as_param()
         };
 
-        if let (false, Some(ref rp), Some((ref mut d_adv, ref mut d_rlvr_ce, ref mut d_rlvr_loss, ref mut ref_mbs))) = (is_replay_step, &rlvr_plan, &mut rlvr_gpu) {
+        if let (false, Some(ref rp), Some((ref mut d_adv, ref mut d_rlvr_ce, ref mut d_rlvr_loss, ref mut d_ref_mb, ref mut ref_mbs_host))) = (is_replay_step, &rlvr_plan, &mut rlvr_gpu) {
             let pk = p13_kernels.as_ref().ok_or("RLVR readout requires P13Kernels")?;
             let mut kl_f = gcfg.rlvr_kl_beta;
             if is_rlvr_pre && gcfg.rlvr_kl_beta > 0.0 {
@@ -7438,7 +7438,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 let mut rp_save = [
                     trn_rap, trn_ran, d_targets.as_param(), d_mask.as_param(),
                     d_adv.as_param(), d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
-                    null_param(&null_ptr), ref_mbs[rlvr_mb].as_param(), null_param(&null_ptr),
+                    null_param(&null_ptr), d_ref_mb.as_param(), null_param(&null_ptr),
                     null_param(&null_ptr), null_param(&null_ptr),
                     arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
                     arg_ptr(&mut kl_f), arg_ptr(&mut save_yes),
@@ -7446,12 +7446,16 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 unsafe {
                     drv.launch(pk.rlvr_adv_readout_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rp_save)?;
                 }
+                drv.synchronize()?;
+                ref_mbs_host[rlvr_mb] = drv.dtoh_copy(d_ref_mb)?;
+            } else if !is_rlvr_pre && gcfg.rlvr_kl_beta > 0.0 {
+                drv.htod_copy_into(&ref_mbs_host[rlvr_mb], d_ref_mb)?;
             }
             let mut save_no = 0i32;
             let mut rp_bwd = [
                 trn_rap, trn_ran, d_targets.as_param(), d_mask.as_param(),
                 d_adv.as_param(), d_voc_pos.as_param(), d_voc_neg.as_param(), d_voc_scale.as_param(), d_voc_bias.as_param(),
-                if gcfg.rlvr_kl_beta > 0.0 { ref_mbs[rlvr_mb].as_param() } else { null_param(&null_ptr) },
+                if gcfg.rlvr_kl_beta > 0.0 { d_ref_mb.as_param() } else { null_param(&null_ptr) },
                 d_logits.as_param(), trn_dro_param, d_rlvr_ce.as_param(), d_rlvr_loss.as_param(),
                 arg_ptr(&mut n_i32), arg_ptr(&mut ro_i32), arg_ptr(&mut vocab_i32),
                 arg_ptr(&mut kl_f), arg_ptr(&mut save_no),
@@ -10442,7 +10446,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 last_log_time = Instant::now();
                 last_log_step = step;
                 let avg_alive = (total_alive as f64) / (nb as f64);
-                if let (false, Some(ref rp), Some((_, ref mut d_rlvr_ce, ref mut d_rlvr_loss, _))) = (is_replay_step, &rlvr_plan, &mut rlvr_gpu) {
+                if let (false, Some(ref rp), Some((_, ref mut d_rlvr_ce, ref mut d_rlvr_loss, _, _))) = (is_replay_step, &rlvr_plan, &mut rlvr_gpu) {
                     let ce_h = drv.dtoh_copy(d_rlvr_ce)?;
                     let rl_h = drv.dtoh_copy(d_rlvr_loss)?;
                     let (mut ps, mut pc, mut fs, mut fc, mut rsum) = (0.0f64, 0usize, 0.0f64, 0usize, 0.0f64);
@@ -10559,7 +10563,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             }
         } else if step == 1 || step % log_every == 0 || step == gcfg.steps {
             drv.synchronize()?;
-            if let (false, Some(ref rp), Some((_, ref mut d_rlvr_ce, ref mut d_rlvr_loss, _))) = (is_replay_step, &rlvr_plan, &mut rlvr_gpu) {
+            if let (false, Some(ref rp), Some((_, ref mut d_rlvr_ce, ref mut d_rlvr_loss, _, _))) = (is_replay_step, &rlvr_plan, &mut rlvr_gpu) {
                 let ce_h = drv.dtoh_copy(d_rlvr_ce)?;
                 let rl_h = drv.dtoh_copy(d_rlvr_loss)?;
                 let (mut ps, mut pc, mut fs, mut fc, mut rsum) = (0.0f64, 0usize, 0.0f64, 0usize, 0.0f64);

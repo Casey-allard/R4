@@ -1,0 +1,9 @@
+[P4C-EVAL] model=P6B5C-RLVR-Stage2.uor-lut parity=0x2b459e77771d0c56 pass@1=0/30 (0%) | collapse=4/5 | 43.43s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> "es are the only thing that is the only thing that is the only thing that is the only thing" (rep=1, bi=0.106)
+  [PROSE COLLAPSE] "What is the capital of France?" -> "\nThe first is the second is the second, is the second, is the second, is the second, is th" (rep=1, bi=0.144)
+  [PROSE OK] "Explain the Hopf fibration." -> " This is a very important aspect of the Fibet.\n\nThe Fi-Fi-Fi-Fi-Fi-Fi-Fi-Fi-Fi-Fi-Fi-" (rep=2, bi=0.53)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> "\n\n**(The first, a second, a third, a third, a third, a third, a third, a third, a third, a" (rep=2, bi=0.188)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " a factor in the number of numbers, a factor in the number of numbers, a factor in number " (rep=1, bi=0.17)

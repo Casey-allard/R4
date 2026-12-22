@@ -1,0 +1,9 @@
+[P4C-EVAL] model=P6B5C-RLVR-Stage1.uor-lut parity=0x9191cab79ce26293 pass@1=0/30 (0%) | collapse=3/5 | 47.27s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> " is a small fax. The fax is a fax. The fax is a fax. The fax is a fax. The fax is a fax. T" (rep=2, bi=0.191)
+  [PROSE COLLAPSE] "What is the capital of France?" -> "\nThe most important thing is that the world is the largest of the world is the largest of " (rep=1, bi=0.248)
+  [PROSE OK] "Explain the Hopf fibration." -> "\n\nThe Fibonacci sequence is a term used to describe the Fibonacci sequence. It is a term u" (rep=2, bi=0.309)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> "\n\n# 1. The 2. The 2. The 2. The 2. The 2. The 2. The 2. The 2. The 2. The 2. The " (rep=2, bi=0.13)
+  [PROSE OK] "In mathematics, a prime number is" -> " a factor that is a n-darth of a n-darth of a n-darth of a n-darth of a n-darth of a n-dar" (rep=1, bi=0.278)

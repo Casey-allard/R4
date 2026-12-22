@@ -1,0 +1,3 @@
+[HELDOUT-TOP1] BASE   parity=0xa220beb3ca15c5f0 top1=139/549 (25.32%) | py=29.89% rs=15.56% js=25.56%
+[HELDOUT-TOP1] Stage1 parity=0x9191cab79ce26293 top1=188/549 (34.24%) | py=41.28% rs=25.19% js=28.57%
+[HELDOUT-TOP1] Stage2 parity=0x2b459e77771d0c56 top1=221/549 (40.26%) | py=45.55% rs=37.78% js=31.58%

@@ -1,0 +1,18 @@
+[PEN64-EVAL] BASE   parity=0xa220beb3ca15c5f0 pass@1=0/30 (0.00%) | py=0/10 rs=0/10 js=0/10 | prose_collapse=0/5
+  [PROSE OK] "The quick brown fox" -> " is a small, dark brown and white. The black color is the red blue yellow colour that has " (rep=2, bi=0.455)
+  [PROSE OK] "What is the capital of France?" -> "\nThe most important is the largest of the world’s largest in Europe, and its own country. " (rep=2, bi=0.541)
+  [PROSE OK] "Explain the Hopf fibration." -> "\nThe Fibonian is a small, but the Fibonian can be used to describe the fibonian. The Fibon" (rep=2, bi=0.533)
+  [PROSE OK] "Write a short poem about the sea." -> " The first is the second, then you can find a short time.\nThe second is that of the two ar" (rep=2, bi=0.49)
+  [PROSE OK] "In mathematics, a prime number is" -> " a factor of the mathematics, and is it. The number of times that are not in the given cod" (rep=2, bi=0.52)
+[PEN64-EVAL] Stage1 parity=0x9191cab79ce26293 pass@1=0/30 (0.00%) | py=0/10 rs=0/10 js=0/10 | prose_collapse=0/5
+  [PROSE OK] "The quick brown fox" -> " is a small fax. The fax is the fax, and a large cacillar that has been used to make it ea" (rep=2, bi=0.561)
+  [PROSE OK] "What is the capital of France?" -> "\nThe most important thing is that the world is a very different. It has been a great deal " (rep=2, bi=0.549)
+  [PROSE OK] "Explain the Hopf fibration." -> "\nThe Fibonacci sequence is a small, large, and the Fibonacci sequence. The Fibonacci seque" (rep=2, bi=0.5)
+  [PROSE OK] "Write a short poem about the sea." -> "\nThe main reason for the main reasons:\n- The first thing is to say, “I think it’s a very g" (rep=2, bi=0.651)
+  [PROSE OK] "In mathematics, a prime number is" -> " a factor that is used to solve the problems.\nIn this chapter, we will explore how to crea" (rep=2, bi=0.569)
+[PEN64-EVAL] Stage2 parity=0x2b459e77771d0c56 pass@1=0/30 (0.00%) | py=0/10 rs=0/10 js=0/10 | prose_collapse=0/5
+  [PROSE OK] "The quick brown fox" -> "es are the only thing that is, but it has a lot of people who have to do with their teeth." (rep=2, bi=0.651)
+  [PROSE OK] "What is the capital of France?" -> "\nThe first is the second, a third, and it is the second. It has a long-term success in 197" (rep=2, bi=0.558)
+  [PROSE OK] "Explain the Hopf fibration." -> " This is a very important aspect of the Fibet.\nThe Fi-Fi-Fi-faer, and its fjibet. It is a " (rep=2, bi=0.6)
+  [PROSE OK] "Write a short poem about the sea." -> "\nThe first time, the second time is to be a short sentence. The second one of the third pe" (rep=1, bi=0.56)
+  [PROSE OK] "In mathematics, a prime number is" -> " a factor in the number of numbers, and is a factor that is divisible by.\nThe number of pe" (rep=2, bi=0.5)
