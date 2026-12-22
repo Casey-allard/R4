@@ -1,0 +1,13 @@
+[Q4-UORD] Loaded tables (vocab_32k=32768, vocab_full=248044) & UORT train=654250223 (cursor_mod=654249709)
+[Q4-UORD] Plan: batch=4 seq_len=512 start_step=0 num_steps=24 total_tokens=49152 top_k=16 tokens_per_shard=512000 max_batch_toks=1024 n_seq_max=1 threads=16
+................................................................
+[Q4-UORD] Loaded model (gguf_n_vocab=248320, prefix_verified=32764/32764, mode=gpu_topm) in 2.24s
+[Q4-UORD step=1/24] tokens=2048 shards=0 rate=3796.0 r4_tok/s aligned=90.18% interior=200 special=11 fallback=0 teacher_nll=1.7402 teacher_top1=63.75% tgt_in_top16=93.47% dec=0.53s gpu_filt=0.01s gpu_fb=1 host_fb=0 proj=0.00s
+[Q4-UORD step=4/24] tokens=8192 shards=0 rate=4801.3 r4_tok/s aligned=88.51% interior=936 special=44 fallback=0 teacher_nll=1.9817 teacher_top1=61.22% tgt_in_top16=91.93% dec=1.68s gpu_filt=0.03s gpu_fb=2 host_fb=0 proj=0.02s
+[Q4-UORD step=8/24] tokens=16384 shards=0 rate=5222.4 r4_tok/s aligned=88.32% interior=1902 special=99 fallback=0 teacher_nll=1.9905 teacher_top1=62.55% tgt_in_top16=91.56% dec=3.09s gpu_filt=0.06s gpu_fb=7 host_fb=0 proj=0.03s
+[FALLBACK] step=9 b=3 seg=[163,512) piece_ok=1 q_bytes=1400 seg_bytes=1396 nq=301 max_batch=1024
+[Q4-UORD step=12/24] tokens=24576 shards=0 rate=5317.0 r4_tok/s aligned=87.17% interior=2783 special=162 fallback=349 teacher_nll=1.9352 teacher_top1=63.74% tgt_in_top16=91.93% dec=4.55s gpu_filt=0.09s gpu_fb=13 host_fb=0 proj=0.04s
+[Q4-UORD step=16/24] tokens=32768 shards=0 rate=5556.1 r4_tok/s aligned=86.77% interior=3958 special=202 fallback=349 teacher_nll=1.9852 teacher_top1=62.71% tgt_in_top16=91.60% dec=5.81s gpu_filt=0.11s gpu_fb=15 host_fb=0 proj=0.05s
+[Q4-UORD step=20/24] tokens=40960 shards=0 rate=5564.4 r4_tok/s aligned=86.88% interior=4991 special=267 fallback=349 teacher_nll=2.0472 teacher_top1=62.25% tgt_in_top16=91.31% dec=7.25s gpu_filt=0.14s gpu_fb=22 host_fb=0 proj=0.07s
+[Q4-UORD step=24/24] tokens=49152 shards=0 rate=5633.8 r4_tok/s aligned=87.11% interior=5949 special=310 fallback=349 teacher_nll=2.0670 teacher_top1=61.79% tgt_in_top16=91.19% dec=8.59s gpu_filt=0.17s gpu_fb=28 host_fb=0 proj=0.08s
+[Q4-UORD DONE] tokens=49152 shards=1 bytes=4915256 elapsed=8.74s rate=5622.1 r4_tok/s qwen_decode_toks=42792 qwen_decode_rate=4982.6 q_tok/s dec=8.59s gpu_filt=0.17s gpu_fb=28 host_fb=0 proj=0.08s decode_calls=166

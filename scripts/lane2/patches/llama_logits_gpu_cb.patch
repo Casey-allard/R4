@@ -1,0 +1,84 @@
+diff --git a/include/llama.h b/include/llama.h
+index a827f52..8526f54 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1167,6 +1167,10 @@ extern "C" {
+     // returns NULL for invalid ids.
+     LLAMA_API float * llama_get_logits_ith(struct llama_context * ctx, int32_t i);
+ 
++    typedef void (*llama_logits_gpu_cb)(const float * d_logits, int32_t n_outputs, int32_t n_vocab, int32_t row_offset, bool is_host, void * user_data);
++    LLAMA_API void    llama_set_logits_gpu_cb(struct llama_context * ctx, llama_logits_gpu_cb cb, void * user_data);
++    LLAMA_API int64_t llama_output_resolve_row(const struct llama_context * ctx, int32_t i);
++
+     // Get all output token embeddings.
+     // when pooling_type == LLAMA_POOLING_TYPE_NONE or when using a generative model,
+     // the embeddings for which llama_batch.logits[i] != 0 are stored contiguously
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 2081ea9..cee89c0 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -2772,7 +2772,16 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+         auto * t_embd_span = cparams.embeddings && ubatch.span ? res->get_embd_span() : nullptr;
+ 
+         // extract logits
+-        if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
++        if (logits_gpu_cb && t_logits && n_outputs > 0) {
++            ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(sched.get(), t_logits);
++            GGML_ASSERT(backend_res != nullptr);
++            GGML_ASSERT(t_logits->type == GGML_TYPE_F32);
++            GGML_ASSERT(t_logits->ne[0] == n_vocab);
++            GGML_ASSERT(t_logits->nb[1] == (size_t) n_vocab * sizeof(float));
++            ggml_backend_synchronize(backend_res);
++            bool is_host = ggml_backend_buffer_is_host(t_logits->buffer);
++            logits_gpu_cb((const float *) t_logits->data, n_outputs, n_vocab, n_outputs_prev, is_host, logits_gpu_cb_user_data);
++        } else if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
+             ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(sched.get(), t_logits);
+             GGML_ASSERT(backend_res != nullptr);
+             GGML_ASSERT(logits.data != nullptr);
+@@ -5140,6 +5149,23 @@ float * llama_get_logits(llama_context * ctx) {
+     return ctx->get_logits();
+ }
+ 
++void llama_context::set_logits_gpu_cb(llama_logits_gpu_cb cb, void * user_data) {
++    logits_gpu_cb = cb;
++    logits_gpu_cb_user_data = user_data;
++}
++
++int64_t llama_context::resolve_output_row(int32_t i) const {
++    return output_resolve_row(i);
++}
++
++void llama_set_logits_gpu_cb(llama_context * ctx, llama_logits_gpu_cb cb, void * user_data) {
++    ctx->set_logits_gpu_cb(cb, user_data);
++}
++
++int64_t llama_output_resolve_row(const llama_context * ctx, int32_t i) {
++    return ctx->resolve_output_row(i);
++}
++
+ float * llama_get_logits_ith(llama_context * ctx, int32_t i) {
+     ctx->synchronize();
+ 
+diff --git a/src/llama-context.h b/src/llama-context.h
+index 3a6bb23..82c604f 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -85,6 +85,8 @@ struct llama_context {
+ 
+     float * get_logits();
+     float * get_logits_ith(int32_t i);
++    void    set_logits_gpu_cb(llama_logits_gpu_cb cb, void * user_data);
++    int64_t resolve_output_row(int32_t i) const;
+ 
+     float * get_embeddings();
+     float * get_embeddings_ith(int32_t i);
+@@ -528,6 +530,9 @@ private:
+ 
+     bool has_evaluated_once = false;
+ 
++    llama_logits_gpu_cb logits_gpu_cb = nullptr;
++    void * logits_gpu_cb_user_data = nullptr;
++
+     // env: LLAMA_GRAPH_REUSE_DISABLE
+     bool graph_reuse_disable = false;
+ 

@@ -1,0 +1,6 @@
+ptxas info    : 0 bytes gmem
+ptxas info    : Compiling entry function '_ZN50_GLOBAL__N__098289e3_17_qwen4_gpu_topm_cu_9b8b0c5126qwen4_filter_logits_kernelEPKfiiiiPfPiS3_S2_Pd' for 'sm_89'
+ptxas info    : Function properties for _ZN50_GLOBAL__N__098289e3_17_qwen4_gpu_topm_cu_9b8b0c5126qwen4_filter_logits_kernelEPKfiiiiPfPiS3_S2_Pd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 2200 bytes smem, 416 bytes cmem[0]
+ptxas info    : Compile time = 91.583 ms

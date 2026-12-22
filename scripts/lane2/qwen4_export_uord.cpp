@@ -12,6 +12,7 @@
 
 #include "ggml-backend.h"
 #include "llama.h"
+#include "qwen4_gpu_topm.h"
 
 #include <openssl/evp.h>
 
@@ -298,6 +299,7 @@ struct Options {
     int32_t threads = 16;
     int32_t top_m_full = 64;
     bool no_cpu_embd = false;
+    bool cpu_proj = false;
     bool quiet_llama = true;
 };
 
@@ -325,6 +327,7 @@ Options parse_args(int argc, char** argv) {
         else if (a == "--threads") o.threads = std::stoi(next());
         else if (a == "--top-m-full") o.top_m_full = std::stoi(next());
         else if (a == "--no-cpu-embd") o.no_cpu_embd = true;
+        else if (a == "--cpu-proj") o.cpu_proj = true;
         else if (a == "--verbose-llama") o.quiet_llama = false;
         else throw std::runtime_error("Unknown argument: " + a);
     }
@@ -433,10 +436,30 @@ int main(int argc, char** argv) {
         cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
         llama_context* ctx = llama_init_from_model(model, cparams);
         if (!ctx) throw std::runtime_error("llama_init_from_model failed");
+
+        struct GpuCbCtx {
+            Qwen4GpuTopMState* st = nullptr;
+            int32_t top_m = 64;
+            int rc = 0;
+        };
+        const int32_t gpu_top_m = std::max(opt.top_m_full, static_cast<int32_t>(opt.top_k));
+        GpuCbCtx gpu_ctx;
+        if (!opt.cpu_proj) {
+            gpu_ctx.st = qwen4_gpu_topm_create(static_cast<int32_t>(opt.max_batch_toks), 512, gguf_n_vocab);
+            if (!gpu_ctx.st) throw std::runtime_error("qwen4_gpu_topm_create failed");
+            gpu_ctx.top_m = gpu_top_m;
+            auto on_logits_gpu = [](const float* d_logits, int32_t n_outputs, int32_t n_vocab, int32_t row_offset, bool is_host, void* user_data) {
+                auto* gc = static_cast<GpuCbCtx*>(user_data);
+                if (gc->rc != 0) return;
+                gc->rc = qwen4_gpu_topm_run(gc->st, d_logits, n_outputs, n_vocab, row_offset, gc->top_m, is_host);
+            };
+            llama_set_logits_gpu_cb(ctx, on_logits_gpu, &gpu_ctx);
+        }
+
         double load_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_load0).count();
         std::cout << "[Q4-UORD] Loaded model (gguf_n_vocab=" << gguf_n_vocab
-                  << ", prefix_verified=32764/32764) in " << std::fixed << std::setprecision(2)
-                  << load_s << "s\n" << std::flush;
+                  << ", prefix_verified=32764/32764, mode=" << (opt.cpu_proj ? "cpu" : "gpu_topm") << ") in "
+                  << std::fixed << std::setprecision(2) << load_s << "s\n" << std::flush;
 
         llama_batch batch = llama_batch_init(static_cast<int32_t>(opt.max_batch_toks), 0, 1);
 
@@ -568,6 +591,10 @@ int main(int argc, char** argv) {
                 }
             }
 
+            if (gpu_ctx.st) {
+                qwen4_gpu_topm_clear_batch(gpu_ctx.st);
+                gpu_ctx.rc = 0;
+            }
             auto td0 = std::chrono::steady_clock::now();
             int32_t rc = llama_decode(ctx, batch);
             double td1 = std::chrono::duration<double>(std::chrono::steady_clock::now() - td0).count();
@@ -576,6 +603,29 @@ int main(int argc, char** argv) {
             stat_qwen_toks += static_cast<uint64_t>(batch.n_tokens);
             if (rc != 0) {
                 throw std::runtime_error("llama_decode failed with code " + std::to_string(rc));
+            }
+            if (gpu_ctx.st && gpu_ctx.rc != 0) {
+                throw std::runtime_error(std::string("qwen4_gpu_topm_run failed: ") + qwen4_gpu_topm_last_error(gpu_ctx.st));
+            }
+
+            std::vector<int64_t> row_idx;
+            const int32_t* g_counts = nullptr;
+            const float* g_max = nullptr;
+            const double* g_sum_exp = nullptr;
+            const float* g_vals = nullptr;
+            const int32_t* g_ids = nullptr;
+            int32_t g_max_cand = 0;
+            if (gpu_ctx.st) {
+                row_idx.resize(tasks.size());
+                for (size_t ti = 0; ti < tasks.size(); ++ti) {
+                    row_idx[ti] = llama_output_resolve_row(ctx, tasks[ti].batch_idx);
+                }
+                g_counts = qwen4_gpu_topm_counts(gpu_ctx.st);
+                g_max = qwen4_gpu_topm_max(gpu_ctx.st);
+                g_sum_exp = qwen4_gpu_topm_sum_exp(gpu_ctx.st);
+                g_vals = qwen4_gpu_topm_vals(gpu_ctx.st);
+                g_ids = qwen4_gpu_topm_ids(gpu_ctx.st);
+                g_max_cand = qwen4_gpu_topm_max_cand(gpu_ctx.st);
             }
 
             auto tp0 = std::chrono::steady_clock::now();
@@ -598,53 +648,79 @@ int main(int argc, char** argv) {
                 #pragma omp for schedule(static)
                 for (size_t ti = 0; ti < tasks.size(); ++ti) {
                     const auto& task = tasks[ti];
-                    const float* logits = llama_get_logits_ith(ctx, task.batch_idx);
-                    if (!logits) continue;
-
-                    // Pass 1: find max logit (auto-vectorized float scan, zero exp)
                     float max_l = -std::numeric_limits<float>::infinity();
-                    for (int32_t v = 0; v < V; ++v) {
-                        float lv = logits[v];
-                        if (lv > max_l) max_l = lv;
-                    }
-                    // Pass 2: collect surviving logits >= max_l - 14.0f (zero exp in full-V scan!)
-                    float thresh = max_l - 14.0f;
                     cand_full.clear();
-                    for (int32_t v = 0; v < V; ++v) {
-                        float lv = logits[v];
-                        if (lv >= thresh) {
-                            cand_full.emplace_back(lv, v);
+
+                    const float* logits = nullptr;
+                    bool used_gpu = false;
+                    double gpu_sum_exp = 0.0;
+                    if (gpu_ctx.st) {
+                        const int32_t r = static_cast<int32_t>(row_idx[ti]);
+                        if (r < 0 || r >= static_cast<int32_t>(opt.max_batch_toks)) continue;
+                        const int32_t cnt = g_counts[r];
+                        if (cnt >= 0) {
+                            max_l = g_max[r];
+                            gpu_sum_exp = g_sum_exp[r];
+                            const size_t base = static_cast<size_t>(r) * static_cast<size_t>(g_max_cand);
+                            cand_full.resize(static_cast<size_t>(cnt));
+                            for (int32_t k = 0; k < cnt; ++k) {
+                                cand_full[static_cast<size_t>(k)] = {g_vals[base + k], g_ids[base + k]};
+                            }
+                            used_gpu = true;
+                        } else {
+                            logits = qwen4_gpu_topm_fallback_row(gpu_ctx.st, r);
                         }
+                    } else {
+                        logits = llama_get_logits_ith(ctx, task.batch_idx);
                     }
-                    if (cand_full.size() < top_m) {
-                        cand_full.clear();
-                        float thresh2 = max_l - 24.0f;
+
+                    if (!used_gpu) {
+                        if (!logits) continue;
+                        // Pass 1: find max logit (auto-vectorized float scan, zero exp)
                         for (int32_t v = 0; v < V; ++v) {
                             float lv = logits[v];
-                            if (lv >= thresh2) cand_full.emplace_back(lv, v);
+                            if (lv > max_l) max_l = lv;
                         }
-                    }
-                    if (cand_full.size() < top_m) {
-                        cand_full.clear();
+                        // Pass 2: collect surviving logits >= max_l - 14.0f (zero exp in full-V scan!)
+                        float thresh = max_l - 14.0f;
                         for (int32_t v = 0; v < V; ++v) {
-                            cand_full.emplace_back(logits[v], v);
+                            float lv = logits[v];
+                            if (lv >= thresh) {
+                                cand_full.emplace_back(lv, v);
+                            }
+                        }
+                        if (cand_full.size() < top_m) {
+                            cand_full.clear();
+                            float thresh2 = max_l - 24.0f;
+                            for (int32_t v = 0; v < V; ++v) {
+                                float lv = logits[v];
+                                if (lv >= thresh2) cand_full.emplace_back(lv, v);
+                            }
+                        }
+                        if (cand_full.size() < top_m) {
+                            cand_full.clear();
+                            for (int32_t v = 0; v < V; ++v) {
+                                cand_full.emplace_back(logits[v], v);
+                            }
                         }
                     }
                     double sum_exp = 0.0;
-                    for (const auto& kv : cand_full) {
-                        sum_exp += static_cast<double>(std::exp(kv.first - max_l));
+                    if (used_gpu) {
+                        sum_exp = gpu_sum_exp;
+                    } else {
+                        for (const auto& kv : cand_full) {
+                            sum_exp += static_cast<double>(std::exp(kv.first - max_l));
+                        }
                     }
                     size_t take_m = std::min<size_t>(top_m, cand_full.size());
+                    auto cand_cmp = [](const auto& a, const auto& b) {
+                        if (a.first != b.first) return a.first > b.first;
+                        return a.second < b.second;
+                    };
                     if (cand_full.size() > take_m) {
-                        std::partial_sort(
-                            cand_full.begin(), cand_full.begin() + take_m, cand_full.end(),
-                            [](const auto& a, const auto& b) { return a.first > b.first; }
-                        );
+                        std::partial_sort(cand_full.begin(), cand_full.begin() + take_m, cand_full.end(), cand_cmp);
                     } else {
-                        std::sort(
-                            cand_full.begin(), cand_full.end(),
-                            [](const auto& a, const auto& b) { return a.first > b.first; }
-                        );
+                        std::sort(cand_full.begin(), cand_full.end(), cand_cmp);
                     }
                     double log_z = static_cast<double>(max_l) + std::log(std::max(sum_exp, 1e-30));
 
@@ -714,8 +790,27 @@ int main(int argc, char** argv) {
                     if (found_tgt) {
                         local_nll += -std::log(std::max(tgt_p, 1e-10));
                     } else if (task.tgt_tok < static_cast<uint32_t>(V)) {
-                        double raw_nll = -(static_cast<double>(logits[task.tgt_tok]) - log_z);
-                        local_nll += std::min(20.0, std::max(0.0, raw_nll));
+                        if (logits != nullptr) {
+                            double raw_nll = -(static_cast<double>(logits[task.tgt_tok]) - log_z);
+                            local_nll += std::min(20.0, std::max(0.0, raw_nll));
+                        } else {
+                            bool found_c = false;
+                            float val_c = 0.0f;
+                            for (const auto& kv : cand_full) {
+                                if (kv.second == static_cast<int32_t>(task.tgt_tok)) {
+                                    val_c = kv.first;
+                                    found_c = true;
+                                    break;
+                                }
+                            }
+                            if (found_c) {
+                                double raw_nll = -(static_cast<double>(val_c) - log_z);
+                                local_nll += std::min(20.0, std::max(0.0, raw_nll));
+                            } else {
+                                double raw_nll = -(static_cast<double>(max_l - 14.0f) - log_z);
+                                local_nll += std::min(20.0, std::max(14.0, raw_nll));
+                            }
+                        }
                     } else {
                         local_nll += 20.0;
                     }
@@ -899,6 +994,9 @@ int main(int argc, char** argv) {
                           << " teacher_top1=" << std::setprecision(2) << top1_pct << "%"
                           << " tgt_in_top" << opt.top_k << "=" << in_topk_pct << "%"
                           << " dec=" << std::setprecision(2) << stat_decode_s << "s"
+                          << " gpu_filt=" << (gpu_ctx.st ? qwen4_gpu_topm_elapsed_s(gpu_ctx.st) : 0.0) << "s"
+                          << " gpu_fb=" << (gpu_ctx.st ? qwen4_gpu_topm_fallback_count(gpu_ctx.st) : 0)
+                          << " host_fb=" << (gpu_ctx.st ? qwen4_gpu_topm_host_count(gpu_ctx.st) : 0)
                           << " proj=" << stat_proj_s << "s\n"
                           << std::flush;
             }
@@ -913,9 +1011,18 @@ int main(int argc, char** argv) {
                   << " rate=" << std::setprecision(1) << (exported_tokens / std::max(total_s, 1e-6)) << " r4_tok/s"
                   << " qwen_decode_toks=" << stat_qwen_toks
                   << " qwen_decode_rate=" << (stat_qwen_toks / std::max(stat_decode_s, 1e-6)) << " q_tok/s"
+                  << " dec=" << std::setprecision(2) << stat_decode_s << "s"
+                  << " gpu_filt=" << (gpu_ctx.st ? qwen4_gpu_topm_elapsed_s(gpu_ctx.st) : 0.0) << "s"
+                  << " gpu_fb=" << (gpu_ctx.st ? qwen4_gpu_topm_fallback_count(gpu_ctx.st) : 0)
+                  << " host_fb=" << (gpu_ctx.st ? qwen4_gpu_topm_host_count(gpu_ctx.st) : 0)
+                  << " proj=" << stat_proj_s << "s"
                   << " decode_calls=" << stat_decode_calls
                   << "\n" << std::flush;
 
+        if (gpu_ctx.st) {
+            qwen4_gpu_topm_destroy(gpu_ctx.st);
+            gpu_ctx.st = nullptr;
+        }
         llama_batch_free(batch);
         llama_free(ctx);
         llama_model_free(model);
