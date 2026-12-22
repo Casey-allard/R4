@@ -1,0 +1,6 @@
+dd3507219ebfac587bd48df919e7b4fb33a8fa0e3fbf44a134ace79e056cfdc5  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.uor-lut
+0d3ceaca8cdebf354f53daca7bb1a9351eb8f8763d910b71a3c8119827310c05  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step12000.uor-lut
+0be4c085195bb6cc693c001aa327d96d2d1514f9a3e4b38b65786891c24ceae2  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step24000.uor-lut
+912935e27cb2bae80fd97371f482cbf017a757524618888c29ea025e192094fb  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step36000.uor-lut
+1ec4341db88db49f69a4130f63a2e4908a3efddd7838bc5778d82829584f803a  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step48000.uor-lut
+0acf3f75438c27bc40da82a9db02190c231c65d6878e85910bea1fe22d5a897e  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step60000.uor-lut

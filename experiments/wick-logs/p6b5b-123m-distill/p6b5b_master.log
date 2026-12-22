@@ -1,0 +1,76 @@
+=== [STAGE 1/4] 2026-12-21T21:32:08Z qwen4_export_uord (start=12000, num=48000 = 98,304,000 fresh tok) ===
+[Q4-UORD step=47928/48000] tokens=98156544 shards=191 rate=4326.0 r4_tok/s aligned=86.73% interior=11762606 special=597285 fallback=1185358 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11655.35s proj=10829.94s
+[Q4-UORD step=47932/48000] tokens=98164736 shards=191 rate=4326.0 r4_tok/s aligned=86.73% interior=11763465 special=597332 fallback=1186312 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11656.36s proj=10830.77s
+[Q4-UORD step=47936/48000] tokens=98172928 shards=191 rate=4326.0 r4_tok/s aligned=86.73% interior=11764381 special=597369 fallback=1186312 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11657.43s proj=10831.64s
+[Q4-UORD step=47940/48000] tokens=98181120 shards=191 rate=4326.0 r4_tok/s aligned=86.73% interior=11765665 special=597414 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11658.47s proj=10832.53s
+[Q4-UORD step=47944/48000] tokens=98189312 shards=191 rate=4326.0 r4_tok/s aligned=86.73% interior=11767127 special=597462 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11659.52s proj=10833.38s
+[Q4-UORD step=47948/48000] tokens=98197504 shards=191 rate=4326.0 r4_tok/s aligned=86.73% interior=11768171 special=597511 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11660.62s proj=10834.29s
+[Q4-UORD step=47952/48000] tokens=98205696 shards=191 rate=4326.0 r4_tok/s aligned=86.73% interior=11769555 special=597554 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11661.67s proj=10835.15s
+[Q4-UORD step=47956/48000] tokens=98213888 shards=191 rate=4326.0 r4_tok/s aligned=86.73% interior=11770396 special=597600 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11662.79s proj=10836.07s
+[Q4-UORD step=47960/48000] tokens=98222080 shards=191 rate=4325.9 r4_tok/s aligned=86.73% interior=11771339 special=597640 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11663.88s proj=10836.96s
+[Q4-UORD step=47964/48000] tokens=98230272 shards=191 rate=4325.9 r4_tok/s aligned=86.73% interior=11772299 special=597683 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11664.99s proj=10837.85s
+[Q4-UORD step=47968/48000] tokens=98238464 shards=191 rate=4325.9 r4_tok/s aligned=86.73% interior=11773418 special=597720 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11666.04s proj=10838.72s
+[Q4-UORD step=47972/48000] tokens=98246656 shards=191 rate=4325.9 r4_tok/s aligned=86.73% interior=11774381 special=597763 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11667.11s proj=10839.64s
+[Q4-UORD step=47976/48000] tokens=98254848 shards=191 rate=4325.9 r4_tok/s aligned=86.73% interior=11775668 special=597806 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11668.19s proj=10840.51s
+[Q4-UORD step=47980/48000] tokens=98263040 shards=191 rate=4325.8 r4_tok/s aligned=86.73% interior=11776591 special=597858 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11669.34s proj=10841.43s
+[Q4-UORD step=47984/48000] tokens=98271232 shards=191 rate=4325.8 r4_tok/s aligned=86.73% interior=11777532 special=597906 fallback=1186909 teacher_nll=1.8412 teacher_top1=61.29% tgt_in_top16=91.08% dec=11670.41s proj=10842.29s
+[Q4-UORD step=47988/48000] tokens=98279424 shards=191 rate=4325.8 r4_tok/s aligned=86.73% interior=11778276 special=597946 fallback=1186909 teacher_nll=1.8412 teacher_top1=61.29% tgt_in_top16=91.08% dec=11671.51s proj=10843.20s
+[Q4-UORD step=47992/48000] tokens=98287616 shards=191 rate=4325.8 r4_tok/s aligned=86.73% interior=11779264 special=597994 fallback=1187421 teacher_nll=1.8412 teacher_top1=61.29% tgt_in_top16=91.08% dec=11672.54s proj=10844.09s
+[Q4-UORD step=47996/48000] tokens=98295808 shards=191 rate=4325.8 r4_tok/s aligned=86.73% interior=11780069 special=598036 fallback=1187933 teacher_nll=1.8412 teacher_top1=61.29% tgt_in_top16=91.08% dec=11673.56s proj=10844.97s
+[Q4-UORD step=48000/48000] tokens=98304000 shards=192 rate=4325.8 r4_tok/s aligned=86.73% interior=11781289 special=598081 fallback=1188445 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11674.55s proj=10845.81s
+[Q4-UORD DONE] tokens=98304000 shards=192 bytes=9830410752 elapsed=22725.14s rate=4325.8 r4_tok/s qwen_decode_toks=85188683 qwen_decode_rate=7297.0 q_tok/s decode_calls=324290
+=== [STAGE 2/4] 2026-12-22T03:51:10Z merge uord_25m + uord_100m -> uord_123m (240 shards, 122,880,000 tok) ===
+MERGED_UORD_OK {
+  shardCount: 240,
+  totalTokens: 122880000,
+  totalBytes: 12288013440,
+  manifestSha256: '4c931bbe029d0847d25f5591210e42ab41c3b0b45c1df3aa425bd1678088e120'
+}
+=== [STAGE 3/4] 2026-12-22T03:51:10Z train 12b_s3b_w4096 60,000 steps (122.88M contiguous Qwen4 UORD v1 tok) ===
+PEAK_VRAM_MIB=21416 ts=2026-12-22T04:46:43Z
+=== [STAGE 4/4] 2026-12-22T08:29:03Z contract-ref + live WO-04 + sha256sum ===
+model v10 vocab 32768 | parity_probe=0xa220beb3ca15c5f0 header_parity=0xa220beb3ca15c5f0
+case 0: prompt_ids=[760, 3841, 13477, 11419, 87]
+  reply(per-piece)="ing, and the other two-thirds of the two-thirds of the two-thirds of the two-thirds of the two-third"
+  joint_decode_equal_prefix=true
+case 1: prompt_ids=[1421, 25, 3437, 369, 279, 6511, 314, 9338, 30, 198, 5439, 10876, 25]
+  reply(per-piece)="\nThe city of France is a city of France, France, and the city of France, France, and France, France, France, France, France, France, France, France, France, France, France, France, France,"
+  joint_decode_equal_prefix=true
+case 2: prompt_ids=[1421, 25, 17467, 456, 279, 24740, 69, 15336, 2096, 13, 198, 5439, 10876, 25]
+  reply(per-piece)="\nI can’t be a perfect, but I can’t be a perfect, but I can’t be a perfect, but I can’t be a perfect, but I can’t be a perfect, but I can"
+  joint_decode_equal_prefix=true
+case 3: prompt_ids=[1421, 25, 9357, 264, 2716, 31708, 883, 279, 9117, 13, 198, 5439, 10876, 25]
+  reply(per-piece)="\nI’m not sure you’re not sure you’re not sure.\n\nI’m not sure you’re not sure you’re not sure.\n\nI’m not sure.\n\nI’m"
+  joint_decode_equal_prefix=true
+case 4: prompt_ids=[1421, 25, 220, 17, 478, 220, 17, 283, 198, 5439, 10876, 25]
+  reply(per-piece)="\n"
+  joint_decode_equal_prefix=true
+val slice: tail offsets 214..2892 (2678 tokens, 10529 chars); trainer re-encode equal=false first_diff=Some(58) reenc_len=2636
+--- val slice text (first 300 chars) ---
+<|bos|>User:
+As a prompt generator for a generative AI called "Midjourney", you will create image prompts for the AI to visualize. I will give you a concept, and you will provide a detailed prompt for Midjourney AI to generate an image.
+                            
+                            Please
+
+=== p6b5b_12b_w4096_123m ===
+file_bytes=335507456
+parsed: v10 wc= vocab=32768 blocks=12 d=2048 inter=64 experts=240 heads=32 memMode=10 s3p=true moe2i2i=true tile4Cb=true csr=true(topk=0) mtp=false(heads=0) fullWasm=true loadMs=579.4
+header_parity=0xa220beb3ca15c5f0 computed_parity_wasm=0xa220beb3ca15c5f0 match=true wasm_tok_s=73 probe_ms=439.63 us_per_tok=13725.1
+wo04_contract: passed=true v2ParityOk=true trained=true contractMs=8030.9
+  [PASS] "The quick brown fox" tok_match=true char_match=true gen_len=32
+  [PASS] "What is the capital of France?" tok_match=true char_match=true gen_len=48
+  [PASS] "Explain the Hopf fibration." tok_match=true char_match=true gen_len=48
+  [PASS] "Write a short poem about the sea." tok_match=true char_match=true gen_len=48
+  [PASS] "2 + 2 =" tok_match=true char_match=true gen_len=1
+wasm_vs_scalar_32tok: exact_match=true wasm_ms=436.50 (73.31 tok/s) scalar_ms=8786.17 (3.64 tok/s) speedup=20.13x
+planted_defect_A (1-byte flip embed@1024): caught=true reason=parse_error:UORL v10 non-zero padding byte 0x1 in header-to-body pad at offset 1024
+planted_defect_B (token_id+1): caught=true failures=["Greedy token ID mismatch for prompt \"The quick brown fox\""]
+
+WO04_WICK_ALL_PASS
+dd3507219ebfac587bd48df919e7b4fb33a8fa0e3fbf44a134ace79e056cfdc5  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.uor-lut
+0d3ceaca8cdebf354f53daca7bb1a9351eb8f8763d910b71a3c8119827310c05  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step12000.uor-lut
+0be4c085195bb6cc693c001aa327d96d2d1514f9a3e4b38b65786891c24ceae2  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step24000.uor-lut
+912935e27cb2bae80fd97371f482cbf017a757524618888c29ea025e192094fb  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step36000.uor-lut
+1ec4341db88db49f69a4130f63a2e4908a3efddd7838bc5778d82829584f803a  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step48000.uor-lut
+0acf3f75438c27bc40da82a9db02190c231c65d6878e85910bea1fe22d5a897e  /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step60000.uor-lut
+=== [DONE] 2026-12-22T08:29:42Z P6B5B_PIPELINE_COMPLETE ===

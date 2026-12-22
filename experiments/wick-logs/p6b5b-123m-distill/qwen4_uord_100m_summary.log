@@ -1,0 +1,21 @@
+[Q4-UORD] Loaded tables (vocab_32k=32768, vocab_full=248044) & UORT train=654250223 (cursor_mod=654249709)
+[Q4-UORD] Plan: batch=4 seq_len=512 start_step=12000 num_steps=48000 total_tokens=98304000 top_k=16 tokens_per_shard=512000 max_batch_toks=1024 n_seq_max=1 threads=16
+................................................................
+[Q4-UORD] Loaded model (gguf_n_vocab=248320, prefix_verified=32764/32764) in 14.52s
+[Q4-UORD step=1/48000] tokens=2048 shards=0 rate=1663.5 r4_tok/s aligned=89.14% interior=222 special=4 fallback=0 teacher_nll=1.9696 teacher_top1=65.26% tgt_in_top16=89.52% dec=1.00s proj=0.23s
+[Q4-UORD step=4/48000] tokens=8192 shards=0 rate=2187.3 r4_tok/s aligned=87.55% interior=1016 special=31 fallback=0 teacher_nll=1.8380 teacher_top1=63.60% tgt_in_top16=91.31% dec=2.83s proj=0.90s
+[FALLBACK] step=12006 b=0 seg=[95,512) piece_ok=1 q_bytes=1012 seg_bytes=1010 nq=188 max_batch=1024
+[Q4-UORD step=8/48000] tokens=16384 shards=0 rate=2503.2 r4_tok/s aligned=84.19% interior=2160 special=82 fallback=417 teacher_nll=1.7778 teacher_top1=63.16% tgt_in_top16=92.28% dec=4.73s proj=1.78s
+[Q4-UORD step=12/48000] tokens=24576 shards=0 rate=2637.0 r4_tok/s aligned=85.58% interior=3109 special=116 fallback=417 teacher_nll=1.8700 teacher_top1=61.38% tgt_in_top16=91.18% dec=6.62s proj=2.66s
+[Q4-UORD step=16/48000] tokens=32768 shards=0 rate=2713.0 r4_tok/s aligned=86.41% interior=4015 special=162 fallback=417 teacher_nll=1.8688 teacher_top1=61.06% tgt_in_top16=91.40% dec=8.42s proj=3.60s
+...
+[Q4-UORD step=47968/48000] tokens=98238464 shards=191 rate=4325.9 r4_tok/s aligned=86.73% interior=11773418 special=597720 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11666.04s proj=10838.72s
+[Q4-UORD step=47972/48000] tokens=98246656 shards=191 rate=4325.9 r4_tok/s aligned=86.73% interior=11774381 special=597763 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11667.11s proj=10839.64s
+[Q4-UORD step=47976/48000] tokens=98254848 shards=191 rate=4325.9 r4_tok/s aligned=86.73% interior=11775668 special=597806 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11668.19s proj=10840.51s
+[Q4-UORD step=47980/48000] tokens=98263040 shards=191 rate=4325.8 r4_tok/s aligned=86.73% interior=11776591 special=597858 fallback=1186397 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11669.34s proj=10841.43s
+[Q4-UORD step=47984/48000] tokens=98271232 shards=191 rate=4325.8 r4_tok/s aligned=86.73% interior=11777532 special=597906 fallback=1186909 teacher_nll=1.8412 teacher_top1=61.29% tgt_in_top16=91.08% dec=11670.41s proj=10842.29s
+[Q4-UORD step=47988/48000] tokens=98279424 shards=191 rate=4325.8 r4_tok/s aligned=86.73% interior=11778276 special=597946 fallback=1186909 teacher_nll=1.8412 teacher_top1=61.29% tgt_in_top16=91.08% dec=11671.51s proj=10843.20s
+[Q4-UORD step=47992/48000] tokens=98287616 shards=191 rate=4325.8 r4_tok/s aligned=86.73% interior=11779264 special=597994 fallback=1187421 teacher_nll=1.8412 teacher_top1=61.29% tgt_in_top16=91.08% dec=11672.54s proj=10844.09s
+[Q4-UORD step=47996/48000] tokens=98295808 shards=191 rate=4325.8 r4_tok/s aligned=86.73% interior=11780069 special=598036 fallback=1187933 teacher_nll=1.8412 teacher_top1=61.29% tgt_in_top16=91.08% dec=11673.56s proj=10844.97s
+[Q4-UORD step=48000/48000] tokens=98304000 shards=192 rate=4325.8 r4_tok/s aligned=86.73% interior=11781289 special=598081 fallback=1188445 teacher_nll=1.8411 teacher_top1=61.29% tgt_in_top16=91.08% dec=11674.55s proj=10845.81s
+[Q4-UORD DONE] tokens=98304000 shards=192 bytes=9830410752 elapsed=22725.14s rate=4325.8 r4_tok/s qwen_decode_toks=85188683 qwen_decode_rate=7297.0 q_tok/s decode_calls=324290

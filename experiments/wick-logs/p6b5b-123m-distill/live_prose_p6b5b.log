@@ -1,0 +1,12 @@
+
+=== PENALTY_Q8 = 0 ===
+[The quick brown fox] -> " is a small, dark brown, dark brown, and dark brown. The black brown is black and white. The black is white. The black is white. The black is white. The black is white. The black is white. The black is white. The black is white. The black is white. The black is white. The black is white. The black is white. The black is"
+[User: What is the capital of Fra] -> "The most common in the world is a major, not a single, but it is not a single, but it is a single, not a single, but it is a single, not a single, but it is a single, not a single, but it is a single, it is a single, it is a single, it is a single, it is a single, it is a"
+[User: In mathematics, a prime nu] -> "### 1. **A** — A **A** — A **A** — A **A** — A **A** — A **A** — A **A** — A **A** — A **A** — A **A** — A **A** — A **A** — A **A** — A **A** — A **A** —"
+[User: Write a Python function ad] -> "```python\ndef add(a, b):\n    \"\"\"\n    This function to add a and b.\n\n    This function is a function that returns a list of the first and b.\n\n    This function is a list of the first and b.\n    b.add(a)\n    a.add(a.add(a.add(a.adda.adda."
+
+=== PENALTY_Q8 = 64 ===
+[The quick brown fox] -> " is a small, dark grey-floth of the black and white. The blue is yellow in red with orange color to be pink.\nThe purple colour has been found on the white gray color that was not seen as black or white, but it also appears that colors are yellow and blue. It can be browned by a bright orange color, dark brown grey-floth of"
+[User: What is the capital of Fra] -> "The most common in Europe is **10.2**, **1973**, and **2054**.\n\n"
+[User: In mathematics, a prime nu] -> "# The **A** (2015)**\n\n"
+[User: Write a Python function ad] -> "```python\ndef is_valid_ip = 0x1234567890x1234567890f\"\n\nAssistant: Here are the first two-dim d' and `b` as input, returns a tuple of three-dim (a, b)\n```python\ndef is_valid_ip("

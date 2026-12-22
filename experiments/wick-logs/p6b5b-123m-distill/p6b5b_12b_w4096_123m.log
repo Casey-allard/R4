@@ -1,0 +1,265 @@
+[DATA] Loaded UORT v1 stream: 656250223 tokens (header_vocab=32768, max_tok=32765, vocab=32768) in 1.16s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=STAGE-3B-R4-ON-R4 | Tier=uor-qwen4-2048 | blocks=12 d=2048 qk_dim=512 ro_dim=2048 shared=4096 expert=192 experts=120 vocab=32768
+Batch=4 x Seq=512 (2048 tok/step) | Steps=60000 | EvalEvery=4000 | Peak AdamW LR=0.0010 | Out=/mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.uor-lut
+============================================================================
+[SPLIT] Train=654250223 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/corpus_p5_clean/tokenizer32k.json
+[RUNG 2 BASELINES] (1.36s, n=1573189) Uniform: NLL=10.397 BPB=4.455 | Unigram: NLL=7.552 BPB=3.236 | Bigram: NLL=5.235 BPB=2.243 Top1=18.16%
+[STAGE3B] layout=(4,4,4) | stride=8 (T_up=64) | avg_active_blocks=8.50/12
+[TRANSPLANT-QWEN4-GROW] blk0<-m0: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0254)
+[TRANSPLANT-QWEN4-GROW] blk1<-m0: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0254)
+[TRANSPLANT-QWEN4-GROW] blk2<-m1: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0265)
+[TRANSPLANT-QWEN4-GROW] blk3<-m2: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0256)
+[TRANSPLANT-QWEN4-GROW] blk4<-m3: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0250)
+[TRANSPLANT-QWEN4-GROW] blk5<-m4: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0254)
+[TRANSPLANT-QWEN4-GROW] blk6<-m4: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0254)
+[TRANSPLANT-QWEN4-GROW] blk7<-m5: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0261)
+[TRANSPLANT-QWEN4-GROW] blk8<-m6: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0259)
+[TRANSPLANT-QWEN4-GROW] blk9<-m7: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0257)
+[TRANSPLANT-QWEN4-GROW] blk10<-m8: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0250)
+[TRANSPLANT-QWEN4-GROW] blk11<-m9: shared_inter 512->4096 (function-preserving zero-pad extra down cols, exact 1.0x base scale, extra up rms=0.0235)
+[TRANSPLANT-QWEN4-V2] Loaded FWHT bundle /mnt/nvme2tb/claude/uor-native/runs/p6b2a-transplant/qwen4_fwht_bundle | embed_rms=150.0 (raw=1.0000) | voc_scale_mean=72.0 | avg_scales: sh_up=128.0 sh_dn=20.0 wk=64.0 wq=94.7 | blocks=12 freeze_embed_readout_steps=200
+[UORD-DISTILL] Loaded manifest /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/uord_123m/manifest.uord.json | shards=240 total_tokens=122880000 top_k=16 alpha=0.500 temp=1.00
+[P6B3] --tile4-l2-scale ON (6-candidate L2-optimal group scale, zero wire-format change)
+[TRANSPLANT-QWEN4] blk0<-m0 experts: exp_up raw_rms=0.0289->0.2500 | exp_dn raw_rms=0.0279->0.0800
+[TRANSPLANT-QWEN4] blk1<-m0 experts: exp_up raw_rms=0.0289->0.2500 | exp_dn raw_rms=0.0279->0.0800
+[TRANSPLANT-QWEN4] blk2<-m1 experts: exp_up raw_rms=0.0284->0.2500 | exp_dn raw_rms=0.0277->0.0800
+[TRANSPLANT-QWEN4] blk3<-m2 experts: exp_up raw_rms=0.0287->0.2500 | exp_dn raw_rms=0.0283->0.0800
+[TRANSPLANT-QWEN4] blk4<-m3 experts: exp_up raw_rms=0.0287->0.2500 | exp_dn raw_rms=0.0279->0.0800
+[TRANSPLANT-QWEN4] blk5<-m4 experts: exp_up raw_rms=0.0298->0.2500 | exp_dn raw_rms=0.0287->0.0800
+[TRANSPLANT-QWEN4] blk6<-m4 experts: exp_up raw_rms=0.0298->0.2500 | exp_dn raw_rms=0.0287->0.0800
+[TRANSPLANT-QWEN4] blk7<-m5 experts: exp_up raw_rms=0.0321->0.2500 | exp_dn raw_rms=0.0313->0.0800
+[TRANSPLANT-QWEN4] blk8<-m6 experts: exp_up raw_rms=0.0307->0.2500 | exp_dn raw_rms=0.0295->0.0800
+[TRANSPLANT-QWEN4] blk9<-m7 experts: exp_up raw_rms=0.0310->0.2500 | exp_dn raw_rms=0.0301->0.0800
+[TRANSPLANT-QWEN4] blk10<-m8 experts: exp_up raw_rms=0.0324->0.2500 | exp_dn raw_rms=0.0316->0.0800
+[TRANSPLANT-QWEN4] blk11<-m9 experts: exp_up raw_rms=0.0349->0.2500 | exp_dn raw_rms=0.0337->0.0800
+[BAKEOFF-STAGE3C] weight_code=7 (uor-addr-tile4, raw_bpw=1.1250, eff_bpw=0.0187, K=32 4x4 canonical tiles -> 12288 rotated via B_4) | step-0 recon_rel_sq_err=0.3797
+[P2C-OPT] --opt-low-state ON (uor-addr-tile4) | w_q15+m_i4+row_rms=1807.0 MiB vs FP32 AdamW=8640.0 MiB (4.78x compression)
+[P2C-SCAN] --chunk-bwd-scan ON | W=256 C=2 (2-pass exact V11-F parallel backward scan)
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=8 (grow=[0, 0, 0] sobolev=false) | null=none | grad_route=all | tc_trunk=true
+[TRANSPLANT-QWEN4-V2] MoE2I2I router: preserving isotropic MoE2I2IBlock::alloc init across all 12 blocks (keeps all 240 transplanted experts alive)
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (45.30B addressable)
+[P2B] grow_steps=[0, 0, 0] sobolev=false | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=0 ramp=200 lr_mult=1.00 step0_q15=(23170,23170)
+[VAL step=   0] NLL=10.7889 (Uniform=10.397) | BPT=15.565 | est_BPB=4.623 | Serve_Top1=0.03%
+[XRAY  step=   0] embed_rms=150.0 | carrier_rms=256.3 | carrier_mean=-6.1
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=2048 (0 = model default, commit bound 16384)
+[P0] turn_aligned=false | clip_norm=1 | warmup_steps=150 (v19 rule) | router_ema=true | log_every=2000
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000 | b2 0.0000/0.0000/0.0000/0.0000 | b3 0.0000/0.0000/0.0000/0.0000 | b4 0.0000/0.0000/0.0000/0.0000 | b5 0.0000/0.0000/0.0000/0.0000 | b6 0.0000/0.0000/0.0000/0.0000 | b7 0.0000/0.0000/0.0000/0.0000 | b8 0.0000/0.0000/0.0000/0.0000 | b9 0.0000/0.0000/0.0000/0.0000 | b10 0.0000/0.0000/0.0000/0.0000 | b11 0.0000/0.0000/0.0000/0.0000
+[TRAIN step=   1/60000] NLL=10.8257 | BPT=15.618 | Top1=0.00% | H4_alive=191.2/240 | lr=0.00001 | 3722 tok/s
+[STAGE3B step=   1] w_up_inj mean=+0.2500 rms=0.2500 max|w|=0.2500 (stride=8, T_up=64)
+[S3-P13 step=   1] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.831e-4 grad_c=5.351e-5 grad_rotor=2.351e-3 (oh=8.698e-4 wrot=2.185e-3 om_blk0=9.982e-5) grad_gate=4.308e-3
+[P0    step=   1] route_entropy mean=0.7807 min_block_step=0.6044 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=64.1696 max=64.1696 clipped=1/1 steps
+[WCONV step=  500] RMS wc0/wc1/wc2/wc3 per block: b0 0.0131/0.0157/0.0138/0.0119 | b1 0.0127/0.0152/0.0129/0.0110 | b2 0.0124/0.0145/0.0123/0.0106 | b3 0.0120/0.0138/0.0117/0.0101 | b4 0.0073/0.0077/0.0078/0.0078 | b5 0.0070/0.0073/0.0075/0.0075 | b6 0.0070/0.0074/0.0076/0.0077 | b7 0.0069/0.0072/0.0075/0.0076 | b8 0.0111/0.0125/0.0109/0.0098 | b9 0.0108/0.0122/0.0110/0.0101 | b10 0.0105/0.0119/0.0110/0.0104 | b11 0.0101/0.0113/0.0109/0.0104
+[WCONV step= 1000] RMS wc0/wc1/wc2/wc3 per block: b0 0.0167/0.0264/0.0218/0.0188 | b1 0.0161/0.0255/0.0197/0.0165 | b2 0.0156/0.0243/0.0184/0.0152 | b3 0.0151/0.0230/0.0171/0.0141 | b4 0.0116/0.0125/0.0127/0.0130 | b5 0.0106/0.0117/0.0119/0.0122 | b6 0.0101/0.0115/0.0119/0.0122 | b7 0.0098/0.0110/0.0115/0.0119 | b8 0.0139/0.0203/0.0155/0.0133 | b9 0.0135/0.0196/0.0157/0.0137 | b10 0.0135/0.0191/0.0161/0.0147 | b11 0.0135/0.0183/0.0162/0.0151
+[TRAIN step=2000/60000] NLL=4.0709 | BPT=5.873 | Top1=33.62% | H4_alive=190.9/240 | lr=0.00100 | 7400 tok/s
+[STAGE3B step=2000] w_up_inj mean=+0.2277 rms=0.2330 max|w|=0.5049 (stride=8, T_up=64)
+[S3-P13 step=2000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=7.803e-4 grad_c=2.510e-4 grad_rotor=8.109e-3 (oh=3.152e-3 wrot=7.472e-3 om_blk0=1.148e-3) grad_gate=2.226e-3
+[P0    step=2000] route_entropy mean=0.8253 min_block_step=0.5735 (1.0=uniform over 120 experts, 23988 samples) | grad_norm mean=10.1317 max=77.9619 clipped=1999/1999 steps
+[WCONV step= 2000] RMS wc0/wc1/wc2/wc3 per block: b0 0.0203/0.0381/0.0296/0.0259 | b1 0.0194/0.0369/0.0259/0.0218 | b2 0.0182/0.0352/0.0233/0.0191 | b3 0.0173/0.0333/0.0212/0.0170 | b4 0.0176/0.0208/0.0204/0.0207 | b5 0.0161/0.0195/0.0192/0.0195 | b6 0.0150/0.0184/0.0186/0.0189 | b7 0.0141/0.0173/0.0176/0.0181 | b8 0.0159/0.0291/0.0188/0.0155 | b9 0.0156/0.0281/0.0194/0.0164 | b10 0.0163/0.0279/0.0206/0.0181 | b11 0.0182/0.0277/0.0219/0.0197
+[TRAIN step=4000/60000] NLL=2.5966 | BPT=3.746 | Top1=44.25% | H4_alive=187.2/240 | lr=0.00099 | 7399 tok/s
+[STAGE3B step=4000] w_up_inj mean=+0.2276 rms=0.2367 max|w|=0.6494 (stride=8, T_up=64)
+[S3-P13 step=4000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=9.510e-4 grad_c=3.143e-4 grad_rotor=9.545e-3 (oh=3.994e-3 wrot=8.669e-3 om_blk0=1.644e-3) grad_gate=2.086e-3
+[P0    step=4000] route_entropy mean=0.8459 min_block_step=0.5866 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=8.5371 max=21.7002 clipped=2000/2000 steps
+[VAL   step=4000/60000] NLL=4.1809 | BPT=6.032 | est_BPB=1.791 (vs Uni=-1.444, Bi=-0.452) | Serve_Top1=30.39% (n=13156)
+[XRAY  step=4000] embed_rms=149.7 | carrier_rms=236.9 | carrier_mean=-6.6 | b11_max|hmem|=670 (sat=0.00%) | b11_max|w_conv|=0.135 | b11_max|w_sh_out|=2.072 | b11_q/k_sc=92.2/60.7 | b11_v/g_sc=126.5/128.0 | b11_up_sc=128.1 | b11_dn_sc=16.1 | voc_sc=64.1
+[V10] step=4000 overflow_groups=0 (cumulative since start)
+[BEST  step=4000/60000] New best val NLL=4.1809 (est_BPB=1.791) | weight code 7 (no export)
+[TRAIN step=6000/60000] NLL=2.8456 | BPT=4.105 | Top1=50.89% | H4_alive=187.8/240 | lr=0.00098 | 7394 tok/s
+[STAGE3B step=6000] w_up_inj mean=+0.2262 rms=0.2384 max|w|=0.7285 (stride=8, T_up=64)
+[S3-P13 step=6000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=9.486e-4 grad_c=3.268e-4 grad_rotor=8.610e-3 (oh=3.612e-3 wrot=7.816e-3 om_blk0=1.734e-3) grad_gate=1.971e-3
+[P0    step=6000] route_entropy mean=0.8494 min_block_step=0.5586 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=8.9436 max=17.8882 clipped=2000/2000 steps
+[TRAIN step=8000/60000] NLL=4.0060 | BPT=5.779 | Top1=32.31% | H4_alive=186.9/240 | lr=0.00096 | 7409 tok/s
+[STAGE3B step=8000] w_up_inj mean=+0.2241 rms=0.2389 max|w|=0.7686 (stride=8, T_up=64)
+[S3-P13 step=8000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.239e-3 grad_c=4.617e-4 grad_rotor=1.005e-2 (oh=5.204e-3 wrot=8.601e-3 om_blk0=1.961e-3) grad_gate=1.989e-3
+[P0    step=8000] route_entropy mean=0.8531 min_block_step=0.5454 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=8.8101 max=15.9237 clipped=2000/2000 steps
+[VAL   step=8000/60000] NLL=3.9153 | BPT=5.649 | est_BPB=1.678 (vs Uni=-1.558, Bi=-0.565) | Serve_Top1=32.11% (n=13156)
+[XRAY  step=8000] embed_rms=149.4 | carrier_rms=205.4 | carrier_mean=-6.4 | b11_max|hmem|=614 (sat=0.00%) | b11_max|w_conv|=0.188 | b11_max|w_sh_out|=2.071 | b11_q/k_sc=89.5/57.5 | b11_v/g_sc=121.2/128.0 | b11_up_sc=123.3 | b11_dn_sc=16.9 | voc_sc=57.3
+[V10] step=8000 overflow_groups=0 (cumulative since start)
+[BEST  step=8000/60000] New best val NLL=3.9153 (est_BPB=1.678) | weight code 7 (no export)
+[TRAIN step=10000/60000] NLL=2.5388 | BPT=3.663 | Top1=47.12% | H4_alive=186.8/240 | lr=0.00094 | 7423 tok/s
+[STAGE3B step=10000] w_up_inj mean=+0.2235 rms=0.2406 max|w|=0.7568 (stride=8, T_up=64)
+[S3-P13 step=10000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.570e-3 grad_c=5.322e-4 grad_rotor=1.044e-2 (oh=5.224e-3 wrot=9.039e-3 om_blk0=2.189e-3) grad_gate=2.185e-3
+[P0    step=10000] route_entropy mean=0.8572 min_block_step=0.5687 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=8.4204 max=19.2686 clipped=2000/2000 steps
+[TRAIN step=12000/60000] NLL=4.2292 | BPT=6.101 | Top1=28.60% | H4_alive=193.2/240 | lr=0.00091 | 7422 tok/s
+[STAGE3B step=12000] w_up_inj mean=+0.2210 rms=0.2402 max|w|=0.7715 (stride=8, T_up=64)
+[S3-P13 step=12000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.475e-3 grad_c=5.028e-4 grad_rotor=9.977e-3 (oh=4.791e-3 wrot=8.751e-3 om_blk0=1.965e-3) grad_gate=2.510e-3
+[P0    step=12000] route_entropy mean=0.8591 min_block_step=0.5596 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=8.0245 max=14.9873 clipped=2000/2000 steps
+[VAL   step=12000/60000] NLL=3.7020 | BPT=5.341 | est_BPB=1.586 (vs Uni=-1.649, Bi=-0.657) | Serve_Top1=34.54% (n=13156)
+[XRAY  step=12000] embed_rms=149.1 | carrier_rms=205.2 | carrier_mean=-6.3 | b11_max|hmem|=687 (sat=0.00%) | b11_max|w_conv|=0.222 | b11_max|w_sh_out|=2.027 | b11_q/k_sc=87.1/54.8 | b11_v/g_sc=115.6/128.0 | b11_up_sc=116.9 | b11_dn_sc=18.0 | voc_sc=52.7
+[V10] step=12000 overflow_groups=0 (cumulative since start)
+[BEST  step=12000/60000] New best val NLL=3.7020 (est_BPB=1.586) | weight code 7 (no export)
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step12000.uor-lut | groups: 2949120 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step12000.uor-lut | 335507456 bytes | weight_code=tile4 | steps=12000 val_nll=3.7020 val_bpb=1.5861 | GPU==CPU parity=0xba6e1f6f4a8850d9 | disk reload parity=0xba6e1f6f4a8850d9 | overflow_groups=0 | trainer_commit=d571da77131f2467a38caf155941f23c01d55010 | mem_mode=10 (from the file) | stage3b=(4,4,4)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=8)
+[TRAIN step=14000/60000] NLL=4.2031 | BPT=6.064 | Top1=28.62% | H4_alive=189.2/240 | lr=0.00088 | 7253 tok/s
+[STAGE3B step=14000] w_up_inj mean=+0.2210 rms=0.2423 max|w|=0.7891 (stride=8, T_up=64)
+[S3-P13 step=14000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.580e-3 grad_c=5.428e-4 grad_rotor=1.065e-2 (oh=5.186e-3 wrot=9.300e-3 om_blk0=2.148e-3) grad_gate=2.886e-3
+[P0    step=14000] route_entropy mean=0.8620 min_block_step=0.5648 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=7.6807 max=32.7550 clipped=2000/2000 steps
+[TRAIN step=16000/60000] NLL=3.5264 | BPT=5.088 | Top1=39.28% | H4_alive=192.2/240 | lr=0.00084 | 7441 tok/s
+[STAGE3B step=16000] w_up_inj mean=+0.2210 rms=0.2442 max|w|=0.8057 (stride=8, T_up=64)
+[S3-P13 step=16000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.944e-3 grad_c=6.915e-4 grad_rotor=1.243e-2 (oh=6.100e-3 wrot=1.083e-2 om_blk0=2.527e-3) grad_gate=2.444e-3
+[P0    step=16000] route_entropy mean=0.8641 min_block_step=0.5816 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=7.4086 max=16.3107 clipped=2000/2000 steps
+[VAL   step=16000/60000] NLL=3.5948 | BPT=5.186 | est_BPB=1.540 (vs Uni=-1.695, Bi=-0.703) | Serve_Top1=35.74% (n=13156)
+[XRAY  step=16000] embed_rms=148.8 | carrier_rms=211.6 | carrier_mean=-6.5 | b11_max|hmem|=783 (sat=0.00%) | b11_max|w_conv|=0.256 | b11_max|w_sh_out|=1.971 | b11_q/k_sc=85.0/52.3 | b11_v/g_sc=110.5/128.0 | b11_up_sc=110.9 | b11_dn_sc=19.3 | voc_sc=49.5
+[V10] step=16000 overflow_groups=0 (cumulative since start)
+[BEST  step=16000/60000] New best val NLL=3.5948 (est_BPB=1.540) | weight code 7 (no export)
+[TRAIN step=18000/60000] NLL=3.8178 | BPT=5.508 | Top1=33.23% | H4_alive=188.8/240 | lr=0.00080 | 7431 tok/s
+[STAGE3B step=18000] w_up_inj mean=+0.2214 rms=0.2462 max|w|=0.8232 (stride=8, T_up=64)
+[S3-P13 step=18000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.678e-3 grad_c=6.051e-4 grad_rotor=1.185e-2 (oh=5.702e-3 wrot=1.039e-2 om_blk0=2.302e-3) grad_gate=2.664e-3
+[P0    step=18000] route_entropy mean=0.8657 min_block_step=0.5671 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=7.1671 max=19.2252 clipped=2000/2000 steps
+[TRAIN step=20000/60000] NLL=2.7639 | BPT=3.988 | Top1=48.94% | H4_alive=191.3/240 | lr=0.00076 | 7437 tok/s
+[STAGE3B step=20000] w_up_inj mean=+0.2224 rms=0.2484 max|w|=0.8252 (stride=8, T_up=64)
+[S3-P13 step=20000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.913e-3 grad_c=6.935e-4 grad_rotor=1.170e-2 (oh=5.794e-3 wrot=1.017e-2 om_blk0=2.406e-3) grad_gate=2.790e-3
+[P0    step=20000] route_entropy mean=0.8677 min_block_step=0.5732 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.9980 max=20.6477 clipped=2000/2000 steps
+[VAL   step=20000/60000] NLL=3.5347 | BPT=5.100 | est_BPB=1.514 (vs Uni=-1.721, Bi=-0.728) | Serve_Top1=36.42% (n=13156)
+[XRAY  step=20000] embed_rms=148.6 | carrier_rms=224.2 | carrier_mean=-6.3 | b11_max|hmem|=1182 (sat=0.00%) | b11_max|w_conv|=0.281 | b11_max|w_sh_out|=1.933 | b11_q/k_sc=83.2/50.2 | b11_v/g_sc=106.1/128.0 | b11_up_sc=105.8 | b11_dn_sc=20.4 | voc_sc=47.4
+[V10] step=20000 overflow_groups=0 (cumulative since start)
+[BEST  step=20000/60000] New best val NLL=3.5347 (est_BPB=1.514) | weight code 7 (no export)
+[TRAIN step=22000/60000] NLL=4.1617 | BPT=6.004 | Top1=30.97% | H4_alive=193.6/240 | lr=0.00071 | 7419 tok/s
+[STAGE3B step=22000] w_up_inj mean=+0.2232 rms=0.2507 max|w|=0.8447 (stride=8, T_up=64)
+[S3-P13 step=22000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.019e-3 grad_c=7.326e-4 grad_rotor=1.421e-2 (oh=7.707e-3 wrot=1.194e-2 om_blk0=2.986e-3) grad_gate=2.505e-3
+[P0    step=22000] route_entropy mean=0.8687 min_block_step=0.5668 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.8606 max=13.5910 clipped=2000/2000 steps
+[TRAIN step=24000/60000] NLL=3.7598 | BPT=5.424 | Top1=37.76% | H4_alive=188.1/240 | lr=0.00067 | 7438 tok/s
+[STAGE3B step=24000] w_up_inj mean=+0.2240 rms=0.2527 max|w|=0.8418 (stride=8, T_up=64)
+[S3-P13 step=24000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.751e-3 grad_c=5.980e-4 grad_rotor=1.029e-2 (oh=5.059e-3 wrot=8.966e-3 om_blk0=2.330e-3) grad_gate=2.228e-3
+[P0    step=24000] route_entropy mean=0.8701 min_block_step=0.5660 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.7967 max=20.9028 clipped=2000/2000 steps
+[VAL   step=24000/60000] NLL=3.4878 | BPT=5.032 | est_BPB=1.494 (vs Uni=-1.741, Bi=-0.748) | Serve_Top1=36.77% (n=13156)
+[XRAY  step=24000] embed_rms=148.4 | carrier_rms=231.0 | carrier_mean=-6.1 | b11_max|hmem|=1085 (sat=0.00%) | b11_max|w_conv|=0.293 | b11_max|w_sh_out|=1.915 | b11_q/k_sc=81.7/48.4 | b11_v/g_sc=102.3/128.0 | b11_up_sc=101.6 | b11_dn_sc=21.3 | voc_sc=45.9
+[V10] step=24000 overflow_groups=0 (cumulative since start)
+[BEST  step=24000/60000] New best val NLL=3.4878 (est_BPB=1.494) | weight code 7 (no export)
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step24000.uor-lut | groups: 2949120 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step24000.uor-lut | 335507456 bytes | weight_code=tile4 | steps=24000 val_nll=3.4878 val_bpb=1.4943 | GPU==CPU parity=0x5e3a015ca8b0615e | disk reload parity=0x5e3a015ca8b0615e | overflow_groups=0 | trainer_commit=d571da77131f2467a38caf155941f23c01d55010 | mem_mode=10 (from the file) | stage3b=(4,4,4)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=8)
+[TRAIN step=26000/60000] NLL=3.2604 | BPT=4.704 | Top1=42.26% | H4_alive=198.2/240 | lr=0.00062 | 7241 tok/s
+[STAGE3B step=26000] w_up_inj mean=+0.2248 rms=0.2545 max|w|=0.8564 (stride=8, T_up=64)
+[S3-P13 step=26000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.004e-3 grad_c=7.405e-4 grad_rotor=1.288e-2 (oh=6.292e-3 wrot=1.124e-2 om_blk0=2.921e-3) grad_gate=2.386e-3
+[P0    step=26000] route_entropy mean=0.8705 min_block_step=0.5835 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.7757 max=16.3157 clipped=2000/2000 steps
+[TRAIN step=28000/60000] NLL=4.2808 | BPT=6.176 | Top1=28.23% | H4_alive=187.8/240 | lr=0.00057 | 7432 tok/s
+[STAGE3B step=28000] w_up_inj mean=+0.2263 rms=0.2571 max|w|=0.8701 (stride=8, T_up=64)
+[S3-P13 step=28000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.937e-3 grad_c=6.604e-4 grad_rotor=1.094e-2 (oh=5.318e-3 wrot=9.558e-3 om_blk0=2.466e-3) grad_gate=2.492e-3
+[P0    step=28000] route_entropy mean=0.8710 min_block_step=0.5704 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.6798 max=14.5989 clipped=2000/2000 steps
+[VAL   step=28000/60000] NLL=3.4325 | BPT=4.952 | est_BPB=1.471 (vs Uni=-1.765, Bi=-0.772) | Serve_Top1=37.56% (n=13156)
+[XRAY  step=28000] embed_rms=148.2 | carrier_rms=233.6 | carrier_mean=-6.0 | b11_max|hmem|=1116 (sat=0.00%) | b11_max|w_conv|=0.300 | b11_max|w_sh_out|=1.920 | b11_q/k_sc=80.4/46.8 | b11_v/g_sc=99.2/128.0 | b11_up_sc=98.1 | b11_dn_sc=22.1 | voc_sc=44.7
+[V10] step=28000 overflow_groups=0 (cumulative since start)
+[BEST  step=28000/60000] New best val NLL=3.4325 (est_BPB=1.471) | weight code 7 (no export)
+[TRAIN step=30000/60000] NLL=3.3345 | BPT=4.811 | Top1=38.15% | H4_alive=195.3/240 | lr=0.00052 | 7424 tok/s
+[STAGE3B step=30000] w_up_inj mean=+0.2274 rms=0.2589 max|w|=0.8623 (stride=8, T_up=64)
+[S3-P13 step=30000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.174e-3 grad_c=7.386e-4 grad_rotor=1.243e-2 (oh=7.071e-3 wrot=1.022e-2 om_blk0=2.617e-3) grad_gate=2.484e-3
+[P0    step=30000] route_entropy mean=0.8717 min_block_step=0.5926 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.7221 max=12.8680 clipped=2000/2000 steps
+[TRAIN step=32000/60000] NLL=3.8361 | BPT=5.534 | Top1=34.32% | H4_alive=186.3/240 | lr=0.00047 | 7430 tok/s
+[STAGE3B step=32000] w_up_inj mean=+0.2284 rms=0.2604 max|w|=0.8828 (stride=8, T_up=64)
+[S3-P13 step=32000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.796e-3 grad_c=6.310e-4 grad_rotor=9.774e-3 (oh=4.749e-3 wrot=8.543e-3 om_blk0=2.075e-3) grad_gate=2.590e-3
+[P0    step=32000] route_entropy mean=0.8718 min_block_step=0.5780 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.7288 max=15.0739 clipped=2000/2000 steps
+[VAL   step=32000/60000] NLL=3.3804 | BPT=4.877 | est_BPB=1.448 (vs Uni=-1.787, Bi=-0.794) | Serve_Top1=38.29% (n=13156)
+[XRAY  step=32000] embed_rms=148.0 | carrier_rms=231.1 | carrier_mean=-6.0 | b11_max|hmem|=1161 (sat=0.00%) | b11_max|w_conv|=0.312 | b11_max|w_sh_out|=1.915 | b11_q/k_sc=79.4/45.6 | b11_v/g_sc=96.8/128.0 | b11_up_sc=95.3 | b11_dn_sc=22.7 | voc_sc=43.7
+[V10] step=32000 overflow_groups=0 (cumulative since start)
+[BEST  step=32000/60000] New best val NLL=3.3804 (est_BPB=1.448) | weight code 7 (no export)
+[TRAIN step=34000/60000] NLL=3.0999 | BPT=4.472 | Top1=44.17% | H4_alive=194.5/240 | lr=0.00042 | 7435 tok/s
+[STAGE3B step=34000] w_up_inj mean=+0.2295 rms=0.2621 max|w|=0.8828 (stride=8, T_up=64)
+[S3-P13 step=34000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.911e-3 grad_c=7.059e-4 grad_rotor=1.186e-2 (oh=6.813e-3 wrot=9.704e-3 om_blk0=2.438e-3) grad_gate=2.294e-3
+[P0    step=34000] route_entropy mean=0.8724 min_block_step=0.5675 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.6675 max=11.9283 clipped=2000/2000 steps
+[TRAIN step=36000/60000] NLL=3.4122 | BPT=4.923 | Top1=39.72% | H4_alive=193.8/240 | lr=0.00037 | 7440 tok/s
+[STAGE3B step=36000] w_up_inj mean=+0.2306 rms=0.2639 max|w|=0.8936 (stride=8, T_up=64)
+[S3-P13 step=36000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.049e-3 grad_c=7.136e-4 grad_rotor=1.214e-2 (oh=6.368e-3 wrot=1.034e-2 om_blk0=2.565e-3) grad_gate=2.316e-3
+[P0    step=36000] route_entropy mean=0.8712 min_block_step=0.5897 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.6914 max=13.0980 clipped=2000/2000 steps
+[VAL   step=36000/60000] NLL=3.3629 | BPT=4.852 | est_BPB=1.441 (vs Uni=-1.795, Bi=-0.802) | Serve_Top1=37.97% (n=13156)
+[XRAY  step=36000] embed_rms=147.9 | carrier_rms=236.4 | carrier_mean=-6.0 | b11_max|hmem|=1165 (sat=0.00%) | b11_max|w_conv|=0.312 | b11_max|w_sh_out|=1.922 | b11_q/k_sc=78.5/44.5 | b11_v/g_sc=94.8/128.0 | b11_up_sc=93.2 | b11_dn_sc=23.2 | voc_sc=43.0
+[V10] step=36000 overflow_groups=0 (cumulative since start)
+[BEST  step=36000/60000] New best val NLL=3.3629 (est_BPB=1.441) | weight code 7 (no export)
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step36000.uor-lut | groups: 2949120 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step36000.uor-lut | 335507456 bytes | weight_code=tile4 | steps=36000 val_nll=3.3629 val_bpb=1.4408 | GPU==CPU parity=0xc2c3329489c474f7 | disk reload parity=0xc2c3329489c474f7 | overflow_groups=0 | trainer_commit=d571da77131f2467a38caf155941f23c01d55010 | mem_mode=10 (from the file) | stage3b=(4,4,4)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=8)
+[TRAIN step=38000/60000] NLL=3.5047 | BPT=5.056 | Top1=32.59% | H4_alive=188.7/240 | lr=0.00032 | 7245 tok/s
+[STAGE3B step=38000] w_up_inj mean=+0.2319 rms=0.2654 max|w|=0.8975 (stride=8, T_up=64)
+[S3-P13 step=38000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.967e-3 grad_c=6.586e-4 grad_rotor=1.157e-2 (oh=6.257e-3 wrot=9.732e-3 om_blk0=2.460e-3) grad_gate=2.553e-3
+[P0    step=38000] route_entropy mean=0.8709 min_block_step=0.5844 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.7089 max=12.9643 clipped=2000/2000 steps
+[TRAIN step=40000/60000] NLL=3.2069 | BPT=4.627 | Top1=41.86% | H4_alive=195.0/240 | lr=0.00027 | 7432 tok/s
+[STAGE3B step=40000] w_up_inj mean=+0.2328 rms=0.2665 max|w|=0.9004 (stride=8, T_up=64)
+[S3-P13 step=40000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.074e-3 grad_c=7.148e-4 grad_rotor=1.204e-2 (oh=6.416e-3 wrot=1.019e-2 om_blk0=2.555e-3) grad_gate=2.686e-3
+[P0    step=40000] route_entropy mean=0.8700 min_block_step=0.5865 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.7631 max=14.2281 clipped=2000/2000 steps
+[VAL   step=40000/60000] NLL=3.3234 | BPT=4.795 | est_BPB=1.424 (vs Uni=-1.812, Bi=-0.819) | Serve_Top1=39.23% (n=13156)
+[XRAY  step=40000] embed_rms=147.8 | carrier_rms=236.2 | carrier_mean=-6.0 | b11_max|hmem|=1196 (sat=0.00%) | b11_max|w_conv|=0.319 | b11_max|w_sh_out|=1.923 | b11_q/k_sc=77.9/43.8 | b11_v/g_sc=93.3/128.0 | b11_up_sc=91.6 | b11_dn_sc=23.6 | voc_sc=42.4
+[V10] step=40000 overflow_groups=0 (cumulative since start)
+[BEST  step=40000/60000] New best val NLL=3.3234 (est_BPB=1.424) | weight code 7 (no export)
+[TRAIN step=42000/60000] NLL=4.1732 | BPT=6.021 | Top1=26.55% | H4_alive=183.7/240 | lr=0.00023 | 7438 tok/s
+[STAGE3B step=42000] w_up_inj mean=+0.2336 rms=0.2676 max|w|=0.9082 (stride=8, T_up=64)
+[S3-P13 step=42000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.839e-3 grad_c=6.309e-4 grad_rotor=1.058e-2 (oh=5.710e-3 wrot=8.908e-3 om_blk0=2.034e-3) grad_gate=2.392e-3
+[P0    step=42000] route_entropy mean=0.8710 min_block_step=0.5747 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.7806 max=13.7550 clipped=2000/2000 steps
+[TRAIN step=44000/60000] NLL=4.3608 | BPT=6.291 | Top1=28.03% | H4_alive=179.7/240 | lr=0.00019 | 7429 tok/s
+[STAGE3B step=44000] w_up_inj mean=+0.2328 rms=0.2668 max|w|=0.9131 (stride=8, T_up=64)
+[S3-P13 step=44000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.576e-3 grad_c=5.646e-4 grad_rotor=8.533e-3 (oh=4.695e-3 wrot=7.125e-3 om_blk0=1.791e-3) grad_gate=3.286e-3
+[P0    step=44000] route_entropy mean=0.8610 min_block_step=0.5088 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.8718 max=14.9307 clipped=2000/2000 steps
+[VAL   step=44000/60000] NLL=3.3121 | BPT=4.778 | est_BPB=1.419 (vs Uni=-1.817, Bi=-0.824) | Serve_Top1=39.39% (n=13156)
+[XRAY  step=44000] embed_rms=147.8 | carrier_rms=233.5 | carrier_mean=-6.0 | b11_max|hmem|=1262 (sat=0.00%) | b11_max|w_conv|=0.319 | b11_max|w_sh_out|=1.919 | b11_q/k_sc=77.5/43.1 | b11_v/g_sc=92.3/128.0 | b11_up_sc=90.5 | b11_dn_sc=23.8 | voc_sc=41.9
+[V10] step=44000 overflow_groups=0 (cumulative since start)
+[BEST  step=44000/60000] New best val NLL=3.3121 (est_BPB=1.419) | weight code 7 (no export)
+[TRAIN step=46000/60000] NLL=2.6248 | BPT=3.787 | Top1=52.12% | H4_alive=182.1/240 | lr=0.00016 | 7420 tok/s
+[STAGE3B step=46000] w_up_inj mean=+0.2320 rms=0.2659 max|w|=0.9131 (stride=8, T_up=64)
+[S3-P13 step=46000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.203e-3 grad_c=7.288e-4 grad_rotor=1.123e-2 (oh=6.549e-3 wrot=9.121e-3 om_blk0=2.431e-3) grad_gate=2.662e-3
+[P0    step=46000] route_entropy mean=0.8459 min_block_step=0.4968 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.9088 max=16.4478 clipped=2000/2000 steps
+[TRAIN step=48000/60000] NLL=3.1838 | BPT=4.593 | Top1=42.48% | H4_alive=181.7/240 | lr=0.00012 | 7422 tok/s
+[STAGE3B step=48000] w_up_inj mean=+0.2317 rms=0.2656 max|w|=0.9131 (stride=8, T_up=64)
+[S3-P13 step=48000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.046e-3 grad_c=7.232e-4 grad_rotor=1.191e-2 (oh=7.485e-3 wrot=9.265e-3 om_blk0=2.308e-3) grad_gate=2.443e-3
+[P0    step=48000] route_entropy mean=0.8445 min_block_step=0.4513 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=7.0076 max=55.4712 clipped=2000/2000 steps
+[VAL   step=48000/60000] NLL=3.2871 | BPT=4.742 | est_BPB=1.408 (vs Uni=-1.827, Bi=-0.834) | Serve_Top1=39.70% (n=13156)
+[XRAY  step=48000] embed_rms=147.7 | carrier_rms=232.9 | carrier_mean=-5.9 | b11_max|hmem|=1266 (sat=0.00%) | b11_max|w_conv|=0.321 | b11_max|w_sh_out|=1.917 | b11_q/k_sc=77.1/42.7 | b11_v/g_sc=91.6/128.0 | b11_up_sc=89.8 | b11_dn_sc=24.0 | voc_sc=41.6
+[V10] step=48000 overflow_groups=0 (cumulative since start)
+[BEST  step=48000/60000] New best val NLL=3.2871 (est_BPB=1.408) | weight code 7 (no export)
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step48000.uor-lut | groups: 2949120 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step48000.uor-lut | 335507456 bytes | weight_code=tile4 | steps=48000 val_nll=3.2871 val_bpb=1.4084 | GPU==CPU parity=0xc8038bb1a0772631 | disk reload parity=0xc8038bb1a0772631 | overflow_groups=0 | trainer_commit=d571da77131f2467a38caf155941f23c01d55010 | mem_mode=10 (from the file) | stage3b=(4,4,4)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=8)
+[TRAIN step=50000/60000] NLL=3.6676 | BPT=5.291 | Top1=39.23% | H4_alive=182.1/240 | lr=0.00010 | 7231 tok/s
+[STAGE3B step=50000] w_up_inj mean=+0.2317 rms=0.2657 max|w|=0.9150 (stride=8, T_up=64)
+[S3-P13 step=50000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.179e-3 grad_c=7.433e-4 grad_rotor=1.132e-2 (oh=6.872e-3 wrot=8.992e-3 om_blk0=2.362e-3) grad_gate=2.742e-3
+[P0    step=50000] route_entropy mean=0.8435 min_block_step=0.4685 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.9553 max=15.0485 clipped=2000/2000 steps
+[TRAIN step=52000/60000] NLL=3.0667 | BPT=4.424 | Top1=45.86% | H4_alive=181.7/240 | lr=0.00007 | 7422 tok/s
+[STAGE3B step=52000] w_up_inj mean=+0.2317 rms=0.2657 max|w|=0.9141 (stride=8, T_up=64)
+[S3-P13 step=52000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.995e-3 grad_c=6.583e-4 grad_rotor=1.020e-2 (oh=5.360e-3 wrot=8.675e-3 om_blk0=2.336e-3) grad_gate=2.787e-3
+[P0    step=52000] route_entropy mean=0.8439 min_block_step=0.4882 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.9394 max=17.6934 clipped=2000/2000 steps
+[VAL   step=52000/60000] NLL=3.2728 | BPT=4.722 | est_BPB=1.402 (vs Uni=-1.833, Bi=-0.841) | Serve_Top1=40.04% (n=13156)
+[XRAY  step=52000] embed_rms=147.7 | carrier_rms=233.6 | carrier_mean=-6.0 | b11_max|hmem|=1353 (sat=0.00%) | b11_max|w_conv|=0.323 | b11_max|w_sh_out|=1.919 | b11_q/k_sc=76.9/42.5 | b11_v/g_sc=91.1/128.0 | b11_up_sc=89.4 | b11_dn_sc=24.1 | voc_sc=41.3
+[V10] step=52000 overflow_groups=0 (cumulative since start)
+[BEST  step=52000/60000] New best val NLL=3.2728 (est_BPB=1.402) | weight code 7 (no export)
+[TRAIN step=54000/60000] NLL=3.0323 | BPT=4.375 | Top1=42.55% | H4_alive=181.4/240 | lr=0.00005 | 7435 tok/s
+[STAGE3B step=54000] w_up_inj mean=+0.2318 rms=0.2658 max|w|=0.9150 (stride=8, T_up=64)
+[S3-P13 step=54000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.254e-3 grad_c=8.127e-4 grad_rotor=1.115e-2 (oh=6.059e-3 wrot=9.359e-3 om_blk0=2.492e-3) grad_gate=2.453e-3
+[P0    step=54000] route_entropy mean=0.8438 min_block_step=0.4823 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.9813 max=15.5686 clipped=2000/2000 steps
+[TRAIN step=56000/60000] NLL=2.7200 | BPT=3.924 | Top1=47.49% | H4_alive=181.2/240 | lr=0.00004 | 7441 tok/s
+[STAGE3B step=56000] w_up_inj mean=+0.2319 rms=0.2659 max|w|=0.9189 (stride=8, T_up=64)
+[S3-P13 step=56000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.832e-3 grad_c=6.412e-4 grad_rotor=9.437e-3 (oh=4.858e-3 wrot=8.091e-3 om_blk0=1.942e-3) grad_gate=2.695e-3
+[P0    step=56000] route_entropy mean=0.8440 min_block_step=0.4495 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.9274 max=19.3629 clipped=2000/2000 steps
+[VAL   step=56000/60000] NLL=3.2647 | BPT=4.710 | est_BPB=1.399 (vs Uni=-1.837, Bi=-0.844) | Serve_Top1=40.19% (n=13156)
+[XRAY  step=56000] embed_rms=147.7 | carrier_rms=232.4 | carrier_mean=-6.1 | b11_max|hmem|=1273 (sat=0.00%) | b11_max|w_conv|=0.325 | b11_max|w_sh_out|=1.917 | b11_q/k_sc=76.8/42.3 | b11_v/g_sc=90.9/128.0 | b11_up_sc=89.1 | b11_dn_sc=24.1 | voc_sc=41.2
+[V10] step=56000 overflow_groups=0 (cumulative since start)
+[BEST  step=56000/60000] New best val NLL=3.2647 (est_BPB=1.399) | weight code 7 (no export)
+[TRAIN step=58000/60000] NLL=2.1773 | BPT=3.141 | Top1=55.49% | H4_alive=173.1/240 | lr=0.00003 | 7413 tok/s
+[STAGE3B step=58000] w_up_inj mean=+0.2319 rms=0.2659 max|w|=0.9170 (stride=8, T_up=64)
+[S3-P13 step=58000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.772e-3 grad_c=6.136e-4 grad_rotor=9.737e-3 (oh=5.513e-3 wrot=8.026e-3 om_blk0=1.920e-3) grad_gate=2.403e-3
+[P0    step=58000] route_entropy mean=0.8441 min_block_step=0.4712 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=6.9947 max=13.1547 clipped=2000/2000 steps
+[TRAIN step=60000/60000] NLL=3.7768 | BPT=5.449 | Top1=36.24% | H4_alive=183.1/240 | lr=0.00003 | 7426 tok/s
+[STAGE3B step=60000] w_up_inj mean=+0.2320 rms=0.2660 max|w|=0.9189 (stride=8, T_up=64)
+[S3-P13 step=60000] s3_primary=true L_max=8 null=none grad_route=all | grad_g=1.693e-3 grad_c=5.789e-4 grad_rotor=9.613e-3 (oh=4.993e-3 wrot=8.214e-3 om_blk0=2.249e-3) grad_gate=2.309e-3
+[P0    step=60000] route_entropy mean=0.8438 min_block_step=0.4624 (1.0=uniform over 120 experts, 24000 samples) | grad_norm mean=7.0292 max=15.9620 clipped=2000/2000 steps
+[VAL   step=60000/60000] NLL=3.2567 | BPT=4.698 | est_BPB=1.395 (vs Uni=-1.840, Bi=-0.847) | Serve_Top1=40.50% (n=13156)
+[XRAY  step=60000] embed_rms=147.7 | carrier_rms=233.1 | carrier_mean=-6.1 | b11_max|hmem|=1176 (sat=0.00%) | b11_max|w_conv|=0.325 | b11_max|w_sh_out|=1.918 | b11_q/k_sc=76.8/42.2 | b11_v/g_sc=90.7/128.0 | b11_up_sc=89.0 | b11_dn_sc=24.1 | voc_sc=41.1
+[V10] step=60000 overflow_groups=0 (cumulative since start)
+[BEST  step=60000/60000] New best val NLL=3.2567 (est_BPB=1.395) | weight code 7 (no export)
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step60000.uor-lut | groups: 2949120 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.step60000.uor-lut | 335507456 bytes | weight_code=tile4 | steps=60000 val_nll=3.2567 val_bpb=1.3953 | GPU==CPU parity=0x1ff72f072f46bd48 | disk reload parity=0x1ff72f072f46bd48 | overflow_groups=0 | trainer_commit=d571da77131f2467a38caf155941f23c01d55010 | mem_mode=10 (from the file) | stage3b=(4,4,4)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=8)
+[DONE TRAIN] 60000 steps (122.88M tokens, next_cursor=0) in 16619.4s (7394 train tok/s) | train NLL 10.8257 -> 3.7768 | val NLL 10.7889 -> 3.2567
+[P13-SPEED] steps=60000 | 276.99 ms/step | 7394 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.uor-lut | groups: 2949120 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[CSR-SUPERVISED] V=32768 topk=8 samples=4096 | cell_recall=85.60% -> 99.85% (delta=+14.26%)
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p6b5b-123m-distill/p6b5b_12b_w4096_123m.uor-lut | 335507456 bytes | weight_code=tile4 | steps=60000 val_nll=3.2567 val_bpb=1.3953 | GPU==CPU parity=0xa220beb3ca15c5f0 | disk reload parity=0xa220beb3ca15c5f0 | overflow_groups=0 | trainer_commit=d571da77131f2467a38caf155941f23c01d55010 | mem_mode=10 (from the file) | stage3b=(4,4,4)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=8)

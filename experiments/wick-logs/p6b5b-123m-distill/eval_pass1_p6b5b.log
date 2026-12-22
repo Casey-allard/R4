@@ -1,0 +1,9 @@
+[P4C-EVAL] model=p6b5b_12b_w4096_123m.uor-lut parity=0xa220beb3ca15c5f0 pass@1=0/30 (0%) | collapse=4/5 | 48.76s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> " is a small, dark brown, dark brown, and dark brown. The black brown is black and white. T" (rep=2, bi=0.226)
+  [PROSE COLLAPSE] "What is the capital of France?" -> "\nThe most important is the most important factor in the country.\nThe most important factor" (rep=1, bi=0.194)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> "\nThe Fibonian is a Fibonian, a Fibonian, a Fibonian, a Fibonian, a Fibonian, a Fibonian, a" (rep=1, bi=0.196)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> " The first is the second, the first, the second, the second, and the second, the second, t" (rep=1, bi=0.135)
+  [PROSE OK] "In mathematics, a prime number is" -> " a factor of a nourishing number. The number is a factor of 1000, which is a nourishing nu" (rep=3, bi=0.299)
