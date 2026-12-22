@@ -1,0 +1,11 @@
+============================================================================
+P6-B2e Fast d=2048 Verification Gate (SM 8.9 BMMA + 6-Split Tile4 + SumSq)
+============================================================================
+  [G-P6B2E-BMMA-PROJ] N=257 d=2048 out=512: 0 mismatches | planted_defect_caught=255 diffs | PASS
+  [G-P6B2E-BMMA-PROJ] N=257 d=2048 out=2048: 0 mismatches | planted_defect_caught=255 diffs | PASS
+  [G-P6B2E-BMMA-SHARED] N=131 d=2048 s_inter=512: 0 hidden & carrier mismatches | planted_defect_caught=40 diffs | PASS
+  [G-P6B2E-TILE4-6SPLIT] 6-split==24-perm brute-force & cb_changed=0/dirty_exp skip exact (0 diffs) | PASS
+  [G-P6B2E-SUMSQ-FUSED] 16 mixed bufs: ref=7.842818 fused=7.842818 rel_err=2.248e-9 bit_repeat=true | PASS
+  [G-P6B2E-PTX-ZERO-FP] ALL_30_SERVING_KERNELS_ZERO_FP: 0 FP ops in PTX | PASS
+
+[VERIFY-P6B2E] ALL CHECKS PASSED

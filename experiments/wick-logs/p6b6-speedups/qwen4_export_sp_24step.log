@@ -1,0 +1,6 @@
+[Q4-UORD] Loaded tables (vocab_32k=32768, vocab_full=248044) & UORT train=654250223 (cursor_mod=654249709)
+[Q4-UORD] Plan: batch=4 seq_len=512 start_step=0 num_steps=24 total_tokens=49152 top_k=16 tokens_per_shard=512000 max_batch_toks=1024 n_seq_max=1 threads=16
+................................................................
+[Q4-UORD] Loaded model (gguf_n_vocab=248320, prefix_verified=32764/32764) in 8.72s
+[Q4-UORD step=1/24] tokens=2048 shards=0 rate=118.7 r4_tok/s aligned=90.18% interior=200 special=11 fallback=0 teacher_nll=1.5769 teacher_top1=63.75% tgt_in_top16=93.47% dec=0.63s proj=16.62s
+[Q4-UORD step=4/24] tokens=8192 shards=0 rate=107.9 r4_tok/s aligned=88.51% interior=936 special=44 fallback=0 teacher_nll=1.7680 teacher_top1=61.22% tgt_in_top16=91.93% dec=2.04s proj=73.89s

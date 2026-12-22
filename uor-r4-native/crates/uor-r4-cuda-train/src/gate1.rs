@@ -4242,16 +4242,13 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let d = cfg.d_model;
     let inter = cfg.expert_inter;
     let s_inter = gcfg.shared_inter_override.unwrap_or_else(|| default_v5_shared_inter(&cfg));
-    if s_inter > 4096 || (s_inter > 0 && s_inter % 64 != 0) {
+    if s_inter < 64 || s_inter > 4096 || s_inter % 64 != 0 {
         return Err(format!("--shared-inter must be a multiple of 64 in 64..=4096 (got {s_inter})").into());
     }
     let ro_dim = if gcfg.direct_readout { d } else { default_v5_ro_dim(&cfg) };
     let direct_readout = gcfg.direct_readout;
     if direct_readout && (ro_dim != d || d % 64 != 0) {
         return Err(format!("--direct-readout requires d_model multiple of 64 (d={d}, ro_dim={ro_dim})").into());
-    }
-    if direct_readout && gcfg.surprise_bwd_keep < 1.0 {
-        return Err("--direct-readout cannot yet be combined with --surprise-bwd-keep < 1.0".into());
     }
     if gcfg.init_qwen4_bundle.is_some() {
         if gcfg.resume_path.is_some() {
@@ -5146,8 +5143,8 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let moe_2i2i = gcfg.moe_2i2i;
     let surprise_compacted = gcfg.surprise_bwd_keep < 1.0 || gcfg.surprise_force_compact;
     if surprise_compacted {
-        if s3a_active || s3b_active {
-            return Err("--surprise-bwd-keep < 1.0 cannot be combined with --stage3a or --stage3b".into());
+        if s3a_active {
+            return Err("--surprise-bwd-keep < 1.0 cannot be combined with --stage3a".into());
         }
         if gcfg.mem_mode != 10 || !gcfg.carrier_exact_bwd || gcfg.diag_bigram {
             return Err("--surprise-bwd-keep < 1.0 requires --mem-mode v11f --carrier-exact-bwd (and not --diag-bigram)".into());
@@ -6712,7 +6709,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             let wrap_len = train_tokens.len().saturating_sub(gcfg.seq_len + 2).max(1);
             if let Some(ut) = uord_reader.as_ref().map(|r| r.manifest.total_tokens as usize) {
                 if ut >= n_tok && ut % n_tok == 0 {
-                    cursor = (cursor + n_tok) % ut;
+                    let uord_base = gcfg.start_cursor % wrap_len;
+                    let rel = (cursor + wrap_len - uord_base) % wrap_len;
+                    cursor = (uord_base + ((rel + n_tok) % ut)) % wrap_len;
                 } else {
                     cursor = (cursor + n_tok) % wrap_len;
                 }
@@ -7736,7 +7735,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 launch_compact_win_raw(&drv, pk.compact_win_f32, d_logits.as_param(), sc.c_logits.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, vocab)?;
                 launch_compact_win_raw(&drv, pk.compact_win_i8, d_ro_act_i8.as_param(), sc.c_ro_act_i8.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, ro_dim)?;
                 launch_compact_win_raw(&drv, pk.compact_win_i32, d_ro_vec.as_param(), sc.c_ro_vec.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, ro_dim)?;
-                launch_compact_win_raw(&drv, pk.compact_win_f32, d_ro_dact.as_param(), sc.c_ro_dact.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, ro_dim)?;
+                launch_compact_win_raw(&drv, pk.compact_win_f32, d_ro_dact.as_param(), if direct_readout { d_c_dcarrier.as_param() } else { sc.c_ro_dact.as_param() }, sc.d_win_ids.as_param(), kw, sc.win_len, ro_dim)?;
                 launch_compact_win_raw(&drv, pk.compact_win_i32, d_carriers.as_param(), sc.c_carriers.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, d)?;
                 launch_compact_win_raw(&drv, pk.compact_win_i8, d_final_act_i8.as_param(), sc.c_final_act_i8.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, d)?;
                 launch_compact_win_raw(&drv, pk.compact_win_u16, d_tokens.as_param(), sc.c_tokens.as_param(), sc.d_win_ids.as_param(), kw, sc.win_len, 1)?;
@@ -7750,7 +7749,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             if let Some(ref mut sc) = surprise_sc {
                 (
                     sc.c_logits.as_param(),
-                    sc.c_ro_act_i8.as_param(),
+                    if direct_readout { sc.c_final_act_i8.as_param() } else { sc.c_ro_act_i8.as_param() },
                     sc.c_ro_vec.as_param(),
                     sc.c_ro_dact.as_param(),
                     sc.c_carriers.as_param(),
@@ -8083,6 +8082,14 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 }
             }
             if s3b_active && bi + 1 == s3_state.s3b_n_low + s3_state.s3b_n_up {
+                if surprise_compacted {
+                    if let (Some(pk), Some(ref mut sc)) = (&p13_kernels, &mut surprise_sc) {
+                        drv.zero_buf(&mut d_dcarrier)?;
+                        unsafe {
+                            launch_compact_win_raw(&drv, pk.scatter_win_f32, d_c_dcarrier.as_param(), d_dcarrier.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, d)?;
+                        }
+                    }
+                }
                 let mut st_i = s3_state.s3b_stride as i32;
                 let mut inj_bwd_params = [
                     s3_state.s3b_lower_car.as_param(),
@@ -8123,13 +8130,16 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 drv.zero_buf(d_grad_shared_dn)?;
                 continue;
             }
+            let blk_is_upper = s3b_active && bi >= s3_state.s3b_n_low && bi < s3_state.s3b_n_low + s3_state.s3b_n_up;
+            let blk_compact = surprise_compacted && !blk_is_upper;
             let t_blk = block_t_len[bi];
             let n_blk = block_n_tok[bi];
-            let bwd_n_blk = if surprise_compacted { bwd_n_tok } else { n_blk };
+            let bwd_n_blk = if blk_compact { bwd_n_tok } else { n_blk };
             let mut t_blk_i32 = t_blk as i32;
             let mut bwd_n_blk_i32 = bwd_n_blk as i32;
-            let mut bwd_b_i32 = if surprise_compacted { bwd_k_win as i32 } else { b_i32 };
-            let mut bwd_t_i32 = if surprise_compacted { bwd_win_len as i32 } else { t_blk_i32 };
+            let mut bwd_b_i32 = if blk_compact { bwd_k_win as i32 } else { b_i32 };
+            let mut bwd_t_i32 = if blk_compact { bwd_win_len as i32 } else { t_blk_i32 };
+            if blk_compact {
             if let (Some(pk), Some(ref mut sc)) = (&p13_kernels, &mut surprise_sc) {
                 unsafe {
                     launch_compact_win_raw(&drv, pk.compact_win_i32, gb.saved_shared_hidden.as_param(), sc.c_shared_hidden.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, s_inter)?;
@@ -8163,6 +8173,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     }
                 }
             }
+            }
             let (
                 bwd_sh_hid_ptr,
                 bwd_act_i8_ptr,
@@ -8176,7 +8187,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 bwd_expert_ids_ptr,
                 bwd_expert_w_q15_ptr,
                 bwd_saved_hidden_ptr,
-            ) = if let Some(ref mut sc) = surprise_sc {
+            ) = if let (true, Some(ref mut sc)) = (blk_compact, &mut surprise_sc) {
                 (
                     sc.c_shared_hidden.as_param(),
                     sc.c_act_i8.as_param(),
@@ -8207,7 +8218,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     gb.saved_hidden.as_param(),
                 )
             };
-            let cur_dc: &mut DeviceBuf<'_, f32> = if surprise_compacted {
+            let cur_dc: &mut DeviceBuf<'_, f32> = if blk_compact {
                 &mut d_c_dcarrier
             } else if s3a_active && bi >= s3_state.s3a_split {
                 &mut s3_state.s3a_sub_dc
@@ -8371,7 +8382,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             if moe_2i2i {
                 if let (Some(pk), Some((m_tbl, ref mut m_blks, ref mut ms))) = (&p13_kernels, &mut moe_state) {
                     unsafe {
-                        if let Some(ref mut sc) = surprise_sc {
+                        if let (true, Some(ref mut sc)) = (blk_compact, &mut surprise_sc) {
                             launch_moe_2i2i_bwd_raw(
                                 &drv, &kernels, pk, m_tbl, &mut m_blks[bi], ms, gb, &mut b1_bufs,
                                 sc.c_act_i8.as_param(), sc.c_mb_expert_ids240.as_param(), sc.c_mb_saved_hq8.as_param(),
@@ -8719,7 +8730,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                         }
                     }
 
-                    if let Some(ref mut sc) = surprise_sc {
+                    if let (true, Some(ref mut sc)) = (blk_compact, &mut surprise_sc) {
                         let mut b3_scan_win_params = [
                             gb.saved_normed.as_param(),
                             gb.saved_v_proj.as_param(),
@@ -8943,7 +8954,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             if let (Some(pk), Some((ref mut tbl, ref mut s3_blks, ref mut s3_sc))) = (&p13_kernels, &mut s3_native_state) {
                 unsafe {
                     if tbl.s3_primary {
-                        if let Some(ref mut sc) = surprise_sc {
+                        if let (true, Some(ref mut sc)) = (blk_compact, &mut surprise_sc) {
                             launch_s3_primary_bwd_win(
                                 &drv, pk, tbl, &mut s3_blks[bi], s3_sc,
                                 gb.saved_normed.as_param(), gb.saved_v_proj.as_param(),
@@ -9186,6 +9197,13 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 ];
                 unsafe {
                     drv.launch(kernels.s3b_chunk_pool_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pb_params)?;
+                }
+                if surprise_compacted {
+                    if let (Some(pk), Some(ref mut sc)) = (&p13_kernels, &mut surprise_sc) {
+                        unsafe {
+                            launch_compact_win_raw(&drv, pk.compact_win_f32, d_dcarrier.as_param(), d_c_dcarrier.as_param(), sc.d_win_ids.as_param(), bwd_k_win, bwd_win_len, d)?;
+                        }
+                    }
                 }
             }
         }

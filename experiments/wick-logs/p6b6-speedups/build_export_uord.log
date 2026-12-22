@@ -1,0 +1,31 @@
+/mnt/nvme2tb/claude/uor-native/runs/r4-main/scripts/lane2/qwen4_export_uord.cpp: In function ‘int main(int, char**)’:
+/mnt/nvme2tb/claude/uor-native/runs/r4-main/scripts/lane2/qwen4_export_uord.cpp:444:45: warning: ‘llama_batch llama_batch_init(int32_t, int32_t, int32_t)’ is deprecated: use llama_batch_ext_init instead [-Wdeprecated-declarations]
+  444 |         llama_batch batch = llama_batch_init(static_cast<int32_t>(opt.max_batch_toks), 0, 1);
+      |                             ~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /mnt/nvme2tb/claude/uor-native/runs/r4-main/scripts/lane2/qwen4_export_uord.cpp:14:
+/mnt/nvme2tb/claude/uor-native/tools/llama.cpp/include/llama.h:992:45: note: declared here
+  992 |     DEPRECATED(LLAMA_API struct llama_batch llama_batch_init(
+      |                                             ^~~~~~~~~~~~~~~~
+/mnt/nvme2tb/claude/uor-native/tools/llama.cpp/include/llama.h:30:36: note: in definition of macro ‘DEPRECATED’
+   30 | #    define DEPRECATED(func, hint) func __attribute__((deprecated(hint)))
+      |                                    ^~~~
+/mnt/nvme2tb/claude/uor-native/runs/r4-main/scripts/lane2/qwen4_export_uord.cpp: In lambda function:
+/mnt/nvme2tb/claude/uor-native/runs/r4-main/scripts/lane2/qwen4_export_uord.cpp:821:38: warning: ‘int32_t llama_decode(llama_context*, llama_batch)’ is deprecated: use llama_process with LLAMA_PROCESS_TYPE_DECODE instead [-Wdeprecated-declarations]
+  821 |             int32_t rc = llama_decode(ctx, batch);
+      |                          ~~~~~~~~~~~~^~~~~~~~~~~~
+/mnt/nvme2tb/claude/uor-native/tools/llama.cpp/include/llama.h:1025:34: note: declared here
+ 1025 |     DEPRECATED(LLAMA_API int32_t llama_decode(
+      |                                  ^~~~~~~~~~~~
+/mnt/nvme2tb/claude/uor-native/tools/llama.cpp/include/llama.h:30:36: note: in definition of macro ‘DEPRECATED’
+   30 | #    define DEPRECATED(func, hint) func __attribute__((deprecated(hint)))
+      |                                    ^~~~
+/mnt/nvme2tb/claude/uor-native/runs/r4-main/scripts/lane2/qwen4_export_uord.cpp: In function ‘int main(int, char**)’:
+/mnt/nvme2tb/claude/uor-native/runs/r4-main/scripts/lane2/qwen4_export_uord.cpp:1002:25: warning: ‘void llama_batch_free(llama_batch)’ is deprecated: use llama_batch_ext_free instead [-Wdeprecated-declarations]
+ 1002 |         llama_batch_free(batch);
+      |         ~~~~~~~~~~~~~~~~^~~~~~~
+/mnt/nvme2tb/claude/uor-native/tools/llama.cpp/include/llama.h:999:31: note: declared here
+  999 |     DEPRECATED(LLAMA_API void llama_batch_free(struct llama_batch batch),
+      |                               ^~~~~~~~~~~~~~~~
+/mnt/nvme2tb/claude/uor-native/tools/llama.cpp/include/llama.h:30:36: note: in definition of macro ‘DEPRECATED’
+   30 | #    define DEPRECATED(func, hint) func __attribute__((deprecated(hint)))
+      |                                    ^~~~

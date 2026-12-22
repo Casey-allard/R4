@@ -1,0 +1,4 @@
+a50b03adfdc6a854b1d72411f59d2b3f909d70b794d0c62dd59f2c802a2459c6  /mnt/nvme2tb/claude/uor-native/runs/p6b6-speedups/arm_base_singlegemm.uor-lut
+38b4dfc3d97856d8c610986a653740fcfd05fce9cecc0f549ce2259055a06693  /mnt/nvme2tb/claude/uor-native/runs/p6b6-speedups/arm_random_050.uor-lut
+cf8c8b1c4da7c810a4ef8ae1ab34c2778a3a452e596558e342bf0cba6b28f93e  /mnt/nvme2tb/claude/uor-native/runs/p6b6-speedups/arm_surprise_035.uor-lut
+e4373c0d3fea6887e2c79282c6d605dd3ad2973a55c3997754dbfd3aa9ffd776  /mnt/nvme2tb/claude/uor-native/runs/p6b6-speedups/arm_surprise_050.uor-lut

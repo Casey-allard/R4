@@ -7465,6 +7465,21 @@ extern "C" __global__ __launch_bounds__(256) void compact_win_f32_kernel(
     int32_t K_win, int32_t win_len, int32_t cols
 ) { compact_win_body<float>(src, dst, win_ids, K_win, win_len, cols); }
 
+extern "C" __global__ __launch_bounds__(256) void scatter_win_f32_kernel(
+    const float* __restrict__ compact_in, float* __restrict__ full_out, const uint32_t* __restrict__ win_ids,
+    int32_t K_win, int32_t win_len, int32_t cols
+) {
+    const size_t total = static_cast<size_t>(K_win) * win_len * cols;
+    const size_t idx = static_cast<size_t>(blockIdx.x) * 256 + threadIdx.x;
+    if (idx >= total) return;
+    const size_t act_tok = idx / static_cast<size_t>(cols);
+    const size_t col = idx - act_tok * static_cast<size_t>(cols);
+    const int32_t w_idx = static_cast<int32_t>(act_tok / static_cast<size_t>(win_len));
+    const int32_t t_loc = static_cast<int32_t>(act_tok - static_cast<size_t>(w_idx) * win_len);
+    const size_t dst_tok = static_cast<size_t>(win_ids[w_idx]) * win_len + t_loc;
+    full_out[dst_tok * static_cast<size_t>(cols) + col] = compact_in[idx];
+}
+
 extern "C" __global__ __launch_bounds__(256) void compact_win_i32_kernel(
     const int32_t* __restrict__ src, int32_t* __restrict__ dst, const uint32_t* __restrict__ win_ids,
     int32_t K_win, int32_t win_len, int32_t cols
@@ -10077,6 +10092,8 @@ extern "C" __global__ __launch_bounds__(256) void tc_readout_fwd_distill_wide_ke
 
     const int tgt0 = s_tgt[r0];
     const int tgt1 = s_tgt[r1];
+    const int gn0 = n0 + r0;
+    const int gn1 = n0 + r1;
     const bool act0 = (s_act_msk[r0] != 0);
     const bool act1 = (s_act_msk[r1] != 0);
     const int k_a0 = t4 * 4;
@@ -10161,8 +10178,14 @@ extern "C" __global__ __launch_bounds__(256) void tc_readout_fwd_distill_wide_ke
                     const int32_t l1 = static_cast<int32_t>((static_cast<int64_t>(acc[j][c + 2]) * sc_v) >> 8) + b_v;
                     lg0[idx8] = l0;
                     lg1[idx8] = l1;
-                    if (gv == tgt0) tgtx_0 = static_cast<float>(l0) * (1.0f / 32.0f);
-                    if (gv == tgt1) tgtx_1 = static_cast<float>(l1) * (1.0f / 32.0f);
+                    const float x0_raw = static_cast<float>(l0) * (1.0f / 32.0f);
+                    const float x1_raw = static_cast<float>(l1) * (1.0f / 32.0f);
+                    if (d_logits_out != nullptr) {
+                        if (gn0 < N) d_logits_out[static_cast<size_t>(gn0) * vocab_size + gv] = x0_raw;
+                        if (gn1 < N) d_logits_out[static_cast<size_t>(gn1) * vocab_size + gv] = x1_raw;
+                    }
+                    if (gv == tgt0) tgtx_0 = x0_raw;
+                    if (gv == tgt1) tgtx_1 = x1_raw;
                     if (tid0 == 0xFFFFFFFFU || l0 > tmx0 || (l0 == tmx0 && static_cast<uint32_t>(gv) < tid0)) {
                         tmx0 = l0; tid0 = static_cast<uint32_t>(gv);
                     }
@@ -10317,14 +10340,19 @@ extern "C" __global__ __launch_bounds__(256) void tc_readout_fwd_distill_wide_ke
                 const uint32_t cid = cand_ids[c_off];
                 const float pt = teacher_pt[c_off];
                 const float t_sc = static_cast<float>(cand_q88[c_off]) * (1.0f / 256.0f) * inv_temp;
-                int32_t raw_c = 0;
-                const int8_t* vrow = voc_i8 + static_cast<size_t>(cid) * ro_dim;
-                for (int j = 0; j < ro_dim; ++j) {
-                    raw_c += static_cast<int32_t>(vrow[j]) * static_cast<int32_t>(arow[j]);
+                float x_cid;
+                if (d_logits_out != nullptr) {
+                    x_cid = d_logits_out[static_cast<size_t>(gn) * vocab_size + cid];
+                } else {
+                    int32_t raw_c = 0;
+                    const int8_t* vrow = voc_i8 + static_cast<size_t>(cid) * ro_dim;
+                    for (int j = 0; j < ro_dim; ++j) {
+                        raw_c += static_cast<int32_t>(vrow[j]) * static_cast<int32_t>(arow[j]);
+                    }
+                    const int32_t lg_c = static_cast<int32_t>((static_cast<int64_t>(raw_c) * static_cast<int64_t>(voc_scale[cid])) >> 8)
+                                       + static_cast<int32_t>(voc_bias_q8[cid]);
+                    x_cid = static_cast<float>(lg_c) * (1.0f / 32.0f);
                 }
-                const int32_t lg_c = static_cast<int32_t>((static_cast<int64_t>(raw_c) * static_cast<int64_t>(voc_scale[cid])) >> 8)
-                                   + static_cast<int32_t>(voc_bias_q8[cid]);
-                const float x_cid = static_cast<float>(lg_c) * (1.0f / 32.0f);
                 const float log_pt = t_sc - t_mt - t_lz;
                 const float log_pst = x_cid * inv_temp - m_t - log_zst;
                 kl_loc += pt * (log_pt - log_pst);
@@ -10340,106 +10368,31 @@ extern "C" __global__ __launch_bounds__(256) void tc_readout_fwd_distill_wide_ke
 
     if (d_logits_out == nullptr) return;
 
-    // ===================== PASS 2: write exact d_logits_out =====================
-    const float max0_f = static_cast<float>(s_max_lg[r0]) * (1.0f / 32.0f);
-    const float max1_f = static_cast<float>(s_max_lg[r1]) * (1.0f / 32.0f);
-    const float mt0_f = max0_f * inv_temp;
-    const float mt1_f = max1_f * inv_temp;
-    const float inv_z1_0 = 1.0f / s_z1[r0];
-    const float inv_z1_1 = 1.0f / s_z1[r1];
-    const float inv_zt_0 = 1.0f / s_zt[r0];
-    const float inv_zt_1 = 1.0f / s_zt[r1];
-    const int gn0 = n0 + r0;
-    const int gn1 = n0 + r1;
-
-    for (int v0 = 0; v0 < vocab_size; v0 += 64) {
-        if (tid < 64) {
-            const int gv = v0 + tid;
-            if (gv < vocab_size) {
-                s_vsc[tid] = voc_scale[gv];
-                s_vbias[tid] = voc_bias_q8[gv];
-            } else {
-                s_vsc[tid] = 0;
-                s_vbias[tid] = 0;
+    // ===================== PASS 2 (SINGLE-GEMM): coalesced transform in-place =====================
+    for (int tl = warp_id; tl < 64; tl += 8) {
+        const int gn = n0 + tl;
+        if (gn >= N) continue;
+        float* grow = d_logits_out + static_cast<size_t>(gn) * vocab_size;
+        if (s_act_msk[tl] == 0) {
+            for (int gv = lane; gv < vocab_size; gv += 32) {
+                grow[gv] = 0.0f;
             }
+            continue;
         }
-        int32_t acc[4][4];
-        #pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            acc[j][0] = 0; acc[j][1] = 0; acc[j][2] = 0; acc[j][3] = 0;
+        const float max_f = static_cast<float>(s_max_lg[tl]) * (1.0f / 32.0f);
+        const float mt_f = max_f * inv_temp;
+        const float inv_z1 = 1.0f / s_z1[tl];
+        const float inv_zt = 1.0f / s_zt[tl];
+        const int tgt_tl = s_tgt[tl];
+        for (int gv = lane; gv < vocab_size; gv += 32) {
+            const float x = grow[gv];
+            const float p = expf(x - max_f) * inv_z1;
+            float g = (1.0f - alpha) * (p - ((gv == tgt_tl) ? 1.0f : 0.0f));
+            if (use_distill) g += alpha * temp * expf(x * inv_temp - mt_f) * inv_zt;
+            grow[gv] = g;
         }
-        const int vn_base = w_half * 32;
-        for (int k0 = 0; k0 < ro_dim; k0 += 256) {
-            const int k_lim = min(256, ro_dim - k0);
-            const int k_c4 = k_lim >> 4;
-            const int total_i4 = 64 * k_c4;
-            for (int idx = tid; idx < total_i4; idx += 256) {
-                const int row = idx / k_c4;
-                const int c4 = idx % k_c4;
-                const int gn = n0 + row;
-                const int gv = v0 + row;
-                int4 va = zero4;
-                if (gn < N) {
-                    va = *reinterpret_cast<const int4*>(ro_act_i8 + static_cast<size_t>(gn) * ro_dim + k0 + (c4 << 4));
-                }
-                *reinterpret_cast<int4*>(&s_act_i8[row][c4 << 4]) = va;
-                int4 vv = zero4;
-                if (gv < vocab_size) {
-                    vv = *reinterpret_cast<const int4*>(voc_i8 + static_cast<size_t>(gv) * ro_dim + k0 + (c4 << 4));
-                }
-                *reinterpret_cast<int4*>(&s_voc_i8[row][c4 << 4]) = vv;
-            }
-            __syncthreads();
-            for (int ks = 0; ks < k_lim; ks += 32) {
-                const uint32_t a0 = p13_pack_s8x4(&s_act_i8[r0][ks + k_a0]);
-                const uint32_t a1 = p13_pack_s8x4(&s_act_i8[r1][ks + k_a0]);
-                const uint32_t a2 = p13_pack_s8x4(&s_act_i8[r0][ks + k_a1]);
-                const uint32_t a3 = p13_pack_s8x4(&s_act_i8[r1][ks + k_a1]);
-                #pragma unroll
-                for (int j = 0; j < 4; ++j) {
-                    const int nb = vn_base + j * 8 + grp;
-                    const uint32_t b0 = p13_pack_s8x4(&s_voc_i8[nb][ks + k_a0]);
-                    const uint32_t b1 = p13_pack_s8x4(&s_voc_i8[nb][ks + k_a1]);
-                    p13_mma_m16n8k32_s8(acc[j][0], acc[j][1], acc[j][2], acc[j][3],
-                                        a0, a1, a2, a3, b0, b1);
-                }
-            }
-            __syncthreads();
-        }
-
-        #pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            #pragma unroll
-            for (int c = 0; c < 2; ++c) {
-                const int vl = vn_base + j * 8 + t4 * 2 + c;
-                const int gv = v0 + vl;
-                if (gv < vocab_size) {
-                    const int64_t sc_v = static_cast<int64_t>(s_vsc[vl]);
-                    const int32_t b_v = static_cast<int32_t>(s_vbias[vl]);
-                    float g0 = 0.0f;
-                    if (act0) {
-                        const int32_t l0 = static_cast<int32_t>((static_cast<int64_t>(acc[j][c]) * sc_v) >> 8) + b_v;
-                        const float x0 = static_cast<float>(l0) * (1.0f / 32.0f);
-                        const float p0 = expf(x0 - max0_f) * inv_z1_0;
-                        g0 = (1.0f - alpha) * (p0 - ((gv == tgt0) ? 1.0f : 0.0f));
-                        if (use_distill) g0 += alpha * temp * expf(x0 * inv_temp - mt0_f) * inv_zt_0;
-                    }
-                    if (gn0 < N) d_logits_out[static_cast<size_t>(gn0) * vocab_size + gv] = g0;
-
-                    float g1 = 0.0f;
-                    if (act1) {
-                        const int32_t l1 = static_cast<int32_t>((static_cast<int64_t>(acc[j][c + 2]) * sc_v) >> 8) + b_v;
-                        const float x1 = static_cast<float>(l1) * (1.0f / 32.0f);
-                        const float p1 = expf(x1 - max1_f) * inv_z1_1;
-                        g1 = (1.0f - alpha) * (p1 - ((gv == tgt1) ? 1.0f : 0.0f));
-                        if (use_distill) g1 += alpha * temp * expf(x1 * inv_temp - mt1_f) * inv_zt_1;
-                    }
-                    if (gn1 < N) d_logits_out[static_cast<size_t>(gn1) * vocab_size + gv] = g1;
-                }
-            }
-        }
-        __syncthreads();
     }
+    __syncthreads();
 
     if (use_distill && lane == 0) {
         const int k_eff = (top_k_distill > 64) ? 64 : top_k_distill;

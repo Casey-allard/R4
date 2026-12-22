@@ -628,6 +628,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut surprise_bwd_keep: f32 = 1.0;
     let mut surprise_bwd_win: usize = 512;
     let mut surprise_bwd_random = false;
+    let mut surprise_force_compact = false;
     let mut verify_p3b = false;
     let mut vocab_size_override: Option<usize> = None;
     let mut build_csr_topk: Option<usize> = None;
@@ -1150,6 +1151,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 surprise_bwd_random = true;
                 i += 1;
             }
+            "--surprise-force-compact" => {
+                surprise_force_compact = true;
+                i += 1;
+            }
             "--uor-addr-tiles" if i + 1 < args.len() => {
                 let k: usize = args[i + 1].parse().expect("--uor-addr-tiles takes an integer in 1..=65536");
                 uor_addr_tiles = k.clamp(1, 65_536);
@@ -1486,6 +1491,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 format!("{}-gate2b.uor-lut", cfg.name)
             }
         });
+        if shared_inter_override.is_none() {
+            if let Some(ref rp) = resume_path {
+                if let Ok(loaded_h) = UorlV10Model::load_file(rp) {
+                    if loaded_h.base.header.shared_inter >= 64 {
+                        shared_inter_override = Some(loaded_h.base.header.shared_inter as usize);
+                    }
+                }
+            }
+        }
         let gcfg = gate1::Gate1Config {
             tier: cfg,
             smoke_test,
@@ -1562,7 +1576,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             surprise_bwd_keep,
             surprise_bwd_win,
             surprise_bwd_random,
-            surprise_force_compact: false,
+            surprise_force_compact,
             chunk_bwd_scan,
             opt_low_state,
             direct_readout,

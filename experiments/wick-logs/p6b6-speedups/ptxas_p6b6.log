@@ -1,0 +1,11 @@
+ptxas info    : Compiling entry function 'tc_readout_fwd_distill_wide_kernel' for 'sm_89'
+ptxas info    : Function properties for tc_readout_fwd_distill_wide_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 105 registers, used 1 barriers, 36928 bytes smem, 496 bytes cmem[0]
+ptxas info    : Compile time = 95.107 ms
+--
+ptxas info    : Compiling entry function 'scatter_win_f32_kernel' for 'sm_89'
+ptxas info    : Function properties for scatter_win_f32_kernel
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 3.210 ms
