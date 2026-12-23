@@ -1,0 +1,6 @@
+MERGED_UORD_OK {
+  shardCount: 488,
+  totalTokens: 249856000,
+  totalBytes: 24985627328,
+  manifestSha256: '05b10f11c7eba2099423f5ebc5d11e37dc37d09d5f63102872bfaf0e5d4b54db'
+}

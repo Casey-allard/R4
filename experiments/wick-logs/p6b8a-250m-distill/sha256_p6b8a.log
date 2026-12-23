@@ -1,0 +1,4 @@
+f2f7e3e76b897b8fe59b017d573870159c538af6477f1af88ad82ab9aa5f221c  /mnt/nvme2tb/claude/uor-native/runs/p6b8a-250m-distill/p6b8a_12b_w4096_250m.uor-lut
+5c067b2622a074bebcb9151807c2c93265251a9d5cb872b4c4a3173c565b411e  /mnt/nvme2tb/claude/uor-native/runs/p6b8a-250m-distill/p6b8a_12b_w4096_250m.step16000.uor-lut
+e406650ee2f74a731e199b9f8417abf6499156b60e405d342430d987f4d72142  /mnt/nvme2tb/claude/uor-native/runs/p6b8a-250m-distill/p6b8a_12b_w4096_250m.step32000.uor-lut
+5532b10263dfcb626247767bb0134037e8eee4ceea5d65053d4d20085e2fc6d5  /mnt/nvme2tb/claude/uor-native/runs/p6b8a-250m-distill/p6b8a_12b_w4096_250m.step48000.uor-lut

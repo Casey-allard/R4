@@ -1,0 +1,9 @@
+[P4C-EVAL] model=p6b8a_12b_w4096_250m.uor-lut parity=0x7bdd48edfa9336a7 pass@1=0/30 (0%) | collapse=4/5 | 41.93s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> "es the foxes of the foxes of the foxes of the foxes of foxes in foxes. The foxes of foxes " (rep=1, bi=0.198)
+  [PROSE COLLAPSE] "What is the capital of France?" -> "\nThe 1990s, the 1990s, the 1990s, the 1990s, the 1990s, the 1990s" (rep=2, bi=0.19)
+  [PROSE OK] "Explain the Hopf fibration." -> " This is a very important thing to do with the same thing.\nThe first thing is to be done i" (rep=2, bi=0.345)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> "\n\n**The 1990s**\n\n**The 1990s**\n\n**The 1990s**\n\n**The 1990s**\n\n**The" (rep=2, bi=0.219)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " a prime example of a 12-year-year-year-year-year-year-year-year-year-year-year-year-year-" (rep=1, bi=0.213)
