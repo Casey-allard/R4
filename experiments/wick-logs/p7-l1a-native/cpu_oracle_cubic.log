@@ -1,0 +1,13 @@
+[q40] loaded hot_core (721 tensors) + 40 MoE shard readers + PLE sign1 reader in 0.45s
+[verify-oracle] mode=CubicRational n_tokens=9 logits_fnv1a64=0x61c2ef4383c7e415
+  hc_init            cos=0.992616 (n=8192)
+  l_last-0           cos=0.980649 (n=8192)
+  l_last-1           cos=0.972880 (n=8192)
+  l_last-2           cos=0.966208 (n=8192)
+  l_last-3           cos=0.955092 (n=8192)
+  l_last-39          cos=0.862886 (n=8192)
+  result_norm        cos=0.865173 (n=2048)
+  result_output      cos=0.780469 top1_ours=264 (19.954) top1_ref=264 (23.442)
+  top5_ours: [264, 2784, 318, 514, 3523]
+  top5_ref:  [264, 514, 318, 220, 292]
+[verify-oracle] elapsed=15.81s

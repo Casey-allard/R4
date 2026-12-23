@@ -1,0 +1,16 @@
+[q40] loaded hot_core (721 tensors) + 40 MoE + PLE in 0.40s
+[q40-cuda] uploaded hot_core + 40 MoE shards to RTX 4090 VRAM in 2.98s
+[eval-progress] seq 1/13 n_pred=148 running_nll=1.7292 top1=62.16% elapsed=8.7s
+[eval-progress] seq 2/13 n_pred=568 running_nll=1.2867 top1=71.13% elapsed=33.6s
+[eval-progress] seq 3/13 n_pred=1062 running_nll=1.2087 top1=72.22% elapsed=63.0s
+[eval-progress] seq 4/13 n_pred=1327 running_nll=1.2661 top1=71.14% elapsed=78.5s
+[eval-progress] seq 5/13 n_pred=1838 running_nll=1.6348 top1=63.82% elapsed=108.8s
+[eval-progress] seq 6/13 n_pred=1901 running_nll=1.6969 top1=63.12% elapsed=112.5s
+[eval-progress] seq 7/13 n_pred=2412 running_nll=1.6181 top1=64.47% elapsed=143.0s
+[eval-progress] seq 8/13 n_pred=2457 running_nll=1.6238 top1=64.31% elapsed=145.6s
+[eval-progress] seq 9/13 n_pred=2554 running_nll=1.6506 top1=63.70% elapsed=151.4s
+[eval-progress] seq 10/13 n_pred=3065 running_nll=1.9510 top1=59.64% elapsed=181.9s
+[eval-progress] seq 11/13 n_pred=3576 running_nll=2.1628 top1=56.15% elapsed=212.7s
+[eval-progress] seq 12/13 n_pred=4087 running_nll=2.3401 top1=53.56% elapsed=243.4s
+[eval-progress] seq 13/13 n_pred=4424 running_nll=2.4325 top1=52.12% elapsed=263.2s
+[Q40-NLL] label=diag_softmax mode=DiagSoftmax seqs=13 n_pred=4424 val_nll=2.4325 top1=52.12% top5=74.68% eval_s=263.21 (16.8 tok/s)

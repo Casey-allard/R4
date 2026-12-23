@@ -1,0 +1,100 @@
+[export] tokenizer: 248320 tokens, 247587 merges -> /mnt/nvme2tb/claude/uor-native/runs/p7-l1a-native/uorq40/uorq40_tokenizer.bin
+[export] micro fixture: 2.27 MB (95 tensors) -> /mnt/nvme2tb/claude/uor-native/runs/p7-l1a-native/uorq40/uorq40_micro.bin
+[export] hot_core 60/721 (blk.10.ssm_out.weight, 4.7 MB) 0.3s
+[export] hot_core 120/721 (blk.14.hc_attn_down_inject.weight, 1.2 MB) 0.6s
+[export] hot_core 180/721 (blk.17.ssm_beta_alpha.weight, 0.1 MB) 0.8s
+[export] hot_core 240/721 (blk.20.ffn_gate_inp.weight, 0.3 MB) 1.1s
+[export] hot_core 300/721 (blk.23.ffn_gate_inp_shexp.weight, 0.0 MB) 1.4s
+[export] hot_core 360/721 (blk.26.ssm_dt.bias, 0.0 MB) 1.6s
+[export] hot_core 420/721 (blk.3.attn_q_norm.weight, 0.0 MB) 1.9s
+[export] hot_core 480/721 (blk.32.ssm_a, 0.0 MB) 2.1s
+[export] hot_core 540/721 (blk.36.ffn_down_shexp.weight, 0.6 MB) 2.4s
+[export] hot_core 600/721 (blk.39.ffn_gate_inp.weight, 0.3 MB) 2.7s
+[export] hot_core 660/721 (blk.6.ssm_conv1d.weight, 0.1 MB) 2.9s
+[export] hot_core 717/721 (output.weight, 286.1 MB) 4.1s
+[export] hot_core 720/721 (output_hc_up.weight, 1.2 MB) 4.1s
+[export] hot_core 721/721 (token_embd.weight, 286.1 MB) 5.0s
+[export] hot_core COMPLETE: 1588.13 MB (721 tensors)
+[export] moe L01/40 (213.9 MB) elapsed 0.6s
+[export] moe L05/40 (213.9 MB) elapsed 3.1s
+[export] moe L10/40 (213.9 MB) elapsed 6.2s
+[export] moe L15/40 (213.9 MB) elapsed 9.2s
+[export] moe L20/40 (213.9 MB) elapsed 12.2s
+[export] moe L25/40 (213.9 MB) elapsed 15.2s
+[export] moe L30/40 (213.9 MB) elapsed 18.2s
+[export] moe L35/40 (213.9 MB) elapsed 21.2s
+[export] moe L40/40 (213.9 MB) elapsed 24.2s
+[export] ple_sign1 33554432/160003584 (21.0%) elapsed 0.8s
+[export] ple_sign1 67108864/160003584 (41.9%) elapsed 1.5s
+[export] ple_sign1 100663296/160003584 (62.9%) elapsed 2.2s
+[export] ple_sign1 134217728/160003584 (83.9%) elapsed 3.0s
+[export] ple_sign1 160003584/160003584 (100.0%) elapsed 3.6s
+[hash] uorq40_tokenizer.bin            8949406 B  3fbb036e28a67e65f2948e3de2c00b695b7334b99c79ad437976fe7e67c7d4cc
+[hash] uorq40_hot_core.bin          1588126976 B  8b033cd663ff1b3a8a41f718baee839a41a1af1319c400497a49d4165bce1fe5
+[hash] uorq40_ple_sign1.bin         2880064576 B  50e1ef7ef1eb1ea00995dbce9425cc56811a9c035dba67e9c11dbb179c91b7ae
+[hash] uorq40_micro.bin                2270656 B  cf3c556ecac336957350c1f3e522d8f706dbd46534b6ea04e356467ab5c50a94
+[hash] uorq40_moe_L00.bin            213909568 B  73d5e0fa009f31a8b75f4e2eb874f4f8ae562a3f8e4ab6bcde26fe10176b423e
+[hash] uorq40_moe_L01.bin            213909568 B  8f5f0ff2c3bc83d7ce31b97b6d2e9dfba162ecfc613bf40ab1d5ba90e9e98b23
+[hash] uorq40_moe_L02.bin            213909568 B  a5d16acb494626f22e52d9207b0fc6ef32b482f44a6c8fb674e6a5e63f008655
+[hash] uorq40_moe_L03.bin            213909568 B  fbd3c92c8706e4f1df704b47a9c1855cc19082746f38dd124c7c0ce6be36e390
+[hash] uorq40_moe_L04.bin            213909568 B  a581339c03ec4936d9670582c278c9a90294e2091359a0db0029d00fcf59a60a
+[hash] uorq40_moe_L05.bin            213909568 B  283138c7d2495d4315e706f24fb06707c81435e129a2c9608a64727e4475f289
+[hash] uorq40_moe_L06.bin            213909568 B  0862a7ef409af735eec1539c519f548493f4ebb1659e894b4e081ad1cd3f3301
+[hash] uorq40_moe_L07.bin            213909568 B  32012d4a04582b822e2dc4318345d9e6480fb26d6a2e446cde229575e3d930c4
+[hash] uorq40_moe_L08.bin            213909568 B  746289232095c5a0dd40f18b05080a80c135abed409e4c39de7e07d816a35b34
+[hash] uorq40_moe_L09.bin            213909568 B  768a1c996626dc6f7fc7daf34d4caf7e5a37be115550ce176be79d43d3ba3796
+[hash] uorq40_moe_L10.bin            213909568 B  6e6f471d0aa4ed40eef763eddf1636295c80d95b5413cdc96d0239dc83101e16
+[hash] uorq40_moe_L11.bin            213909568 B  cc7a2324f753279e339679f2068b8b5922c8f5cdef615dea77bc2ed6fb1defb6
+[hash] uorq40_moe_L12.bin            213909568 B  1dd9776ee6aafdfdd3f1806c3e09a1b6783d2f8ba7960cfef76f1e6737d10f6b
+[hash] uorq40_moe_L13.bin            213909568 B  53233555d2c80f43d7809c2a68027ae70ec2b2fc1ccb46c7513a847ace928980
+[hash] uorq40_moe_L14.bin            213909568 B  ea6652dcfa0bb543ddb32fd7a02f017f8972953f945e73de78e1b365c7111d28
+[hash] uorq40_moe_L15.bin            213909568 B  af820b7b3568e94117dcaf90487e9cc4292934e6b0f92b2c1f19ded26bbb501f
+[hash] uorq40_moe_L16.bin            213909568 B  a4ecc1571c124b78231ab5fe797603562cf11f5e842735ddc46800f5d35cae8b
+[hash] uorq40_moe_L17.bin            213909568 B  1cac9d3eb07da39a11cf05779e58710cd0d01964eb2a7a58da2a5ee48706446f
+[hash] uorq40_moe_L18.bin            213909568 B  53b0cd19331ce7c0450b891a752ef745abe68eb8b088fc959577690629d59d33
+[hash] uorq40_moe_L19.bin            213909568 B  6d2e564b73d4586bfdbb5936ce16b583480e9200c6578a8e73137cc6ab988301
+[hash] uorq40_moe_L20.bin            213909568 B  0e7494bf99d0159af34265a3f7c1373cfdec8520f7153a17418bbc1314b1480f
+[hash] uorq40_moe_L21.bin            213909568 B  a8cee74863a3601ef2483dcd6792f3cf4804c6b2736f994050e22d341c1f9ac7
+[hash] uorq40_moe_L22.bin            213909568 B  a3d91c10ef9afbdb301a367b032c3169aca7b1d70e8cd854322fbad75ea0c304
+[hash] uorq40_moe_L23.bin            213909568 B  28fff6a7a9a927aa29e15072018c905c31ddcf7371ff55a4c4d472bcd1f61cab
+[hash] uorq40_moe_L24.bin            213909568 B  88336a2ff6c1b649c29f2d62e2818c22e49bb78f912eccaed92e2ebaf2789a8a
+[hash] uorq40_moe_L25.bin            213909568 B  ca592147640f2fce3d17d65884e7c75575e9217b2773f3a41eb4fd6671f41568
+[hash] uorq40_moe_L26.bin            213909568 B  ba9c768b7ea5f41325052f8a59bea7050f6485258da920313182309bcd161f70
+[hash] uorq40_moe_L27.bin            213909568 B  5d6814587f06fdcfa51b3918377299e1558b65b855241f54bf187def6a3d3845
+[hash] uorq40_moe_L28.bin            213909568 B  d1fbf644c9ffa282028df1e31cb9b81694242e662c1b17de8a99178e26b8e6f3
+[hash] uorq40_moe_L29.bin            213909568 B  385d6912ded92a0452a6e12f4dfbec51f785e970f5731d77171a00a745ab4539
+[hash] uorq40_moe_L30.bin            213909568 B  1fa0ee6bb1e6a58b3679c9614753ea9176789d944c427d82b4bdaff766dcf17a
+[hash] uorq40_moe_L31.bin            213909568 B  721b23d3e8f14acbb686cc25ba05ee0f546ce23e32970c1d6a1775a2f3808a25
+[hash] uorq40_moe_L32.bin            213909568 B  6f8aadb1f3b3473a6fdd5fa1d49e9289b45470bbbb79f573a1ce502378aad861
+[hash] uorq40_moe_L33.bin            213909568 B  5211cb498a119d650ad428eab4d94ba3a4adf746cf359331af2d228a4eda1c71
+[hash] uorq40_moe_L34.bin            213909568 B  f4f1109c05c4709b48ddcfd5eb91cef1b147eb7f4d25290b9f73b509feb16caf
+[hash] uorq40_moe_L35.bin            213909568 B  48d05a9e4cca6eedb278a7ec40925e8968a71bc5855b1f9ec5e192d59a597e8e
+[hash] uorq40_moe_L36.bin            213909568 B  e609166aba906521f6b3c3bdb0eef3f16fb9d1142e816ac56f5791ca93f1e520
+[hash] uorq40_moe_L37.bin            213909568 B  87cfaa768fc9f7fd1858cb5fc70118e7cb9103b2433a58f5674b676f44e72c58
+[hash] uorq40_moe_L38.bin            213909568 B  7a88bcd326ae0082cfeb3e44d128c044a4d589ea8a89b1080101731a693f60a0
+[hash] uorq40_moe_L39.bin            213909568 B  5f0999ad52d6a10a5c8320db8a20a8d8936e608297c1c3c949c1654da1fb694d
+[export] manifest COMPLETE (total 13.04 GB across 44 files)
+[export] ALL DONE in 64.6s
+	Command being timed: "/mnt/nvme2tb/claude/uor-native/tools/uor_q40_export /mnt/nvme2tb/claude/uor-native/teachers/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf /mnt/nvme2tb/claude/uor-native/teachers/qwen4-35b-a3b/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf /mnt/nvme2tb/claude/uor-native/runs/p7-l1a-native/uorq40"
+	User time (seconds): 407.36
+	System time (seconds): 8.49
+	Percent of CPU this job got: 644%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:04.56
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 274888
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 9
+	Minor (reclaiming a frame) page faults: 2386115
+	Voluntary context switches: 17368
+	Involuntary context switches: 19228
+	Swaps: 0
+	File system inputs: 15215000
+	File system outputs: 25460549
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

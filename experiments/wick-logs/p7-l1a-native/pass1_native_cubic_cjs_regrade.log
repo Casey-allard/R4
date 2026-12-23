@@ -1,0 +1,11 @@
+[FAIL] js_ho_sub            /tmp/uor_js_re_fA28rn/sol.cjs:4
+[PASS] js_ho_square         "exports.square = (x) => x * x"
+[FAIL] js_ho_sum            /tmp/uor_js_re_9qPTAw/sol.cjs:5
+[FAIL] js_ho_max2           /tmp/uor_js_re_sQSzx6/sol.cjs:1
+[FAIL] js_ho_digit_sum      /tmp/uor_js_re_dDJlP1/sol.cjs:1
+[FAIL] js_ho_count_pos      /tmp/uor_js_re_g3E0qQ/sol.cjs:3
+[FAIL] js_ho_neg_all        /tmp/uor_js_re_hlxuLC/sol.cjs:3
+[FAIL] js_ho_double_all     /tmp/uor_js_re_o5IfNf/sol.cjs:3
+[PASS] js_ho_is_zero        "exports.isZero = (x) => x === 0"
+[FAIL] js_ho_sum_odd        /tmp/uor_js_re_IP7Cs1/sol.cjs:3
+PYTHON=3/10 RUSTC=9/10 NODE_SOL_CJS=2/10 TOTAL=14/30 (46.7%)

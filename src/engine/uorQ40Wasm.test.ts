@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  auditQ40WasmZeroFloat,
+  buildQ40PopcntWasmBytes,
+  createQ40WasmPopcntKernel,
+  isqrtBigInt,
+  lutDecayExpQ16,
+  lutSigmoidQ16,
+  Q16_ONE,
+  qsaCubicRationalQ16,
+} from "./uorQ40Wasm.ts";
+
+test("uorQ40Wasm passes static zero-float bytecode audit and catches planted f32.add", () => {
+  const bytes = buildQ40PopcntWasmBytes();
+  const res = auditQ40WasmZeroFloat(bytes);
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.fpOpcodes, []);
+
+  // Plant a synthetic f32.add (0x92) opcode into a tiny dummy module
+  const bad = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    10, 6, 1, 4, 0, 0x92, 0x0b, 0x0b,
+  ]);
+  const badRes = auditQ40WasmZeroFloat(bad);
+  assert.equal(badRes.ok, false);
+  assert.ok(badRes.fpOpcodes.length > 0);
+});
+
+test("uorQ40Wasm matches exact BigInt popcnt across 7 signed bit-planes", () => {
+  const k = createQ40WasmPopcntKernel();
+  const dv = new DataView(k.memory.buffer);
+  const wp = 0xf0a5_5a0f_1234_5678n;
+  const wn = 0x0f5a_a5f0_8765_4321n;
+  const pop64 = (v: bigint) => {
+    let c = 0;
+    let t = v;
+    while (t !== 0n) {
+      t &= t - 1n;
+      c++;
+    }
+    return c;
+  };
+  let expected = 0;
+  for (let b = 0; b < 7; b++) {
+    const xpb = (0x0123_4567_89ab_cdefn << BigInt(b)) & ((1n << 64n) - 1n);
+    const xnb = (0xfedc_ba98_7654_3210n >> BigInt(b)) & ((1n << 64n) - 1n);
+    dv.setBigUint64(b * 16, xpb, true);
+    dv.setBigUint64(b * 16 + 8, 0n, true);
+    dv.setBigUint64(2048 + b * 16, xnb, true);
+    dv.setBigUint64(2048 + b * 16 + 8, 0n, true);
+    const c = pop64(xpb & wp) - pop64(xpb & wn) - pop64(xnb & wp) + pop64(xnb & wn);
+    expected += c << b;
+  }
+  dv.setBigUint64(4096, wp, true);
+  dv.setBigUint64(4096 + 8, 0n, true);
+  dv.setBigUint64(4160, wn, true);
+  dv.setBigUint64(4160 + 8, 0n, true);
+  assert.equal(k.popcntDot128(0, 2048, 4096, 4160), expected);
+});
+
+test("uorQ40Wasm matches exact Q16 LUTs, isqrt128, and cubic-rational sum==Q16_ONE", () => {
+  assert.ok(Math.abs(lutSigmoidQ16(0) - 32768) <= 2);
+  assert.equal(lutDecayExpQ16(0), Q16_ONE);
+  assert.equal(lutDecayExpQ16(-12 * Q16_ONE), 0);
+  assert.equal(isqrtBigInt(1n << 64n), 1n << 32n);
+  const sc = new Int32Array([-2 * Q16_ONE, 0, Q16_ONE, 3 * Q16_ONE]);
+  const w = new Int32Array(4);
+  qsaCubicRationalQ16(sc, 32768, w);
+  assert.equal(w[0], 0);
+  const sum = w[0] + w[1] + w[2] + w[3];
+  assert.ok(Math.abs(sum - Q16_ONE) <= 4);
+});

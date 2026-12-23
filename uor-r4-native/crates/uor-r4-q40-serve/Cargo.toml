@@ -1,0 +1,10 @@
+[package]
+name = "uor-r4-q40-serve"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+cuda = []
+
+[dependencies]
+uor-r4-core = { path = "../uor-r4-core" }

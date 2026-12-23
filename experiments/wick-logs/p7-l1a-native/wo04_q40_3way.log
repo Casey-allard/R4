@@ -1,0 +1,10 @@
+[WO04-Q40] wasm_zero_fp_audit ok=true bytes=415 fp_opcodes=0
+[micro-cpu] tokens=8 mode=CubicRational top1=28 logits_fnv1a64=0xcfbaf771e133e239 elapsed=0.028s (281.26 tok/s)
+[micro-gpu] tokens=8 mode=CubicRational top1=28 logits_fnv1a64=0xcfbaf771e133e239 max_abs_diff=0 elapsed=0.017s (483.57 tok/s)
+[micro-parity] EXACT_MATCH CPU == CUDA (max_abs_diff=0)
+[WO04-Q40] wasm_fnv1a64=0xcfbaf771e133e239 cpu_gpu_fnv1a64=0xcfbaf771e133e239 max_abs_diff=0 elapsed=0.334s (23.96 tok/s)
+[WO04-Q40] 3-WAY_EXACT_MATCH: Rust_CPU == CUDA_SM89 == Browser_WASM_SIMD128 (max_abs_diff=0)
+[WO04-Q40] planted_defect_1_moe_bitflip caught=true hash=0xb943f11496c27bda
+[WO04-Q40] planted_defect_2_ple_bitflip row=4 caught=true hash=0x42d6afeea1fe66ed
+[WO04-Q40] wasm_simd128_popcnt_bench calls=200000 n_chunks=16 elapsed=0.084s eff_GOPS=34.21 sink=0
+[WO04-Q40] WO04_Q40_ALL_PASS

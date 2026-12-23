@@ -1,0 +1,323 @@
+{
+  "label": "native_cubic",
+  "qsaMode": "cubic",
+  "passed": 12,
+  "total": 30,
+  "byLang": {
+    "python": {
+      "pass": 3,
+      "total": 10
+    },
+    "rustc": {
+      "pass": 9,
+      "total": 10
+    },
+    "node": {
+      "pass": 0,
+      "total": 10
+    }
+  },
+  "elapsed_s": 433.5,
+  "results": [
+    {
+      "task_id": "py_ho_max2",
+      "language": "python",
+      "ok": false,
+      "tok_s": 17.02,
+      "n_gen": 256,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/uor_q40_eval_qWQfmw/t.py\", line 7, in <module>\n    assert second_max([3,1,4,4,2]) == 3 and second_max([5,1]) == 1\n           ^^^^^^^",
+      "candidate": "def second_max(xs):\n\n    if len(xs) < 2:\n        return None\n    return max(xs[1:])\n",
+      "raw_completion": "\n    if len(xs) < 2:\n        return None\n    return max(xs[1:])\n\ndef second_max(xs):\n    if len(xs) < 2:\n        return None\n    return max(xs[1:])\n\ndef second_max(xs):\n    if len(xs) < 2:\n        return None\n    return max(xs[1:])\n\ndef second_max(xs):\n    if len(xs) < 2:\n        return None\n    return max(xs[1:])\n\ndef second_max(xs):\n    if len(xs) < 2:\n        return None\n    return max(xs[1:])\n\ndef second_max(xs):\n    if len(xs) < 2:\n        return None\n    return max(xs[1:])\n\ndef second_max(xs):\n    if len(xs) < 2:\n        return None\n    return max(xs[1:])\n\ndef second_max(xs):\n    if len(xs) < 2:\n        return None\n    return max(xs[1:])\n\ndef second_max(xs):\n    if len(xs) < 2:\n        return None\n    return max(xs[1:])\n\ndef second_max(xs):\n    if len"
+    },
+    {
+      "task_id": "py_ho_digit_sum",
+      "language": "python",
+      "ok": false,
+      "tok_s": 16.91,
+      "n_gen": 256,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/uor_q40_eval_M0T3zN/t.py\", line 11, in <module>\n    assert digit_sum(1234) == 10 and digit_sum(0) == 0 and digit_sum(-95) == 14\n    ",
+      "candidate": "def digit_sum(n):\n\n    sum = 0\n    while n > 0:\n        new_n = n // 10\n        rem = n % 10\n        sum += rem\n        n = new\n    return sum\n",
+      "raw_completion": "\n    sum = 0\n    while n > 0:\n        new_n = n // 10\n        rem = n % 10\n        sum += rem\n        n = new\n    return sum\n\ndef digit_sum(n):\n    sum = 0\n    while n > 0:\n        rem = n % 10\n        sum += rem\n        n = n // 10\n    return sum\n\ndef digit_sum(n):\n    total = 0\n    while n > 0:\n        new_n = n // 10\n        rem = n % 10\n        total += rem\n        n = new\n    return total\n\ndef digit_sum(n):\n    total = 0\n    while n > 0:\n        rem = n % 10\n        total += rem\n        n = n // 10\n    return total\n\ndef digit_sum(n):\n    total = 0\n    while n > 0:\n        rem = n % 10\n        total += rem\n        n = n // 10\n    return total\n\ndef digit_sum(n):\n    total = 0\n    while"
+    },
+    {
+      "task_id": "py_ho_title_case",
+      "language": "python",
+      "ok": true,
+      "tok_s": 16.98,
+      "n_gen": 256,
+      "err": "",
+      "candidate": "def title_words(s):\n\n    s = s.strip()\n    words = s.split()\n    return ' '.join(w.capitalize() for w in words)\n",
+      "raw_completion": "\n    s = s.strip()\n    words = s.split()\n    return ' '.join(w.capitalize() for w in words)\n\ndef title_case(s):\n    return ' '.join(w.capitalize() for w in s.split())\n\ndef title_case(s):\n    return ' '.join(w.capitalize() for w in s.split())\n\ndef titleize(s):\n    return ' '.join(w.capitalize() for w in s.split())\n\ndef titleize(s):\n    return ' '.join(w.capitalize() for w in s.split())\n\ndef title_case(s):\n    return ' '.join(w.capitalize() for w in s.split())\n\ndef title_case(s):\n    return ' '.join(w.capitalize() for w in s.split())\n\ndef title_case(s):\n    return ' '.join(w.capitalize() for w in s.split())\n\ndef title_case(s):\n    return ' '.join(w.capitalize() for w in s.split())\n\ndef title_case(s):\n    return ' '.join(w.capitalize() for w in s.split())\n\ndef title_case(s):\n    return ' '.join(w.capitalize() for w in s.split())\n\ndef title_case(s):\n    return ' '.join(w.capitalize() for w in"
+    },
+    {
+      "task_id": "py_ho_min_idx",
+      "language": "python",
+      "ok": true,
+      "tok_s": 17.11,
+      "n_gen": 256,
+      "err": "",
+      "candidate": "def argmin(xs):\n\n    return xs.index(min(xs))\n",
+      "raw_completion": "\n    return xs.index(min(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs.index(max(xs))\n\ndef argmax(xs):\n    return xs"
+    },
+    {
+      "task_id": "py_ho_intersect",
+      "language": "python",
+      "ok": false,
+      "tok_s": 16.91,
+      "n_gen": 256,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/uor_q40_eval_PA3BDK/t.py\", line 12, in <module>\n    assert intersect([1,2,2,3], [2,3,4]) == [2,3]\n           ^^^^^^^^^^^^^^^^^^^^^^^",
+      "candidate": "def intersect(a, b):\n\n    \"\"\"\n    Returns the intersection of two sets represented as lists.\n    \"\"\"\n    result = []\n    for item in a:\n        if item in b:\n            result.append(item)\n    return result\n",
+      "raw_completion": "\n    \"\"\"\n    Returns the intersection of two sets represented as lists.\n    \"\"\"\n    result = []\n    for item in a:\n        if item in b:\n            result.append(item)\n    return result\n\ndef intersection(a, b):\n    \"\"\"\n    Returns the intersection of two sets represented as lists.\n    \"\"\"\n    intersection = []\n    for item in a:\n        if item in b:\n            intersection.append(item)\n    return intersection\n\ndef intersection(a, b):\n    \"\"\"\n    Returns the intersection of two sets represented as lists.\n    \"\"\"\n    result = []\n    for item in a:\n        if item in b:\n            result.append(item)\n    return result\n\ndef intersection(a, b):\n    \"\"\"\n    Returns the intersection of two lists.\n    \"\"\"\n    result = []\n    for item in a:\n        if item in b:\n            result.append(item)\n    return result\n\ndef intersection(a, b):\n    \"\"\"Returns the intersection of two lists.\"\"\"\n    result = []\n    for item in a:\n        if item in b:\n            result.append(item)\n    return result\n\ndef intersection(a"
+    },
+    {
+      "task_id": "py_ho_max_sub",
+      "language": "python",
+      "ok": false,
+      "tok_s": 16.96,
+      "n_gen": 256,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/uor_q40_eval_FV2EX3/t.py\", line 8, in <module>\n    assert max_sub([-2,1,-3,4,-1,2,1,-5,4]) == 6 and max_sub([-5,-2]) == -2\n         ",
+      "candidate": "def max_sub(xs):\n\n    if len(xs) == 1:\n        return xs[0]\n    else:\n        return max(max(xs[1:]), xs[0])\n",
+      "raw_completion": "\n    if len(xs) == 1:\n        return xs[0]\n    else:\n        return max(max(xs[1:]), xs[0])\n\ndef max_sublist(xs):\n    if len(xs) == 1:\n        return xs[0]\n    else:\n        return max(max(xs[1:]), xs[0])\n\ndef max_sublist(xs):\n    if len(xs) == 1:\n        return xs[0]\n    else:\n        return max(xs[1:], xs[0])\n\ndef max_sub(xs):\n    if len(xs) == 1:\n        return xs[0]\n    else:\n        return max(xs[1:])\n\ndef max_sub(xs):\n    if len(xs) == 1:\n        return xs[0]\n    else:\n        return max(xs[1:])\n\ndef max_sub(xs):\n    if len(xs) == 1:\n        return xs[0]\n    else:\n        return max(xs[1:])\n\ndef max_sub(xs):\n    if len(xs) == 1:\n        return xs[0]\n    else:\n        return max(xs[1"
+    },
+    {
+      "task_id": "py_ho_is_even",
+      "language": "python",
+      "ok": true,
+      "tok_s": 16.99,
+      "n_gen": 256,
+      "err": "",
+      "candidate": "def is_even(n):\n\n    return n % 2 == 0\n",
+      "raw_completion": "\n    return n % 2 == 0\n\ndef is_odd(n):\n    return not is_even(n)\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_odd(n):\n    return n % 2 == 1\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n    return n % 2 == 0\n\ndef is_even(n):\n   "
+    },
+    {
+      "task_id": "py_ho_fib_list",
+      "language": "python",
+      "ok": false,
+      "tok_s": 16.92,
+      "n_gen": 256,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/uor_q40_eval_6llRvA/t.py\", line 12, in <module>\n    assert fib_list(5) == [0,1,1,2,3] and fib_list(0) == []\n           ^^^^^^^^^^^^^",
+      "candidate": "def fib_list(k):\n\n    fib = [0] * (k + 1)\n    fib[0] = 0\n    fib[1] = 1\n\n    for i in range(2, k + 1):\n        fib[i] = fib[i - 1] + fib[i - 2]\n\n    return fib[k]\n",
+      "raw_completion": "\n    fib = [0] * (k + 1)\n    fib[0] = 0\n    fib[1] = 1\n\n    for i in range(2, k + 1):\n        fib[i] = fib[i - 1] + fib[i - 2]\n\n    return fib[k]\n\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\nprint(fib(10))\n"
+    },
+    {
+      "task_id": "py_ho_invert_dict",
+      "language": "python",
+      "ok": false,
+      "tok_s": 17.19,
+      "n_gen": 256,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/uor_q40_eval_pCnqXJ/t.py\", line 5, in <module>\n    assert invert({'a':1,'b':2}) == {1:'a',2:'b'}\n           ^^^^^^^^^^^^^^^^^^^^^^^^",
+      "candidate": "def invert(d):\n\n    return d\n",
+      "raw_completion": "\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d\n\ndef invert(d):\n    return d"
+    },
+    {
+      "task_id": "py_ho_zip_add",
+      "language": "python",
+      "ok": false,
+      "tok_s": 16.81,
+      "n_gen": 256,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/uor_q40_eval_hGT10I/t.py\", line 5, in <module>\n    assert zip_add([1,2,3], [10,20,30]) == [11,22,33]\n           ^^^^^^^^^^^^^^^^^^^^",
+      "candidate": "def zip_add(a, b):\n\n    return a + b\n",
+      "raw_completion": "\n    return a + b\n\ndef zip_sub(a, b):\n    return a - b\n\ndef zip_mul(a, b):\n    return a * b\n\ndef zip_div(a, b):\n    return a / b\n\ndef zip_mod(a, b):\n    return a % b\n\ndef zip_pow(a, b):\n    return a ** b\n\ndef zip_pow(a, b):\n    return a ** b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a % b\n\ndef zip_rem(a, b):\n    return a"
+    },
+    {
+      "task_id": "rs_ho_sub",
+      "language": "rustc",
+      "ok": true,
+      "tok_s": 15.82,
+      "n_gen": 256,
+      "err": "",
+      "candidate": "pub fn sub(a: i64, b: i64) -> i64 {\n\n    a - b\n}\n",
+      "raw_completion": "\n    a - b\n}\n\npub fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n\npub fn mul(a: i64, b: i64) -> i64 {\n    a * b\n}\n\npub fn div(a: i64, b: i64) -> i64 {\n    a / b\n}\n\npub fn rem(a: i64, b: i64) -> i64 {\n    a % b\n}\n\npub fn pow(a: i64, b: i64) -> i64 {\n    a ** b\n}\n\npub fn mod(a: i64, b: i64) -> i64 {\n    a % b\n}\n\npub fn neg(a: i64) -> i64 {\n    -a\n}\n\npub fn abs(a: i64) -> i64 {\n    if a < 0 {\n        -a\n    } else {\n        a\n    }\n}\n\npub fn gcd(a: i64, b: i64) -> i64"
+    },
+    {
+      "task_id": "rs_ho_square",
+      "language": "rustc",
+      "ok": true,
+      "tok_s": 11.28,
+      "n_gen": 32,
+      "err": "",
+      "candidate": "pub fn square(x: i64) -> i64 {\n\n    x * x\n}\n",
+      "raw_completion": "\n    x * x\n}\n\nfn main() {\n    println!(\"square(3) = {square(3)}\");\n}\n<|endoftext|>"
+    },
+    {
+      "task_id": "rs_ho_max2",
+      "language": "rustc",
+      "ok": true,
+      "tok_s": 15.92,
+      "n_gen": 256,
+      "err": "",
+      "candidate": "pub fn max2(a: i64, b: i64) -> i64 {\n\n    if a > b {\n        return a;\n    }\n    return b;\n}\n",
+      "raw_completion": "\n    if a > b {\n        return a;\n    }\n    return b;\n}\n\nfn max2(a: i64, b: i64) -> i64 {\n    if a > b {\n        return a;\n    }\n    return b;\n}\n\nfn max3(a: i64, b: i64, c: i64) -> i64 {\n    if a > b {\n        if a > c {\n            return a;\n        }\n        return b;\n    }\n    return b;\n}\n\nfn max3(a: i64, b: i64, c: i64) -> i64 {\n    if a > b {\n        if a > c {\n            return a;\n        }\n        return b;\n    }\n    return b;\n}\n\nfn max3(a: i64, b: i64, c: i64) -> i64 {\n    if a > b {\n        if a > c {\n            return a;\n        }\n        return b;\n    }\n    return b;\n"
+    },
+    {
+      "task_id": "rs_ho_sum_odd",
+      "language": "rustc",
+      "ok": true,
+      "tok_s": 15.69,
+      "n_gen": 256,
+      "err": "",
+      "candidate": "pub fn sum_odd(xs: &[i64]) -> i64 {\n\n    let mut sum = 0;\n    for i in 0..xs.len() {\n        if xs[i] % 2 == 0 {\n            continue;\n        }\n        sum += xs[i];\n    }\n    sum\n}\n",
+      "raw_completion": "\n    let mut sum = 0;\n    for i in 0..xs.len() {\n        if xs[i] % 2 == 0 {\n            continue;\n        }\n        sum += xs[i];\n    }\n    sum\n}\n\nfn main() {\n    println!(\"bug, check tests for the following input:\");\n    let input = vec![1, 2, 3, 4, 5];\n    println!(\"sum odd numbers: {}\", sum_odd_numbers(&input));\n}\nI wrote the following code:\n\nfn sum_odd() -> i32 {\n    let mut sum = 0;\n    for i in 0..10 {\n        if i % 2 == 0 {\n            sum += i;\n        }\n    return sum;\n}\n\nI have a bug in my code. Can you help me find it?\n\nThe bug is in the line `sum += i;` inside the loop. The condition `if i % 2 == 0` is not correct because it should be `if i % 2 == 0`.\n\nCorrected code:\n\n```rust\nfn sum_odd_numbers() -> i3"
+    },
+    {
+      "task_id": "rs_ho_count_pos",
+      "language": "rustc",
+      "ok": false,
+      "tok_s": 15.8,
+      "n_gen": 256,
+      "err": "error[E0277]: a value of type `usize` cannot be built from an iterator over elements of type `bool`\n    --> /tmp/uor_q40_eval_hxFe0o/t.rs:3:31\n     |\n   3 |     xs.iter().map(|x| *",
+      "candidate": "pub fn count_pos(xs: &[i64]) -> usize {\n\n    xs.iter().map(|x| *x > 0).collect()\n}\n",
+      "raw_completion": "\n    xs.iter().map(|x| *x > 0).collect()\n}\n\nfn main() {\n    let mut xs = vec![1, 2, 3, 4, 5];\n    xs.sort();\n    xs[0] = 0;\n    xs[1] = 2;\n    xs[2] = 3;\n    xs[3] = 4;\n    xs[4] = 5;\n    xs[6] = 6;\n    xs[7] = 7;\n    xs[8] = 8;\n    xs[9] = 9;\n    xs[10] = 10;\n    xs[11] = 11;\n    xs[12] = 12;\n    xs[13] = 13;\n    xs[14] = 14;\n    xs[15] = 15;\n    xs[16] = 16;\n    xs[17] = 17;\n    xs[18] = 18;\n    xs[19]"
+    },
+    {
+      "task_id": "rs_ho_is_zero",
+      "language": "rustc",
+      "ok": true,
+      "tok_s": 16.4,
+      "n_gen": 256,
+      "err": "",
+      "candidate": "pub fn is_zero(x: i64) -> bool {\n\n    return x == 0;\n}\n",
+      "raw_completion": "\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return x == 0;\n}\n\nfn is_zero(x: i64) -> bool {\n    return"
+    },
+    {
+      "task_id": "rs_ho_sum_vec",
+      "language": "rustc",
+      "ok": true,
+      "tok_s": 11.76,
+      "n_gen": 47,
+      "err": "",
+      "candidate": "pub fn sum_vec(xs: &[i64]) -> i64 {\n\n    let mut sum = 0;\n    for x in xs {\n        sum += x;\n    }\n    sum\n}\n",
+      "raw_completion": "\n    let mut sum = 0;\n    for x in xs {\n        sum += x;\n    }\n    sum\n}\n\nfn main() {\n    println!(\"Hello, world!\");\n}\n<|endoftext|>"
+    },
+    {
+      "task_id": "rs_ho_first_last",
+      "language": "rustc",
+      "ok": true,
+      "tok_s": 12.58,
+      "n_gen": 58,
+      "err": "",
+      "candidate": "pub fn ends_sum(xs: &[i64]) -> i64 {\n\n    let mut sum = 0;\n    for x in xs {\n        sum += x;\n    }\n    sum\n}\n",
+      "raw_completion": "\n    let mut sum = 0;\n    for x in xs {\n        sum += x;\n    }\n    sum\n}\n\nfn main() {\n    println!(\"Run: {}\", ends(8[1, 2, 3]));\n}\n<|endoftext|>"
+    },
+    {
+      "task_id": "rs_ho_neg_all",
+      "language": "rustc",
+      "ok": true,
+      "tok_s": 15.6,
+      "n_gen": 256,
+      "err": "",
+      "candidate": "pub fn neg_all(xs: &[i64]) -> Vec<i64> {\n\n    xs.iter().map(|x| -x).collect()\n}\n",
+      "raw_completion": "\n    xs.iter().map(|x| -x).collect()\n}\n\nfn main() {\n    let xs = [-1, 2, 3];\n    let ys = neg(xs);\n    assert_eq!(ys, [-1, -2, -3]);\n}\nfn main() {\n    let mut s = \"Hello, World!\".to_string();\n    let mut i = 0;\n    while i < s.len() {\n        if s[i] == 'a' {\n            s[i] = 'A';\n        }\n        i += 1;\n    }\n    println!(\"{}\", s);\n}\n\nfn main() {\n    let mut s = String::new();\n    for c in \"Hello, world!\".chars() {\n        s.push(c);\n    }\n    println!(\"{}\", s);\n}\n\nfn main() {\n    let mut s = String::new();\n    for c in ['a', 'b', 'c'] {\n        s.push(c);\n    }\n    println!(\"{}\", s);\n}\n\nfn main() {\n    let mut s = String::new();\n    for c in ['a', 'b"
+    },
+    {
+      "task_id": "rs_ho_double_all",
+      "language": "rustc",
+      "ok": true,
+      "tok_s": 15.78,
+      "n_gen": 256,
+      "err": "",
+      "candidate": "pub fn double_all(xs: &[i64]) -> Vec<i64> {\n\n    xs.iter().map(|x| x * 2).collect()\n}\n",
+      "raw_completion": "\n    xs.iter().map(|x| x * 2).collect()\n}\n\nfn main() {\n    let mut nums = vec![1, 2, 3, 4];\n    nums = nums.map(|x| x * 2);\n    println!(\"{:?}\", nums);\n}\n\nfn main() {\n    let mut nums = vec![1, 2, 3, 4];\n    nums = nums.iter().map(|x| x * 2).collect::<Vec<_>>();\n    println!(\"{:?}\\n\", nums);\n}\n\nfn main() {\n    let mut nums = vec![1, 2, 3, 4];\n    nums = nums.iter().map(|x| x * 2).collect::<Vec<_>>();\n    println!(\"{:?}\\n\", nums);\n}\n\nfn main() {\n    let mut nums = vec![1, 2, 3, 4];\n    nums.iter().map(|x| x * 2).collect::::<Vec<_>>();\n    println!(\"{:?}\\n\", nums);\n}\n\nfn main() {\n    let mut nums = vec![1, 2"
+    },
+    {
+      "task_id": "js_ho_sub",
+      "language": "node",
+      "ok": false,
+      "tok_s": 16.6,
+      "n_gen": 256,
+      "err": "file:///tmp/uor_q40_eval_oUZC2g/t.mjs:5\n\n\n\nSyntaxError: Unexpected end of input\n    at compileSourceTextModule (node:internal/modules/esm/utils:346:16)\n    at ModuleLoader.moduleSt",
+      "candidate": "exports.sub = (a, b) => {\n    var a = a;\n",
+      "raw_completion": "\n{\n    var a = a;\n    var b = b;\n    return a * b;\n}\n\nexports. sub = (a, b) => {\n    var a = a;\n    var b = b;\n    return a * b;\n}\n\nexports. sub = (a, b) => {\n    var a = a;\n    var b = b;\n    return a * b;\n};\n\nexports. sub = (a, b) => {\n    var a = a;\n    var b = b;\n    return a * b;\n};\n\nexports. sub = (a, b) => {\n    var a = a;\n    var b = b;\n    return a * b;\n};\n\nexports. sub = (a, b) => {\n    var a = a;\n    var b = b;\n    return a * b;\n};\n\nexports. sub = (a, b) => {\n    var a = a;\n    var b = b;\n    return a * b;\n};\n\nexports. sub = (a, b) => {\n    var a = a;\n   "
+    },
+    {
+      "task_id": "js_ho_square",
+      "language": "node",
+      "ok": false,
+      "tok_s": 16.76,
+      "n_gen": 256,
+      "err": "file:///tmp/uor_q40_eval_FMfF8k/t.mjs:1\nexports.square = (x) => x * x\n^\n\nReferenceError: exports is not defined in ES module scope\n    at file:///tmp/uor_q40_eval_FMfF8k/t.mjs:1:1\n",
+      "candidate": "exports.square = (x) => x * x\n",
+      "raw_completion": " x * x\nexports.cube = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = (x) => x * x * x\nexports.power = ("
+    },
+    {
+      "task_id": "js_ho_sum",
+      "language": "node",
+      "ok": false,
+      "tok_s": 16.68,
+      "n_gen": 256,
+      "err": "file:///tmp/uor_q40_eval_NXnF4p/t.mjs:5\nif (sol.sum([1,2,3])!==6 || sol.sum([])!==0) process.exit(1);\n^^\n\nSyntaxError: Unexpected token 'if'\n    at compileSourceTextModule (node:in",
+      "candidate": "exports.sum = (xs) => {\n    sum = 0\n    for (var i = 0;\n",
+      "raw_completion": "\n{\n    sum = 0\n    for (var i = 0; i < xs.length; i++)\n    {\n        sum += xs[i]\n    }\n    return sum\n}\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum(1,2,3)\nconsole.log(sum)\nsum = sum"
+    },
+    {
+      "task_id": "js_ho_max2",
+      "language": "node",
+      "ok": false,
+      "tok_s": 16.63,
+      "n_gen": 256,
+      "err": "file:///tmp/uor_q40_eval_XoUZWD/t.mjs:1\nexports.max2 = (a, b) => 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2",
+      "candidate": "exports.max2 = (a, b) => 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2\n",
+      "raw_completion": " 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2"
+    },
+    {
+      "task_id": "js_ho_digit_sum",
+      "language": "node",
+      "ok": false,
+      "tok_s": 16.68,
+      "n_gen": 256,
+      "err": "file:///tmp/uor_q40_eval_Epx6ob/t.mjs:1\nexports.digitSum = (n) => sumDigits(n)\n^\n\nReferenceError: exports is not defined in ES module scope\n    at file:///tmp/uor_q40_eval_Epx6ob/t",
+      "candidate": "exports.digitSum = (n) => sumDigits(n)\n",
+      "raw_completion": "  sumDigits(n)\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 123456789\nsumDigits = 12345678"
+    },
+    {
+      "task_id": "js_ho_count_pos",
+      "language": "node",
+      "ok": false,
+      "tok_s": 16.7,
+      "n_gen": 256,
+      "err": "file:///tmp/uor_q40_eval_UqV1kq/t.mjs:3\nif (sol.countPos([-2,0,3,5,-1])!==2) process.exit(1);\n^^\n\nSyntaxError: Unexpected token 'if'\n    at compileSourceTextModule (node:internal/m",
+      "candidate": "exports.countPos = (xs) => \n",
+      "raw_completion": "\n  xs\n    |> Array.map ((+) 1)\n    |> Array.sumBy (fun x -> x * x)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array.sumBy (fun x -> x * 2)\n    |> Array"
+    },
+    {
+      "task_id": "js_ho_neg_all",
+      "language": "node",
+      "ok": false,
+      "tok_s": 16.64,
+      "n_gen": 256,
+      "err": "file:///tmp/uor_q40_eval_cyVFfs/t.mjs:3\nif (JSON.stringify(sol.negAll([1,-2,0]))!=='[-1,2,0]') process.exit(1);\n^^\n\nSyntaxError: Unexpected token 'if'\n    at compileSourceTextModul",
+      "candidate": "exports.negAll = (xs) => \n",
+      "raw_completion": "\n    xs\n    .map((x) =>\n        (x)\n            .neg()\n    )\n\nexports.\nneg = (xs) =>\n    xs\n    .map((x) =>\n        -x)\n\nexports.\nneg = (xs) =>\n    xs\n    .map((x) =>\n        -x)\n\nexports.\nneg = (xs) =>\n    xs\n    .map((x) =>\n        -x)\n\nexports.\nneg = (xs) =>\n    xs\n    .map((x) =>\n        -x)\n\nexports.\nneg = (xs) =>\n    xs\n    .map((x) =>\n        -x)\n\nexports.\nneg = (xs) =>\n    xs\n    .map((x) =>\n        -x)\n\nexports.\nneg = (xs) =>\n    xs\n    .map((x) =>\n        -x)\n\nexports.\nneg = (xs) =>\n    xs\n    .map((x) =>\n        -x)\n\nexports.\nneg = (xs) =>\n    xs\n    .map((x) =>\n        -"
+    },
+    {
+      "task_id": "js_ho_double_all",
+      "language": "node",
+      "ok": false,
+      "tok_s": 16.72,
+      "n_gen": 256,
+      "err": "file:///tmp/uor_q40_eval_cYCIJ6/t.mjs:3\nif (JSON.stringify(sol.doubleAll([1,2,3]))!=='[2,4,6]') process.exit(1);\n^^\n\nSyntaxError: Unexpected token 'if'\n    at compileSourceTextModu",
+      "candidate": "exports.doubleAll = (xs) => \n",
+      "raw_completion": "\n{\n    xs.map(x => x * 2)\n}\n\nexports.doubleAll = (xs) =>\n{\n    return xs.map(x => x * 2)\n}\n\nexports.doubleAll = (xs) =>\n{\n    return xs.map(x => x * 2)\n}\n\nexports.doubleAll = (xs) =>\n{\n    return xs.map(x => x * 2)\n}\n\nexports.doubleAll = (xs) =>\n{\n    return xs.map(x => x * 2)\n}\n\nexports.doubleAll = (xs) =>\n{\n    return xs.map(x => x * 2)\n}\n\nexports.doubleAll = (xs) =>\n{\n    return xs.map(x => x * 2)\n}\n\nexports.doubleAll = (xs) =>\n{\n    return xs.map(x => x * 2)\n}\n\nexports.doubleAll = (xs) =>\n{\n    return xs.map(x => x * 2)\n}\n\nexports.doubleAll = (xs) =>\n{\n    return xs.map(x => x * 2)\n}\n\nexports.doubleAll = (xs) =>\n{\n    return xs.map"
+    },
+    {
+      "task_id": "js_ho_is_zero",
+      "language": "node",
+      "ok": false,
+      "tok_s": 16.74,
+      "n_gen": 256,
+      "err": "file:///tmp/uor_q40_eval_3zD1Ea/t.mjs:1\nexports.isZero = (x) => x === 0\n^\n\nReferenceError: exports is not defined in ES module scope\n    at file:///tmp/uor_q40_eval_3zD1Ea/t.mjs:1:",
+      "candidate": "exports.isZero = (x) => x === 0\n",
+      "raw_completion": " x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero = (x) => x === 0\nexports.isZero ="
+    },
+    {
+      "task_id": "js_ho_sum_odd",
+      "language": "node",
+      "ok": false,
+      "tok_s": 16.62,
+      "n_gen": 256,
+      "err": "file:///tmp/uor_q40_eval_8jOAWC/t.mjs:3\nif (sol.sumOdd([1,2,3,4,5])!==9) process.exit(1);\n^^\n\nSyntaxError: Unexpected token 'if'\n    at compileSourceTextModule (node:internal/modul",
+      "candidate": "exports.sumOdd = (xs) => \n",
+      "raw_completion": "\n    sumOdd = 0\n    for i in 0 .. len(xs) - 1:\n        if i % 2 == 0:\n            sum += xs[i]\n    return sum\n\nsumOdd = sumOdd([1, 2, 3])\nprint(sumOdd)\n# Output: 6\n\nsumOdd = sumOdd([1, 2, 3, 4])\nprint(sumOdd)\n# Output: 10\n\nsumOdd = sumOdd([1, 2, 3, 4])\nprint(sumOdd)\n# Output: 10\n\nsumOdd = sumOdd([1, 2, 3, 4])\nprint(sumOdd)\n# Output: 10\n\nsumOdd = sumOdd([1, 2, 3, 4])\nprint(sumOdd)\n# Output: 10\n\nsumOdd = sumOdd([1, 2, 3, 4])\nprint(sumOdd)\n# Output: 10\n\nsumOdd = sumOdd([1, 2, 3, 4])\nprint(sumOdd)\n# Output: 10\n\nsumOdd = sumOdd"
+    }
+  ]
+}

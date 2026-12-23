@@ -1,0 +1,21 @@
+PTX_FP_LINES=30
+.visible .entry _Z17k_fwht_quant_bp64PKiPKaiPmS3_Pl(
+.visible .entry _Z20k_int4_bp_g64_matvecPKmS0_PKlPKhiiPi(
+.visible .entry _Z24k_ternary_bp_g256_matvecPKmS0_PKlPKhiiPi(
+.visible .entry _Z21k_decode_int4_emb_rowPKhiiPi(
+.visible .entry _Z17k_grouped_rmsnormPKiS0_iimPi(
+.visible .entry _Z13k_silu_div_hcPiii(
+.visible .entry _Z14k_hc_gate_meanPKiS0_iiPi(
+.visible .entry _Z12k_hc_combinePiPKiS1_ii(
+.visible .entry _Z16k_ple_gate_applyPKiS0_S0_iPi(
+.visible .entry _Z21k_ple_conv_update_addPKiS0_S0_PiS1_iii(
+.visible .entry _Z15k_ssm_conv_siluPKiS0_PiS1_ii(
+.visible .entry _Z15k_l2_norm_headsPKiiimPi(
+.visible .entry _Z19k_deltanet_q18_stepPKiS0_S0_S0_S0_S0_S0_S0_PiS1_iiim(
+.visible .entry _Z15k_qsa_norm_ropePKiS0_S0_S0_PKsS2_iiiiimPiS3_S3_(
+.visible .entry _Z12k_qsa_attendPKiS0_S0_S0_iiiiiiPi(
+.visible .entry _Z12k_swiglu_q16PKiS0_iPi(
+.visible .entry _Z20k_weighted_accum_q16PiPKiii(
+.visible .entry _Z19k_shared_gate_accumPiPKiS1_S1_i(
+.visible .entry _Z12k_argmax_i32PKiiPi(
+.visible .entry _Z13k_router_topkPKiiiPiS1_(

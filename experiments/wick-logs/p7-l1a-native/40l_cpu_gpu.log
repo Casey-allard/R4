@@ -1,0 +1,4 @@
+[q40] loaded hot_core (721 tensors) + 40 MoE + PLE in 0.39s
+[q40-cuda] uploaded hot_core + 40 MoE shards to RTX 4090 VRAM in 3.20s
+[40L-cpu-gpu] mode=CubicRational n_tok=9 cpu_fnv1a64=0x61c2ef4383c7e415 gpu_fnv1a64=0x61c2ef4383c7e415 max_abs_diff=0 top1_gpu=264 gpu_time=0.514s (17.51 tok/s)
+[40L-parity] EXACT_MATCH 40-LAYER CPU == CUDA (max_abs_diff=0)
