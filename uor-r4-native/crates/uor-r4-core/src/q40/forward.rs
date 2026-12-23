@@ -170,6 +170,8 @@ impl Q40Model {
         };
         let ple_name = if dir.join("uorq40_ple_sign1.bin").exists() {
             "uorq40_ple_sign1.bin"
+        } else if dir.join("uorq40_ple_hybrid.bin").exists() {
+            "uorq40_ple_hybrid.bin"
         } else if dir.join("uorq40_ple_vq1b.bin").exists() {
             "uorq40_ple_vq1b.bin"
         } else if dir.join("uorq40_ple_vq4b.bin").exists() {
@@ -1460,5 +1462,85 @@ mod tests {
         assert_eq!(out[0], 64 * Q16_ONE);
         decode_ple_vq1b_row_q16(&[0x04], &cb, f16_one, &mut out); // rot=1 (+32)
         assert_eq!(out[0], -32 * Q16_ONE);
+    }
+
+    #[test]
+    fn q40_v5_ple_hybrid_sign1_exact() {
+        use crate::q40::format::{decode_ple_row_18b_q16, decode_ple_vq1b_row_q16, PleShardReader, KIND_PLE_HYBRID_SIGN1};
+        let n_rows: u64 = 1200; // spans 3 x 512-bit rank blocks
+        let hot_ids: [u64; 5] = [0, 63, 64, 513, 1199];
+        let n_words = ((n_rows + 63) / 64) as usize;
+        let n_blocks = (n_words + 7) / 8;
+        let mut bitmap = vec![0u64; n_words];
+        for &r in &hot_ids {
+            bitmap[(r >> 6) as usize] |= 1u64 << (r & 63);
+        }
+        let mut rank_prefix = vec![0u32; n_blocks];
+        let mut acc = 0u32;
+        for b in 0..n_blocks {
+            rank_prefix[b] = acc;
+            for j in 0..8 {
+                let w = b * 8 + j;
+                if w < n_words {
+                    acc += bitmap[w].count_ones();
+                }
+            }
+        }
+        let mut hot_rows = Vec::with_capacity(hot_ids.len() * 18);
+        for (i, _) in hot_ids.iter().enumerate() {
+            let mut r = [0u8; 18];
+            r[0] = (0x10 + i * 7) as u8;
+            r[1] = 0xAA;
+            r[16..18].copy_from_slice(&0x3C00u16.to_le_bytes()); // f16 1.0
+            hot_rows.extend_from_slice(&r);
+        }
+        let mut cb = vec![0i8; 2048];
+        for j in 0..128 {
+            cb[j] = ((j % 5) as i8) - 2;
+        }
+        let cold_vq1b = vec![0x00u8; n_rows as usize];
+
+        for has_vq1b in [0u64, 1u64] {
+            let cb_len: u32 = if has_vq1b != 0 { 2048 } else { 0 };
+            let mut buf = Vec::new();
+            let mut hdr = [0u8; 64];
+            hdr[0..4].copy_from_slice(b"UORP");
+            hdr[4..8].copy_from_slice(&3u32.to_le_bytes());
+            hdr[8..12].copy_from_slice(&128u32.to_le_bytes());
+            hdr[12..16].copy_from_slice(&18u32.to_le_bytes());
+            hdr[16..24].copy_from_slice(&n_rows.to_le_bytes());
+            hdr[24..28].copy_from_slice(&KIND_PLE_HYBRID_SIGN1.to_le_bytes());
+            hdr[28..32].copy_from_slice(&(0x3C00u32).to_le_bytes());
+            hdr[32..36].copy_from_slice(&cb_len.to_le_bytes());
+            hdr[36..44].copy_from_slice(&(hot_ids.len() as u64).to_le_bytes());
+            hdr[44..52].copy_from_slice(&has_vq1b.to_le_bytes());
+            buf.extend_from_slice(&hdr);
+            if has_vq1b != 0 {
+                for &v in &cb { buf.push(v as u8); }
+            }
+            for &w in &bitmap { buf.extend_from_slice(&w.to_le_bytes()); }
+            for &p in &rank_prefix { buf.extend_from_slice(&p.to_le_bytes()); }
+            buf.extend_from_slice(&hot_rows);
+            if has_vq1b != 0 { buf.extend_from_slice(&cold_vq1b); }
+
+            let tmp = std::env::temp_dir().join(format!("uorq40_ple_hyb_test_{}.bin", has_vq1b));
+            std::fs::write(&tmp, &buf).unwrap();
+            let rd = PleShardReader::open(&tmp).unwrap();
+            let mut got = vec![0i32; 128];
+            let mut exp = vec![0i32; 128];
+            for (rank, &ridx) in hot_ids.iter().enumerate() {
+                rd.read_row_q16(ridx, &mut got).unwrap();
+                decode_ple_row_18b_q16(&hot_rows[rank * 18..(rank + 1) * 18], &mut exp);
+                assert_eq!(got, exp, "hot mismatch r={}", ridx);
+            }
+            rd.read_row_q16(512, &mut got).unwrap();
+            if has_vq1b != 0 {
+                decode_ple_vq1b_row_q16(&[0x00], &cb, 0x3C00, &mut exp);
+                assert_eq!(got, exp, "cold vq1b mismatch");
+            } else {
+                assert!(got.iter().all(|&v| v == 0), "cold zero mismatch");
+            }
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 }

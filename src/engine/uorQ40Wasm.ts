@@ -503,6 +503,44 @@ export function scaleI64F16ToQ16(val: bigint, bits: number): number {
   return clampI32Big(q16);
 }
 
+export const KIND_PLE_HYBRID_SIGN1 = 19;
+
+function popcnt32(v: number): number {
+  let x = v >>> 0;
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+/** Exact O(1) popcnt-rank decoder for `KIND_PLE_HYBRID_SIGN1 = 19` (`UORP` v3). Zero float. */
+export function decodePleHybridSign1RowQ16(
+  rowIdx: number,
+  bitmap: Uint32Array,
+  rankPrefix: Uint32Array,
+  hotSign1: Uint8Array,
+  coldVq1b: Uint8Array | null,
+  cbI8: Int8Array | null,
+  scaleF16: number,
+  outQ16: Int32Array,
+): void {
+  const w32 = rowIdx >>> 5;
+  const bit = rowIdx & 31;
+  if (((bitmap[w32] >>> bit) & 1) !== 0) {
+    const blk = w32 >>> 4; // 16 x u32 = 8 x u64 = 512 bits
+    let rank = rankPrefix[blk] >>> 0;
+    const startW = blk << 4;
+    for (let i = startW; i < w32; i++) rank += popcnt32(bitmap[i]);
+    const mask = bit === 0 ? 0 : ((1 << bit) - 1) >>> 0;
+    rank += popcnt32(bitmap[w32] & mask);
+    const off = rank * 18;
+    decodePleRow18BQ16(hotSign1.subarray(off, off + 18), outQ16);
+  } else if (coldVq1b && cbI8) {
+    decodePleVq1bRowQ16(coldVq1b.subarray(rowIdx, rowIdx + 1), cbI8, scaleF16, outQ16);
+  } else {
+    outQ16.fill(0);
+  }
+}
+
 /** Decode `PLE_VQ1B` (1 B/row, 128-dim K=16 x sym16) to exact Q16 `i32`. */
 export function decodePleVq1bRowQ16(raw: Uint8Array, cbI8: Int8Array, scaleF16: number, outQ16: Int32Array): void {
   const n = Math.min(outQ16.length, 128);

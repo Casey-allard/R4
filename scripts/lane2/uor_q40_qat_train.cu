@@ -36,6 +36,7 @@
 #include <stdexcept>
 #include <string>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 #define CK(call) do { cudaError_t _err = (call); if (_err != cudaSuccess) { \
@@ -57,6 +58,7 @@ static constexpr uint32_t KIND_HYBRID_INT4_E8_RAW = 14;
 static constexpr uint32_t KIND_HYBRID_INT4_E8 = 15;
 static constexpr uint32_t KIND_E8_240_G512 = 17;
 static constexpr uint32_t KIND_PLE_VQ1B = 18;
+static constexpr uint32_t KIND_PLE_HYBRID_SIGN1 = 19;
 
 static constexpr int N_LAYER = 40;
 static constexpr int D_MODEL = 2048;
@@ -405,7 +407,8 @@ __global__ void k_clamp(float* x, int n, float lo, float hi) {
 }
 
 __global__ void k_adamw(float* w, float* m, float* v, const float* g, int n,
-                        float lr, float wd, float bc1, float bc2, float gscale, float lo, float hi, int do_clamp) {
+                        float lr, float wd, float bc1, float bc2, float gscale, float lo, float hi, int do_clamp,
+                        const float* w0, float w0_const, float anchor_wd) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     float gi = g[i] * gscale;
@@ -414,6 +417,10 @@ __global__ void k_adamw(float* w, float* m, float* v, const float* g, int n,
     float vi = 0.999f * v[i] + 0.001f * gi * gi;
     m[i] = mi; v[i] = vi;
     float nw = w[i] * (1.0f - lr * wd) - lr * (mi / bc1) / (sqrtf(vi / bc2) + 1e-8f);
+    if (anchor_wd > 0.0f) {
+        float ref = w0 ? w0[i] : w0_const;
+        nw -= lr * anchor_wd * (w[i] - ref);
+    }
     if (do_clamp) nw = fmaxf(lo, fminf(hi, nw));
     w[i] = nw;
 }
@@ -2024,10 +2031,17 @@ struct QatModel {
     uint8_t *d_emb_bytes = nullptr, *d_out_bytes = nullptr;
     __half* d_out_f16 = nullptr; // cached decoded output.weight [VOCAB, D_MODEL] in VRAM (0.95 GB)
 
-    // PLE_VQ1B (CPU host table — 160 MB, fast lookup of 16 rows/tok!)
+    // PLE_VQ1B or PLE_HYBRID_SIGN1 (CPU host table — fast O(1) rank lookup of 16 rows/tok!)
+    uint32_t ple_kind = KIND_PLE_VQ1B;
+    uint64_t ple_n_rows = 0, ple_n_hot = 0;
+    bool ple_has_vq1b = true;
     std::vector<int8_t> ple_cb_i8;
     float ple_scale_f32 = 0.0f;
     std::vector<uint8_t> ple_rows;
+    std::vector<uint64_t> ple_bitmap;
+    std::vector<uint32_t> ple_rank_prefix;
+    std::vector<uint8_t> ple_hot_18b;
+    std::string src_model_dir;
 
     // MoE packed shards (3.70 GB VRAM) + trainable scale multipliers
     MoeLayerInfo moe[N_LAYER];
@@ -2042,7 +2056,7 @@ struct QatModel {
     std::map<std::string, __half*> frozen_w;
     std::map<std::string, float*> frozen_f32;
     // Trainable FP32 weights + AdamW buffers
-    struct Param { std::string nm; int n_out, k; int is_mat; float *w, *m, *v, *g; float *w_qat; };
+    struct Param { std::string nm; int n_out, k; int is_mat; float *w, *w0, *m, *v, *g; float *w_qat; };
     std::vector<Param> params;
     std::map<std::string, size_t> pidx;
 
@@ -2056,9 +2070,10 @@ struct QatModel {
     }
 
     void add_param(const std::string& nm, const std::vector<float>& h_w, int n_out, int k, int is_mat) {
-        Param p{nm, n_out, k, is_mat, nullptr, nullptr, nullptr, nullptr, nullptr};
+        Param p{nm, n_out, k, is_mat, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
         size_t n = h_w.size();
         CK(cudaMalloc(&p.w, n * 4)); CK(cudaMemcpy(p.w, h_w.data(), n * 4, cudaMemcpyHostToDevice));
+        CK(cudaMalloc(&p.w0, n * 4)); CK(cudaMemcpy(p.w0, h_w.data(), n * 4, cudaMemcpyHostToDevice));
         CK(cudaMalloc(&p.m, n * 4)); CK(cudaMemset(p.m, 0, n * 4));
         CK(cudaMalloc(&p.v, n * 4)); CK(cudaMemset(p.v, 0, n * 4));
         CK(cudaMalloc(&p.g, n * 4)); CK(cudaMemset(p.g, 0, n * 4));
@@ -2080,8 +2095,8 @@ struct QatModel {
     __half* F(const std::string& nm) { return frozen_w.at(nm); }
     float* F32(const std::string& nm) { return frozen_f32.at(nm); }
 
-    void load(const std::string& model_dir, const std::string& s3_za_path = "") {
-        (void)s3_za_path;
+    void load(const std::string& model_dir, bool unfreeze_qsa_o = false) {
+        src_model_dir = model_dir;
         CB(cublasCreate(&cub));
         // Upload constants
         int8_t e8[256][8]; build_e8_i8(e8);
@@ -2131,18 +2146,50 @@ struct QatModel {
         CK(cudaDeviceSynchronize());
         cudaFree(d_out_bytes); d_out_bytes = nullptr;
 
-        // Load PLE_VQ1B on CPU host RAM (160 MB)
+        // Load PLE_HYBRID_SIGN1 (preferred) or PLE_VQ1B on CPU host RAM
         {
-            std::ifstream ifs(model_dir + "/uorq40_ple_vq1b.bin", std::ios::binary);
-            if (!ifs) throw std::runtime_error("missing uorq40_ple_vq1b.bin");
-            uint8_t hdr[64]; ifs.read(reinterpret_cast<char*>(hdr), 64);
-            uint32_t kind = 0, sc_u = 0, cb_len = 0; uint64_t nrows = 0;
-            std::memcpy(&nrows, hdr + 16, 8); std::memcpy(&kind, hdr + 24, 4);
-            std::memcpy(&sc_u, hdr + 28, 4); std::memcpy(&cb_len, hdr + 32, 4);
-            if (kind != KIND_PLE_VQ1B) throw std::runtime_error("expected PLE_VQ1B");
-            ple_scale_f32 = decode_f16_pos(uint16_t(sc_u));
-            ple_cb_i8.resize(cb_len); ifs.read(reinterpret_cast<char*>(ple_cb_i8.data()), cb_len);
-            ple_rows.resize(nrows); ifs.read(reinterpret_cast<char*>(ple_rows.data()), nrows);
+            std::ifstream hfs(model_dir + "/uorq40_ple_hybrid.bin", std::ios::binary);
+            if (hfs) {
+                uint8_t hdr[64]; hfs.read(reinterpret_cast<char*>(hdr), 64);
+                uint32_t kind = 0, sc_u = 0, cb_len = 0; uint64_t nrows = 0, nhot = 0, hvq = 0;
+                std::memcpy(&nrows, hdr + 16, 8); std::memcpy(&kind, hdr + 24, 4);
+                std::memcpy(&sc_u, hdr + 28, 4); std::memcpy(&cb_len, hdr + 32, 4);
+                std::memcpy(&nhot, hdr + 36, 8); std::memcpy(&hvq, hdr + 44, 8);
+                if (kind != KIND_PLE_HYBRID_SIGN1) throw std::runtime_error("expected PLE_HYBRID_SIGN1");
+                ple_kind = KIND_PLE_HYBRID_SIGN1;
+                ple_n_rows = nrows; ple_n_hot = nhot; ple_has_vq1b = (hvq != 0);
+                ple_scale_f32 = decode_f16_pos(uint16_t(sc_u));
+                ple_cb_i8.resize(cb_len);
+                if (cb_len > 0) hfs.read(reinterpret_cast<char*>(ple_cb_i8.data()), cb_len);
+                uint64_t n_words = (nrows + 63) / 64;
+                uint64_t n_blocks = (n_words + 7) / 8;
+                ple_bitmap.resize(n_words);
+                hfs.read(reinterpret_cast<char*>(ple_bitmap.data()), n_words * 8);
+                ple_rank_prefix.resize(n_blocks);
+                hfs.read(reinterpret_cast<char*>(ple_rank_prefix.data()), n_blocks * 4);
+                ple_hot_18b.resize(nhot * 18ULL);
+                if (nhot > 0) hfs.read(reinterpret_cast<char*>(ple_hot_18b.data()), nhot * 18ULL);
+                if (ple_has_vq1b) {
+                    ple_rows.resize(nrows);
+                    hfs.read(reinterpret_cast<char*>(ple_rows.data()), nrows);
+                }
+                if (!hfs) throw std::runtime_error("truncated uorq40_ple_hybrid.bin");
+                printf("[qat] loaded PLE_HYBRID_SIGN1 n_rows=%llu n_hot=%llu has_vq1b=%d\n",
+                       (unsigned long long)ple_n_rows, (unsigned long long)ple_n_hot, int(ple_has_vq1b));
+            } else {
+                std::ifstream ifs(model_dir + "/uorq40_ple_vq1b.bin", std::ios::binary);
+                if (!ifs) throw std::runtime_error("missing uorq40_ple_hybrid.bin and uorq40_ple_vq1b.bin");
+                uint8_t hdr[64]; ifs.read(reinterpret_cast<char*>(hdr), 64);
+                uint32_t kind = 0, sc_u = 0, cb_len = 0; uint64_t nrows = 0;
+                std::memcpy(&nrows, hdr + 16, 8); std::memcpy(&kind, hdr + 24, 4);
+                std::memcpy(&sc_u, hdr + 28, 4); std::memcpy(&cb_len, hdr + 32, 4);
+                if (kind != KIND_PLE_VQ1B) throw std::runtime_error("expected PLE_VQ1B");
+                ple_kind = KIND_PLE_VQ1B;
+                ple_n_rows = nrows; ple_has_vq1b = true;
+                ple_scale_f32 = decode_f16_pos(uint16_t(sc_u));
+                ple_cb_i8.resize(cb_len); ifs.read(reinterpret_cast<char*>(ple_cb_i8.data()), cb_len);
+                ple_rows.resize(nrows); ifs.read(reinterpret_cast<char*>(ple_rows.data()), nrows);
+            }
         }
 
         // Load 40 MoE packed shards to GPU VRAM
@@ -2192,7 +2239,8 @@ struct QatModel {
                 || nm.find("ple_value.weight") != std::string::npos
                 || nm.find("ffn_gate_inp.weight") != std::string::npos
                 || nm == "output_hc_down.weight"
-                || nm == "output_hc_up.weight";
+                || nm == "output_hc_up.weight"
+                || (unfreeze_qsa_o && nm.find("attn_output.weight") != std::string::npos);
         };
         auto is_trainable_1d = [&](const std::string& nm) {
             return nm.find("hc_ffn_norm.weight") != std::string::npos
@@ -2258,17 +2306,46 @@ struct QatModel {
                 for (int g = 0; g < PLE_PER_GRAM; ++g) {
                     int hi = base + g;
                     uint64_t row = (mixed % PLE_VOC[hi]) + PLE_OFF[hi];
-                    uint8_t code = ple_rows[row];
-                    int k = code >> 4, sym = code & 15;
-                    float sg = (sym & 1) ? -ple_scale_f32 : ple_scale_f32;
-                    bool rev = (sym & 2) != 0;
-                    int rot = (sym >> 2) & 3;
-                    const int8_t* cbp = ple_cb_i8.data() + k * 128;
                     float* dst = out_emb.data() + size_t(t) * PLE_EMB_DIM + hi * PLE_HD;
-                    for (int j = 0; j < PLE_HD; ++j) {
-                        int idx = rev ? (127 - j) : j;
-                        idx = (idx + rot * 32) & 127;
-                        dst[j] = sg * float(cbp[idx]);
+                    bool decoded_hot = false;
+                    if (ple_kind == KIND_PLE_HYBRID_SIGN1) {
+                        uint64_t w = row >> 6;
+                        uint32_t bit = uint32_t(row & 63ULL);
+                        if ((ple_bitmap[w] >> bit) & 1ULL) {
+                            uint64_t blk = w >> 3;
+                            uint64_t rank = uint64_t(ple_rank_prefix[blk]);
+                            for (uint64_t i = (blk << 3); i < w; ++i) {
+                                rank += uint64_t(__builtin_popcountll(ple_bitmap[i]));
+                            }
+                            uint64_t mask = (bit == 0) ? 0ULL : ((1ULL << bit) - 1ULL);
+                            rank += uint64_t(__builtin_popcountll(ple_bitmap[w] & mask));
+                            const uint8_t* raw = ple_hot_18b.data() + rank * 18ULL;
+                            uint64_t lo = 0, hi_b = 0; uint16_t su = 0;
+                            std::memcpy(&lo, raw, 8);
+                            std::memcpy(&hi_b, raw + 8, 8);
+                            std::memcpy(&su, raw + 16, 2);
+                            float sc = decode_f16_pos(su);
+                            for (int j = 0; j < 64; ++j) dst[j] = ((lo >> j) & 1ULL) ? sc : -sc;
+                            for (int j = 0; j < 64; ++j) dst[64 + j] = ((hi_b >> j) & 1ULL) ? sc : -sc;
+                            decoded_hot = true;
+                        }
+                    }
+                    if (!decoded_hot) {
+                        if (ple_has_vq1b) {
+                            uint8_t code = ple_rows[row];
+                            int k = code >> 4, sym = code & 15;
+                            float sg = (sym & 1) ? -ple_scale_f32 : ple_scale_f32;
+                            bool rev = (sym & 2) != 0;
+                            int rot = (sym >> 2) & 3;
+                            const int8_t* cbp = ple_cb_i8.data() + k * 128;
+                            for (int j = 0; j < PLE_HD; ++j) {
+                                int idx = rev ? (127 - j) : j;
+                                idx = (idx + rot * 32) & 127;
+                                dst[j] = sg * float(cbp[idx]);
+                            }
+                        } else {
+                            std::fill(dst, dst + PLE_HD, 0.0f);
+                        }
                     }
                 }
             }
@@ -2280,10 +2357,12 @@ struct QatModel {
         auto h_s256 = make_rademacher(256, FWHT_SEED);
         auto h_s512 = make_rademacher(512, FWHT_SEED);
         auto h_s2048 = make_rademacher(2048, FWHT_SEED);
+        auto h_s4096 = make_rademacher(4096, FWHT_SEED);
         auto h_s8192 = make_rademacher(8192, FWHT_SEED);
         auto cpu_sign = [&](int K) -> const float* {
             if (K == 256) return h_s256.data(); if (K == 512) return h_s512.data();
-            if (K == 2048) return h_s2048.data(); if (K == 8192) return h_s8192.data();
+            if (K == 2048) return h_s2048.data(); if (K == 4096) return h_s4096.data();
+            if (K == 8192) return h_s8192.data();
             return nullptr;
         };
         for (const auto& p : params) {
@@ -2336,7 +2415,25 @@ struct QatModel {
             std::ofstream ofs(fn, std::ios::binary);
             ofs.write(reinterpret_cast<const char*>(buf.data()), buf.size());
         }
-        printf("[qat] saved updated hot_core + 40 scale-calibrated MoE shards -> %s\n", out_dir.c_str());
+        // Auto-symlink unchanged shards so every checkpoint dir is immediately self-contained!
+        auto link_if_present = [&](const char* fname) {
+            std::string src = src_model_dir + "/" + fname;
+            struct stat st_b;
+            if (stat(src.c_str(), &st_b) != 0) return;
+            char* rp = realpath(src.c_str(), nullptr);
+            if (!rp) return;
+            std::string dst = out_dir + "/" + fname;
+            unlink(dst.c_str());
+            if (symlink(rp, dst.c_str()) != 0) {
+                fprintf(stderr, "[qat] WARNING: symlink %s -> %s failed\n", dst.c_str(), rp);
+            }
+            free(rp);
+        };
+        link_if_present("uorq40_vocab.bin");
+        link_if_present("uorq40_tokenizer.bin");
+        link_if_present("uorq40_ple_hybrid.bin");
+        link_if_present("uorq40_ple_vq1b.bin");
+        printf("[qat] saved updated hot_core + 40 scale-calibrated MoE shards (+symlinks) -> %s\n", out_dir.c_str());
     }
 };
 
@@ -2591,7 +2688,11 @@ static double run_seq_step(
             k_qsa_ratpoly16_fwd<<<T*N_HEAD, 128, S*3*4>>>(
                 d_qn, d_kn, d_vcur, d_gate, d_qi, d_qg, d_ki, d_kg,
                 M.P(p + "attn_s3_class.weight").w, d_ao, d_qu, d_qw, T, S, N_HEAD, N_HEAD_KV, HEAD_DIM);
-            gemm_f32_xf16(M.cub, d_ao, M.F(p + "attn_output.weight"), d_x16, d_bo, T, D_MODEL, N_HEAD*HEAD_DIM);
+            if (M.pidx.count(p + "attn_output.weight")) {
+                gemm_f32(M.cub, d_ao, get_w(p + "attn_output.weight"), d_bo, T, D_MODEL, N_HEAD*HEAD_DIM);
+            } else {
+                gemm_f32_xf16(M.cub, d_ao, M.F(p + "attn_output.weight"), d_x16, d_bo, T, D_MODEL, N_HEAD*HEAD_DIM);
+            }
         }
         k_hc_combine_fwd<<<(size_t(T)*HC_DIM+255)/256, 256>>>(d_res, d_bo, d_inj, T, D_MODEL, HC_MULT);
     };
@@ -2823,15 +2924,27 @@ static double run_seq_step(
             k_qsa_ratpoly16_fwd<<<T*N_HEAD, 128, S*3*4>>>(
                 d_qn, d_kn, d_vcur, d_gate, d_qi, d_qg, d_ki, d_kg,
                 M.P(p + "attn_s3_class.weight").w, d_ao, d_qu, d_qw, T, S, N_HEAD, N_HEAD_KV, HEAD_DIM);
-            gemm_f32_xf16(M.cub, d_ao, M.F(p + "attn_output.weight"), d_x16, d_bo, T, D_MODEL, N_HEAD*HEAD_DIM);
+            if (M.pidx.count(p + "attn_output.weight")) {
+                gemm_f32(M.cub, d_ao, get_w(p + "attn_output.weight"), d_bo, T, D_MODEL, N_HEAD*HEAD_DIM);
+            } else {
+                gemm_f32_xf16(M.cub, d_ao, M.F(p + "attn_output.weight"), d_x16, d_bo, T, D_MODEL, N_HEAD*HEAD_DIM);
+            }
             // Exact d_dbo from attention hc_combine_bwd using highway d_dres and attn d_inj
             CK(cudaMemset(d_dbo, 0, size_t(T) * D_MODEL * 4));
             k_hc_combine_bwd<<<T*HC_MULT, 256>>>(d_dres, d_bo, d_inj, d_dbo, d_dinj, T, D_MODEL, HC_MULT);
-            // Exact d_d_ao = d_dbo @ attn_output.weight
-            k_f32_to_f16<<<(size_t(T)*D_MODEL+255)/256, 256>>>(d_dbo, d_x16, size_t(T) * D_MODEL);
-            CB(cublasGemmEx(M.cub, CUBLAS_OP_N, CUBLAS_OP_N, N_HEAD*HEAD_DIM, T, D_MODEL,
-                            &one, M.F(p + "attn_output.weight"), CUDA_R_16F, N_HEAD*HEAD_DIM, d_x16, CUDA_R_16F, D_MODEL,
-                            &zero, d_d_ao, CUDA_R_32F, N_HEAD*HEAD_DIM, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+            // Exact d_d_ao = d_dbo @ attn_output.weight (+ p_ao.g when unfrozen)
+            if (M.pidx.count(p + "attn_output.weight")) {
+                auto& p_ao = M.P(p + "attn_output.weight");
+                CB(cublasSgemm(M.cub, CUBLAS_OP_N, CUBLAS_OP_T, N_HEAD*HEAD_DIM, D_MODEL, T,
+                               &one, d_ao, N_HEAD*HEAD_DIM, d_dbo, D_MODEL, &one, p_ao.g, N_HEAD*HEAD_DIM));
+                CB(cublasSgemm(M.cub, CUBLAS_OP_N, CUBLAS_OP_N, N_HEAD*HEAD_DIM, T, D_MODEL,
+                               &one, get_w(p + "attn_output.weight"), N_HEAD*HEAD_DIM, d_dbo, D_MODEL, &zero, d_d_ao, N_HEAD*HEAD_DIM));
+            } else {
+                k_f32_to_f16<<<(size_t(T)*D_MODEL+255)/256, 256>>>(d_dbo, d_x16, size_t(T) * D_MODEL);
+                CB(cublasGemmEx(M.cub, CUBLAS_OP_N, CUBLAS_OP_N, N_HEAD*HEAD_DIM, T, D_MODEL,
+                                &one, M.F(p + "attn_output.weight"), CUDA_R_16F, N_HEAD*HEAD_DIM, d_x16, CUDA_R_16F, D_MODEL,
+                                &zero, d_d_ao, CUDA_R_32F, N_HEAD*HEAD_DIM, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+            }
             k_qsa_ratpoly16_bwd<<<T*N_HEAD, 128, (HEAD_DIM+S)*4>>>(
                 d_d_ao, d_qn, d_kn, d_vcur, d_gate, d_qi, d_qg, d_ki, d_kg, d_qu, d_qw,
                 d_dgate, M.P(p + "attn_s3_class.weight").g, T, S, N_HEAD, N_HEAD_KV, HEAD_DIM);
@@ -2914,9 +3027,10 @@ int main(int argc, char** argv) {
 
     if (mode == "--train" && argc >= 6) {
         std::string model_dir = argv[2], kl_path = argv[3], s3_path = argv[4], out_dir = argv[5];
-        int max_steps = -1, batch_sz = 4;
-        float lr_scale = 5e-4f, lr_shexp = 1.5e-4f, lr_ple = 1.5e-4f, lr_router = 1.5e-4f, lr_norm = 3e-4f, lr_s3 = 3e-4f;
-        bool use_ste = true, save_mid = false;
+        int max_steps = -1, batch_sz = 4, save_every = 0;
+        float lr_scale = 5e-4f, lr_shexp = 1.5e-4f, lr_ple = 1.5e-4f, lr_router = 1.5e-4f, lr_norm = 3e-4f, lr_s3 = 3e-4f, lr_qsa = 5e-5f;
+        float w_kl = 1.0f, w_ce = 0.0f, anchor_wd = 0.0f;
+        bool use_ste = true, save_mid = false, unfreeze_qsa_o = false;
         for (int i = 6; i < argc; ++i) {
             std::string a = argv[i];
             if (a == "--steps" && i + 1 < argc) max_steps = std::atoi(argv[++i]);
@@ -2927,12 +3041,18 @@ int main(int argc, char** argv) {
             else if (a == "--lr-router" && i + 1 < argc) lr_router = std::strtof(argv[++i], nullptr);
             else if (a == "--lr-norm" && i + 1 < argc) lr_norm = std::strtof(argv[++i], nullptr);
             else if (a == "--lr-s3" && i + 1 < argc) lr_s3 = std::strtof(argv[++i], nullptr);
+            else if (a == "--lr-qsa" && i + 1 < argc) lr_qsa = std::strtof(argv[++i], nullptr);
+            else if (a == "--w-kl" && i + 1 < argc) w_kl = std::strtof(argv[++i], nullptr);
+            else if (a == "--w-ce" && i + 1 < argc) w_ce = std::strtof(argv[++i], nullptr);
+            else if (a == "--anchor-wd" && i + 1 < argc) anchor_wd = std::strtof(argv[++i], nullptr);
+            else if (a == "--save-every" && i + 1 < argc) save_every = std::max(0, std::atoi(argv[++i]));
+            else if (a == "--unfreeze-qsa-o") unfreeze_qsa_o = true;
             else if (a == "--no-ste") use_ste = false;
             else if (a == "--save-mid") save_mid = true;
         }
 
         load_2i_tables_from_bin(s3_path);
-        QatModel M; M.load(model_dir);
+        QatModel M; M.load(model_dir, unfreeze_qsa_o);
 
         // Open UORK v1 teacher cache
         std::ifstream kfs(kl_path, std::ios::binary);
@@ -2945,8 +3065,8 @@ int main(int argc, char** argv) {
         std::memcpy(&topk, hdr + 16, 4);
         int max_batches = int(n_seqs) / batch_sz;
         int total_steps = (max_steps > 0) ? std::min(max_steps, max_batches) : max_batches;
-        printf("[qat-train] n_seqs=%u seq_len=%u topk=%u batch=%d total_steps=%d ste=%d\n",
-               n_seqs, seq_len, topk, batch_sz, total_steps, use_ste ? 1 : 0);
+        printf("[qat-train] n_seqs=%u seq_len=%u topk=%u batch=%d total_steps=%d ste=%d w_kl=%.3f w_ce=%.3f anchor_wd=%.2e unfreeze_qsa_o=%d save_every=%d\n",
+               n_seqs, seq_len, topk, batch_sz, total_steps, use_ste ? 1 : 0, w_kl, w_ce, anchor_wd, unfreeze_qsa_o ? 1 : 0, save_every);
 
         int n_pred_seq = int(seq_len) - 1;
         std::vector<int> toks(size_t(batch_sz) * seq_len);
@@ -2973,7 +3093,7 @@ int main(int argc, char** argv) {
 
             double ce = 0.0, kl = 0.0;
             double loss = run_seq_step(M, toks.data(), batch_sz, int(seq_len), tids.data(), tpr.data(), int(topk),
-                                       true, use_ste, 0.85f, 0.15f, &ce, &kl, nullptr, N_LAYER, st == 1);
+                                       true, use_ste, w_kl, w_ce, &ce, &kl, nullptr, N_LAYER, st == 1);
             if (!std::isfinite(loss) || !std::isfinite(ce)) {
                 fprintf(stderr, "[qat-train] ABORT NaN/Inf at step %d (ce=%g kl=%g)\n", st, ce, kl);
                 return 2;
@@ -2986,7 +3106,7 @@ int main(int argc, char** argv) {
             k_sum_sq<<<128, 256>>>(M.d_smul_g, int(M.total_scales), d_gn);
             double gn_moe = 0.0;
             if (st == 1) { CK(cudaMemcpy(&gn_moe, d_gn, sizeof(double), cudaMemcpyDeviceToHost)); }
-            double g_shexp = 0.0, g_router = 0.0, g_ple = 0.0, g_hcfn = 0.0, g_ohcn = 0.0, g_ohcm = 0.0, g_s3 = 0.0;
+            double g_shexp = 0.0, g_router = 0.0, g_ple = 0.0, g_hcfn = 0.0, g_ohcn = 0.0, g_ohcm = 0.0, g_s3 = 0.0, g_qsao = 0.0;
             for (auto& p : M.params) {
                 if (st == 1) {
                     double* d_tmp = nullptr; CK(cudaMalloc(&d_tmp, 8)); CK(cudaMemset(d_tmp, 0, 8));
@@ -3000,13 +3120,14 @@ int main(int argc, char** argv) {
                     else if (p.nm == "output_hc_norm.weight") g_ohcn += sq;
                     else if (p.nm == "output_hc_down.weight" || p.nm == "output_hc_up.weight") g_ohcm += sq;
                     else if (p.nm.find("attn_s3_class.weight") != std::string::npos) g_s3 += sq;
+                    else if (p.nm.find("attn_output.weight") != std::string::npos) g_qsao += sq;
                 }
                 k_sum_sq<<<32, 256>>>(p.g, p.n_out * p.k, d_gn);
             }
             if (st == 1) {
-                printf("[grad-groups step=1] moe_scale=%.4e shexp=%.4e router=%.4e ple=%.4e hc_ffn_norm=%.4e out_hc_norm=%.4e out_hc_mat=%.4e s3_class=%.4e\n",
+                printf("[grad-groups step=1] moe_scale=%.4e shexp=%.4e router=%.4e ple=%.4e hc_ffn_norm=%.4e out_hc_norm=%.4e out_hc_mat=%.4e s3_class=%.4e qsa_o=%.4e\n",
                        std::sqrt(gn_moe), std::sqrt(g_shexp), std::sqrt(g_router), std::sqrt(g_ple),
-                       std::sqrt(g_hcfn), std::sqrt(g_ohcn), std::sqrt(g_ohcm), std::sqrt(g_s3));
+                       std::sqrt(g_hcfn), std::sqrt(g_ohcn), std::sqrt(g_ohcm), std::sqrt(g_s3), std::sqrt(g_qsao));
                 fflush(stdout);
             }
             double gn2 = 0.0; CK(cudaMemcpy(&gn2, d_gn, sizeof(double), cudaMemcpyDeviceToHost));
@@ -3021,17 +3142,20 @@ int main(int argc, char** argv) {
 
             k_adamw<<<(int(M.total_scales) + 255) / 256, 256>>>(
                 M.d_smul, M.d_smul_m, M.d_smul_v, M.d_smul_g, int(M.total_scales),
-                lr_scale * mult, 0.0f, bc1, bc2, gscale, 0.25f, 4.0f, 1);
+                lr_scale * mult, 0.0f, bc1, bc2, gscale, 0.25f, 4.0f, 1,
+                nullptr, 1.0f, anchor_wd);
 
             for (auto& p : M.params) {
-                float lr = lr_norm;
+                float lr = lr_norm, awd = anchor_wd;
                 int do_clamp = 0; float lo = 0.0f, hi = 0.0f;
                 if (p.nm.find("_shexp.weight") != std::string::npos) lr = lr_shexp;
                 else if (p.nm.find("ple_") != std::string::npos) lr = lr_ple;
                 else if (p.nm.find("ffn_gate_inp.weight") != std::string::npos) lr = lr_router;
-                else if (p.nm.find("attn_s3_class.weight") != std::string::npos) { lr = lr_s3; do_clamp = 1; lo = -0.25f; hi = 0.25f; }
+                else if (p.nm.find("attn_output.weight") != std::string::npos) lr = lr_qsa;
+                else if (p.nm.find("attn_s3_class.weight") != std::string::npos) { lr = lr_s3; awd = 0.0f; do_clamp = 1; lo = -0.25f; hi = 0.25f; }
                 int n = p.n_out * p.k;
-                k_adamw<<<(n + 255) / 256, 256>>>(p.w, p.m, p.v, p.g, n, lr * mult, 0.0f, bc1, bc2, gscale, lo, hi, do_clamp);
+                k_adamw<<<(n + 255) / 256, 256>>>(p.w, p.m, p.v, p.g, n, lr * mult, 0.0f, bc1, bc2, gscale, lo, hi, do_clamp,
+                                                  p.w0, 0.0f, awd);
             }
             if (st == 1) {
                 CK(cudaDeviceSynchronize());
@@ -3047,6 +3171,12 @@ int main(int argc, char** argv) {
                        st, total_steps, tps, sum_ce / win, sum_kl / win, gn, mult, dt);
                 fflush(stdout);
                 sum_ce = 0.0; sum_kl = 0.0; win = 0;
+            }
+            if (save_every > 0 && st < total_steps && (st % save_every) == 0) {
+                std::string sdir = out_dir + "_step" + std::to_string(st);
+                printf("[qat-train] saving checkpoint at step %d/%d -> %s\n", st, total_steps, sdir.c_str());
+                fflush(stdout);
+                M.save_to(sdir);
             }
             if (save_mid && total_steps >= 2 && st == total_steps / 2) {
                 printf("[qat-train] saving mid-run checkpoint at step %d/%d -> %s_mid\n", st, total_steps, out_dir.c_str());

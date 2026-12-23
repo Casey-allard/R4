@@ -4,7 +4,10 @@ import {
   auditQ40WasmZeroFloat,
   buildQ40PopcntWasmBytes,
   createQ40WasmPopcntKernel,
+  decodePleHybridSign1RowQ16,
+  decodePleRow18BQ16,
   decodePleVq1bRowQ16,
+  KIND_PLE_HYBRID_SIGN1,
   dotBw164096G512Row,
   dotE8240G512Row,
   isqrtBigInt,
@@ -134,4 +137,46 @@ test("uorQ40Wasm supports E8_240_G512, BW16_4096_G512, and PLE_VQ1B exact intege
   decodePleVq1bRowQ16(new Uint8Array([0x00]), cb, 0x3c00, outPle); // f16 1.0
   assert.equal(outPle[0], 10 * Q16_ONE);
   assert.equal(outPle[1], -10 * Q16_ONE);
+});
+
+test("uorQ40Wasm KIND_PLE_HYBRID_SIGN1 matches exact popcnt-rank sign1, vq1b, and zero cold fallback", () => {
+  assert.equal(KIND_PLE_HYBRID_SIGN1, 19);
+  const nRows = 1200;
+  const nWords32 = Math.ceil(nRows / 32);
+  const nBlocks = Math.ceil(nWords32 / 16);
+  const bitmap = new Uint32Array(nWords32);
+  const hotIds = [0, 63, 64, 513, 1199];
+  for (const r of hotIds) bitmap[r >>> 5] |= 1 << (r & 31);
+  const rankPrefix = new Uint32Array(nBlocks);
+  let acc = 0;
+  const pop = (x: number) => x.toString(2).split("1").length - 1;
+  for (let b = 0; b < nBlocks; b++) {
+    rankPrefix[b] = acc;
+    for (let j = 0; j < 16; j++) {
+      const w = b * 16 + j;
+      if (w < nWords32) acc += pop(bitmap[w] >>> 0);
+    }
+  }
+  const hotRows = new Uint8Array(hotIds.length * 18);
+  for (let i = 0; i < hotIds.length; i++) {
+    hotRows[i * 18] = 0x10 + i * 7;
+    hotRows[i * 18 + 1] = 0xaa;
+    hotRows[i * 18 + 16] = 0x00;
+    hotRows[i * 18 + 17] = 0x3c;
+  }
+  const cb = new Int8Array(2048);
+  for (let j = 0; j < 128; j++) cb[j] = (j % 5) - 2;
+  const cold = new Uint8Array(nRows);
+  const got = new Int32Array(128);
+  const exp = new Int32Array(128);
+  for (let i = 0; i < hotIds.length; i++) {
+    decodePleHybridSign1RowQ16(hotIds[i], bitmap, rankPrefix, hotRows, cold, cb, 0x3c00, got);
+    decodePleRow18BQ16(hotRows.subarray(i * 18, i * 18 + 18), exp);
+    assert.deepEqual(got, exp);
+  }
+  decodePleHybridSign1RowQ16(512, bitmap, rankPrefix, hotRows, cold, cb, 0x3c00, got);
+  decodePleVq1bRowQ16(new Uint8Array([0x00]), cb, 0x3c00, exp);
+  assert.deepEqual(got, exp);
+  decodePleHybridSign1RowQ16(512, bitmap, rankPrefix, hotRows, null, null, 0, got);
+  assert.ok(got.every((v) => v === 0));
 });

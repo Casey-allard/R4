@@ -457,6 +457,7 @@ impl Q40CudaEngine {
         let (ple_disk, ple_mem) = match &model.ple {
             uor_r4_core::q40::forward::PleSource::Disk(rd) => {
                 let ple_path = match rd.kind {
+                    uor_r4_core::q40::format::KIND_PLE_HYBRID_SIGN1 => moe_dir.unwrap().join("uorq40_ple_hybrid.bin"),
                     uor_r4_core::q40::format::KIND_PLE_VQ1B => moe_dir.unwrap().join("uorq40_ple_vq1b.bin"),
                     uor_r4_core::q40::format::KIND_PLE_VQ4B => moe_dir.unwrap().join("uorq40_ple_vq4b.bin"),
                     uor_r4_core::q40::format::KIND_PLE_VQ6B => moe_dir.unwrap().join("uorq40_ple_vq6b.bin"),

@@ -30,6 +30,7 @@ pub const KIND_HYBRID_INT4_E8: u32 = 15;
 pub const KIND_PLE_VQ4B: u32 = 16;
 pub const KIND_E8_240_G512: u32 = 17;
 pub const KIND_PLE_VQ1B: u32 = 18;
+pub const KIND_PLE_HYBRID_SIGN1: u32 = 19;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScaleQ {
@@ -308,7 +309,7 @@ impl MoeShardReader {
     }
 }
 
-/// Streaming `pread` reader for `UORP` v1 (`18 B/row` sign1) or v2 (`6 B/row` / `8 B/row` VQ).
+/// Streaming `pread` reader for `UORP` v1 (`18 B/row` sign1), v2 (`VQ1B/4B/6B/8B`), or v3 (`PLE_HYBRID_SIGN1`).
 pub struct PleShardReader {
     file: File,
     pub version: u32,
@@ -319,6 +320,12 @@ pub struct PleShardReader {
     pub scale_f16: u16,
     pub data_offset: u64,
     pub codebook: Vec<i8>,
+    pub n_hot: u64,
+    pub has_vq1b: bool,
+    pub bitmap: Vec<u64>,
+    pub rank_prefix: Vec<u32>,
+    pub hot_offset: u64,
+    pub vq1b_offset: u64,
 }
 
 impl PleShardReader {
@@ -338,8 +345,49 @@ impl PleShardReader {
             let scale_f16 = u32::from_le_bytes(hdr[28..32].try_into().unwrap()) as u16;
             let cb_len = u32::from_le_bytes(hdr[32..36].try_into().unwrap()) as usize;
             let mut cb_u8 = vec![0u8; cb_len];
-            read_exact_at(&file, &mut cb_u8, 64)?;
+            if cb_len > 0 {
+                read_exact_at(&file, &mut cb_u8, 64)?;
+            }
             let codebook: Vec<i8> = cb_u8.into_iter().map(|b| b as i8).collect();
+            if kind == KIND_PLE_HYBRID_SIGN1 {
+                let n_hot = u64::from_le_bytes(hdr[36..44].try_into().unwrap());
+                let has_vq1b = u64::from_le_bytes(hdr[44..52].try_into().unwrap()) != 0;
+                let n_words = ((n_rows + 63) / 64) as usize;
+                let n_blocks = (n_words + 7) / 8;
+                let mut bm_bytes = vec![0u8; n_words * 8];
+                let bm_off = 64u64 + cb_len as u64;
+                read_exact_at(&file, &mut bm_bytes, bm_off)?;
+                let mut bitmap = Vec::with_capacity(n_words);
+                for c in bm_bytes.chunks_exact(8) {
+                    bitmap.push(u64::from_le_bytes(c.try_into().unwrap()));
+                }
+                let mut rp_bytes = vec![0u8; n_blocks * 4];
+                let rp_off = bm_off + (n_words as u64) * 8;
+                read_exact_at(&file, &mut rp_bytes, rp_off)?;
+                let mut rank_prefix = Vec::with_capacity(n_blocks);
+                for c in rp_bytes.chunks_exact(4) {
+                    rank_prefix.push(u32::from_le_bytes(c.try_into().unwrap()));
+                }
+                let hot_offset = rp_off + (n_blocks as u64) * 4;
+                let vq1b_offset = hot_offset + n_hot * 18u64;
+                return Ok(Self {
+                    file,
+                    version,
+                    kind,
+                    dim,
+                    row_bytes,
+                    n_rows,
+                    scale_f16,
+                    data_offset: hot_offset,
+                    codebook,
+                    n_hot,
+                    has_vq1b,
+                    bitmap,
+                    rank_prefix,
+                    hot_offset,
+                    vq1b_offset,
+                });
+            }
             return Ok(Self {
                 file,
                 version,
@@ -350,6 +398,12 @@ impl PleShardReader {
                 scale_f16,
                 data_offset: 64 + cb_len as u64,
                 codebook,
+                n_hot: 0,
+                has_vq1b: false,
+                bitmap: Vec::new(),
+                rank_prefix: Vec::new(),
+                hot_offset: 0,
+                vq1b_offset: 0,
             });
         }
         if dim != 128 || row_bytes != 18 {
@@ -368,12 +422,48 @@ impl PleShardReader {
             scale_f16: 0,
             data_offset: 64,
             codebook: Vec::new(),
+            n_hot: 0,
+            has_vq1b: false,
+            bitmap: Vec::new(),
+            rank_prefix: Vec::new(),
+            hot_offset: 0,
+            vq1b_offset: 0,
         })
+    }
+
+    #[inline]
+    pub fn lookup_hot_rank(&self, row_idx: u64) -> Option<u64> {
+        let w = (row_idx >> 6) as usize;
+        let bit = (row_idx & 63) as u32;
+        if ((self.bitmap[w] >> bit) & 1) == 0 {
+            return None;
+        }
+        let blk = w >> 3;
+        let mut rank = self.rank_prefix[blk] as u64;
+        for i in (blk << 3)..w {
+            rank += self.bitmap[i].count_ones() as u64;
+        }
+        let mask = if bit == 0 { 0u64 } else { (1u64 << bit) - 1 };
+        rank += (self.bitmap[w] & mask).count_ones() as u64;
+        Some(rank)
     }
 
     pub fn read_row_q16(&self, row_idx: u64, out_q16: &mut [i32]) -> io::Result<()> {
         debug_assert_eq!(out_q16.len(), 128);
         match self.kind {
+            KIND_PLE_HYBRID_SIGN1 => {
+                if let Some(rank) = self.lookup_hot_rank(row_idx) {
+                    let mut raw = [0u8; 18];
+                    read_exact_at(&self.file, &mut raw, self.hot_offset + rank * 18u64)?;
+                    decode_ple_row_18b_q16(&raw, out_q16);
+                } else if self.has_vq1b {
+                    let mut raw = [0u8; 1];
+                    read_exact_at(&self.file, &mut raw, self.vq1b_offset + row_idx)?;
+                    decode_ple_vq1b_row_q16(&raw, &self.codebook, self.scale_f16, out_q16);
+                } else {
+                    out_q16.fill(0);
+                }
+            }
             KIND_PLE_VQ1B => {
                 let mut raw = [0u8; 1];
                 read_exact_at(&self.file, &mut raw, self.data_offset + row_idx)?;
