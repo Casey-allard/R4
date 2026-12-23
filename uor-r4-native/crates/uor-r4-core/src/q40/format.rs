@@ -17,6 +17,19 @@ pub const KIND_INT4_BP_G64: u32 = 2;
 pub const KIND_INT4_BP_G64_RAW: u32 = 3;
 pub const KIND_TERNARY_BP_G256: u32 = 4;
 pub const KIND_PLE_SIGN1: u32 = 5;
+pub const KIND_INT4_BP_G256: u32 = 6;
+pub const KIND_INT3_BP_G256: u32 = 7;
+pub const KIND_E8_240_G256: u32 = 8;
+pub const KIND_UOR_ADDR_16D_K64_SYM16: u32 = 9;
+pub const KIND_PLE_VQ6B: u32 = 10;
+pub const KIND_PLE_VQ8B: u32 = 11;
+pub const KIND_E8_240_G256_RAW: u32 = 12;
+pub const KIND_BW16_4096_G512: u32 = 13;
+pub const KIND_HYBRID_INT4_E8_RAW: u32 = 14;
+pub const KIND_HYBRID_INT4_E8: u32 = 15;
+pub const KIND_PLE_VQ4B: u32 = 16;
+pub const KIND_E8_240_G512: u32 = 17;
+pub const KIND_PLE_VQ1B: u32 = 18;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScaleQ {
@@ -34,6 +47,40 @@ impl ScaleQ {
             pad: b[3],
         }
     }
+}
+
+/// Lossless pure-integer decode of positive IEEE-754 binary16 scale bits (`sign=0`) to `(mant, shift)`
+/// where exact value is `mant * 2^shift` (zero FP ops; matches CUDA & WASM SIMD128 bit-for-bit).
+#[inline]
+pub fn decode_f16_to_mant_shift(bits: u16) -> (u16, i32) {
+    let exp = ((bits >> 10) & 0x1F) as i32;
+    let mant = bits & 0x03FF;
+    if exp == 0 && mant == 0 {
+        (0, 0)
+    } else if exp == 0 {
+        (mant, -24)
+    } else if exp == 31 {
+        (2047, 5)
+    } else {
+        (1024 + mant, exp - 25)
+    }
+}
+
+/// Apply `(val * mant) * 2^shift` returning clamped Q16 `i32` (exact integer rounding toward -inf).
+#[inline]
+pub fn scale_i64_f16_to_q16(val: i64, bits: u16) -> i32 {
+    let (mant, shift) = decode_f16_to_mant_shift(bits);
+    if mant == 0 {
+        return 0;
+    }
+    let prod = (val as i128) * (mant as i128);
+    let sh = shift + 16;
+    let q16 = if sh >= 0 {
+        prod << sh.min(60)
+    } else {
+        prod >> (-sh).min(120)
+    };
+    q16.clamp(i32::MIN as i128, i32::MAX as i128) as i32
 }
 
 /// Pure-integer decode of positive IEEE-754 binary16 scale bits (`sign=0`) to Q16 `i32`.
@@ -179,17 +226,22 @@ impl UorqFile {
     }
 }
 
-/// Streaming reader for `uorq40_moe_L{il}.bin` (`UORM`).
+/// Streaming reader for `uorq40_moe_L{il}.bin` (`UORM` v1 ternary or v2 `UOR-ADDR` 16d K=64 sym16).
 pub struct MoeShardReader {
     file: File,
+    pub version: u32,
+    pub kind: u32,
     pub layer: u32,
     pub n_experts: u32,
     pub d_model: u32,
     pub ffn_inter: u32,
+    pub data_offset: u64,
     pub exp_bytes: u64,
     pub gate_bytes: usize,
     pub up_bytes: usize,
     pub down_bytes: usize,
+    /// For v2 `UOR_ADDR_16D_K64_SYM16`: 3 x 1024-byte `i8` codebooks (`[gate, up, down]`).
+    pub codebooks: Vec<i8>,
 }
 
 impl MoeShardReader {
@@ -200,14 +252,32 @@ impl MoeShardReader {
         if &hdr[0..4] != b"UORM" {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "bad UORM magic"));
         }
+        let version = u32::from_le_bytes(hdr[4..8].try_into().unwrap());
         let layer = u32::from_le_bytes(hdr[8..12].try_into().unwrap());
         let n_experts = u32::from_le_bytes(hdr[12..16].try_into().unwrap());
         let d_model = u32::from_le_bytes(hdr[16..20].try_into().unwrap());
         let ffn_inter = u32::from_le_bytes(hdr[20..24].try_into().unwrap());
         let exp_bytes = u64::from_le_bytes(hdr[24..32].try_into().unwrap());
-        let gate_bytes = (ffn_inter as usize) * ((d_model as usize) / 256) * 68;
+        let kind = if version >= 2 {
+            u32::from_le_bytes(hdr[32..36].try_into().unwrap())
+        } else {
+            KIND_TERNARY_BP_G256
+        };
+        let (g_bytes_per_grp, w_per_grp, data_offset, codebooks) = if kind == KIND_UOR_ADDR_16D_K64_SYM16 {
+            let mut cb_u8 = vec![0u8; 3 * 1024];
+            read_exact_at(&file, &mut cb_u8, 64)?;
+            let cb_i8: Vec<i8> = cb_u8.into_iter().map(|b| b as i8).collect();
+            (22usize, 256usize, 64u64 + 3072u64, cb_i8)
+        } else if kind == KIND_BW16_4096_G512 {
+            (50usize, 512usize, 64u64, Vec::new())
+        } else if kind == KIND_E8_240_G512 {
+            (66usize, 512usize, 64u64, Vec::new())
+        } else {
+            (68usize, 256usize, 64u64, Vec::new())
+        };
+        let gate_bytes = (ffn_inter as usize) * ((d_model as usize) / w_per_grp) * g_bytes_per_grp;
         let up_bytes = gate_bytes;
-        let down_bytes = (d_model as usize) * ((ffn_inter as usize) / 256) * 68;
+        let down_bytes = (d_model as usize) * ((ffn_inter as usize) / w_per_grp) * g_bytes_per_grp;
         if (gate_bytes + up_bytes + down_bytes) as u64 != exp_bytes {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -216,30 +286,39 @@ impl MoeShardReader {
         }
         Ok(Self {
             file,
+            version,
+            kind,
             layer,
             n_experts,
             d_model,
             ffn_inter,
+            data_offset,
             exp_bytes,
             gate_bytes,
             up_bytes,
             down_bytes,
+            codebooks,
         })
     }
 
     pub fn read_expert(&self, expert_id: usize, buf: &mut [u8]) -> io::Result<()> {
         debug_assert_eq!(buf.len(), self.exp_bytes as usize);
-        let off = 64u64 + (expert_id as u64) * self.exp_bytes;
+        let off = self.data_offset + (expert_id as u64) * self.exp_bytes;
         read_exact_at(&self.file, buf, off)
     }
 }
 
-/// Streaming `pread` reader for `uorq40_ple_sign1.bin` (`UORP`, 18 B/row).
+/// Streaming `pread` reader for `UORP` v1 (`18 B/row` sign1) or v2 (`6 B/row` / `8 B/row` VQ).
 pub struct PleShardReader {
     file: File,
+    pub version: u32,
+    pub kind: u32,
     pub dim: u32,
     pub row_bytes: u32,
     pub n_rows: u64,
+    pub scale_f16: u16,
+    pub data_offset: u64,
+    pub codebook: Vec<i8>,
 }
 
 impl PleShardReader {
@@ -250,9 +329,29 @@ impl PleShardReader {
         if &hdr[0..4] != b"UORP" {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "bad UORP magic"));
         }
+        let version = u32::from_le_bytes(hdr[4..8].try_into().unwrap());
         let dim = u32::from_le_bytes(hdr[8..12].try_into().unwrap());
         let row_bytes = u32::from_le_bytes(hdr[12..16].try_into().unwrap());
         let n_rows = u64::from_le_bytes(hdr[16..24].try_into().unwrap());
+        if version >= 2 {
+            let kind = u32::from_le_bytes(hdr[24..28].try_into().unwrap());
+            let scale_f16 = u32::from_le_bytes(hdr[28..32].try_into().unwrap()) as u16;
+            let cb_len = u32::from_le_bytes(hdr[32..36].try_into().unwrap()) as usize;
+            let mut cb_u8 = vec![0u8; cb_len];
+            read_exact_at(&file, &mut cb_u8, 64)?;
+            let codebook: Vec<i8> = cb_u8.into_iter().map(|b| b as i8).collect();
+            return Ok(Self {
+                file,
+                version,
+                kind,
+                dim,
+                row_bytes,
+                n_rows,
+                scale_f16,
+                data_offset: 64 + cb_len as u64,
+                codebook,
+            });
+        }
         if dim != 128 || row_bytes != 18 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -261,18 +360,135 @@ impl PleShardReader {
         }
         Ok(Self {
             file,
+            version,
+            kind: KIND_PLE_SIGN1,
             dim,
             row_bytes,
             n_rows,
+            scale_f16: 0,
+            data_offset: 64,
+            codebook: Vec::new(),
         })
     }
 
     pub fn read_row_q16(&self, row_idx: u64, out_q16: &mut [i32]) -> io::Result<()> {
         debug_assert_eq!(out_q16.len(), 128);
-        let mut raw = [0u8; 18];
-        read_exact_at(&self.file, &mut raw, 64u64 + row_idx * 18u64)?;
-        decode_ple_row_18b_q16(&raw, out_q16);
+        match self.kind {
+            KIND_PLE_VQ1B => {
+                let mut raw = [0u8; 1];
+                read_exact_at(&self.file, &mut raw, self.data_offset + row_idx)?;
+                decode_ple_vq1b_row_q16(&raw, &self.codebook, self.scale_f16, out_q16);
+            }
+            KIND_PLE_VQ4B => {
+                let mut raw = [0u8; 4];
+                read_exact_at(&self.file, &mut raw, self.data_offset + row_idx * 4u64)?;
+                decode_ple_vq4b_row_q16(&raw, &self.codebook, self.scale_f16, out_q16);
+            }
+            KIND_PLE_VQ6B => {
+                let mut raw = [0u8; 6];
+                read_exact_at(&self.file, &mut raw, self.data_offset + row_idx * 6u64)?;
+                decode_ple_vq6b_row_q16(&raw, &self.codebook, self.scale_f16, out_q16);
+            }
+            KIND_PLE_VQ8B => {
+                let mut raw = [0u8; 8];
+                read_exact_at(&self.file, &mut raw, self.data_offset + row_idx * 8u64)?;
+                decode_ple_vq8b_row_q16(&raw, &self.codebook, self.scale_f16, out_q16);
+            }
+            _ => {
+                let mut raw = [0u8; 18];
+                read_exact_at(&self.file, &mut raw, self.data_offset + row_idx * 18u64)?;
+                decode_ple_row_18b_q16(&raw, out_q16);
+            }
+        }
         Ok(())
+    }
+}
+
+#[inline]
+pub fn decode_ple_vq1b_row_q16(raw: &[u8], cb_i8: &[i8], scale_f16: u16, out_q16: &mut [i32]) {
+    let n = out_q16.len().min(128);
+    let code = raw[0] as usize;
+    let k = code >> 4;
+    let sym = code & 15;
+    let sg: i64 = if (sym & 1) != 0 { -1 } else { 1 };
+    let rev = (sym & 2) != 0;
+    let rot = (sym >> 2) & 3;
+    let base_cb = k * 128;
+    for j in 0..n {
+        let idx = if rev { 127 - j } else { j };
+        let idx = (idx + rot * 32) & 127;
+        out_q16[j] = scale_i64_f16_to_q16(sg * (cb_i8[base_cb + idx] as i64), scale_f16);
+    }
+}
+
+#[inline]
+pub fn decode_ple_vq4b_row_q16(raw: &[u8], cb_i8: &[i8], scale_f16: u16, out_q16: &mut [i32]) {
+    let n = out_q16.len().min(128);
+    for b in 0..4 {
+        let code = raw[b] as usize;
+        let k = code >> 4;
+        let sym = code & 15;
+        let sg: i64 = if (sym & 1) != 0 { -1 } else { 1 };
+        let rev = (sym & 2) != 0;
+        let rot = (sym >> 2) & 3;
+        let base_cb = k * 32;
+        for j in 0..32 {
+            let dst = b * 32 + j;
+            if dst >= n {
+                break;
+            }
+            let idx = if rev { 31 - j } else { j };
+            let idx = (idx + rot * 8) & 31;
+            out_q16[dst] = scale_i64_f16_to_q16(sg * (cb_i8[base_cb + idx] as i64), scale_f16);
+        }
+    }
+}
+
+#[inline]
+pub fn decode_ple_vq6b_row_q16(raw: &[u8], cb_i8: &[i8], scale_f16: u16, out_q16: &mut [i32]) {
+    let unpack2 = |p: &[u8]| -> (usize, usize) {
+        let c0 = (p[0] as usize) | (((p[1] & 0x0F) as usize) << 8);
+        let c1 = (((p[1] >> 4) & 0x0F) as usize) | ((p[2] as usize) << 4);
+        (c0, c1)
+    };
+    let (c0, c1) = unpack2(&raw[0..3]);
+    let (c2, c3) = unpack2(&raw[3..6]);
+    let codes = [c0, c1, c2, c3];
+    let n = out_q16.len().min(128);
+    for b in 0..4 {
+        let code = codes[b];
+        let k = code >> 4;
+        let sym = code & 15;
+        let sg: i64 = if (sym & 1) != 0 { -1 } else { 1 };
+        let rev = (sym & 2) != 0;
+        let rot = (sym >> 2) & 3;
+        let base_cb = k * 32;
+        for j in 0..32 {
+            let dst = b * 32 + j;
+            if dst >= n {
+                break;
+            }
+            let idx = if rev { 31 - j } else { j };
+            let idx = (idx + rot * 8) & 31;
+            let cv = cb_i8[base_cb + idx] as i64;
+            out_q16[dst] = scale_i64_f16_to_q16(sg * cv, scale_f16);
+        }
+    }
+}
+
+#[inline]
+pub fn decode_ple_vq8b_row_q16(raw: &[u8], cb_i8: &[i8], scale_f16: u16, out_q16: &mut [i32]) {
+    let n = out_q16.len().min(128);
+    for b in 0..8 {
+        let k = raw[b] as usize;
+        let base_cb = k * 16;
+        for j in 0..16 {
+            let dst = b * 16 + j;
+            if dst >= n {
+                break;
+            }
+            out_q16[dst] = scale_i64_f16_to_q16(cb_i8[base_cb + j] as i64, scale_f16);
+        }
     }
 }
 

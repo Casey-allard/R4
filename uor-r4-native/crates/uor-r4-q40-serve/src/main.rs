@@ -7,9 +7,9 @@ mod cuda_rt;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::time::Instant;
-use uor_r4_core::q40::format::OracleRef;
+use uor_r4_core::q40::format::{OracleRef, UorqFile, KIND_Q16_VEC};
 use uor_r4_core::q40::forward::{Q40Model, Q40State, QsaMode};
-use uor_r4_core::q40::int_ops::{fnv1a_i32, Q40Luts};
+use uor_r4_core::q40::int_ops::{fnv1a_i32, splitmix64, Q40Luts};
 use uor_r4_core::q40::tokenizer::Q40Tokenizer;
 
 fn parse_arg(args: &[String], flag: &str) -> Option<String> {
@@ -138,6 +138,208 @@ fn load_val_seqs(data_path: &str, val_offset: u64, n_eval: usize, seq_len: usize
     Ok(seqs)
 }
 
+#[cfg(feature = "cuda")]
+#[inline]
+fn f32_to_f16_bits(v: f32) -> u16 {
+    let f = v.to_bits();
+    let sign = ((f >> 16) & 0x8000) as u16;
+    let exp = ((f >> 23) & 0xFF) as i32 - 127 + 15;
+    let mant = f & 0x7FFFFF;
+    if exp <= 0 {
+        if exp < -10 {
+            return sign;
+        }
+        let m = (mant | 0x800000) >> (1 - exp);
+        sign | (((m + 0x1000) >> 13) as u16)
+    } else if exp >= 31 {
+        sign | 0x7BFF
+    } else {
+        let mut m10 = (mant + 0x1000) >> 13;
+        let mut e = exp;
+        if m10 >= 1024 {
+            m10 = 0;
+            e += 1;
+            if e >= 31 {
+                return sign | 0x7BFF;
+            }
+        }
+        sign | ((e as u16) << 10) | (m10 as u16)
+    }
+}
+
+#[cfg(feature = "cuda")]
+fn load_disjoint_train_seqs(data_path: &str, max_tok: usize, seq_len: usize) -> io::Result<Vec<Vec<i32>>> {
+    const VAL_OFFSET_LIMIT: u64 = 654_250_223;
+    let bytes = std::fs::read(data_path)?;
+    let total_tok = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+    let stride = 12_000_000u64; // spread across magicoder / opencode / chat / prose strictly < 600M
+    let mut seqs = Vec::new();
+    let mut collected = 0usize;
+    let mut chunk_idx = 0u64;
+    while collected < max_tok {
+        let base_off = chunk_idx * stride + 1024;
+        assert!(base_off + (seq_len as u64) * 4 < VAL_OFFSET_LIMIT && base_off + (seq_len as u64) * 4 < total_tok,
+                "train offset violated disjoint val boundary!");
+        let start = 64 + (base_off as usize) * 2;
+        let take = (seq_len * 4).min((VAL_OFFSET_LIMIT - base_off) as usize);
+        let mut s = Vec::new();
+        let mut p = 0usize;
+        while p < take && u16::from_le_bytes([bytes[start + p * 2], bytes[start + p * 2 + 1]]) >= 32764 {
+            p += 1;
+        }
+        while p < take && s.len() < seq_len {
+            let tok = u16::from_le_bytes([bytes[start + p * 2], bytes[start + p * 2 + 1]]);
+            if tok >= 32764 {
+                break;
+            }
+            s.push(tok as i32);
+            p += 1;
+        }
+        if s.len() >= 64 {
+            let keep = s.len().min(max_tok - collected);
+            s.truncate(keep);
+            collected += s.len();
+            seqs.push(s);
+        }
+        chunk_idx += 1;
+    }
+    Ok(seqs)
+}
+
+#[cfg(feature = "cuda")]
+struct HealTapBuf {
+    is_teacher: bool,
+    tok_g: usize,
+    seq_start: usize,
+    pos: usize,
+    max_seq: usize,
+    _n_tok: usize,
+    t_ffn: Vec<Vec<u16>>,
+    t_moe: Vec<Vec<u16>>,
+    s_cur: Vec<Vec<u16>>,
+    s_moe: Vec<Vec<u16>>,
+    // Per QSA slot (0..10 for layers 3,7,...,39)
+    qsa_to: Vec<Vec<f32>>,
+    qsa_bd: Vec<Vec<f32>>,
+    qsa_qi: Vec<Vec<u8>>,
+    qsa_qg: Vec<Vec<f32>>,
+    qsa_ki: Vec<Vec<u8>>,
+    qsa_kg: Vec<Vec<f32>>,
+    qsa_vv: Vec<Vec<f32>>,
+    qsa_gs: Vec<Vec<f32>>,
+    cur_qn_q16: Vec<Vec<i32>>, // per QSA slot scratch
+    cur_kn_seq: Vec<Vec<Vec<i32>>>, // per QSA slot [t][512]
+    hopf_cb: uor_r4_core::weight_codes::Hopf2ICodebook,
+    luts: Q40Luts,
+}
+
+#[cfg(feature = "cuda")]
+extern "C" fn heal_tap_callback(il: i32, kind: i32, d_ptr: *const i32, n: i32, user: *mut std::ffi::c_void) {
+    let st = unsafe { &mut *(user as *mut HealTapBuf) };
+    let lu = il as usize;
+    let mut h = vec![0i32; n as usize];
+    cuda_rt::Q40CudaEngine::copy_d2h_i32(d_ptr, &mut h);
+    let tok_g = st.tok_g;
+    if st.is_teacher {
+        if kind == 7 {
+            let dst = &mut st.t_moe[lu][tok_g * 2048..(tok_g + 1) * 2048];
+            for (o, &v) in dst.iter_mut().zip(h.iter()) {
+                *o = f32_to_f16_bits(v as f32 / 65536.0);
+            }
+        } else if kind == 8 {
+            let dst = &mut st.t_ffn[lu][tok_g * 2048..(tok_g + 1) * 2048];
+            for (o, &v) in dst.iter_mut().zip(h.iter()) {
+                *o = f32_to_f16_bits(v as f32 / 65536.0);
+            }
+        } else if kind == 1 && (il % 4 == 3) {
+            let qi = lu / 4;
+            let dst = &mut st.qsa_to[qi][tok_g * 4096..(tok_g + 1) * 4096];
+            for (o, &v) in dst.iter_mut().zip(h.iter()) {
+                *o = v as f32 / 65536.0;
+            }
+        }
+    } else {
+        if kind == 6 {
+            let dst = &mut st.s_cur[lu][tok_g * 2048..(tok_g + 1) * 2048];
+            for (o, &v) in dst.iter_mut().zip(h.iter()) {
+                *o = f32_to_f16_bits(v as f32 / 65536.0);
+            }
+        } else if kind == 7 {
+            let dst = &mut st.s_moe[lu][tok_g * 2048..(tok_g + 1) * 2048];
+            for (o, &v) in dst.iter_mut().zip(h.iter()) {
+                *o = f32_to_f16_bits(v as f32 / 65536.0);
+            }
+        } else if il % 4 == 3 {
+            let qi = lu / 4;
+            match kind {
+                2 => {
+                    // qsa_qn [16 * 256]
+                    st.cur_qn_q16[qi] = h.clone();
+                    for head in 0..16 {
+                        for b in 0..64 {
+                            let o = head * 256 + b * 4;
+                            let (id, gn) = uor_r4_core::q40::int_ops::quantize_nearest_2i_q16(
+                                &st.hopf_cb, &[h[o], h[o + 1], h[o + 2], h[o + 3]],
+                            );
+                            let idx = (tok_g * 16 + head) * 64 + b;
+                            st.qsa_qi[qi][idx] = id;
+                            st.qsa_qg[qi][idx] = gn as f32 / 65536.0;
+                        }
+                    }
+                }
+                3 => {
+                    // qsa_gate [16 * 256] -> sigmoid(gate)
+                    let dst = &mut st.qsa_gs[qi][tok_g * 4096..(tok_g + 1) * 4096];
+                    for (o, &v) in dst.iter_mut().zip(h.iter()) {
+                        *o = st.luts.sigmoid_q16(v) as f32 / 65536.0;
+                    }
+                }
+                4 => {
+                    // qsa_kn_cur [2 * 256]
+                    if st.pos == 0 {
+                        st.cur_kn_seq[qi].clear();
+                    }
+                    for head in 0..2 {
+                        for b in 0..64 {
+                            let o = head * 256 + b * 4;
+                            let (id, gn) = uor_r4_core::q40::int_ops::quantize_nearest_2i_q16(
+                                &st.hopf_cb, &[h[o], h[o + 1], h[o + 2], h[o + 3]],
+                            );
+                            let idx = (tok_g * 2 + head) * 64 + b;
+                            st.qsa_ki[qi][idx] = id;
+                            st.qsa_kg[qi][idx] = gn as f32 / 65536.0;
+                        }
+                    }
+                    st.cur_kn_seq[qi].push(h);
+                    // Precompute base_dot = q·k / 16 for t = 0..=pos
+                    let max_s = st.max_seq;
+                    for head in 0..16 {
+                        let kvh = head / 8;
+                        let qh = &st.cur_qn_q16[qi][head * 256..(head + 1) * 256];
+                        for t in 0..=st.pos {
+                            let kt = &st.cur_kn_seq[qi][t][kvh * 256..(kvh + 1) * 256];
+                            let mut dot = 0.0f64;
+                            for j in 0..256 {
+                                dot += (qh[j] as f64 / 65536.0) * (kt[j] as f64 / 65536.0);
+                            }
+                            st.qsa_bd[qi][(tok_g * 16 + head) * max_s + t] = (dot / 16.0) as f32;
+                        }
+                    }
+                    let _ = st.seq_start;
+                }
+                5 => {
+                    // qsa_v_cur [2 * 256]
+                    let dst = &mut st.qsa_vv[qi][tok_g * 512..(tok_g + 1) * 512];
+                    for (o, &v) in dst.iter_mut().zip(h.iter()) {
+                        *o = v as f32 / 65536.0;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
 
@@ -163,14 +365,141 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
 
+    if let Some(out_path) = parse_arg(&args, "--emit-s3-tables") {
+        let cb = uor_r4_core::weight_codes::Hopf2ICodebook::build();
+        let alg = uor_r4_core::hopf2i::Hopf2IGroupAlgebra::build(&cb);
+        let tbl = uor_r4_core::s3_harmonics::S3HarmonicTable::build(&cb, &alg);
+        let mut s = String::new();
+        s.push_str("// Auto-generated exact Pillar 3 2I / S^3 9-class tables from uor-r4-core\n");
+        s.push_str("// DO NOT EDIT BY HAND — regenerate with `uor-r4-q40-serve --emit-s3-tables <path>`.\n\n");
+        s.push_str("export const Q40_2I_ZPHI_A: readonly number[] = [");
+        let mut first = true;
+        for i in 0..120 {
+            for k in 0..4 {
+                if !first { s.push(','); }
+                first = false;
+                s.push_str(&cb.z_phi_a[i][k].to_string());
+            }
+        }
+        s.push_str("];\nexport const Q40_2I_ZPHI_B: readonly number[] = [");
+        first = true;
+        for i in 0..120 {
+            for k in 0..4 {
+                if !first { s.push(','); }
+                first = false;
+                s.push_str(&cb.z_phi_b[i][k].to_string());
+            }
+        }
+        s.push_str("];\nexport const Q40_2I_COSET: readonly number[] = [");
+        first = true;
+        for b in 0..30 {
+            for p in 0..4 {
+                if !first { s.push(','); }
+                first = false;
+                s.push_str(&cb.coset_table[b][p].to_string());
+            }
+        }
+        s.push_str("];\n");
+        let mut rel = Vec::with_capacity(120 * 120);
+        for q in 0..120 {
+            rel.extend_from_slice(&tbl.rel_class_lut[q]);
+        }
+        const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut b64 = String::with_capacity((rel.len() + 2) / 3 * 4);
+        for ch in rel.chunks(3) {
+            let b0 = ch[0] as u32;
+            let b1 = if ch.len() > 1 { ch[1] as u32 } else { 0 };
+            let b2 = if ch.len() > 2 { ch[2] as u32 } else { 0 };
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            b64.push(B64[((n >> 18) & 63) as usize] as char);
+            b64.push(B64[((n >> 12) & 63) as usize] as char);
+            b64.push(if ch.len() > 1 { B64[((n >> 6) & 63) as usize] as char } else { '=' });
+            b64.push(if ch.len() > 2 { B64[(n & 63) as usize] as char } else { '=' });
+        }
+        s.push_str(&format!("export const Q40_S3_REL_CLASS_B64 = \"{}\";\n", b64));
+        std::fs::write(&out_path, s)?;
+        println!("[emit-s3-tables] wrote {} (rel_bytes={} b64_len={})", out_path, rel.len(), b64.len());
+        return Ok(());
+    }
+
+    if let Some(pos_idx) = args.iter().position(|a| a == "--emit-micro-v3") {
+        if pos_idx + 2 >= args.len() {
+            eprintln!("Usage: --emit-micro-v3 <in_micro.bin> <out_micro_v3.bin>");
+            std::process::exit(1);
+        }
+        let in_p = PathBuf::from(&args[pos_idx + 1]);
+        let out_p = PathBuf::from(&args[pos_idx + 2]);
+        let f = UorqFile::load(&in_p)?;
+        let mut recs: Vec<(String, u32, [u64; 4], u32, Vec<u8>)> = Vec::with_capacity(f.tensors.len() + 1);
+        for m in &f.tensors {
+            if m.name == "blk.3.attn_s3_class.weight" {
+                continue;
+            }
+            recs.push((m.name.clone(), m.rank, m.dims, m.kind, f.tensor_bytes(&m.name).to_vec()));
+        }
+        let mut rng: u64 = 0x5333_4d49_4352_4f33;
+        let mut s3_bytes = Vec::with_capacity(4 * 9 * 4);
+        for _ in 0..(4 * 9) {
+            let r = (splitmix64(&mut rng) % 10487) as i32 - 5243; // [-0.08..+0.08] in Q16
+            let q = if r == 0 { 1311 } else { r }; // ensure every entry is non-zero
+            s3_bytes.extend_from_slice(&q.to_le_bytes());
+        }
+        recs.push(("blk.3.attn_s3_class.weight".to_string(), 2, [9, 4, 1, 1], KIND_Q16_VEC, s3_bytes));
+        let mut hdr = Vec::new();
+        hdr.extend_from_slice(b"UORQ");
+        hdr.extend_from_slice(&3u32.to_le_bytes());
+        hdr.extend_from_slice(&(recs.len() as u32).to_le_bytes());
+        hdr.extend_from_slice(&f.flags.to_le_bytes());
+        let db_pos = hdr.len();
+        hdr.extend_from_slice(&0u64.to_le_bytes());
+        let mut cur: u64 = 0;
+        for (nm, rk, dims, kind, data) in &recs {
+            cur = (cur + 63) & !63;
+            hdr.extend_from_slice(&(nm.len() as u32).to_le_bytes());
+            hdr.extend_from_slice(nm.as_bytes());
+            hdr.extend_from_slice(&rk.to_le_bytes());
+            for d in dims { hdr.extend_from_slice(&d.to_le_bytes()); }
+            hdr.extend_from_slice(&kind.to_le_bytes());
+            hdr.extend_from_slice(&0u32.to_le_bytes());
+            hdr.extend_from_slice(&cur.to_le_bytes());
+            hdr.extend_from_slice(&(data.len() as u64).to_le_bytes());
+            cur += data.len() as u64;
+        }
+        while hdr.len() % 64 != 0 { hdr.push(0); }
+        let db = hdr.len() as u64;
+        hdr[db_pos..db_pos + 8].copy_from_slice(&db.to_le_bytes());
+        let mut out = hdr;
+        let mut wr: u64 = 0;
+        for (_, _, _, _, data) in &recs {
+            let al = (wr + 63) & !63;
+            if al > wr { out.resize(out.len() + (al - wr) as usize, 0); wr = al; }
+            out.extend_from_slice(data);
+            wr += data.len() as u64;
+        }
+        std::fs::write(&out_p, &out)?;
+        println!("[emit-micro-v3] wrote {} ({} bytes, {} tensors)", out_p.display(), out.len(), recs.len());
+        return Ok(());
+    }
+
     let qsa_mode = match parse_arg(&args, "--qsa-mode").as_deref() {
         Some("diag-softmax") => QsaMode::DiagSoftmax,
+        Some("ratpoly8") => QsaMode::RatPoly8,
+        Some("ratpoly16") => QsaMode::RatPoly16,
         _ => QsaMode::CubicRational,
     };
     let use_cuda = has_flag(&args, "--cuda");
 
     if let Some(micro_path) = parse_arg(&args, "--micro") {
         let mut model = Q40Model::load_micro(&PathBuf::from(&micro_path), 128)?;
+        if has_flag(&args, "--s3-null-ctrl") {
+            model.s3_null_ctrl = Some(uor_r4_core::s3_harmonics::NullControlLut::new_shuffled_2i(0x5330_1234_5678u64));
+        }
+        if has_flag(&args, "--plant-s3-flip") {
+            if let Some(m) = model.hot.meta("blk.3.attn_s3_class.weight") {
+                let off = (model.hot.data_base + m.offset) as usize;
+                model.hot.bytes[off + 4 * 4 + 2] ^= 0x04;
+            }
+        }
         if has_flag(&args, "--plant-moe-flip") {
             let m = model.hot.meta("blk.0.ffn_gate_exps.weight").unwrap();
             let off = (model.hot.data_base + m.offset) as usize;
@@ -245,7 +574,21 @@ fn main() -> io::Result<()> {
     if let Some(dir) = parse_arg(&args, "--model-dir") {
         let dir_p = PathBuf::from(&dir);
         let t_load = Instant::now();
-        let mut model = Q40Model::load_dir(&dir_p, 1024)?;
+        let out_file = parse_arg(&args, "--output-file");
+        let ple_file = parse_arg(&args, "--ple-file");
+        let mut model = if let Some(ref pf) = ple_file {
+            Q40Model::load_dir_with(&dir_p, 1024, out_file.as_deref(), pf)?
+        } else {
+            Q40Model::load_dir(&dir_p, 1024)?
+        };
+        if let Some(alpha_s) = parse_arg(&args, "--moe-alpha") {
+            if let Ok(a) = alpha_s.parse::<f64>() {
+                model.moe_alpha_q16 = (a * 65536.0).round() as i32;
+            }
+        }
+        if has_flag(&args, "--s3-null-ctrl") {
+            model.s3_null_ctrl = Some(uor_r4_core::s3_harmonics::NullControlLut::new_shuffled_2i(0x5330_1234_5678u64));
+        }
         println!(
             "[q40] loaded hot_core ({} tensors) + 40 MoE + PLE in {:.2}s",
             model.hot.tensors.len(),
@@ -254,6 +597,134 @@ fn main() -> io::Result<()> {
 
         #[cfg(feature = "cuda")]
         if use_cuda {
+            if let Some(dump_dir) = parse_arg(&args, "--dump-heal-data") {
+                let teacher_dir = PathBuf::from(parse_arg(&args, "--teacher-dir").expect("--teacher-dir required"));
+                let data_path = parse_arg(&args, "--data").expect("--data required");
+                let max_tok: usize = parse_arg(&args, "--n-tok").and_then(|v| v.parse().ok()).unwrap_or(4096);
+                let seq_len: usize = parse_arg(&args, "--seq-len").and_then(|v| v.parse().ok()).unwrap_or(256);
+                std::fs::create_dir_all(&dump_dir)?;
+                let seqs = load_disjoint_train_seqs(&data_path, max_tok, seq_len)?;
+                let mut seq_starts = Vec::with_capacity(seqs.len());
+                let mut seq_lens = Vec::with_capacity(seqs.len());
+                let mut n_tok = 0usize;
+                let mut max_s = 0usize;
+                for s in &seqs {
+                    seq_starts.push(n_tok as i32);
+                    seq_lens.push(s.len() as i32);
+                    n_tok += s.len();
+                    max_s = max_s.max(s.len());
+                }
+                println!("[dump-heal] n_tok={} n_seqs={} max_seq={} (strictly < 654,250,223)", n_tok, seqs.len(), max_s);
+                let mut tap = HealTapBuf {
+                    is_teacher: true,
+                    tok_g: 0,
+                    seq_start: 0,
+                    pos: 0,
+                    max_seq: max_s,
+                    _n_tok: n_tok,
+                    t_ffn: (0..40).map(|_| vec![0u16; n_tok * 2048]).collect(),
+                    t_moe: (0..40).map(|_| vec![0u16; n_tok * 2048]).collect(),
+                    s_cur: (0..40).map(|_| vec![0u16; n_tok * 2048]).collect(),
+                    s_moe: (0..40).map(|_| vec![0u16; n_tok * 2048]).collect(),
+                    qsa_to: (0..10).map(|_| vec![0f32; n_tok * 4096]).collect(),
+                    qsa_bd: (0..10).map(|_| vec![0f32; n_tok * 16 * max_s]).collect(),
+                    qsa_qi: (0..10).map(|_| vec![0u8; n_tok * 16 * 64]).collect(),
+                    qsa_qg: (0..10).map(|_| vec![0f32; n_tok * 16 * 64]).collect(),
+                    qsa_ki: (0..10).map(|_| vec![0u8; n_tok * 2 * 64]).collect(),
+                    qsa_kg: (0..10).map(|_| vec![0f32; n_tok * 2 * 64]).collect(),
+                    qsa_vv: (0..10).map(|_| vec![0f32; n_tok * 512]).collect(),
+                    qsa_gs: (0..10).map(|_| vec![0f32; n_tok * 4096]).collect(),
+                    cur_qn_q16: (0..10).map(|_| Vec::new()).collect(),
+                    cur_kn_seq: (0..10).map(|_| Vec::new()).collect(),
+                    hopf_cb: uor_r4_core::weight_codes::Hopf2ICodebook::build(),
+                    luts: Q40Luts::build(),
+                };
+                // 1) Teacher pass (v1 diag_softmax)
+                let t_mod = Q40Model::load_dir(&teacher_dir, 1024)?;
+                let mut t_gpu = cuda_rt::Q40CudaEngine::from_model(&t_mod, Some(&teacher_dir), 1024)?;
+                let tap_ptr = (&mut tap as *mut HealTapBuf) as *mut std::ffi::c_void;
+                t_gpu.set_tap_cb(Some(heal_tap_callback), tap_ptr);
+                let tt0 = Instant::now();
+                let mut tg = 0usize;
+                for s in &seqs {
+                    t_gpu.reset()?;
+                    tap.seq_start = tg;
+                    for (p, &tok) in s.iter().enumerate() {
+                        tap.tok_g = tg;
+                        tap.pos = p;
+                        t_gpu.forward_token(tok, QsaMode::DiagSoftmax, None, None)?;
+                        tg += 1;
+                    }
+                }
+                t_gpu.set_tap_cb(None, std::ptr::null_mut());
+                drop(t_gpu);
+                drop(t_mod);
+                println!("[dump-heal] teacher pass done in {:.1}s", tt0.elapsed().as_secs_f64());
+                // 2) Student pass (model_dir ratpoly16)
+                tap.is_teacher = false;
+                let mut s_gpu = cuda_rt::Q40CudaEngine::from_model(&model, Some(&dir_p), 1024)?;
+                s_gpu.set_tap_cb(Some(heal_tap_callback), tap_ptr);
+                let ts0 = Instant::now();
+                tg = 0;
+                for s in &seqs {
+                    s_gpu.reset()?;
+                    tap.seq_start = tg;
+                    for (p, &tok) in s.iter().enumerate() {
+                        tap.tok_g = tg;
+                        tap.pos = p;
+                        s_gpu.forward_token(tok, qsa_mode, None, None)?;
+                        tg += 1;
+                    }
+                }
+                s_gpu.set_tap_cb(None, std::ptr::null_mut());
+                println!("[dump-heal] student pass done in {:.1}s", ts0.elapsed().as_secs_f64());
+                // Write meta.bin + s3_rel_class.bin + per-layer files
+                let dp = PathBuf::from(&dump_dir);
+                {
+                    let mut mb = Vec::new();
+                    mb.extend_from_slice(&(n_tok as i32).to_le_bytes());
+                    mb.extend_from_slice(&(seqs.len() as i32).to_le_bytes());
+                    mb.extend_from_slice(&(max_s as i32).to_le_bytes());
+                    for &v in &seq_starts { mb.extend_from_slice(&v.to_le_bytes()); }
+                    for &v in &seq_lens { mb.extend_from_slice(&v.to_le_bytes()); }
+                    std::fs::write(dp.join("meta.bin"), mb)?;
+                }
+                {
+                    let mut rb = Vec::with_capacity(120 * 120);
+                    for q in 0..120 { rb.extend_from_slice(&model.s3_tbl.rel_class_lut[q]); }
+                    std::fs::write(dp.join("s3_rel_class.bin"), rb)?;
+                }
+                let write_u16 = |p: PathBuf, v: &[u16]| -> io::Result<()> {
+                    let mut b = Vec::with_capacity(v.len() * 2);
+                    for &x in v { b.extend_from_slice(&x.to_le_bytes()); }
+                    std::fs::write(p, b)
+                };
+                let write_f32 = |f: &mut std::fs::File, v: &[f32]| -> io::Result<()> {
+                    let mut b = Vec::with_capacity(v.len() * 4);
+                    for &x in v { b.extend_from_slice(&x.to_le_bytes()); }
+                    f.write_all(&b)
+                };
+                for il in 0..40 {
+                    write_u16(dp.join(format!("t_ffn_L{:02}.f16", il)), &tap.t_ffn[il])?;
+                    write_u16(dp.join(format!("t_moe_L{:02}.f16", il)), &tap.t_moe[il])?;
+                    write_u16(dp.join(format!("s_cur_L{:02}.f16", il)), &tap.s_cur[il])?;
+                    write_u16(dp.join(format!("s_moe_L{:02}.f16", il)), &tap.s_moe[il])?;
+                }
+                for qi in 0..10 {
+                    let il = qi * 4 + 3;
+                    let mut f = std::fs::File::create(dp.join(format!("qsa_L{:02}.bin", il)))?;
+                    write_f32(&mut f, &tap.qsa_bd[qi])?;
+                    f.write_all(&tap.qsa_qi[qi])?;
+                    write_f32(&mut f, &tap.qsa_qg[qi])?;
+                    f.write_all(&tap.qsa_ki[qi])?;
+                    write_f32(&mut f, &tap.qsa_kg[qi])?;
+                    write_f32(&mut f, &tap.qsa_vv[qi])?;
+                    write_f32(&mut f, &tap.qsa_gs[qi])?;
+                    write_f32(&mut f, &tap.qsa_to[qi])?;
+                }
+                println!("[dump-heal] wrote all heal buffers to {}", dump_dir);
+                return Ok(());
+            }
             let tu = Instant::now();
             let mut gpu = cuda_rt::Q40CudaEngine::from_model(&model, Some(&dir_p), 1024)?;
             println!("[q40-cuda] uploaded hot_core + 40 MoE shards to RTX 4090 VRAM in {:.2}s", tu.elapsed().as_secs_f64());
@@ -289,6 +760,24 @@ fn main() -> io::Result<()> {
                     std::process::exit(2);
                 }
                 println!("[40L-parity] EXACT_MATCH 40-LAYER CPU == CUDA (max_abs_diff=0)");
+            }
+
+            if has_flag(&args, "--profile-phases") {
+                gpu.reset()?;
+                let ptoks: [i32; 16] = [12, 34, 56, 78, 90, 123, 456, 789, 100, 200, 300, 400, 500, 600, 700, 800];
+                let mut top1_p = 0i32;
+                // Warmup 2 tokens
+                gpu.forward_token(ptoks[0], qsa_mode, None, Some(&mut top1_p))?;
+                gpu.forward_token(ptoks[1], qsa_mode, None, Some(&mut top1_p))?;
+                gpu.set_profile(true);
+                let tp0 = Instant::now();
+                for &t in &ptoks[2..12] {
+                    gpu.forward_token(t, qsa_mode, None, Some(&mut top1_p))?;
+                }
+                let dtp = tp0.elapsed().as_secs_f64();
+                gpu.dump_profile();
+                gpu.set_profile(false);
+                println!("[profile-wall] 10 tok wall={:.3}s ({:.2} tok/s)", dtp, 10.0 / dtp);
             }
 
             if let Some(data_path) = parse_arg(&args, "--eval-nll") {

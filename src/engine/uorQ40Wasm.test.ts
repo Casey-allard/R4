@@ -4,11 +4,19 @@ import {
   auditQ40WasmZeroFloat,
   buildQ40PopcntWasmBytes,
   createQ40WasmPopcntKernel,
+  decodePleVq1bRowQ16,
+  dotBw164096G512Row,
+  dotE8240G512Row,
   isqrtBigInt,
   lutDecayExpQ16,
   lutSigmoidQ16,
+  makeBw16Tables,
+  makeE8256I8,
   Q16_ONE,
   qsaCubicRationalQ16,
+  qsaRatPoly16Q16,
+  quantizeNearest2iQ16,
+  s3ClassScoreQ16,
 } from "./uorQ40Wasm.ts";
 
 test("uorQ40Wasm passes static zero-float bytecode audit and catches planted f32.add", () => {
@@ -70,4 +78,60 @@ test("uorQ40Wasm matches exact Q16 LUTs, isqrt128, and cubic-rational sum==Q16_O
   assert.equal(w[0], 0);
   const sum = w[0] + w[1] + w[2] + w[3];
   assert.ok(Math.abs(sum - Q16_ONE) <= 4);
+});
+
+test("uorQ40Wasm RatPoly16 is shift-invariant, non-negative, and sums near Q16_ONE", () => {
+  const sc1 = new Int32Array([-30 * Q16_ONE, -4 * Q16_ONE, -Q16_ONE, 0]);
+  const sc2 = new Int32Array([-25 * Q16_ONE, Q16_ONE, 4 * Q16_ONE, 5 * Q16_ONE]);
+  const w1 = new Int32Array(4);
+  const w2 = new Int32Array(4);
+  qsaRatPoly16Q16(sc1, w1);
+  qsaRatPoly16Q16(sc2, w2);
+  assert.deepEqual(w1, w2);
+  assert.equal(w1[0], 0);
+  const sum = w1[0] + w1[1] + w1[2] + w1[3];
+  assert.ok(Math.abs(sum - Q16_ONE) <= 4);
+});
+
+test("uorQ40Wasm Pillar 3 2I quantizer and S^3 9-class score are exact and sign-symmetric", () => {
+  const [iPos, gPos] = quantizeNearest2iQ16(Q16_ONE, 0, 0, 0);
+  const [iNeg, gNeg] = quantizeNearest2iQ16(-Q16_ONE, 0, 0, 0);
+  assert.equal(gPos, BigInt(Q16_ONE));
+  assert.equal(gNeg, BigInt(Q16_ONE));
+  assert.notEqual(iPos, iNeg);
+
+  const qIdx = new Uint8Array([iPos, iNeg]);
+  const kIdx = new Uint8Array([iPos, iPos]);
+  const qGain = new BigUint64Array([gPos, gNeg]);
+  const kGain = new BigUint64Array([gPos, gPos]);
+  const cls = new Int32Array([4096, 2048, -1024, 512, 0, -512, 1024, -2048, -4096]);
+  const invSqrtHd = isqrtBigInt((1n << 64n) / 64n);
+  const score = s3ClassScoreQ16(qIdx, qGain, kIdx, 0, kGain, cls, 0, invSqrtHd);
+  assert.equal(score, 0); // class(iPos,iPos)=0 (+4096) and class(iNeg,iPos)=8 (-4096) cancel exactly
+  const clsAsym = new Int32Array([8192, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const scoreAsym = s3ClassScoreQ16(qIdx, qGain, kIdx, 0, kGain, clsAsym, 0, invSqrtHd);
+  assert.ok(scoreAsym > 0);
+});
+
+test("uorQ40Wasm supports E8_240_G512, BW16_4096_G512, and PLE_VQ1B exact integer math", () => {
+  const qI8 = new Int8Array(512).fill(64);
+  const e8Tab = makeE8256I8();
+  const e8Row = new Uint8Array(66);
+  e8Row[64] = 0x00; e8Row[65] = 0x3c; // f16 1.0
+  const e8Out = dotE8240G512Row(qI8, 127n * BigInt(Q16_ONE), e8Row, e8Tab);
+  assert.equal(e8Out, -16384 * Q16_ONE); // code 0 is (-2, -2, 0..0) -> 64 * (-4 * 64) = -16384
+  assert.ok(e8Tab.length === 256 * 8);
+
+  const bwTab = makeBw16Tables();
+  const bwRow = new Uint8Array(50);
+  bwRow[48] = 0x00; bwRow[49] = 0x3c; // f16 1.0
+  const bwOut = dotBw164096G512Row(qI8, 127n * BigInt(Q16_ONE), bwRow, bwTab);
+  assert.ok(bwOut > 0); // code 0 is RM8 hyperplane with all +1 -> 32 * 8 * 64 = 16384
+
+  const cb = new Int8Array(16 * 128);
+  for (let j = 0; j < 128; j++) cb[j] = (j % 2 === 0) ? 10 : -10;
+  const outPle = new Int32Array(128);
+  decodePleVq1bRowQ16(new Uint8Array([0x00]), cb, 0x3c00, outPle); // f16 1.0
+  assert.equal(outPle[0], 10 * Q16_ONE);
+  assert.equal(outPle[1], -10 * Q16_ONE);
 });
