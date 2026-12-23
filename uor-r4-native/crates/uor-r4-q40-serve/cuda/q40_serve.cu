@@ -43,6 +43,7 @@ struct Q40CudaLuts {
 
 __constant__ Q40CudaLuts c_luts;
 __constant__ int8_t c_e8_tab[256][8];
+__constant__ int32_t c_e8_tab_i32[256][2];
 __constant__ uint8_t c_rm8_pos[30][8];
 __constant__ int8_t c_bw16_t1[256][4];
 // Pillar 3: Exact 2I / S^3 9-class character filter tables (15.6 KB L1/const cache, uploaded from uor-r4-core)
@@ -884,7 +885,7 @@ __global__ void k_e8_240_g512_matvec_batch(
             uint16_t f16_bits; memcpy(&f16_bits, gp + 64, 2);
             decode_f16_to_mant_shift_dev(f16_bits, &mant, &shift);
             if (mant != 0) {
-                const int8_t* xg = s_xi8 + g * 512;
+                const int32_t* xg32 = reinterpret_cast<const int32_t*>(s_xi8 + g * 512);
                 uint32_t c_lo, c_hi;
                 memcpy(&c_lo, gp + b_lane * 8, 4);
                 memcpy(&c_hi, gp + b_lane * 8 + 4, 4);
@@ -896,12 +897,10 @@ __global__ void k_e8_240_g512_matvec_batch(
                     for (int bi = 0; bi < 4; ++bi) {
                         uint8_t code = static_cast<uint8_t>((cw >> (bi * 8)) & 0xFFu);
                         int b = b_lane * 8 + wi * 4 + bi;
-                        const int8_t* cv = c_e8_tab[code];
-                        const int8_t* xb = xg + b * 8;
-                        #pragma unroll
-                        for (int j = 0; j < 8; ++j) {
-                            g_dot += static_cast<int32_t>(xb[j]) * static_cast<int32_t>(cv[j]);
-                        }
+                        const int32_t* cv32 = c_e8_tab_i32[code];
+                        const int32_t* xb32 = xg32 + b * 2;
+                        g_dot = __dp4a(xb32[0], cv32[0], g_dot);
+                        g_dot = __dp4a(xb32[1], cv32[1], g_dot);
                     }
                 }
             }
@@ -1195,7 +1194,7 @@ __global__ void k_e8_240_g256_matvec(
             uint16_t f16_bits; memcpy(&f16_bits, gp + 32, 2);
             decode_f16_to_mant_shift_dev(f16_bits, &mant, &shift);
             if (mant != 0) {
-                const int8_t* xg = s_xi8 + g * 256;
+                const int32_t* xg32 = reinterpret_cast<const int32_t*>(s_xi8 + g * 256);
                 uint32_t c_lo, c_hi;
                 memcpy(&c_lo, gp + b_lane * 8, 4);
                 memcpy(&c_hi, gp + b_lane * 8 + 4, 4);
@@ -1207,12 +1206,10 @@ __global__ void k_e8_240_g256_matvec(
                     for (int bi = 0; bi < 4; ++bi) {
                         uint8_t code = static_cast<uint8_t>((cw >> (bi * 8)) & 0xFFu);
                         int b = b_lane * 8 + wi * 4 + bi;
-                        const int8_t* cv = c_e8_tab[code];
-                        const int8_t* xb = xg + b * 8;
-                        #pragma unroll
-                        for (int j = 0; j < 8; ++j) {
-                            g_dot += static_cast<int32_t>(xb[j]) * static_cast<int32_t>(cv[j]);
-                        }
+                        const int32_t* cv32 = c_e8_tab_i32[code];
+                        const int32_t* xb32 = xg32 + b * 2;
+                        g_dot = __dp4a(xb32[0], cv32[0], g_dot);
+                        g_dot = __dp4a(xb32[1], cv32[1], g_dot);
                     }
                 }
             }
@@ -2139,10 +2136,11 @@ static inline void launch_mv_kind_from(
     } else if (kind == KIND_INT4_BP_G256) {
         int n_groups = k / 256;
         int tpr = (n_groups * 4 < 32) ? (n_groups * 4) : 32;
-        int rows_per_blk = warps_per_blk * (32 / tpr);
+        int wpb = (n_out <= 512 && n_groups >= 16) ? 1 : ((k == 256 && n_out >= 4096) ? 4 : warps_per_blk);
+        int rows_per_blk = wpb * (32 / tpr);
         int blocks = (n_out + rows_per_blk - 1) / rows_per_blk;
         size_t smem = static_cast<size_t>(k / 64) * 7 * 2 * sizeof(uint64_t);
-        k_int4_bp_g256_matvec<<<blocks, warps_per_blk * 32, smem>>>(
+        k_int4_bp_g256_matvec<<<blocks, wpb * 32, smem>>>(
             d_pos, d_neg, d_max, d_w, k, n_out, d_out);
     } else if (kind == KIND_INT3_BP_G256) {
         int n_groups = k / 256;
@@ -2194,19 +2192,21 @@ static inline void launch_moe_mv_batch(
     if (moe_kind == KIND_E8_240_G512) {
         int ng = k / 512;
         int tpr = (ng * 8 < 32) ? (ng * 8) : 32;
-        int rpb = warps_per_blk * (32 / tpr);
+        int wpb = 4;
+        int rpb = wpb * (32 / tpr);
         int blks = (n_out + rpb - 1) / rpb;
         dim3 ge8(blks, 1, n_used);
-        k_e8_240_g512_matvec_batch<<<ge8, warps_per_blk * 32, static_cast<size_t>(k)>>>(
+        k_e8_240_g512_matvec_batch<<<ge8, wpb * 32, static_cast<size_t>(k)>>>(
             d_i8, d_max, act_batched, moe_base, ctx->d_rids,
             field_off, exp_stride, k, n_out, d_out_batch);
     } else if (moe_kind == KIND_BW16_4096_G512) {
         int ng = k / 512;
         int tpr = (ng * 8 < 32) ? (ng * 8) : 32;
-        int rpb = warps_per_blk * (32 / tpr);
+        int wpb = 4;
+        int rpb = wpb * (32 / tpr);
         int blks = (n_out + rpb - 1) / rpb;
         dim3 gbw(blks, 1, n_used);
-        k_bw16_4096_g512_matvec_batch<<<gbw, warps_per_blk * 32, static_cast<size_t>(k)>>>(
+        k_bw16_4096_g512_matvec_batch<<<gbw, wpb * 32, static_cast<size_t>(k)>>>(
             d_i8, d_max, act_batched, moe_base, ctx->d_rids,
             field_off, exp_stride, k, n_out, d_out_batch);
     } else if (moe_kind == KIND_UOR_ADDR_16D_K64_SYM16) {
@@ -2270,6 +2270,9 @@ void* q40_cuda_create(
                 idx++;
             }
         cudaMemcpyToSymbol(c_e8_tab, e8, sizeof(e8));
+        int32_t e8_i32[256][2];
+        memcpy(e8_i32, e8, sizeof(e8));
+        cudaMemcpyToSymbol(c_e8_tab_i32, e8_i32, sizeof(e8_i32));
     }
     // Build & upload exact BW16_4096 structural tables (1,264 B, ZERO learned codebook bytes)
     {

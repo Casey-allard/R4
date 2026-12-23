@@ -365,6 +365,20 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
 
+    if let Some(out_path) = parse_arg(&args, "--emit-2i-bin") {
+        let cb = uor_r4_core::weight_codes::Hopf2ICodebook::build();
+        let alg = uor_r4_core::hopf2i::Hopf2IGroupAlgebra::build(&cb);
+        let tbl = uor_r4_core::s3_harmonics::S3HarmonicTable::build(&cb, &alg);
+        let mut b = Vec::with_capacity(120 * 4 + 120 * 4 + 30 * 4 + 120 * 120);
+        for i in 0..120 { for k in 0..4 { b.push(cb.z_phi_a[i][k] as u8); } }
+        for i in 0..120 { for k in 0..4 { b.push(cb.z_phi_b[i][k] as u8); } }
+        for i in 0..30 { for k in 0..4 { b.push(cb.coset_table[i][k]); } }
+        for q in 0..120 { b.extend_from_slice(&tbl.rel_class_lut[q]); }
+        std::fs::write(&out_path, &b)?;
+        println!("[emit-2i-bin] wrote {} ({} bytes)", out_path, b.len());
+        return Ok(());
+    }
+
     if let Some(out_path) = parse_arg(&args, "--emit-s3-tables") {
         let cb = uor_r4_core::weight_codes::Hopf2ICodebook::build();
         let alg = uor_r4_core::hopf2i::Hopf2IGroupAlgebra::build(&cb);
@@ -733,8 +747,25 @@ fn main() -> io::Result<()> {
                 let oracle = OracleRef::load(&PathBuf::from(parse_arg(&args, "--verify-oracle").unwrap()))?;
                 let mut st = Q40State::new(&model.cfg);
                 let mut cpu_logits = Vec::new();
+                let want_taps = has_flag(&args, "--dump-taps");
+                let mut last_taps = Vec::new();
                 for (ti, &tok) in oracle.tokens.iter().enumerate() {
-                    cpu_logits = model.forward_token_opt(tok, &mut st, qsa_mode, None, ti + 1 == oracle.tokens.len())?;
+                    let is_last = ti + 1 == oracle.tokens.len();
+                    if want_taps && is_last {
+                        let mut taps = Vec::new();
+                        cpu_logits = model.forward_token_opt(tok, &mut st, qsa_mode, Some(&mut taps), true)?;
+                        last_taps = taps;
+                    } else {
+                        cpu_logits = model.forward_token_opt(tok, &mut st, qsa_mode, None, is_last)?;
+                    }
+                }
+                if want_taps {
+                    for tap in &last_taps {
+                        let ss: f64 = tap.data_q16.iter().map(|&v| { let f = v as f64 / 65536.0; f * f }).sum();
+                        let v: Vec<f64> = tap.data_q16.iter().take(4).map(|&x| x as f64 / 65536.0).collect();
+                        println!("[cpu-tap] {:<12} norm={:.6} v0..3=[{:+.5} {:+.5} {:+.5} {:+.5}]",
+                                 tap.name, ss.sqrt(), v[0], v[1], v[2], v[3]);
+                    }
                 }
                 gpu.reset()?;
                 let mut gpu_logits = vec![0i32; model.cfg.vocab_size];
@@ -758,6 +789,12 @@ fn main() -> io::Result<()> {
                 if max_diff != 0 || h_cpu != h_gpu {
                     eprintln!("[40L-cpu-gpu] MISMATCH!");
                     std::process::exit(2);
+                }
+                if let Some(lb_path) = parse_arg(&args, "--dump-logits-bin") {
+                    let mut lb = Vec::with_capacity(gpu_logits.len() * 4);
+                    for &v in &gpu_logits { lb.extend_from_slice(&v.to_le_bytes()); }
+                    std::fs::write(&lb_path, lb)?;
+                    println!("[dump-logits-bin] wrote {} ({} logits)", lb_path, gpu_logits.len());
                 }
                 println!("[40L-parity] EXACT_MATCH 40-LAYER CPU == CUDA (max_abs_diff=0)");
             }
