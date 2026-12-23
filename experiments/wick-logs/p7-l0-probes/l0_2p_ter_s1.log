@@ -1,0 +1,12 @@
+[L0-PASS1] label=moe_ter_ple_s1 pass@1=16/30 (53.3%) wall=37.04s
+  lang=node  : 3/10
+  lang=python: 4/10
+  lang=rustc : 9/10
+  [FAIL] py_ho_digit_sum (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_c9H9Ay/sol.py\", line 12, in <module>\n    assert digit_sum(1234) == 10 and digit_sum(0) == 0 and digi"
+  [FAIL] py_ho_title_case (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_sXFZkC/sol.py\", line 12, in <module>\n    assert title_words('hello world') == 'Hello World'\n        "
+  [FAIL] py_ho_max_sub (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_eJNPn0/sol.py\", line 20, in <module>\n    assert max_sub([-2,1,-3,4,-1,2,1,-5,4]) == 6 and max_sub([-"
+  [FAIL] py_ho_fib_list (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_L35owh/sol.py\", line 10, in <module>\n    assert fib_list(5) == [0,1,1,2,3] and fib_list(0) == []\n   "
+  [FAIL] py_ho_invert_dict (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_IaP8RF/sol.py\", line 7, in <module>\n    assert invert({'a':1,'b':2}) == {1:'a',2:'b'}\n           ~~~"
+  [FAIL] py_ho_zip_add (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_dwYafk/sol.py\", line 11, in <module>\n    assert zip_add([1,2,3], [10,20,30]) == [11,22,33]\n         "
+  [FAIL] rs_ho_first_last (rustc): "thread 'main' (3137469) panicked at /tmp/uor_l0_eval_FRqUI3/main.rs:10:12:\nassertion `left == right` failed\n  left: 15\n right: 10\nnote: run with `RUST_BACKTRACE"
+  [FAIL] js_ho_sub (node): "/tmp/uor_l0_eval_0zUPoA/sol.cjs:3\n\n\n\nSyntaxError: Unexpected end of input\n    at wrapSafe (node:internal/modules/cjs/loader:1713:18)\n    at Module._compile (nod"

@@ -1,0 +1,3 @@
+................................................................
+[UOR-L0] DONE moe_mod=120 (mode=ternary, avg_rel_sq=0.1904) ple_mod=0 (mode=) fwht=1 in 239.05s
+[L0-NLL] label=moe_ternary ple_disabled=0 seqs=13 n_pred=4424 val_nll=2.3038 top1=54.41% top5=76.47% load_s=243.73 eval_s=4.66 (948.9 tok/s) bos=11

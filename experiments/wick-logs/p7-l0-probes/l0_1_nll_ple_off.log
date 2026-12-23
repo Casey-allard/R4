@@ -1,0 +1,1 @@
+[L0-NLL] label=ple_off ple_disabled=1 seqs=13 n_pred=4424 val_nll=4.0925 top1=36.91% top5=57.91% load_s=2.03 eval_s=4.62 (956.7 tok/s) bos=11

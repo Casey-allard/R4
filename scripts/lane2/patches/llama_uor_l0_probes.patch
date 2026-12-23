@@ -1,0 +1,170 @@
+diff --git a/include/llama.h b/include/llama.h
+index a827f52..8526f54 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1167,6 +1167,10 @@ extern "C" {
+     // returns NULL for invalid ids.
+     LLAMA_API float * llama_get_logits_ith(struct llama_context * ctx, int32_t i);
+ 
++    typedef void (*llama_logits_gpu_cb)(const float * d_logits, int32_t n_outputs, int32_t n_vocab, int32_t row_offset, bool is_host, void * user_data);
++    LLAMA_API void    llama_set_logits_gpu_cb(struct llama_context * ctx, llama_logits_gpu_cb cb, void * user_data);
++    LLAMA_API int64_t llama_output_resolve_row(const struct llama_context * ctx, int32_t i);
++
+     // Get all output token embeddings.
+     // when pooling_type == LLAMA_POOLING_TYPE_NONE or when using a generative model,
+     // the embeddings for which llama_batch.logits[i] != 0 are stored contiguously
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 2081ea9..cee89c0 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -2772,7 +2772,16 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+         auto * t_embd_span = cparams.embeddings && ubatch.span ? res->get_embd_span() : nullptr;
+ 
+         // extract logits
+-        if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
++        if (logits_gpu_cb && t_logits && n_outputs > 0) {
++            ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(sched.get(), t_logits);
++            GGML_ASSERT(backend_res != nullptr);
++            GGML_ASSERT(t_logits->type == GGML_TYPE_F32);
++            GGML_ASSERT(t_logits->ne[0] == n_vocab);
++            GGML_ASSERT(t_logits->nb[1] == (size_t) n_vocab * sizeof(float));
++            ggml_backend_synchronize(backend_res);
++            bool is_host = ggml_backend_buffer_is_host(t_logits->buffer);
++            logits_gpu_cb((const float *) t_logits->data, n_outputs, n_vocab, n_outputs_prev, is_host, logits_gpu_cb_user_data);
++        } else if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
+             ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(sched.get(), t_logits);
+             GGML_ASSERT(backend_res != nullptr);
+             GGML_ASSERT(logits.data != nullptr);
+@@ -5140,6 +5149,23 @@ float * llama_get_logits(llama_context * ctx) {
+     return ctx->get_logits();
+ }
+ 
++void llama_context::set_logits_gpu_cb(llama_logits_gpu_cb cb, void * user_data) {
++    logits_gpu_cb = cb;
++    logits_gpu_cb_user_data = user_data;
++}
++
++int64_t llama_context::resolve_output_row(int32_t i) const {
++    return output_resolve_row(i);
++}
++
++void llama_set_logits_gpu_cb(llama_context * ctx, llama_logits_gpu_cb cb, void * user_data) {
++    ctx->set_logits_gpu_cb(cb, user_data);
++}
++
++int64_t llama_output_resolve_row(const llama_context * ctx, int32_t i) {
++    return ctx->resolve_output_row(i);
++}
++
+ float * llama_get_logits_ith(llama_context * ctx, int32_t i) {
+     ctx->synchronize();
+ 
+diff --git a/src/llama-context.h b/src/llama-context.h
+index 3a6bb23..82c604f 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -85,6 +85,8 @@ struct llama_context {
+ 
+     float * get_logits();
+     float * get_logits_ith(int32_t i);
++    void    set_logits_gpu_cb(llama_logits_gpu_cb cb, void * user_data);
++    int64_t resolve_output_row(int32_t i) const;
+ 
+     float * get_embeddings();
+     float * get_embeddings_ith(int32_t i);
+@@ -528,6 +530,9 @@ private:
+ 
+     bool has_evaluated_once = false;
+ 
++    llama_logits_gpu_cb logits_gpu_cb = nullptr;
++    void * logits_gpu_cb_user_data = nullptr;
++
+     // env: LLAMA_GRAPH_REUSE_DISABLE
+     bool graph_reuse_disable = false;
+ 
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 0605fad..4638e31 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "llama-graph.h"
+ 
+ #include "llama-impl.h"
+@@ -3422,7 +3423,21 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+             cb(kq, "kq_scaled_2", il);
+         }
+ 
+-        kq = ggml_soft_max_ext(ctx0, kq, kq_mask, kq_scale, hparams.f_max_alibi_bias);
++        const char * uor_cq = std::getenv("UOR_L0_CUBIC_QSA");
++        const bool uor_do_cq = uor_cq && (std::string(uor_cq) == "all" || std::string(uor_cq) == std::to_string(il));
++        if (uor_do_cq) {
++            const float uor_b = std::getenv("UOR_L0_CUBIC_BIAS") ? std::strtof(std::getenv("UOR_L0_CUBIC_BIAS"), nullptr) : 2.0f;
++            ggml_tensor * kqs = ggml_scale(ctx0, kq, kq_scale);
++            if (kq_mask) {
++                kqs = ggml_add(ctx0, kqs, kq_mask);
++            }
++            ggml_tensor * u = ggml_relu(ctx0, ggml_scale_bias(ctx0, kqs, 1.0f, uor_b));
++            ggml_tensor * u3 = ggml_mul(ctx0, ggml_sqr(ctx0, u), u);
++            ggml_tensor * den = ggml_scale_bias(ctx0, ggml_sum_rows(ctx0, u3), 1.0f, 1e-4f);
++            kq = ggml_div(ctx0, u3, den);
++        } else {
++            kq = ggml_soft_max_ext(ctx0, kq, kq_mask, kq_scale, hparams.f_max_alibi_bias);
++        }
+         ggml_soft_max_add_sinks(kq, sinks);
+         cb(kq, "kq_soft_max", il);
+ 
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 74a1036..312b9b7 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -1,3 +1,4 @@
++#include "uor_l0_quant_hook.h"
+ #include "llama-model.h"
+ 
+ #include "llama-arch.h"
+@@ -2217,6 +2218,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         ggml_backend_tensor_get(per_layer_tok_embd_s, &per_layer_tok_embd_scale, 0, sizeof(per_layer_tok_embd_scale));
+     }
+ 
++    for (auto & [ctx, bufs] : ctx_bufs) { uor_l0::apply_quant_overrides_on_ctx(ctx); }
++
+     load_tensors_hadamard();
+ 
+     return true;
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index f485d91..6db035d 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "models.h"
+ #include "llama-impl.h"
+ #include "llama-memory-hybrid-idx.h"
+@@ -558,7 +559,10 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+         }
+ 
+         if (hparams.is_ple(il)) {
+-            res_hc = build_ple(inp->get_recr(), ple_emb, res_hc, il);
++            static const bool uor_disable_ple = std::getenv("UOR_DISABLE_PLE") != nullptr;
++            if (!uor_disable_ple) {
++                res_hc = build_ple(inp->get_recr(), ple_emb, res_hc, il);
++            }
+         }
+ 
+         hc_mix attn_mix = build_hc_mix(res_hc,
+@@ -580,7 +584,13 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
+         if (hparams.is_recr(il)) {
+             cur = build_layer_attn_linear(inp->get_recr(), cur, il);
+         } else {
+-            cur = build_layer_attn(inp->get_attn(), mctx_hyb, inp_kpool, cur, inp_pos, il);
++            const char * byp = std::getenv("UOR_L0_BYPASS_QSA");
++            const bool do_byp = byp && (std::string(byp) == "all" || std::string(byp) == std::to_string(il));
++            if (do_byp) {
++                cur = ggml_scale(ctx0, cur, 0.0f);
++            } else {
++                cur = build_layer_attn(inp->get_attn(), mctx_hyb, inp_kpool, cur, inp_pos, il);
++            }
+         }
+ 
+         if (il == n_layer - 1 && crop_before_nextn(inp_out_ids)) {

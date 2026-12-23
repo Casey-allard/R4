@@ -1,0 +1,32 @@
+................................................................
+/mnt/nvme2tb/claude/uor-native/tools/llama.cpp/ggml/src/ggml-backend.cpp:346: GGML_ASSERT(buffer) failed
+⚠️ warning: The current terminal doesn't support styling.  Styled output might not appear as expected.
+[New LWP 3143099]
+[New LWP 3143098]
+[New LWP 3143097]
+[New LWP 3143096]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/usr/lib/x86_64-linux-gnu/libthread_db.so.1".
+__syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+⚠️ warning: 56	../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S: No such file or directory
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+56	in ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S
+#1  0x0000701f4c8a047c in __internal_syscall_cancel (a1=<optimized out>, a2=<optimized out>, a3=<optimized out>, a4=<optimized out>, a5=0, a6=0, nr=61) at ./nptl/cancellation.c:49
+⚠️ warning: 49	./nptl/cancellation.c: No such file or directory
+#2  __syscall_cancel (a1=<optimized out>, a2=<optimized out>, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=61) at ./nptl/cancellation.c:75
+75	in ./nptl/cancellation.c
+#3  0x0000701f4c91cc0f in __GI___wait4 (pid=<optimized out>, stat_loc=<optimized out>, options=<optimized out>, usage=<optimized out>) at ../sysdeps/unix/sysv/linux/wait4.c:30
+⚠️ warning: 30	../sysdeps/unix/sysv/linux/wait4.c: No such file or directory
+#4  0x0000701f4cffd863 in ggml_print_backtrace () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libggml-base.so.1
+#5  0x0000701f4cffda16 in ggml_abort () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libggml-base.so.1
+#6  0x0000701f4d017580 in ggml_backend_buffer_get_type () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libggml-base.so.1
+#7  0x0000701f4d0175ed in ggml_backend_buffer_is_host () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libggml-base.so.1
+#8  0x0000701f4d3f59b3 in llama_kv_cache::set_input_k_idxs(ggml_tensor*, llama_ubatch const*, llama_kv_cache::slot_info const&) const () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libllama.so.1
+#9  0x0000701f4d3d4b41 in llm_graph_input_mem_hybrid::set_input(llama_ubatch const*) () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libllama.so.1
+#10 0x0000701f4d3d5650 in llm_graph_result::set_inputs(llama_ubatch const*) () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libllama.so.1
+#11 0x0000701f4d390996 in llama_context::process_ubatch(llama_ubatch const&, llm_graph_type, llama_memory_context_i*, ggml_status&) () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libllama.so.1
+#12 0x0000701f4d399468 in llama_context::decode(llama_batch_ext const&) () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libllama.so.1
+#13 0x0000701f4d39af17 in llama_context::decode(llama_batch const&) () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libllama.so.1
+#14 0x0000701f4d39af62 in llama_decode () from /mnt/nvme2tb/claude/uor-native/tools/llama.cpp/build/bin/libllama.so.1
+#15 0x00005ed2d2603458 in main ()
+[Inferior 1 (process 3143094) detached]

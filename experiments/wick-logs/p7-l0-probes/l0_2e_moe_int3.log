@@ -1,0 +1,3 @@
+................................................................
+[UOR-L0] DONE moe_mod=120 (mode=int3, avg_rel_sq=0.0631) ple_mod=0 (mode=) fwht=1 in 239.53s
+[L0-NLL] label=moe_int3 ple_disabled=0 seqs=13 n_pred=4424 val_nll=2.4209 top1=53.71% top5=76.42% load_s=258.96 eval_s=5.05 (876.8 tok/s) bos=11

@@ -1,0 +1,3 @@
+................................................................
+[UOR-L0] DONE moe=0(,rel=0.0000) trunk=411(int4,rel=0.0115) ple=0() fwht=1 in 23.58s
+[L0-NLL] label=trunk_int4 ple_disabled=0 seqs=13 n_pred=4424 val_nll=2.3613 top1=55.29% top5=77.40% load_s=25.87 eval_s=4.74 (933.4 tok/s) bos=11

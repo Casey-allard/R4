@@ -1,0 +1,12 @@
+[L0-PASS1] label=full_ter_i4_s1 pass@1=17/30 (56.7%) wall=37.07s
+  lang=node  : 6/10
+  lang=python: 3/10
+  lang=rustc : 8/10
+  [FAIL] py_ho_digit_sum (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_TKcF9q/sol.py\", line 12, in <module>\n    assert digit_sum(1234) == 10 and digit_sum(0) == 0 and digi"
+  [FAIL] py_ho_title_case (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_wgJKKR/sol.py\", line 11, in <module>\n    assert title_words('hello world') == 'Hello World'\n        "
+  [FAIL] py_ho_min_idx (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_UEqr38/sol.py\", line 9, in <module>\n    assert argmin([5,2,8,2,1]) == 4 and argmin([9]) == 0\n       "
+  [FAIL] py_ho_intersect (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_vkIvKI/sol.py\", line 9, in <module>\n    assert intersect([1,2,2,3], [2,3,4]) == [2,3]\n           ^^^"
+  [FAIL] py_ho_max_sub (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_uiymxH/sol.py\", line 8, in <module>\n    assert max_sub([-2,1,-3,4,-1,2,1,-5,4]) == 6 and max_sub([-5"
+  [FAIL] py_ho_fib_list (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_k6EjZ4/sol.py\", line 11, in <module>\n    assert fib_list(5) == [0,1,1,2,3] and fib_list(0) == []\n   "
+  [FAIL] py_ho_zip_add (python): "Traceback (most recent call last):\n  File \"/tmp/uor_l0_eval_qDvdXd/sol.py\", line 23, in <module>\n    assert zip_add([1,2,3], [10,20,30]) == [11,22,33]\n         "
+  [FAIL] rs_ho_sum_odd (rustc): "thread 'main' (3269727) panicked at /tmp/uor_l0_eval_4GR73z/main.rs:13:12:\nassertion `left == right` failed\n  left: 6\n right: 9\nnote: run with `RUST_BACKTRACE=1"

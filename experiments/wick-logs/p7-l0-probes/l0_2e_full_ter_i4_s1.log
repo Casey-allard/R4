@@ -1,0 +1,4 @@
+................................................................
+[UOR-L0] DONE moe=120(ternary,rel=0.1904) trunk=411(int4,rel=0.0115) ple=0(sign1) fwht=1 in 282.59s
+[UOR-L0] DONE moe=0(ternary,rel=0.0000) trunk=0(int4,rel=0.0000) ple=1(sign1) fwht=1 in 27.98s
+[L0-NLL] label=full_ter_i4_s1 ple_disabled=0 seqs=13 n_pred=4424 val_nll=2.4170 top1=52.58% top5=74.68% load_s=314.23 eval_s=4.63 (954.8 tok/s) bos=11
