@@ -1,0 +1,8 @@
+=== T5 WARMSTART (chunk_mode=last, s3_ckpt=/mnt/nvme2tb/claude/uor-native/runs/t4v2-logit-s3/t4v2_logit_s3_int4.bin) ===
+[T5] loaded frozen TG0-B2 v2 bank: 704643072 B (672.00 MiB, 8 layers, 2,048 exp, 0 AdamW states)
+[warmstart] copied 5 S^3 blocks + 4 Cl+(0,6) routers + output adapter from /mnt/nvme2tb/claude/uor-native/runs/t4v2-logit-s3/t4v2_logit_s3_int4.bin
+  [SVD-128 M0={L03,L08}] info=0 energy_retained=80.53% (512->128)
+  [SVD-128 M1={L13,L18}] info=0 energy_retained=86.22% (512->128)
+  [SVD-128 M2={L23,L28}] info=0 energy_retained=85.86% (512->128)
+  [SVD-128 M3={L33,L38}] info=0 energy_retained=84.94% (512->128)
+[SAVED] t5_warmstart.bin (active_params=47186272, chunk_mode=1)

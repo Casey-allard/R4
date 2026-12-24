@@ -1,0 +1,63 @@
+=== T4-V2 INT4 ===
+=== TG1-B v2 ALL-CORE PURE-INTEGER WASM SIMD128 ENGINE (ZERO JS BIGINT) ===
+host=wick arch=x64 cpus=32 model=AMD Ryzen 9 9950X 16-Core Processor
+loadavg=0.27,0.65,1.76
+file=/mnt/nvme2tb/claude/uor-native/runs/t4v2-logit-s3/t4v2_logit_s3_int4.uorlh2 bytes=78405520 (74.77 MiB) act_planes=3 rms_mult=3
+wasm_bytes=9139 valid=true fp_opcodes=0 mem_pages=1245
+TABLE_CHECKSUMS_OK 2i=0x036333726ab24309 cl06=0xb51522f411ed931d sig=0xe3a00017e4677529
+[PARITY WASM W= 4] exact=true mismatches=0/32
+
+--- PLANTED-DEFECT SELF-TEST ---
+  [DEFECT_A_1P_BITFLIP MISMATCH s=0] got=(11,46562,0x5ba95f6892c788a9) exp=(11,48931,0x9e80d742b27641d3)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=1] got=(11,55236,0x2ac13a581e0ba559) exp=(11,57117,0x7a8dad84814654fb)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=2] got=(11,61651,0x5b6f0db1a1d26ed3) exp=(11,63056,0x4cba1e7fdbd10c08)
+[PARITY DEFECT_A_1P_BITFLIP W= 4] exact=false mismatches=32/32
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=0] got=(11,43134,0x276bcd74e60dd952) exp=(11,48931,0x9e80d742b27641d3)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=1] got=(11,53675,0xb49b7292710116f1) exp=(11,57117,0x7a8dad84814654fb)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=2] got=(220,51708,0x04cff4737e83a3fb) exp=(11,63056,0x4cba1e7fdbd10c08)
+[PARITY DEFECT_B_CEFF_PERTURB W= 4] exact=false mismatches=32/32
+[SELFTEST] caught_A=true caught_B=true => PASS
+END_LOADAVG=0.27,0.65,1.76
+RC_T4V2_INT4=0
+=== T4-V2 INT5 ===
+=== TG1-B v2 ALL-CORE PURE-INTEGER WASM SIMD128 ENGINE (ZERO JS BIGINT) ===
+host=wick arch=x64 cpus=32 model=AMD Ryzen 9 9950X 16-Core Processor
+loadavg=0.27,0.65,1.76
+file=/mnt/nvme2tb/claude/uor-native/runs/t4v2-logit-s3/t4v2_logit_s3_int5.uorlh2 bytes=78405520 (74.77 MiB) act_planes=4 rms_mult=5
+wasm_bytes=9139 valid=true fp_opcodes=0 mem_pages=1245
+TABLE_CHECKSUMS_OK 2i=0x036333726ab24309 cl06=0xb51522f411ed931d sig=0xe3a00017e4677529
+[PARITY WASM W= 4] exact=true mismatches=0/32
+
+--- PLANTED-DEFECT SELF-TEST ---
+  [DEFECT_A_1P_BITFLIP MISMATCH s=0] got=(220,44810,0xa17468bc76fc7d17) exp=(220,51578,0x1e1050059bcb68f4)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=1] got=(220,42066,0x528221ec3e455dc0) exp=(220,45051,0x6a33fab33c1b3897)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=2] got=(220,38047,0x531ed94a253aa054) exp=(11,50728,0x2e36c7650647f00b)
+[PARITY DEFECT_A_1P_BITFLIP W= 4] exact=false mismatches=32/32
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=0] got=(11,46063,0x814260e3fed2452a) exp=(220,51578,0x1e1050059bcb68f4)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=1] got=(11,45559,0x1cef5c321eed23f2) exp=(220,45051,0x6a33fab33c1b3897)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=2] got=(11,41325,0x62a8e54904fb8eab) exp=(11,50728,0x2e36c7650647f00b)
+[PARITY DEFECT_B_CEFF_PERTURB W= 4] exact=false mismatches=32/32
+[SELFTEST] caught_A=true caught_B=true => PASS
+END_LOADAVG=0.27,0.65,1.76
+RC_T4V2_INT5=0
+=== TG1B CANONICAL 4K ===
+=== TG1-B v2 ALL-CORE PURE-INTEGER WASM SIMD128 ENGINE (ZERO JS BIGINT) ===
+host=wick arch=x64 cpus=32 model=AMD Ryzen 9 9950X 16-Core Processor
+loadavg=0.27,0.65,1.76
+file=/mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1b_canonical_4k.uorlh2 bytes=78405520 (74.77 MiB) act_planes=3 rms_mult=3
+wasm_bytes=9139 valid=true fp_opcodes=0 mem_pages=1245
+TABLE_CHECKSUMS_OK 2i=0x036333726ab24309 cl06=0xb51522f411ed931d sig=0xe3a00017e4677529
+[PARITY WASM W= 4] exact=true mismatches=0/32
+
+--- PLANTED-DEFECT SELF-TEST ---
+  [DEFECT_A_1P_BITFLIP MISMATCH s=0] got=(15,62953,0x40dd2080866090ec) exp=(15,63055,0xea30c90ed885e164)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=1] got=(15,66982,0x015074c1de4abf7b) exp=(15,64972,0xc30fd841713ce327)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=2] got=(8,61942,0x8a11124d1fb54193) exp=(15,61161,0x54159eb91445f011)
+[PARITY DEFECT_A_1P_BITFLIP W= 4] exact=false mismatches=32/32
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=0] got=(15,62116,0x2689622d3d14663d) exp=(15,63055,0xea30c90ed885e164)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=1] got=(15,63109,0xf2bbff4a0eda215e) exp=(15,64972,0xc30fd841713ce327)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=2] got=(8,61647,0x3a0d3191540d5ebe) exp=(15,61161,0x54159eb91445f011)
+[PARITY DEFECT_B_CEFF_PERTURB W= 4] exact=false mismatches=32/32
+[SELFTEST] caught_A=true caught_B=true => PASS
+END_LOADAVG=0.27,0.65,1.76
+RC_TG1B_4K=0

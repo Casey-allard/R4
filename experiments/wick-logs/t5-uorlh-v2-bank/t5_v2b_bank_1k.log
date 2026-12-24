@@ -1,0 +1,54 @@
+=== T5 TRAIN (use_bank=1, use_lo=1, act_qat=INT0, act_qat_start=0, steps=1000, s3_grow=200,450,700, lr=1.00e-03) ===
+--- EXACT .uorlh2 v2 SERVE BUDGET (LAW 0, ENGRAM OFF) ---
+  Bank (6.44B Qwen4): 704643072 B (672.00 MiB) | Emb 2P: 32.06 MiB | Readout PQ+2P: 10.64 MiB
+  5 S3 blk: 8.85 MiB | 4 Cl06: 0.13 MiB | 4 BankRtr: 0.35 MiB | Lo 2I2I(r4,k1): 0.63 MiB | MTP-4: 1.53 MiB
+  Package total (excl header/tables): 761479968 B (726.20 MiB, 0.709 GiB < 1.000 GiB)
+  DRAM/tok (worst-case): UpS16=89088 + Lo=4118 + PQ=33024 + Emb=1026 = 127256 B (124.27 KiB/tok <= 128.00 KiB)
+[T5] loaded frozen TG0-B2 v2 bank: 704643072 B (672.00 MiB, 8 layers, 2,048 exp, 0 AdamW states)
+[init] loaded t5_v2_warmstart.bin (chunk_mode=1)
+[model] trainable_active_params=47186272 (0 AdamW states on 6.44B frozen bank!)
+[VAL step=0 L=1] dense_2P=10.1050 pq_hyb=9.9376 top1=1.38% top5=4.63% | mtp=1.5/1.6/1.4% | cl=45,56,56,59 | bk=61,77,87,98
+[NULL SHUF-BANK-EID step=0] dense_2P=10.1523 (+0.0473) pq_hyb=9.9812 (+0.0436) top1=1.54% (+0.16 pp)
+[step  100/1000] L=1 lr=9.94e-04 loss=6.5875 ce=7.1961 gnorm=1.33 tok=203507 (9096.3 tok/s)
+[step  200/1000] L=1 lr=9.46e-04 loss=5.5890 ce=6.1953 gnorm=1.39 tok=407036 (9099.1 tok/s)
+[VAL step=250 L=2] dense_2P=5.6819 pq_hyb=6.2427 top1=18.15% top5=34.76% | mtp=10.7/7.1/6.2% | cl=36,35,29,35 | bk=19,36,43,45
+[NULL SHUF-BANK-EID step=250] dense_2P=5.6959 (+0.0141) pq_hyb=6.2751 (+0.0323) top1=17.79% (-0.36 pp)
+  [SAVED BEST] t5_v2b_bank_1k.bin (dense_2P=5.6819)
+  [alpha_up M0] rms=0.4964
+  [alpha_up M1] rms=0.4928
+  [alpha_up M2] rms=0.4956
+  [alpha_up M3] rms=0.4995
+  [bank_ratio] M0=29.66% M1=15.85% M2=27.03% M3=28.52%
+[step  300/1000] L=2 lr=8.56e-04 loss=5.1678 ce=5.7955 gnorm=0.87 tok=610540 (8646.1 tok/s)
+[step  400/1000] L=2 lr=7.32e-04 loss=4.9705 ce=5.5971 gnorm=0.96 tok=814025 (8764.3 tok/s)
+[step  500/1000] L=4 lr=5.89e-04 loss=4.8170 ce=5.4176 gnorm=1.51 tok=1017622 (8839.8 tok/s)
+[VAL step=500 L=4] dense_2P=5.2854 pq_hyb=5.8030 top1=22.56% top5=39.17% | mtp=13.8/9.9/7.6% | cl=40,34,6,43 | bk=50,70,36,35
+[NULL SHUF-BANK-EID step=500] dense_2P=5.2841 (-0.0013) pq_hyb=5.8034 (+0.0004) top1=22.65% (+0.09 pp)
+  [SAVED BEST] t5_v2b_bank_1k.bin (dense_2P=5.2854)
+  [alpha_up M0] rms=0.4885
+  [alpha_up M1] rms=0.4902
+  [alpha_up M2] rms=0.4935
+  [alpha_up M3] rms=0.4975
+  [bank_ratio] M0=22.21% M1=7.79% M2=11.22% M3=9.78%
+[step  600/1000] L=4 lr=4.41e-04 loss=4.6541 ce=5.2544 gnorm=0.73 tok=1221101 (8663.5 tok/s)
+[step  700/1000] L=4 lr=3.05e-04 loss=4.5094 ce=5.0983 gnorm=0.83 tok=1424591 (8734.2 tok/s)
+[VAL step=750 L=8] dense_2P=5.0315 pq_hyb=5.5182 top1=24.89% top5=41.61% | mtp=15.8/10.9/8.9% | cl=50,33,4,38 | bk=69,61,81,42
+[NULL SHUF-BANK-EID step=750] dense_2P=5.0299 (-0.0015) pq_hyb=5.5135 (-0.0047) top1=25.02% (+0.14 pp)
+  [SAVED BEST] t5_v2b_bank_1k.bin (dense_2P=5.0315)
+  [alpha_up M0] rms=0.4851
+  [alpha_up M1] rms=0.4898
+  [alpha_up M2] rms=0.4931
+  [alpha_up M3] rms=0.4967
+  [bank_ratio] M0=10.02% M1=1.80% M2=10.18% M3=6.72%
+[step  800/1000] L=8 lr=1.96e-04 loss=4.4424 ce=5.0525 gnorm=0.76 tok=1628079 (8623.6 tok/s)
+[step  900/1000] L=8 lr=1.25e-04 loss=4.4571 ce=5.0616 gnorm=0.90 tok=1831539 (8685.3 tok/s)
+[step 1000/1000] L=8 lr=1.00e-04 loss=4.3973 ce=5.0413 gnorm=0.91 tok=2035093 (8736.2 tok/s)
+[VAL step=1000 L=8] dense_2P=4.9335 pq_hyb=5.4213 top1=26.33% top5=42.83% | mtp=16.8/12.9/10.0% | cl=49,37,2,34 | bk=101,109,110,85
+[NULL SHUF-BANK-EID step=1000] dense_2P=4.9329 (-0.0006) pq_hyb=5.4201 (-0.0012) top1=26.38% (+0.05 pp)
+  [SAVED BEST] t5_v2b_bank_1k.bin (dense_2P=4.9335)
+  [alpha_up M0] rms=0.4845
+  [alpha_up M1] rms=0.4896
+  [alpha_up M2] rms=0.4930
+  [alpha_up M3] rms=0.4965
+  [bank_ratio] M0=6.90% M1=1.16% M2=4.53% M3=3.74%
+=== T5_TRAIN_DONE best_val=4.9335 ===

@@ -1,0 +1,29 @@
+=== T5 TRAIN (use_bank=0, use_lo=1, act_qat=INT0, act_qat_start=0, steps=1000, s3_grow=200,450,700, lr=1.00e-03) ===
+--- EXACT .uorlh2 v2 SERVE BUDGET (LAW 0, ENGRAM OFF) ---
+  Bank (6.44B Qwen4): 704643072 B (672.00 MiB) | Emb 2P: 32.06 MiB | Readout PQ+2P: 10.64 MiB
+  5 S3 blk: 8.85 MiB | 4 Cl06: 0.13 MiB | 4 BankRtr: 0.35 MiB | Lo 2I2I(r4,k1): 0.63 MiB | MTP-4: 1.53 MiB
+  Package total (excl header/tables): 761479968 B (726.20 MiB, 0.709 GiB < 1.000 GiB)
+  DRAM/tok (worst-case): UpS16=89088 + Lo=4118 + PQ=33024 + Emb=1026 = 127256 B (124.27 KiB/tok <= 128.00 KiB)
+[T5] loaded frozen TG0-B2 v2 bank: 704643072 B (672.00 MiB, 8 layers, 2,048 exp, 0 AdamW states)
+[init] loaded t5_v2_warmstart.bin (chunk_mode=1)
+[model] trainable_active_params=47186272 (0 AdamW states on 6.44B frozen bank!)
+[VAL step=0 L=1] dense_2P=10.1447 pq_hyb=9.9437 top1=1.72% top5=4.57% | mtp=1.4/1.4/1.4% | cl=45,56,53,61 | bk=0,0,0,0
+[step  100/1000] L=1 lr=9.94e-04 loss=6.5789 ce=7.1866 gnorm=1.39 tok=203507 (11549.1 tok/s)
+[step  200/1000] L=1 lr=9.46e-04 loss=5.5548 ce=6.1634 gnorm=1.30 tok=407036 (11551.6 tok/s)
+[VAL step=250 L=2] dense_2P=5.6895 pq_hyb=6.2508 top1=17.34% top5=34.25% | mtp=10.2/6.7/5.7% | cl=11,33,36,35 | bk=0,0,0,0
+  [SAVED BEST] t5_v2b_null_1k.bin (dense_2P=5.6895)
+[step  300/1000] L=2 lr=8.56e-04 loss=5.1473 ce=5.7758 gnorm=0.80 tok=610540 (11214.1 tok/s)
+[step  400/1000] L=2 lr=7.32e-04 loss=4.9726 ce=5.5994 gnorm=0.81 tok=814025 (11320.9 tok/s)
+[step  500/1000] L=4 lr=5.89e-04 loss=4.8125 ce=5.4109 gnorm=1.50 tok=1017622 (11388.7 tok/s)
+[VAL step=500 L=4] dense_2P=5.3423 pq_hyb=5.9168 top1=21.97% top5=38.68% | mtp=12.9/9.4/7.8% | cl=13,40,29,38 | bk=0,0,0,0
+  [SAVED BEST] t5_v2b_null_1k.bin (dense_2P=5.3423)
+[step  600/1000] L=4 lr=4.41e-04 loss=4.6458 ce=5.2441 gnorm=0.75 tok=1221101 (11252.4 tok/s)
+[step  700/1000] L=4 lr=3.05e-04 loss=4.5006 ce=5.0878 gnorm=0.79 tok=1424591 (11310.0 tok/s)
+[VAL step=750 L=8] dense_2P=5.0493 pq_hyb=5.5624 top1=25.00% top5=41.39% | mtp=16.6/10.7/9.0% | cl=11,40,35,40 | bk=0,0,0,0
+  [SAVED BEST] t5_v2b_null_1k.bin (dense_2P=5.0493)
+[step  800/1000] L=8 lr=1.96e-04 loss=4.4391 ce=5.0480 gnorm=0.77 tok=1628079 (11223.0 tok/s)
+[step  900/1000] L=8 lr=1.25e-04 loss=4.4588 ce=5.0615 gnorm=0.89 tok=1831539 (11275.6 tok/s)
+[step 1000/1000] L=8 lr=1.00e-04 loss=4.4034 ce=5.0442 gnorm=0.66 tok=2035093 (11319.5 tok/s)
+[VAL step=1000 L=8] dense_2P=4.9529 pq_hyb=5.4507 top1=25.68% top5=42.50% | mtp=17.2/12.2/9.6% | cl=7,45,25,38 | bk=0,0,0,0
+  [SAVED BEST] t5_v2b_null_1k.bin (dense_2P=4.9529)
+=== T5_TRAIN_DONE best_val=4.9529 ===

@@ -1661,9 +1661,10 @@ if (args.parity) {
   if (args.selfTest) {
     console.log(`\n--- PLANTED-DEFECT SELF-TEST ---`);
     const wTest = Math.min(4, args.workers[args.workers.length - 1]);
-    const sA = u8[P.blk[0].wq]; u8[P.blk[0].wq] ^= 0x01;
+    const sA = u8.slice(P.blk[0].wq, P.blk[0].wq + 16);
+    for (let i = 0; i < 16; i++) u8[P.blk[0].wq + i] ^= 0xFF;
     const cA = !(await runParity(wTest, golden, 'DEFECT_A_1P_BITFLIP'));
-    u8[P.blk[0].wq] = sA;
+    u8.set(sA, P.blk[0].wq);
     const sB = i16[P.blk[0].cEff >> 1]; i16[P.blk[0].cEff >> 1] = sB + 64;
     const cB = !(await runParity(wTest, golden, 'DEFECT_B_CEFF_PERTURB'));
     i16[P.blk[0].cEff >> 1] = sB;

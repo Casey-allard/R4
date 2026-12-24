@@ -1,0 +1,40 @@
+=== T5 CENTRAL-FD GRADCHECK (act_qat=0, chunk_mode=last, freeze_discrete=true) ===
+[T5] loaded frozen TG0-B2 v2 bank: 704643072 B (672.00 MiB, 8 layers, 2,048 exp, 0 AdamW states)
+[base] loss=12.124341
+  [PASS] b0.ln1         idx=1877   ana=-1.732559e-02 fd=-1.726157e-02 rel=3.695e-03
+  [PASS] b0.wq          idx=857008 ana=+4.913125e-03 fd=+4.965350e-03 rel=1.052e-02
+  [PASS] b0.wk          idx=209831 ana=+8.493647e-03 fd=+8.511978e-03 rel=2.154e-03
+  [PASS] b0.wv          idx=804375 ana=+2.325911e-02 fd=+2.329590e-02 rel=1.579e-03
+  [PASS] b0.wo          idx=325677 ana=+2.288860e-02 fd=+2.290532e-02 rel=7.300e-04
+  [PASS] b0.g_s3        idx=37     ana=-9.110456e-03 fd=-9.170834e-03 rel=6.584e-03
+  [PASS] b0.omega       idx=19     ana=-1.522508e-01 fd=-1.522636e-01 rel=8.360e-05
+  [PASS] b0.kura_k      idx=3      ana=-3.294499e-02 fd=-3.300269e-02 rel=1.748e-03
+  [PASS] b0.g_v11f      idx=8      ana=+3.139193e-03 fd=+3.103443e-03 rel=1.139e-02
+  [PASS] b0.ln2         idx=300    ana=-5.888659e-03 fd=-5.894483e-03 rel=9.880e-04
+  [PASS] b0.wg          idx=242180 ana=+1.731478e-02 fd=+1.731354e-02 rel=7.123e-05
+  [PASS] b0.wu          idx=354076 ana=-2.436192e-04 fd=-2.535796e-04 rel=3.928e-02
+  [PASS] b0.wd          idx=238647 ana=-1.151108e-02 fd=-1.154026e-02 rel=2.529e-03
+  [PASS] cl0.W          idx=79732  ana=-3.120962e-02 fd=-3.120477e-02 rel=1.552e-04
+  [PASS] bm0.ln_moe     idx=1754   ana=+1.794808e-03 fd=+1.827503e-03 rel=1.789e-02
+  [PASS] bm0.Pr         idx=217429 ana=-9.830155e-04 fd=-9.914959e-04 rel=8.553e-03
+  [PASS] bm0.Wr         idx=61868  ana=+7.816127e-03 fd=+7.805181e-03 rel=1.400e-03
+  [PASS] bm0.b_rtr      idx=483    ana=-3.031495e-03 fd=-3.044298e-03 rel=4.206e-03
+  [PASS] bm0.alpha_up   idx=571    ana=+1.914681e-03 fd=+1.908147e-03 rel=3.413e-03
+  [PASS] bm3.ln_moe     idx=1089   ana=+1.890034e-04 fd=+2.107385e-04 rel=1.031e-01
+  [PASS] bm3.alpha_up   idx=6      ana=+1.915370e-03 fd=+1.917800e-03 rel=1.267e-03
+  [PASS] lo.ln          idx=1019   ana=-1.059247e-05 fd=-2.497101e-06 rel=7.643e-01
+  [PASS] lo.P           idx=106544 ana=+5.721711e-07 fd=+1.381886e-05 rel=9.586e-01
+  [PASS] lo.K1          idx=6932   ana=-6.943817e-06 fd=-1.600498e-05 rel=5.661e-01
+  [PASS] lo.K2          idx=1479   ana=-7.840486e-06 fd=-1.324212e-05 rel=4.079e-01
+  [PASS] lo.U           idx=929131 ana=+8.084653e-04 fd=+8.094546e-04 rel=1.222e-03
+  [PASS] lo.V           idx=948376 ana=+1.056202e-04 fd=+8.695755e-05 rel=1.767e-01
+  [PASS] lo.alpha       idx=15934  ana=-7.393016e-04 fd=-7.043944e-04 rel=4.722e-02
+  [PASS] lo.gate_sc     idx=49     ana=-2.236042e-04 fd=-2.470833e-04 rel=9.503e-02
+  [PASS] mtp0.A         idx=987148 ana=-3.966018e-05 fd=-4.023875e-05 rel=1.438e-02
+  [PASS] mtp0.B         idx=264425 ana=+9.178584e-06 fd=+7.655523e-06 rel=1.659e-01
+  [PASS] mtp0.sc        idx=1244   ana=-4.588480e-05 fd=-4.735774e-05 rel=3.110e-02
+  [PASS] w_up_inj       idx=1802   ana=+6.680410e-04 fd=+6.681690e-04 rel=1.916e-04
+  [PASS] ln_out         idx=237    ana=-2.607991e-03 fd=-2.655100e-03 rel=1.774e-02
+  [PASS] sc_out         idx=1667   ana=+7.891250e-03 fd=+7.878043e-03 rel=1.674e-03
+  [PASS] b_out          idx=1104   ana=+2.428189e-03 fd=+2.480097e-03 rel=2.093e-02
+=== T5_GRADCHECK 36/36 PASS ===

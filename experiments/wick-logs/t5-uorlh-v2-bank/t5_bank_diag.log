@@ -1,0 +1,37 @@
+=== T5 BANK-DIAG (ckpt=t5_bank_1k.bin, act_qat=INT4) ===
+[T5] loaded frozen TG0-B2 v2 bank: 704643072 B (672.00 MiB, 8 layers, 2,048 exp, 0 AdamW states)
+[diag] loaded ckpt chunk_mode=1 (last)
+[traj] /mnt/nvme2tb/claude/uor-native/runs/t4-qwen-s3-proj/traj_guard.bin: n_seqs=16 total_T=8192 n_valid=8176
+[traj] /mnt/nvme2tb/claude/uor-native/runs/t4-qwen-s3-proj/traj_val.bin: n_seqs=13 total_T=4496 n_valid=4424
+
+--- CHECK B: SIGNAL ATTENUATION (val) ---
+  rms(ba_bot.out) = 724.13498
+  M0: rms(mout)=0.54680 | rms(mout*alpha_up)=0.13672
+  M1: rms(mout)=0.52330 | rms(mout*alpha_up)=0.13086
+  M2: rms(mout)=0.59768 | rms(mout*alpha_up)=0.14943
+  M3: rms(mout)=0.73572 | rms(mout*alpha_up)=0.18393
+  rms(h_up_cur[4])=811.24337 | rms(h_up_cur[4]*w_up_inj)=72.79810 | ratio(inj/bot)=0.10053 (10.05%)
+[qat] loaded PLE_HYBRID_SIGN1 n_rows=160003584 n_hot=10300000 has_vq1b=1
+[qat] loaded 40L model: trainable_params=259 total_moe_scales=62914560 (251.7 MB)
+  [capture guard] 8192 total_T in 18.4s
+  [capture val] 4496 total_T in 12.9s
+
+--- CHECK A: COORDINATE ALIGNMENT (val S=16 LAST anchors) ---
+  M0: cos(x_moe_in, X_q40[L03])=+0.0034 | cos(x_moe_in, X_q40[L08])=+0.0218
+  M1: cos(x_moe_in, X_q40[L13])=+0.0214 | cos(x_moe_in, X_q40[L18])=+0.0203
+  M2: cos(x_moe_in, X_q40[L23])=+0.0304 | cos(x_moe_in, X_q40[L28])=+0.0387
+  M3: cos(x_moe_in, X_q40[L33])=+0.0524 | cos(x_moe_in, X_q40[L38])=+0.1334
+
+--- CHECK C: ORACLE CEILING (ridge probe fitted on guard=8176, eval on val=4424) ---
+  [BASELINE Z_t5 alone]        dense_2P=5.2382 top1=21.99%
+  [S=16 LAST(c-1) L33+L38  ] info=0 R2_dZ=+0.0642 | dense_2P=5.5154 (+0.2772 vs base) | top1=19.62% (-2.37 pp)
+  [S=16 LAST(c-1) SHUF     ] info=0 R2_dZ=+0.0407 | dense_2P=5.4900 (+0.2518 vs base) | top1=19.98% (-2.01 pp)
+  [S=4  LAST(c-1) L33+L38  ] info=0 R2_dZ=-1.1546 | dense_2P=7.8078 (+2.5696 vs base) | top1=12.18% (-9.81 pp)
+  [S=4  LAST(c-1) SHUF     ] info=0 R2_dZ=-1.6620 | dense_2P=8.3347 (+3.0965 vs base) | top1=11.12% (-10.87 pp)
+  [S=1  (t)       L33+L38  ] info=0 R2_dZ=+0.0239 | dense_2P=5.7011 (+0.4629 vs base) | top1=20.32% (-1.67 pp)
+  [S=1  (t)       SHUF     ] info=0 R2_dZ=-0.0800 | dense_2P=5.8701 (+0.6318 vs base) | top1=18.26% (-3.73 pp)
+  [S=1  (t)       L38 only ] info=0 R2_dZ=+0.0354 | dense_2P=5.8230 (+0.5848 vs base) | top1=20.95% (-1.04 pp)
+  [S=1  (t)       L38 SHUF ] info=0 R2_dZ=-0.0580 | dense_2P=5.8101 (+0.5719 vs base) | top1=18.26% (-3.73 pp)
+  [S=1  (t)       ALL 8 L  ] info=0 R2_dZ=+0.0867 | dense_2P=5.5949 (+0.3567 vs base) | top1=20.28% (-1.72 pp)
+  [S=1  (t)       ALL8 SHUF] info=0 R2_dZ=-0.0848 | dense_2P=5.8336 (+0.5953 vs base) | top1=18.33% (-3.66 pp)
+=== T5_BANK_DIAG_DONE ===
