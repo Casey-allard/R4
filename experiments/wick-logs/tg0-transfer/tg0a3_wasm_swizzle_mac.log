@@ -1,0 +1,29 @@
+=== CHECK 2: ALL-CORE WASM SIMD128 i8x16.swizzle + 2P STAGE-2 BENCH ===
+host=Caseys-MacBook-Pro.local arch=arm64 cpus=8 model=Apple M1
+loadavg=2.43,2.50,2.34
+wasm_bytes=3687 valid=true fp_opcodes=0 steps=512
+
+--- B=128 K=16 (code=2048KiB) M=64 (s2=16.1KiB) [EXACT_S1+TOPM+S2_VERIFIED] ---
+B=128 M= 64 W= 1 exact=true | lut_us=8.9 s1_us=164.2 merge_us=0.9 s2_us=2.9 bar_us=0.27 | total_us=177.1 readout_tok_s=5646
+B=128 M= 64 W= 2 exact=true | lut_us=8.3 s1_us=95.7 merge_us=2.8 s2_us=1.9 bar_us=0.22 | total_us=108.8 readout_tok_s=9191
+B=128 M= 64 W= 4 exact=true | lut_us=18.0 s1_us=99.4 merge_us=6.0 s2_us=2.9 bar_us=0.63 | total_us=126.5 readout_tok_s=7906
+B=128 M= 64 W= 8 exact=true | lut_us=42.5 s1_us=2737.3 merge_us=12.3 s2_us=2423.9 bar_us=2521.83 | total_us=5217.8 readout_tok_s=192
+
+--- B=128 K=16 (code=2048KiB) M=128 (s2=32.3KiB) [EXACT_S1+TOPM+S2_VERIFIED] ---
+B=128 M=128 W= 1 exact=true | lut_us=8.1 s1_us=187.9 merge_us=0.6 s2_us=5.3 bar_us=0.22 | total_us=201.9 readout_tok_s=4952
+B=128 M=128 W= 2 exact=true | lut_us=8.6 s1_us=121.4 merge_us=4.7 s2_us=3.4 bar_us=0.23 | total_us=138.2 readout_tok_s=7238
+B=128 M=128 W= 4 exact=true | lut_us=12.5 s1_us=147.8 merge_us=11.6 s2_us=6.9 bar_us=0.66 | total_us=178.9 readout_tok_s=5590
+B=128 M=128 W= 8 exact=true | lut_us=47.8 s1_us=3224.2 merge_us=39.9 s2_us=2443.3 bar_us=2549.60 | total_us=5755.6 readout_tok_s=174
+
+--- B=128 K=16 (code=2048KiB) M=256 (s2=64.5KiB) [EXACT_S1+TOPM+S2_VERIFIED] ---
+B=128 M=256 W= 1 exact=true | lut_us=7.7 s1_us=239.7 merge_us=1.1 s2_us=9.5 bar_us=0.21 | total_us=258.1 readout_tok_s=3875
+B=128 M=256 W= 2 exact=true | lut_us=8.5 s1_us=165.3 merge_us=10.7 s2_us=5.5 bar_us=0.23 | total_us=190.1 readout_tok_s=5261
+B=128 M=256 W= 4 exact=true | lut_us=16.8 s1_us=202.5 merge_us=28.7 s2_us=8.0 bar_us=0.62 | total_us=256.4 readout_tok_s=3901
+B=128 M=256 W= 8 exact=true | lut_us=87.0 s1_us=3202.6 merge_us=75.0 s2_us=3048.6 bar_us=2502.94 | total_us=6424.0 readout_tok_s=156
+
+--- B=64 K=16 (code=1024KiB) M=128 (s2=32.3KiB) [EXACT_S1+TOPM+S2_VERIFIED] ---
+B= 64 M=128 W= 1 exact=true | lut_us=5.8 s1_us=114.6 merge_us=0.5 s2_us=5.0 bar_us=0.22 | total_us=126.0 readout_tok_s=7937
+B= 64 M=128 W= 2 exact=true | lut_us=6.5 s1_us=92.0 merge_us=5.6 s2_us=3.7 bar_us=0.24 | total_us=108.0 readout_tok_s=9263
+B= 64 M=128 W= 4 exact=true | lut_us=9.5 s1_us=109.2 merge_us=14.0 s2_us=5.2 bar_us=0.63 | total_us=138.0 readout_tok_s=7246
+B= 64 M=128 W= 8 exact=true | lut_us=42.7 s1_us=2783.8 merge_us=32.2 s2_us=2381.0 bar_us=2420.12 | total_us=5241.0 readout_tok_s=191
+END_LOADAVG=7.75,3.74,2.79

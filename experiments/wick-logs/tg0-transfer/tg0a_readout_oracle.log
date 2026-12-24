@@ -1,0 +1,50 @@
+=== TG0-A: READOUT ORACLE & FWHT HIDDEN-STATE TRAJECTORY DUMP ===
+model_dir=/mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e5_polish512_step256
+data=/mnt/nvme2tb/claude/uor-native/data/corpus_p5_clean/train.tokens.u16
+out_dir=/mnt/nvme2tb/claude/uor-native/runs/tg0-transfer
+n_cal_target=16384
+[data] val_seqs=13 cal_seqs=39
+[qat] loaded PLE_HYBRID_SIGN1 n_rows=160003584 n_hot=10300000 has_vq1b=1
+[qat] loaded 40L model: trainable_params=259 total_moe_scales=62914560 (251.7 MB)
+
+--- A1: BASELINE VERIFICATION & FWHT HIDDEN-STATE DUMP ---
+[A1-VAL] N_val=4424 | 248k_nll=2.4406 top1=52.24% top5=74.25% (ref=2.4415) | V32_fp32_nll=2.4040 top1=52.62% top5=74.48%
+[A1-CAL] N_cal=16484 | capture_wall=57.73s
+[A1-DUMP] saved cal_h_fwht.f16 (742.7 MB), val_h_fwht.f16 (199.3 MB)
+[A1-FWHT-CHECK] V32_fwht_nll=2.4041 (ref=2.4040, delta=0.0000) top1=52.60% top5=74.48%
+
+--- A2: SUBSPACE PROJECTION (PCA vs WSVD) AT roDim IN {2048, 512, 256} ---
+[A2-COV] lam_min=6.903e-02 lam_med=1.028e+00 lam_max=9.698e+03 eps=9.256e-04
+[A2-WSVD-ENERGY] roDim=2048 retained=100.0000%
+[A2-WSVD-ENERGY] roDim= 512 retained=97.6492%
+[A2-WSVD-ENERGY] roDim= 256 retained=96.1082%
+[A2-FP32] kind=ID   roDim=2048 | nll=2.4041 top1=52.60% top5=74.48% logit_mse=0.0000e+00
+[A2-Z256] kind=ID   roDim=2048 | nll=3.1036 top1=42.22% top5=65.55% (delta_vs_fp32=+0.6995)
+[A3-CSR] kind=ID   roDim=2048 csr=weight    topk=2 | nll=35.3097 hit_nll=1.8977 recall=20.89% cands=432 top1=12.00% top5=16.48% csr_B=131584 (128.5KiB)
+[A3-CSR] kind=ID   roDim=2048 csr=weight    topk=4 | nll=32.8240 hit_nll=2.1545 recall=27.78% cands=851 top1=14.76% top5=20.89% csr_B=263168 (257.0KiB)
+[A3-CSR] kind=ID   roDim=2048 csr=weight    topk=8 | nll=29.2141 hit_nll=2.4423 recall=37.30% cands=1659 top1=18.74% top5=26.70% csr_B=526336 (514.0KiB)
+[A3-CSR] kind=ID   roDim=2048 csr=cal-align topk=2 | nll=19.5243 hit_nll=1.8401 recall=57.73% cands=464 top1=31.35% top5=46.09% csr_B=131584 (128.5KiB)
+[A3-CSR] kind=ID   roDim=2048 csr=cal-align topk=4 | nll=15.6377 hit_nll=2.0649 recall=67.59% cands=854 top1=34.49% top5=51.94% csr_B=263168 (257.0KiB)
+[A3-CSR] kind=ID   roDim=2048 csr=cal-align topk=8 | nll=12.7051 hit_nll=2.2936 recall=75.23% cands=1631 top1=36.62% top5=55.76% csr_B=526336 (514.0KiB)
+[A2-FP32] kind=PCA  roDim= 512 | nll=3.0783 top1=43.02% top5=66.07% logit_mse=7.6883e-01
+[A2-Z256] kind=PCA  roDim= 512 | nll=7.1041 top1=26.02% top5=41.75% (delta_vs_fp32=+4.0258)
+[A2-FP32] kind=WSVD roDim= 512 | nll=3.0928 top1=41.98% top5=65.57% logit_mse=6.7405e-01
+[A2-Z256] kind=WSVD roDim= 512 | nll=7.2495 top1=23.35% top5=38.86% (delta_vs_fp32=+4.1567)
+[A3-CSR] kind=WSVD roDim= 512 csr=weight    topk=2 | nll=28.1210 hit_nll=3.0477 recall=27.22% cands=332 top1=13.04% top5=19.10% csr_B=33280 (32.5KiB)
+[A3-CSR] kind=WSVD roDim= 512 csr=weight    topk=4 | nll=25.2655 hit_nll=3.5948 recall=37.09% cands=649 top1=15.64% top5=23.98% csr_B=66560 (65.0KiB)
+[A3-CSR] kind=WSVD roDim= 512 csr=weight    topk=8 | nll=22.1360 hit_nll=4.1792 recall=47.78% cands=1262 top1=18.17% top5=28.10% csr_B=133120 (130.0KiB)
+[A3-CSR] kind=WSVD roDim= 512 csr=cal-align topk=2 | nll=17.9056 hit_nll=4.0189 recall=58.36% cands=661 top1=18.87% top5=31.13% csr_B=33280 (32.5KiB)
+[A3-CSR] kind=WSVD roDim= 512 csr=cal-align topk=4 | nll=14.2324 hit_nll=4.4056 recall=70.75% cands=1188 top1=22.24% top5=36.19% csr_B=66560 (65.0KiB)
+[A3-CSR] kind=WSVD roDim= 512 csr=cal-align topk=8 | nll=12.1336 hit_nll=4.8262 recall=78.32% cands=2066 top1=23.53% top5=38.22% csr_B=133120 (130.0KiB)
+[A3-SAVE] wrote /mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/tg0a_readout_512.bin (roDim=512, cal-aligned CSR)
+[A2-FP32] kind=PCA  roDim= 256 | nll=3.7753 top1=33.79% top5=56.65% logit_mse=1.0720e+00
+[A2-Z256] kind=PCA  roDim= 256 | nll=7.2899 top1=22.90% top5=39.42% (delta_vs_fp32=+3.5145)
+[A2-FP32] kind=WSVD roDim= 256 | nll=3.7464 top1=32.89% top5=56.96% logit_mse=9.6900e-01
+[A2-Z256] kind=WSVD roDim= 256 | nll=7.4031 top1=21.56% top5=37.97% (delta_vs_fp32=+3.6568)
+[A3-CSR] kind=WSVD roDim= 256 csr=weight    topk=2 | nll=27.3554 hit_nll=3.3681 recall=29.68% cands=305 top1=13.83% top5=20.00% csr_B=16896 (16.5KiB)
+[A3-CSR] kind=WSVD roDim= 256 csr=weight    topk=4 | nll=24.3863 hit_nll=3.9004 recall=39.99% cands=599 top1=16.14% top5=24.73% csr_B=33792 (33.0KiB)
+[A3-CSR] kind=WSVD roDim= 256 csr=weight    topk=8 | nll=21.0819 hit_nll=4.4930 recall=51.31% cands=1174 top1=18.38% top5=28.91% csr_B=67584 (66.0KiB)
+[A3-CSR] kind=WSVD roDim= 256 csr=cal-align topk=2 | nll=18.5660 hit_nll=3.9932 recall=56.35% cands=528 top1=17.63% top5=29.84% csr_B=16896 (16.5KiB)
+[A3-CSR] kind=WSVD roDim= 256 csr=cal-align topk=4 | nll=15.2117 hit_nll=4.3993 recall=67.77% cands=968 top1=20.19% top5=34.88% csr_B=33792 (33.0KiB)
+[A3-CSR] kind=WSVD roDim= 256 csr=cal-align topk=8 | nll=12.8384 hit_nll=4.8492 recall=76.24% cands=1703 top1=21.23% top5=36.84% csr_B=67584 (66.0KiB)
+=== TG0A_DONE ===

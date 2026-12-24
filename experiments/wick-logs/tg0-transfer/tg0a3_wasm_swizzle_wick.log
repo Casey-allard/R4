@@ -1,0 +1,37 @@
+=== CHECK 2: ALL-CORE WASM SIMD128 i8x16.swizzle + 2P STAGE-2 BENCH ===
+host=wick arch=x64 cpus=32 model=AMD Ryzen 9 9950X 16-Core Processor
+loadavg=0.53,0.50,1.29
+wasm_bytes=3687 valid=true fp_opcodes=0 steps=512
+
+--- B=128 K=16 (code=2048KiB) M=64 (s2=16.1KiB) [EXACT_S1+TOPM+S2_VERIFIED] ---
+B=128 M= 64 W= 1 exact=true | lut_us=6.5 s1_us=142.2 merge_us=0.6 s2_us=6.7 bar_us=0.34 | total_us=156.2 readout_tok_s=6404
+B=128 M= 64 W= 2 exact=true | lut_us=6.3 s1_us=79.3 merge_us=2.0 s2_us=3.9 bar_us=0.20 | total_us=91.7 readout_tok_s=10908
+B=128 M= 64 W= 4 exact=true | lut_us=6.5 s1_us=49.2 merge_us=2.8 s2_us=3.2 bar_us=0.26 | total_us=61.8 readout_tok_s=16192
+B=128 M= 64 W= 8 exact=true | lut_us=6.8 s1_us=32.1 merge_us=4.8 s2_us=2.0 bar_us=0.57 | total_us=45.7 readout_tok_s=21871
+B=128 M= 64 W=12 exact=true | lut_us=9.2 s1_us=30.9 merge_us=8.0 s2_us=2.3 bar_us=4.05 | total_us=50.5 readout_tok_s=19788
+B=128 M= 64 W=16 exact=true | lut_us=9.6 s1_us=28.0 merge_us=10.1 s2_us=2.7 bar_us=1.30 | total_us=50.6 readout_tok_s=19764
+
+--- B=128 K=16 (code=2048KiB) M=128 (s2=32.3KiB) [EXACT_S1+TOPM+S2_VERIFIED] ---
+B=128 M=128 W= 1 exact=true | lut_us=6.4 s1_us=162.1 merge_us=0.4 s2_us=13.0 bar_us=0.18 | total_us=181.8 readout_tok_s=5499
+B=128 M=128 W= 2 exact=true | lut_us=6.3 s1_us=97.4 merge_us=3.2 s2_us=7.3 bar_us=0.18 | total_us=114.2 readout_tok_s=8755
+B=128 M=128 W= 4 exact=true | lut_us=6.8 s1_us=62.0 merge_us=6.9 s2_us=4.4 bar_us=0.33 | total_us=80.3 readout_tok_s=12456
+B=128 M=128 W= 8 exact=true | lut_us=9.2 s1_us=51.7 merge_us=13.4 s2_us=3.1 bar_us=0.44 | total_us=77.5 readout_tok_s=12900
+B=128 M=128 W=12 exact=true | lut_us=9.2 s1_us=40.0 merge_us=17.6 s2_us=3.1 bar_us=0.91 | total_us=69.9 readout_tok_s=14300
+B=128 M=128 W=16 exact=true | lut_us=6.9 s1_us=38.6 merge_us=17.9 s2_us=3.0 bar_us=0.98 | total_us=66.5 readout_tok_s=15037
+
+--- B=128 K=16 (code=2048KiB) M=256 (s2=64.5KiB) [EXACT_S1+TOPM+S2_VERIFIED] ---
+B=128 M=256 W= 1 exact=true | lut_us=6.6 s1_us=196.5 merge_us=0.7 s2_us=25.3 bar_us=0.14 | total_us=229.1 readout_tok_s=4364
+B=128 M=256 W= 2 exact=true | lut_us=6.4 s1_us=125.3 merge_us=7.6 s2_us=14.5 bar_us=0.43 | total_us=153.8 readout_tok_s=6504
+B=128 M=256 W= 4 exact=true | lut_us=6.3 s1_us=80.6 merge_us=15.3 s2_us=7.5 bar_us=0.32 | total_us=109.7 readout_tok_s=9112
+B=128 M=256 W= 8 exact=true | lut_us=6.7 s1_us=63.9 merge_us=25.0 s2_us=16.5 bar_us=0.85 | total_us=112.2 readout_tok_s=8914
+B=128 M=256 W=12 exact=true | lut_us=9.4 s1_us=60.0 merge_us=38.7 s2_us=5.1 bar_us=0.82 | total_us=113.2 readout_tok_s=8835
+B=128 M=256 W=16 exact=true | lut_us=7.7 s1_us=62.2 merge_us=39.5 s2_us=5.1 bar_us=0.89 | total_us=114.5 readout_tok_s=8732
+
+--- B=64 K=16 (code=1024KiB) M=128 (s2=32.3KiB) [EXACT_S1+TOPM+S2_VERIFIED] ---
+B= 64 M=128 W= 1 exact=true | lut_us=4.8 s1_us=100.4 merge_us=0.4 s2_us=13.3 bar_us=0.16 | total_us=118.8 readout_tok_s=8414
+B= 64 M=128 W= 2 exact=true | lut_us=4.8 s1_us=63.4 merge_us=3.9 s2_us=6.9 bar_us=0.19 | total_us=78.9 readout_tok_s=12667
+B= 64 M=128 W= 4 exact=true | lut_us=4.7 s1_us=43.6 merge_us=7.4 s2_us=3.9 bar_us=0.32 | total_us=59.7 readout_tok_s=16760
+B= 64 M=128 W= 8 exact=true | lut_us=6.4 s1_us=39.0 merge_us=14.5 s2_us=3.4 bar_us=0.42 | total_us=63.4 readout_tok_s=15762
+B= 64 M=128 W=12 exact=true | lut_us=4.8 s1_us=30.3 merge_us=14.7 s2_us=2.9 bar_us=0.85 | total_us=52.8 readout_tok_s=18939
+B= 64 M=128 W=16 exact=true | lut_us=6.6 s1_us=29.2 merge_us=22.6 s2_us=3.1 bar_us=1.07 | total_us=61.6 readout_tok_s=16230
+END_LOADAVG=0.65,0.53,1.30

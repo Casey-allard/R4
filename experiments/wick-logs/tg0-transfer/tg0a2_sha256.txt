@@ -1,0 +1,2 @@
+6d439ff6c4ca02def9cf4da968629e81eacf1ddfb1323d72c37057fd9c033cdd  tg0a2_readout_solve.log
+e143707b426f5c1162490147f9a25fb72a4b76f582a3ccdcee9891dff75d5c73  tg0a2_nvcc.log

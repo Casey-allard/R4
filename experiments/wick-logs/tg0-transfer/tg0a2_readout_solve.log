@@ -1,0 +1,111 @@
+=== TG0-A2: READOUT ROOT-CAUSE SOLVER (FWHT_r + GAIN + 2-PLANE + EM CSR) ===
+out_dir=/mnt/nvme2tb/claude/uor-native/runs/tg0-transfer
+[data] N_cal=16484 N_val=4424
+[qat] loaded PLE_HYBRID_SIGN1 n_rows=160003584 n_hot=10300000 has_vq1b=1
+[qat] loaded 40L model: trainable_params=259 total_moe_scales=62914560 (251.7 MB)
+
+--- B0: ANISOTROPY, MEAN-SHIFT, FWHT_r SELF-CHECK & ZIPF MASS ---
+[B0-REF] V32_fp32_nll=2.4041 top1=52.60% top5=74.48% (ref=2.4041)
+[B0-ANISO] ||h_bar||^2=8481.05 E[||h||^2]=18955.99 mean_energy_frac=44.7407% | raw_max/med=9436.2 | cent_min=5.492e-02 cent_med=1.027e+00 cent_max=1.881e+03 cent_max/med=1831.2
+[B0-FWHT-CHECK] r=256 max|H_r(H_r(x))-x|=2.384e-07
+[B0-FWHT-CHECK] r=512 max|H_r(H_r(x))-x|=4.768e-07
+[B0-ZIPF] top_ 128 | cal_mass=49.67% val_mass=45.44%
+[B0-ZIPF] top_ 256 | cal_mass=56.90% val_mass=50.28%
+[B0-ZIPF] top_ 512 | cal_mass=65.31% val_mass=55.76%
+[B0-ZIPF] top_1024 | cal_mass=74.72% val_mass=63.29%
+[B0-ZIPF] top_2048 | cal_mass=84.01% val_mass=70.29%
+[B0-ZIPF] top_4096 | cal_mass=91.86% val_mass=78.36%
+
+--- B1: SOLVING BIT-PLANE QUANTIZATION COLLAPSE (roDim IN {512, 256}) ---
+[B1-FP32] roDim=512 nll=3.0925 top1=41.66% top5=65.69% (H_r delta=+0.00005)
+[B1-ALPHA] roDim=512 alpha=0.00 | noH_Z256_1P=4.9452 | +Hr_Z256_1P=5.1007 (gain=+0.1555)
+[B1-ALPHA] roDim=512 alpha=0.25 | noH_Z256_1P=5.2447 | +Hr_Z256_1P=4.4619 (gain=-0.7828)
+[B1-ALPHA] roDim=512 alpha=0.50 | noH_Z256_1P=5.1776 | +Hr_Z256_1P=4.4454 (gain=-0.7322)
+[B1] roDim=512 mode=UORL-INT4-1P-FIXED         row_B=130 | nll=4.2429 top1=23.96% top5=47.83% delta_fp32=+1.1504
+[B1] roDim=512 mode=UORL-INT4-1P-GAIN          row_B=130 | nll=4.2213 top1=23.73% top5=48.44% delta_fp32=+1.1288
+[B1] roDim=512 mode=UORL-INT5-1P-GAIN          row_B=130 | nll=4.1854 top1=24.10% top5=48.96% delta_fp32=+1.0929
+[B1] roDim=512 mode=Z256-INT8-1P-GAIN          row_B=130 | nll=4.4449 top1=21.11% top5=44.42% delta_fp32=+1.3524
+[B1] roDim=512 mode=Z256-INT8-1P-GAIN-FP32RO   row_B=130 | nll=3.7566 top1=30.56% top5=55.67% delta_fp32=+0.6641
+[B1] roDim=512 mode=UORL-INT4-1P-GAIN-REFIT    row_B=130 | nll=3.7895 top1=31.19% top5=56.10% delta_fp32=+0.6970
+[B1] roDim=512 mode=UORL-INT5-1P-GAIN-REFIT    row_B=130 | nll=3.7289 top1=32.35% top5=56.49% delta_fp32=+0.6365
+[B1] roDim=512 mode=Z256-INT8-1P-GAIN-REFIT    row_B=130 | nll=3.7761 top1=31.96% top5=56.71% delta_fp32=+0.6836
+[B1] roDim=512 mode=UORL-INT4-2P-GAIN-REFIT    row_B=258 | nll=3.2870 top1=38.88% top5=63.45% delta_fp32=+0.1945
+[B1] roDim=512 mode=UORL-INT5-2P-GAIN-REFIT    row_B=258 | nll=3.2365 top1=39.31% top5=64.15% delta_fp32=+0.1440
+[B1] roDim=512 mode=Z256-INT8-2P-GAIN-REFIT    row_B=258 | nll=3.3017 top1=38.56% top5=62.84% delta_fp32=+0.2092
+[B1] roDim=512 mode=Z256-INT8-2P-GAIN-FP32RO   row_B=258 | nll=3.2793 top1=37.84% top5=62.55% delta_fp32=+0.1868
+[B1-FP32] roDim=256 nll=3.7470 top1=32.41% top5=57.26% (H_r delta=+0.00002)
+[B1-ALPHA] roDim=256 alpha=0.00 | noH_Z256_1P=5.2255 | +Hr_Z256_1P=5.5393 (gain=+0.3138)
+[B1-ALPHA] roDim=256 alpha=0.25 | noH_Z256_1P=5.5032 | +Hr_Z256_1P=5.0197 (gain=-0.4835)
+[B1-ALPHA] roDim=256 alpha=0.50 | noH_Z256_1P=5.5145 | +Hr_Z256_1P=4.9342 (gain=-0.5803)
+[B1] roDim=256 mode=UORL-INT4-1P-FIXED         row_B= 66 | nll=4.7663 top1=20.93% top5=41.82% delta_fp32=+1.0194
+[B1] roDim=256 mode=UORL-INT4-1P-GAIN          row_B= 66 | nll=4.7610 top1=20.84% top5=40.33% delta_fp32=+1.0140
+[B1] roDim=256 mode=UORL-INT5-1P-GAIN          row_B= 66 | nll=4.7288 top1=21.25% top5=40.80% delta_fp32=+0.9819
+[B1] roDim=256 mode=Z256-INT8-1P-GAIN          row_B= 66 | nll=4.9342 top1=18.67% top5=38.47% delta_fp32=+1.1872
+[B1] roDim=256 mode=Z256-INT8-1P-GAIN-FP32RO   row_B= 66 | nll=4.3963 top1=24.23% top5=46.04% delta_fp32=+0.6493
+[B1] roDim=256 mode=UORL-INT4-1P-GAIN-REFIT    row_B= 66 | nll=4.4448 top1=23.89% top5=46.20% delta_fp32=+0.6979
+[B1] roDim=256 mode=UORL-INT5-1P-GAIN-REFIT    row_B= 66 | nll=4.3898 top1=24.59% top5=47.02% delta_fp32=+0.6429
+[B1] roDim=256 mode=Z256-INT8-1P-GAIN-REFIT    row_B= 66 | nll=4.4390 top1=24.03% top5=46.00% delta_fp32=+0.6920
+[B1] roDim=256 mode=UORL-INT4-2P-GAIN-REFIT    row_B=130 | nll=3.9638 top1=29.70% top5=54.07% delta_fp32=+0.2168
+[B1] roDim=256 mode=UORL-INT5-2P-GAIN-REFIT    row_B=130 | nll=3.9177 top1=30.15% top5=55.09% delta_fp32=+0.1707
+[B1] roDim=256 mode=Z256-INT8-2P-GAIN-REFIT    row_B=130 | nll=4.0063 top1=29.66% top5=52.80% delta_fp32=+0.2593
+[B1] roDim=256 mode=Z256-INT8-2P-GAIN-FP32RO   row_B=130 | nll=3.9648 top1=29.41% top5=53.12% delta_fp32=+0.2179
+[B1-BEST] 512(1P,130B)=UORL-INT5-1P-GAIN-REFIT (3.7289) | 256(2P,130B)=UORL-INT5-2P-GAIN-REFIT (3.9177)
+
+--- B2: CSR RECALL & BYTE-BUDGET SOLVER (TEACHER-KL + STE + 3-ITER EM) ---
+
+[B2-REP] roDim=512 wp=1 row_B=130 dense_nll=3.7289 (UORL-INT5-1P-GAIN-REFIT)
+[B2] r=512 wp=1 CSR-A-bal256   TERN k=2 | cal_rec=71.93% val_rec=52.83% top1_rec=59.99% pmass=54.12% agree=60.71% | hit_nll=1.4612 f30=22.1320 mix=6.3340 | cands=256 act_B=32.5KiB
+[B2] r=512 wp=1 CSR-A-bal256   TERN k=4 | cal_rec=81.45% val_rec=63.52% top1_rec=70.89% pmass=64.70% agree=73.94% | hit_nll=1.9351 f30=17.8275 mix=5.6651 | cands=512 act_B=65.0KiB
+[B2] r=512 wp=1 CSR-A-bal256   TERN k=6 | cal_rec=85.45% val_rec=69.06% top1_rec=75.57% pmass=69.77% agree=80.18% | hit_nll=2.1899 f30=15.6114 mix=5.3365 | cands=768 act_B=97.5KiB
+[B2] r=512 wp=1 CSR-A-bal256   TERN k=8 | cal_rec=87.67% val_rec=72.11% top1_rec=78.39% pmass=73.06% agree=83.25% | hit_nll=2.3321 f30=14.4179 mix=5.1743 | cands=1024 act_B=130.0KiB
+[B2] r=512 wp=1 CSR-A-bal256   FP32 k=4 | cal_rec=80.72% val_rec=64.08% top1_rec=70.95% pmass=64.58% agree=70.16% | hit_nll=1.8906 f30=17.4554 mix=5.7230 | cands=512 act_B=65.0KiB
+[B2] r=512 wp=1 CSR-B1-H1-256  TERN k=2 | cal_rec=77.15% val_rec=60.24% top1_rec=65.80% pmass=59.86% agree=77.83% | hit_nll=1.8967 f30=19.0895 mix=5.8404 | cands=256 act_B=32.5KiB
+[B2] r=512 wp=1 CSR-B1-H1-256  TERN k=4 | cal_rec=83.93% val_rec=67.00% top1_rec=72.67% pmass=66.93% agree=85.96% | hit_nll=2.1751 f30=16.4646 mix=5.4625 | cands=512 act_B=65.0KiB
+[B2] r=512 wp=1 CSR-B1-H1-256  TERN k=6 | cal_rec=86.96% val_rec=70.55% top1_rec=75.97% pmass=70.60% agree=89.47% | hit_nll=2.3391 f30=15.0778 mix=5.2778 | cands=768 act_B=97.5KiB
+[B2] r=512 wp=1 CSR-B1-H1-256  TERN k=8 | cal_rec=88.76% val_rec=73.62% top1_rec=78.50% pmass=73.57% agree=91.43% | hit_nll=2.4584 f30=13.8666 mix=5.1034 | cands=1024 act_B=130.0KiB
+[B2] r=512 wp=1 CSR-B1-H1-256  FP32 k=4 | cal_rec=82.23% val_rec=66.03% top1_rec=71.13% pmass=66.78% agree=75.29% | hit_nll=2.1236 f30=16.7159 mix=5.6532 | cands=512 act_B=65.0KiB
+[B2] r=512 wp=1 CSR-B2-H2-256  TERN k=2 | cal_rec=73.51% val_rec=56.51% top1_rec=62.79% pmass=57.19% agree=69.87% | hit_nll=1.8433 f30=20.5547 mix=6.3241 | cands=256 act_B=32.5KiB
+[B2] r=512 wp=1 CSR-B2-H2-256  TERN k=4 | cal_rec=82.10% val_rec=65.08% top1_rec=70.98% pmass=65.45% agree=79.36% | hit_nll=2.1706 f30=17.1982 mix=5.7790 | cands=512 act_B=65.0KiB
+[B2] r=512 wp=1 CSR-B2-H2-256  TERN k=6 | cal_rec=86.13% val_rec=69.73% top1_rec=75.11% pmass=70.11% agree=84.49% | hit_nll=2.3521 f30=15.3928 mix=5.4952 | cands=768 act_B=97.5KiB
+[B2] r=512 wp=1 CSR-B2-H2-256  TERN k=8 | cal_rec=88.64% val_rec=72.76% top1_rec=77.58% pmass=73.10% agree=87.52% | hit_nll=2.4697 f30=14.2005 mix=5.3104 | cands=1024 act_B=130.0KiB
+[B2] r=512 wp=1 CSR-B2-H2-256  FP32 k=4 | cal_rec=80.95% val_rec=65.24% top1_rec=69.35% pmass=65.05% agree=71.68% | hit_nll=2.1395 f30=17.0319 mix=5.7325 | cands=512 act_B=65.0KiB
+[B2] r=512 wp=1 CSR-C-zipf256  TERN k=2 | cal_rec=69.81% val_rec=46.61% top1_rec=49.12% pmass=46.24% agree=57.41% | hit_nll=1.6382 f30=24.7183 mix=7.1487 | cands=173 act_B=22.0KiB
+[B2] r=512 wp=1 CSR-C-zipf256  TERN k=4 | cal_rec=80.55% val_rec=59.36% top1_rec=62.55% pmass=58.86% agree=74.14% | hit_nll=2.0509 f30=19.6325 mix=6.2711 | cands=335 act_B=42.5KiB
+[B2] r=512 wp=1 CSR-C-zipf256  TERN k=6 | cal_rec=84.72% val_rec=65.64% top1_rec=69.28% pmass=65.21% agree=82.05% | hit_nll=2.2423 f30=17.1087 mix=5.8453 | cands=502 act_B=63.7KiB
+[B2] r=512 wp=1 CSR-C-zipf256  TERN k=8 | cal_rec=87.05% val_rec=69.67% top1_rec=73.73% pmass=69.42% agree=86.53% | hit_nll=2.3938 f30=15.5031 mix=5.5919 | cands=677 act_B=85.9KiB
+[B2] r=512 wp=1 CSR-C-zipf256  FP32 k=4 | cal_rec=79.04% val_rec=60.24% top1_rec=65.75% pmass=61.41% agree=70.80% | hit_nll=2.0555 f30=19.0465 mix=6.3243 | cands=330 act_B=41.9KiB
+[B2] r=512 wp=1 CSR-D-H2-512   TERN k=2 | cal_rec=73.70% val_rec=55.56% top1_rec=61.46% pmass=55.27% agree=69.24% | hit_nll=1.6333 f30=20.8761 mix=6.1106 | cands=128 act_B=16.2KiB
+[B2] r=512 wp=1 CSR-D-H2-512   TERN k=4 | cal_rec=81.93% val_rec=64.65% top1_rec=70.12% pmass=64.13% agree=80.04% | hit_nll=2.0159 f30=17.3073 mix=5.5419 | cands=256 act_B=32.5KiB
+[B2] r=512 wp=1 CSR-D-H2-512   TERN k=6 | cal_rec=85.50% val_rec=69.62% top1_rec=74.68% pmass=68.78% agree=84.95% | hit_nll=2.2043 f30=15.3284 mix=5.2286 | cands=384 act_B=48.8KiB
+[B2] r=512 wp=1 CSR-D-H2-512   TERN k=8 | cal_rec=87.65% val_rec=72.02% top1_rec=77.49% pmass=71.57% agree=87.43% | hit_nll=2.3219 f30=14.3968 mix=5.1038 | cands=512 act_B=65.0KiB
+[B2] r=512 wp=1 CSR-D-H2-512   FP32 k=4 | cal_rec=79.28% val_rec=62.39% top1_rec=67.63% pmass=62.44% agree=71.77% | hit_nll=1.9045 f30=18.1447 mix=5.7793 | cands=256 act_B=32.5KiB
+
+[B2-REP] roDim=256 wp=2 row_B=130 dense_nll=3.9177 (UORL-INT5-2P-GAIN-REFIT)
+[B2] r=256 wp=2 CSR-A-bal256   TERN k=2 | cal_rec=71.21% val_rec=54.27% top1_rec=59.95% pmass=54.29% agree=63.02% | hit_nll=1.8238 f30=21.9177 mix=6.3896 | cands=256 act_B=32.5KiB
+[B2] r=256 wp=2 CSR-A-bal256   TERN k=4 | cal_rec=81.16% val_rec=64.58% top1_rec=70.52% pmass=64.67% agree=76.70% | hit_nll=2.2858 f30=17.6991 mix=5.7897 | cands=512 act_B=65.0KiB
+[B2] r=256 wp=2 CSR-A-bal256   TERN k=6 | cal_rec=85.42% val_rec=69.73% top1_rec=74.89% pmass=69.52% agree=82.59% | hit_nll=2.5034 f30=15.6140 mix=5.4967 | cands=768 act_B=97.5KiB
+[B2] r=256 wp=2 CSR-A-bal256   TERN k=8 | cal_rec=87.85% val_rec=73.12% top1_rec=77.78% pmass=72.79% agree=85.92% | hit_nll=2.6524 f30=14.2633 mix=5.3101 | cands=1024 act_B=130.0KiB
+[B2] r=256 wp=2 CSR-A-bal256   FP32 k=4 | cal_rec=80.37% val_rec=64.74% top1_rec=70.71% pmass=64.80% agree=74.86% | hit_nll=2.2119 f30=17.5510 mix=5.9345 | cands=512 act_B=65.0KiB
+[B2] r=256 wp=2 CSR-B1-H1-256  TERN k=2 | cal_rec=76.27% val_rec=59.15% top1_rec=65.03% pmass=58.86% agree=74.55% | hit_nll=2.0534 f30=19.7746 mix=6.0971 | cands=256 act_B=32.5KiB
+[B2] r=256 wp=2 CSR-B1-H1-256  TERN k=4 | cal_rec=84.01% val_rec=67.54% top1_rec=72.58% pmass=66.81% agree=84.56% | hit_nll=2.3954 f30=16.4958 mix=5.6201 | cands=512 act_B=65.0KiB
+[B2] r=256 wp=2 CSR-B1-H1-256  TERN k=6 | cal_rec=87.10% val_rec=71.56% top1_rec=76.81% pmass=71.22% agree=89.60% | hit_nll=2.5528 f30=14.9107 mix=5.3971 | cands=768 act_B=97.5KiB
+[B2] r=256 wp=2 CSR-B1-H1-256  TERN k=8 | cal_rec=89.03% val_rec=74.73% top1_rec=79.86% pmass=74.47% agree=91.93% | hit_nll=2.6783 f30=13.6464 mix=5.2185 | cands=1024 act_B=130.0KiB
+[B2] r=256 wp=2 CSR-B1-H1-256  FP32 k=4 | cal_rec=81.87% val_rec=65.69% top1_rec=69.94% pmass=65.76% agree=73.76% | hit_nll=2.3290 f30=17.1777 mix=5.8754 | cands=512 act_B=65.0KiB
+[B2] r=256 wp=2 CSR-B2-H2-256  TERN k=2 | cal_rec=75.16% val_rec=56.89% top1_rec=61.51% pmass=56.38% agree=74.34% | hit_nll=2.0187 f30=20.7938 mix=6.2501 | cands=256 act_B=32.5KiB
+[B2] r=256 wp=2 CSR-B2-H2-256  TERN k=4 | cal_rec=83.74% val_rec=66.84% top1_rec=72.11% pmass=66.74% agree=86.71% | hit_nll=2.3662 f30=16.7993 mix=5.6451 | cands=512 act_B=65.0KiB
+[B2] r=256 wp=2 CSR-B2-H2-256  TERN k=6 | cal_rec=87.22% val_rec=71.88% top1_rec=76.33% pmass=71.48% agree=90.82% | hit_nll=2.5815 f30=14.7865 mix=5.3828 | cands=768 act_B=97.5KiB
+[B2] r=256 wp=2 CSR-B2-H2-256  TERN k=8 | cal_rec=89.29% val_rec=74.32% top1_rec=79.09% pmass=74.35% agree=93.02% | hit_nll=2.6879 f30=13.8174 mix=5.2643 | cands=1024 act_B=130.0KiB
+[B2] r=256 wp=2 CSR-B2-H2-256  FP32 k=4 | cal_rec=79.46% val_rec=64.24% top1_rec=68.11% pmass=63.83% agree=73.01% | hit_nll=2.2755 f30=17.7164 mix=5.9293 | cands=512 act_B=65.0KiB
+[B2] r=256 wp=2 CSR-C-zipf256  TERN k=2 | cal_rec=73.10% val_rec=55.63% top1_rec=60.58% pmass=55.26% agree=73.96% | hit_nll=1.9661 f30=21.2666 mix=6.3720 | cands=183 act_B=23.2KiB
+[B2] r=256 wp=2 CSR-C-zipf256  TERN k=4 | cal_rec=82.02% val_rec=64.85% top1_rec=69.91% pmass=64.66% agree=86.01% | hit_nll=2.3069 f30=17.5704 mix=5.8304 | cands=343 act_B=43.6KiB
+[B2] r=256 wp=2 CSR-C-zipf256  TERN k=6 | cal_rec=86.06% val_rec=69.39% top1_rec=74.07% pmass=69.10% agree=89.94% | hit_nll=2.5061 f30=15.7596 mix=5.5983 | cands=510 act_B=64.8KiB
+[B2] r=256 wp=2 CSR-C-zipf256  TERN k=8 | cal_rec=88.20% val_rec=72.49% top1_rec=77.06% pmass=72.27% agree=92.54% | hit_nll=2.6458 f30=14.5275 mix=5.4450 | cands=686 act_B=87.1KiB
+[B2] r=256 wp=2 CSR-C-zipf256  FP32 k=4 | cal_rec=80.28% val_rec=62.18% top1_rec=65.87% pmass=62.60% agree=72.13% | hit_nll=2.2666 f30=18.6103 mix=6.2465 | cands=338 act_B=42.9KiB
+[B2] r=256 wp=2 CSR-D-H2-512   TERN k=2 | cal_rec=73.28% val_rec=54.86% top1_rec=59.22% pmass=54.20% agree=69.30% | hit_nll=1.7864 f30=21.5375 mix=6.2349 | cands=128 act_B=16.2KiB
+[B2] r=256 wp=2 CSR-D-H2-512   TERN k=4 | cal_rec=81.38% val_rec=64.65% top1_rec=69.91% pmass=63.89% agree=82.96% | hit_nll=2.1754 f30=17.6379 mix=5.6541 | cands=256 act_B=32.5KiB
+[B2] r=256 wp=2 CSR-D-H2-512   TERN k=6 | cal_rec=84.85% val_rec=68.83% top1_rec=74.43% pmass=68.24% agree=88.45% | hit_nll=2.3655 f30=15.9672 mix=5.4400 | cands=384 act_B=48.8KiB
+[B2] r=256 wp=2 CSR-D-H2-512   TERN k=8 | cal_rec=86.99% val_rec=71.70% top1_rec=76.99% pmass=71.12% agree=91.25% | hit_nll=2.4950 f30=14.8337 mix=5.2921 | cands=512 act_B=65.0KiB
+[B2] r=256 wp=2 CSR-D-H2-512   FP32 k=4 | cal_rec=77.48% val_rec=60.85% top1_rec=65.51% pmass=60.83% agree=69.64% | hit_nll=2.0347 f30=19.1139 mix=6.0511 | cands=256 act_B=32.5KiB
+
+[B2-SAVE] BEST (<=66 KiB/tok, TERN): roDim=512 wp=1 CSR-D-H2-512 k=8 mix=5.1038 top1_rec=77.49% pmass=71.57% act=65.0KiB -> /mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/tg0a2_best_readout.bin
+=== TG0A2_DONE ===

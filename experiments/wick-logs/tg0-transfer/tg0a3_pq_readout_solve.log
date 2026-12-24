@@ -1,0 +1,137 @@
+=== TG0-A3: PURE-INTEGER PQ SUBSPACE-LUT STAGE-1 + EXACT BIT-PLANE STAGE-2 ===
+[data] N_cal=16484 N_val=4424
+[qat] loaded PLE_HYBRID_SIGN1 n_rows=160003584 n_hot=10300000 has_vq1b=1
+[qat] loaded 40L model: trainable_params=259 total_moe_scales=62914560 (251.7 MB)
+[REF] V32_fp32_nll=2.4041 top1=52.60% top5=74.48% (ref=2.4041)
+[C1-FWHT-CHECK] r=1024 max|H_r(H_r(x))-x|=2.980e-07
+
+--- C1: DENSE QUANTIZATION CEILINGS & ORACLE TOP-M ---
+[C1] roDim=2048 UORL-INT4-1P-FIXED       row_B= 514 | nll=2.8387 top1=44.94% top5=68.13% delta_fp32=+0.4346
+[C1] roDim=2048 UORL-INT4-1P-GAIN        row_B= 514 | nll=2.7966 top1=45.16% top5=68.96% delta_fp32=+0.3926
+[C1] roDim=2048 UORL-INT5-1P-GAIN        row_B= 514 | nll=2.7776 top1=45.64% top5=69.42% delta_fp32=+0.3735
+[C1-ORACLE] 2048-INT5-1P     M= 64 | val_rec=89.29% top1_rec=99.86% pmass=92.44%
+[C1-ORACLE] 2048-INT5-1P     M=128 | val_rec=92.09% top1_rec=99.98% pmass=94.67%
+[C1-ORACLE] 2048-INT5-1P     M=256 | val_rec=94.08% top1_rec=100.00% pmass=96.33%
+[C1-ORACLE] 2048-INT5-1P     M=512 | val_rec=95.77% top1_rec=100.00% pmass=97.58%
+[C1] roDim=2048 Z256-INT8-1P-GAIN        row_B= 514 | nll=2.8155 top1=45.05% top5=68.81% delta_fp32=+0.4115
+[C1] roDim=2048 UORL-INT4-2P-GAIN        row_B=1026 | nll=2.4570 top1=51.22% top5=73.64% delta_fp32=+0.0530
+[C1] roDim=2048 UORL-INT5-2P-GAIN        row_B=1026 | nll=2.4436 top1=51.29% top5=73.96% delta_fp32=+0.0396
+[C1-FP32] roDim=1024 nll=2.6030 top1=49.25% top5=70.80% (H_r delta=-0.00003)
+[C1] roDim=1024 UORL-INT4-1P-GAIN-REFIT  row_B= 258 | nll=3.1816 top1=39.65% top5=64.49%
+[C1] roDim=1024 UORL-INT5-1P-GAIN-REFIT  row_B= 258 | nll=3.1517 top1=41.03% top5=65.30%
+[C1-ORACLE] 1024-INT5-1P     M= 64 | val_rec=86.98% top1_rec=98.96% pmass=90.64%
+[C1-ORACLE] 1024-INT5-1P     M=128 | val_rec=90.35% top1_rec=99.59% pmass=93.56%
+[C1-ORACLE] 1024-INT5-1P     M=256 | val_rec=93.54% top1_rec=99.91% pmass=95.69%
+[C1-ORACLE] 1024-INT5-1P     M=512 | val_rec=95.48% top1_rec=100.00% pmass=97.21%
+[C1] roDim=1024 UORL-INT4-2P-GAIN-REFIT  row_B= 514 | nll=2.7617 top1=46.04% top5=69.19%
+[C1] roDim=1024 UORL-INT5-2P-GAIN-REFIT  row_B= 514 | nll=2.7074 top1=47.42% top5=69.42%
+[C1-FP32] roDim= 512 nll=3.0925 top1=41.68% top5=65.69% (H_r delta=+0.00002)
+[C1] roDim= 512 UORL-INT4-1P-GAIN-REFIT  row_B= 130 | nll=3.7895 top1=31.22% top5=56.08%
+[C1] roDim= 512 UORL-INT5-1P-GAIN-REFIT  row_B= 130 | nll=3.7290 top1=32.35% top5=56.49%
+[C1] roDim= 512 UORL-INT4-2P-GAIN-REFIT  row_B= 258 | nll=3.2871 top1=38.88% top5=63.43%
+[C1] roDim= 512 UORL-INT5-2P-GAIN-REFIT  row_B= 258 | nll=3.2370 top1=39.31% top5=64.15%
+[C1-ORACLE] 512-INT5-2P      M= 64 | val_rec=86.51% top1_rec=97.74% pmass=89.75%
+[C1-ORACLE] 512-INT5-2P      M=128 | val_rec=90.05% top1_rec=98.85% pmass=93.06%
+[C1-ORACLE] 512-INT5-2P      M=256 | val_rec=92.74% top1_rec=99.55% pmass=95.44%
+[C1-ORACLE] 512-INT5-2P      M=512 | val_rec=94.87% top1_rec=99.91% pmass=97.18%
+
+--- C2: PURE-INTEGER PQ SUBSPACE-LUT STAGE-1 + EXACT BIT-PLANE STAGE-2 ---
+
+[C2-REP] Rep-2048-1P (roDim=2048 wp=1 row_B=514 dense_nll=2.7776)
+[C2-S1] Rep-2048-1P B= 16 K= 16 sub=128 code= 256.0KiB | M=0: s1_nll=7.6611 top1=4.79% top5=12.07%
+[C2-S2] Rep-2048-1P B= 16 K= 16 M= 64 s2= 32.1KiB | cal=30.94% val=31.51% top1_rec=37.23% pmass=32.35% agree=48.15% | hit=1.2907 f30=31.7095 hyb=7.6639
+[C2-S2] Rep-2048-1P B= 16 K= 16 M=128 s2= 64.2KiB | cal=37.29% val=40.17% top1_rec=44.55% pmass=39.48% agree=55.61% | hit=1.4833 f30=28.0749 hyb=7.2182
+[C2-S2] Rep-2048-1P B= 16 K= 16 M=256 s2=128.5KiB | cal=46.56% val=50.81% top1_rec=54.52% pmass=49.41% agree=64.87% | hit=1.6248 f30=23.5292 hyb=6.5763
+[C2-S1] Rep-2048-1P B= 32 K= 16 sub=64 code= 512.0KiB | M=0: s1_nll=7.6291 top1=4.79% top5=12.07%
+[C2-S2] Rep-2048-1P B= 32 K= 16 M= 64 s2= 32.1KiB | cal=31.35% val=32.03% top1_rec=37.84% pmass=32.94% agree=48.64% | hit=1.2721 f30=31.4584 hyb=7.6068
+[C2-S2] Rep-2048-1P B= 32 K= 16 M=128 s2= 64.2KiB | cal=37.33% val=39.92% top1_rec=45.28% pmass=40.08% agree=56.33% | hit=1.4323 f30=28.1548 hyb=7.1935
+[C2-S2] Rep-2048-1P B= 32 K= 16 M=256 s2=128.5KiB | cal=46.14% val=50.32% top1_rec=54.39% pmass=49.26% agree=64.53% | hit=1.6701 f30=23.7323 hyb=6.5874
+[C2-S1] Rep-2048-1P B= 64 K= 16 sub=32 code=1024.0KiB | M=0: s1_nll=7.4230 top1=4.77% top5=12.14%
+[C2-S2] Rep-2048-1P B= 64 K= 16 M= 64 s2= 32.1KiB | cal=32.97% val=34.27% top1_rec=40.44% pmass=35.14% agree=51.76% | hit=1.2894 f30=30.4931 hyb=7.2765
+[C2-S2] Rep-2048-1P B= 64 K= 16 M=128 s2= 64.2KiB | cal=39.78% val=43.20% top1_rec=48.94% pmass=43.35% agree=59.65% | hit=1.4694 f30=26.7114 hyb=6.8050
+[C2-S2] Rep-2048-1P B= 64 K= 16 M=256 s2=128.5KiB | cal=50.13% val=54.02% top1_rec=58.59% pmass=53.16% agree=68.51% | hit=1.6663 f30=22.1251 hyb=6.1540
+[C2-S1] Rep-2048-1P B=128 K= 16 sub=16 code=2048.0KiB | M=0: s1_nll=6.7791 top1=5.00% top5=13.99%
+[C2-S2] Rep-2048-1P B=128 K= 16 M= 64 s2= 32.1KiB | cal=42.17% val=46.00% top1_rec=54.54% pmass=47.47% agree=64.87% | hit=1.2574 f30=25.4102 hyb=6.0505
+[C2-S2] Rep-2048-1P B=128 K= 16 M=128 s2= 64.2KiB | cal=51.95% val=55.72% top1_rec=64.83% pmass=57.42% agree=73.76% | hit=1.4422 f30=21.2785 hyb=5.5155
+[C2-S2] Rep-2048-1P B=128 K= 16 M=256 s2=128.5KiB | cal=63.41% val=66.32% top1_rec=74.50% pmass=67.66% agree=82.41% | hit=1.6406 f30=16.7506 hyb=4.8739
+[C2-S1] Rep-2048-1P B=  8 K=256 sub=256 code= 256.0KiB | M=0: s1_nll=7.0582 top1=5.02% top5=15.42%
+[C2-S2] Rep-2048-1P B=  8 K=256 M= 64 s2= 32.1KiB | cal=38.95% val=41.46% top1_rec=46.90% pmass=40.89% agree=57.39% | hit=1.3020 f30=27.4881 hyb=6.5770
+[C2-S2] Rep-2048-1P B=  8 K=256 M=128 s2= 64.2KiB | cal=49.04% val=51.63% top1_rec=57.12% pmass=50.72% agree=66.27% | hit=1.4730 f30=23.1146 hyb=6.0160
+[C2-S2] Rep-2048-1P B=  8 K=256 M=256 s2=128.5KiB | cal=59.68% val=61.26% top1_rec=65.89% pmass=60.08% agree=73.85% | hit=1.7095 f30=18.9904 hyb=5.4541
+[C2-S1] Rep-2048-1P B= 16 K=256 sub=128 code= 512.0KiB | M=0: s1_nll=7.1581 top1=5.11% top5=13.74%
+[C2-S2] Rep-2048-1P B= 16 K=256 M= 64 s2= 32.1KiB | cal=38.93% val=41.18% top1_rec=46.63% pmass=40.74% agree=57.19% | hit=1.3234 f30=27.6087 hyb=6.7056
+[C2-S2] Rep-2048-1P B= 16 K=256 M=128 s2= 64.2KiB | cal=49.37% val=51.13% top1_rec=56.01% pmass=49.89% agree=65.24% | hit=1.5238 f30=23.3341 hyb=6.1587
+[C2-S2] Rep-2048-1P B= 16 K=256 M=256 s2=128.5KiB | cal=59.85% val=60.51% top1_rec=64.87% pmass=59.23% agree=73.73% | hit=1.7047 f30=19.2978 hyb=5.5925
+[C2-S1] Rep-2048-1P B= 32 K=256 sub=64 code=1024.0KiB | M=0: s1_nll=6.8738 top1=3.07% top5=14.74%
+[C2-S2] Rep-2048-1P B= 32 K=256 M= 64 s2= 32.1KiB | cal=41.51% val=44.37% top1_rec=50.61% pmass=44.27% agree=61.19% | hit=1.2640 f30=26.1641 hyb=6.2457
+[C2-S2] Rep-2048-1P B= 32 K=256 M=128 s2= 64.2KiB | cal=52.83% val=55.02% top1_rec=60.76% pmass=54.29% agree=70.68% | hit=1.4605 f30=21.5934 hyb=5.6584
+[C2-S2] Rep-2048-1P B= 32 K=256 M=256 s2=128.5KiB | cal=64.35% val=65.96% top1_rec=70.98% pmass=64.95% agree=80.24% | hit=1.6731 f30=16.8858 hyb=4.9775
+
+[C2-REP] Rep-1024-1P (roDim=1024 wp=1 row_B=258 dense_nll=3.1517)
+[C2-S1] Rep-1024-1P B= 16 K= 16 sub=64 code= 256.0KiB | M=0: s1_nll=7.5294 top1=5.29% top5=13.97%
+[C2-S2] Rep-1024-1P B= 16 K= 16 M= 64 s2= 16.1KiB | cal=34.37% val=36.89% top1_rec=42.95% pmass=37.00% agree=60.15% | hit=1.3430 f30=29.2797 hyb=7.2467
+[C2-S2] Rep-1024-1P B= 16 K= 16 M=128 s2= 32.2KiB | cal=41.59% val=43.76% top1_rec=48.51% pmass=42.88% agree=65.94% | hit=1.6016 f30=26.4876 hyb=6.9665
+[C2-S2] Rep-1024-1P B= 16 K= 16 M=256 s2= 64.5KiB | cal=49.70% val=52.26% top1_rec=56.22% pmass=50.85% agree=72.90% | hit=1.9033 f30=22.9222 hyb=6.5268
+[C2-S1] Rep-1024-1P B= 32 K= 16 sub=32 code= 512.0KiB | M=0: s1_nll=7.3545 top1=3.44% top5=13.18%
+[C2-S2] Rep-1024-1P B= 32 K= 16 M= 64 s2= 16.1KiB | cal=37.02% val=38.99% top1_rec=45.00% pmass=38.74% agree=62.59% | hit=1.3893 f30=28.4086 hyb=6.9681
+[C2-S2] Rep-1024-1P B= 32 K= 16 M=128 s2= 32.2KiB | cal=44.47% val=46.52% top1_rec=51.36% pmass=45.26% agree=68.99% | hit=1.6406 f30=25.3365 hyb=6.6456
+[C2-S2] Rep-1024-1P B= 32 K= 16 M=256 s2= 64.5KiB | cal=54.02% val=56.01% top1_rec=59.70% pmass=54.06% agree=76.36% | hit=1.8976 f30=21.3055 hyb=6.1087
+[C2-S1] Rep-1024-1P B= 64 K= 16 sub=16 code=1024.0KiB | M=0: s1_nll=6.7300 top1=7.19% top5=16.57%
+[C2-S2] Rep-1024-1P B= 64 K= 16 M= 64 s2= 16.1KiB | cal=44.27% val=44.55% top1_rec=51.11% pmass=44.53% agree=69.46% | hit=1.4226 f30=26.0518 hyb=6.2591
+[C2-S2] Rep-1024-1P B= 64 K= 16 M=128 s2= 32.2KiB | cal=54.12% val=54.50% top1_rec=60.10% pmass=53.71% agree=77.49% | hit=1.6692 f30=21.8296 hyb=5.7396
+[C2-S2] Rep-1024-1P B= 64 K= 16 M=256 s2= 64.5KiB | cal=65.60% val=65.01% top1_rec=70.57% pmass=64.18% agree=85.33% | hit=1.9038 f30=17.3643 hyb=5.1343
+[C2-S1] Rep-1024-1P B=128 K= 16 sub= 8 code=2048.0KiB | M=0: s1_nll=5.7226 top1=8.39% top5=25.68%
+[C2-S2] Rep-1024-1P B=128 K= 16 M= 64 s2= 16.1KiB | cal=66.81% val=63.88% top1_rec=74.12% pmass=65.72% agree=89.26% | hit=1.4991 f30=17.6949 hyb=4.5050
+[C2-S2] Rep-1024-1P B=128 K= 16 M=128 s2= 32.2KiB | cal=76.46% val=73.73% top1_rec=84.11% pmass=75.89% agree=94.78% | hit=1.8016 f30=13.5481 hyb=4.0713
+[C2-S2] Rep-1024-1P B=128 K= 16 M=256 s2= 64.5KiB | cal=83.86% val=81.37% top1_rec=90.94% pmass=83.70% agree=97.78% | hit=2.0961 f30=10.3887 hyb=3.7586
+[C2-S1] Rep-1024-1P B=  8 K=256 sub=128 code= 256.0KiB | M=0: s1_nll=6.6527 top1=9.56% top5=22.04%
+[C2-S2] Rep-1024-1P B=  8 K=256 M= 64 s2= 16.1KiB | cal=49.83% val=48.33% top1_rec=54.00% pmass=48.18% agree=70.93% | hit=1.4806 f30=24.3403 hyb=6.1382
+[C2-S2] Rep-1024-1P B=  8 K=256 M=128 s2= 32.2KiB | cal=56.99% val=56.60% top1_rec=61.64% pmass=55.36% agree=77.06% | hit=1.7206 f30=20.8827 hyb=5.7480
+[C2-S2] Rep-1024-1P B=  8 K=256 M=256 s2= 64.5KiB | cal=63.69% val=64.06% top1_rec=68.04% pmass=62.41% agree=82.46% | hit=1.9509 f30=17.7571 hyb=5.3610
+[C2-S1] Rep-1024-1P B= 16 K=256 sub=64 code= 512.0KiB | M=0: s1_nll=6.5873 top1=8.48% top5=20.37%
+[C2-S2] Rep-1024-1P B= 16 K=256 M= 64 s2= 16.1KiB | cal=50.13% val=49.01% top1_rec=55.00% pmass=48.56% agree=72.81% | hit=1.4162 f30=24.0633 hyb=5.9835
+[C2-S2] Rep-1024-1P B= 16 K=256 M=128 s2= 32.2KiB | cal=57.50% val=56.78% top1_rec=62.07% pmass=55.93% agree=78.87% | hit=1.6776 f30=20.8177 hyb=5.6352
+[C2-S2] Rep-1024-1P B= 16 K=256 M=256 s2= 64.5KiB | cal=65.77% val=65.12% top1_rec=69.39% pmass=63.80% agree=84.52% | hit=1.9155 f30=17.2956 hyb=5.1812
+[C2-S1] Rep-1024-1P B= 32 K=256 sub=32 code=1024.0KiB | M=0: s1_nll=6.2724 top1=8.68% top5=20.05%
+[C2-S2] Rep-1024-1P B= 32 K=256 M= 64 s2= 16.1KiB | cal=55.36% val=54.25% top1_rec=60.19% pmass=53.38% agree=77.92% | hit=1.4765 f30=21.8190 hyb=5.3792
+[C2-S2] Rep-1024-1P B= 32 K=256 M=128 s2= 32.2KiB | cal=65.15% val=64.15% top1_rec=70.03% pmass=63.55% agree=85.56% | hit=1.7309 f30=17.6270 hyb=4.8901
+[C2-S2] Rep-1024-1P B= 32 K=256 M=256 s2= 64.5KiB | cal=74.36% val=72.76% top1_rec=79.11% pmass=72.94% agree=91.50% | hit=1.9445 f30=14.0242 hyb=4.4411
+
+[C2-REP] Rep-512-2P (roDim=512 wp=2 row_B=258 dense_nll=3.2370)
+[C2-S1] Rep-512-2P  B= 16 K= 16 sub=32 code= 256.0KiB | M=0: s1_nll=7.1034 top1=6.87% top5=14.90%
+[C2-S2] Rep-512-2P  B= 16 K= 16 M= 64 s2= 16.1KiB | cal=39.70% val=42.00% top1_rec=47.47% pmass=41.31% agree=68.40% | hit=1.3731 f30=27.3990 hyb=6.8720
+[C2-S2] Rep-512-2P  B= 16 K= 16 M=128 s2= 32.2KiB | cal=47.64% val=49.55% top1_rec=53.87% pmass=48.23% agree=74.84% | hit=1.6362 f30=24.1901 hyb=6.4895
+[C2-S2] Rep-512-2P  B= 16 K= 16 M=256 s2= 64.5KiB | cal=58.83% val=59.65% top1_rec=62.18% pmass=57.29% agree=81.69% | hit=1.9196 f30=19.8465 hyb=5.8798
+[C2-S1] Rep-512-2P  B= 32 K= 16 sub=16 code= 512.0KiB | M=0: s1_nll=6.6484 top1=7.69% top5=17.04%
+[C2-S2] Rep-512-2P  B= 32 K= 16 M= 64 s2= 16.1KiB | cal=46.31% val=46.70% top1_rec=53.57% pmass=46.74% agree=74.28% | hit=1.3326 f30=25.3227 hyb=6.2395
+[C2-S2] Rep-512-2P  B= 32 K= 16 M=128 s2= 32.2KiB | cal=57.33% val=56.65% top1_rec=62.21% pmass=55.93% agree=82.35% | hit=1.6563 f30=21.0519 hyb=5.7167
+[C2-S2] Rep-512-2P  B= 32 K= 16 M=256 s2= 64.5KiB | cal=68.39% val=66.39% top1_rec=71.18% pmass=65.46% agree=89.29% | hit=1.9101 f30=16.8798 hyb=5.1329
+[C2-S1] Rep-512-2P  B= 64 K= 16 sub= 8 code=1024.0KiB | M=0: s1_nll=5.7805 top1=10.28% top5=23.35%
+[C2-S2] Rep-512-2P  B= 64 K= 16 M= 64 s2= 16.1KiB | cal=68.02% val=63.58% top1_rec=71.16% pmass=63.67% agree=90.62% | hit=1.5375 f30=17.9624 hyb=4.6939
+[C2-S2] Rep-512-2P  B= 64 K= 16 M=128 s2= 32.2KiB | cal=77.31% val=72.60% top1_rec=80.65% pmass=73.24% agree=95.03% | hit=1.8373 f30=14.1399 hyb=4.2656
+[C2-S2] Rep-512-2P  B= 64 K= 16 M=256 s2= 64.5KiB | cal=84.80% val=80.00% top1_rec=87.55% pmass=81.19% agree=97.72% | hit=2.1224 f30=11.0674 hyb=3.9424
+[C2-S1] Rep-512-2P  B=128 K= 16 sub= 4 code=2048.0KiB | M=0: s1_nll=4.5421 top1=20.91% top5=45.05%
+[C2-S2] Rep-512-2P  B=128 K= 16 M= 64 s2= 16.1KiB | cal=83.98% val=78.80% top1_rec=90.94% pmass=81.86% agree=99.14% | hit=1.8610 f30=11.4769 hyb=3.5639
+[C2-S2] Rep-512-2P  B=128 K= 16 M=128 s2= 32.2KiB | cal=88.73% val=84.40% top1_rec=95.21% pmass=87.62% agree=99.64% | hit=2.1385 f30=9.1894 hyb=3.4490
+[C2-S2] Rep-512-2P  B=128 K= 16 M=256 s2= 64.5KiB | cal=92.30% val=88.58% top1_rec=97.72% pmass=91.96% agree=99.91% | hit=2.3782 f30=7.5193 hyb=3.3744
+[C2-S1] Rep-512-2P  B=  8 K=256 sub=64 code= 256.0KiB | M=0: s1_nll=6.0299 top1=13.07% top5=26.76%
+[C2-S2] Rep-512-2P  B=  8 K=256 M= 64 s2= 16.1KiB | cal=57.70% val=54.70% top1_rec=60.04% pmass=54.05% agree=80.15% | hit=1.5338 f30=21.8019 hyb=5.5069
+[C2-S2] Rep-512-2P  B=  8 K=256 M=128 s2= 32.2KiB | cal=65.70% val=63.45% top1_rec=67.68% pmass=62.17% agree=85.56% | hit=1.8325 f30=18.0921 hyb=5.1158
+[C2-S2] Rep-512-2P  B=  8 K=256 M=256 s2= 64.5KiB | cal=74.07% val=71.38% top1_rec=75.52% pmass=70.61% agree=90.98% | hit=2.0758 f30=14.7705 hyb=4.7185
+[C2-S1] Rep-512-2P  B= 16 K=256 sub=32 code= 512.0KiB | M=0: s1_nll=5.8785 top1=13.20% top5=27.03%
+[C2-S2] Rep-512-2P  B= 16 K=256 M= 64 s2= 16.1KiB | cal=61.73% val=57.08% top1_rec=63.27% pmass=56.72% agree=83.59% | hit=1.5333 f30=20.7830 hyb=5.2847
+[C2-S2] Rep-512-2P  B= 16 K=256 M=128 s2= 32.2KiB | cal=71.00% val=66.55% top1_rec=72.51% pmass=66.29% agree=89.90% | hit=1.8145 f30=16.7280 hyb=4.8071
+[C2-S2] Rep-512-2P  B= 16 K=256 M=256 s2= 64.5KiB | cal=79.68% val=74.95% top1_rec=80.42% pmass=74.86% agree=94.30% | hit=2.0649 f30=13.1895 hyb=4.3721
+[C2-S1] Rep-512-2P  B= 32 K=256 sub=16 code=1024.0KiB | M=0: s1_nll=5.2508 top1=12.55% top5=32.39%
+[C2-S2] Rep-512-2P  B= 32 K=256 M= 64 s2= 16.1KiB | cal=75.21% val=69.71% top1_rec=77.76% pmass=69.85% agree=94.24% | hit=1.6631 f30=15.3185 hyb=4.2015
+[C2-S2] Rep-512-2P  B= 32 K=256 M=128 s2= 32.2KiB | cal=82.58% val=77.15% top1_rec=85.69% pmass=78.63% agree=97.42% | hit=1.9328 f30=12.2171 hyb=3.9137
+[C2-S2] Rep-512-2P  B= 32 K=256 M=256 s2= 64.5KiB | cal=88.41% val=84.09% top1_rec=92.52% pmass=85.94% agree=99.03% | hit=2.2257 f30=9.3603 hyb=3.6526
+
+--- C3: WINNING CONFIG PARITY (UORL-INT4 + TERNARY PQ CENTROIDS) ---
+[C3-WIN] Rep-512-2P rd=512 wp=2 B=32 K=256 M=256 (code=1024.0KiB s2=64.5KiB) | hyb=3.6526 top1_rec=92.52% pmass=85.94%
+[C3] act=INT5 cent=FP32 | dense=3.2365 s1=5.2508 | M=256 cal=88.41% val=84.09% top1_rec=92.52% pmass=85.94% agree=99.05% f30=9.3599 hyb=3.6521
+[C3] act=INT5 cent=TERN | dense=3.2365 s1=5.5305 | M=256 cal=86.08% val=80.79% top1_rec=88.99% pmass=82.56% agree=98.17% f30=10.7356 hyb=3.8820
+[C3] act=INT4 cent=FP32 | dense=3.2642 s1=5.2830 | M=256 cal=88.07% val=83.79% top1_rec=91.98% pmass=85.52% agree=99.05% f30=9.4902 hyb=3.6822
+[C3] act=INT4 cent=TERN | dense=3.2642 s1=5.5607 | M=256 cal=85.83% val=80.47% top1_rec=88.61% pmass=82.26% agree=98.15% f30=10.8737 hyb=3.9143
+[C3-SAVE] wrote /mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/tg0a3_best_pq_readout.bin
+=== TG0A3_DONE ===

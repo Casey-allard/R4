@@ -1,0 +1,89 @@
+=== TG0-A3: PURE-INTEGER PQ SUBSPACE-LUT STAGE-1 + EXACT BIT-PLANE STAGE-2 ===
+[data] N_cal=16484 N_val=4424
+[qat] loaded PLE_HYBRID_SIGN1 n_rows=160003584 n_hot=10300000 has_vq1b=1
+[qat] loaded 40L model: trainable_params=259 total_moe_scales=62914560 (251.7 MB)
+[REF] V32_fp32_nll=2.4041 top1=52.60% top5=74.48% (ref=2.4041)
+[C1-FWHT-CHECK] r=1024 max|H_r(H_r(x))-x|=2.980e-07
+
+--- C1: DENSE QUANTIZATION CEILINGS & ORACLE TOP-M ---
+[C1-FP32] roDim= 512 nll=3.0925 top1=41.68% top5=65.69% (H_r delta=+0.00002)
+[C1] roDim= 512 UORL-INT4-1P-GAIN-REFIT  row_B= 130 | nll=3.7895 top1=31.22% top5=56.08%
+[C1] roDim= 512 UORL-INT5-1P-GAIN-REFIT  row_B= 130 | nll=3.7287 top1=32.35% top5=56.51%
+[C1] roDim= 512 UORL-INT4-2P-GAIN-REFIT  row_B= 258 | nll=3.2865 top1=38.88% top5=63.45%
+[C1] roDim= 512 UORL-INT5-2P-GAIN-REFIT  row_B= 258 | nll=3.2365 top1=39.31% top5=64.15%
+[C1-ORACLE] 512-INT5-2P      M= 64 | val_rec=86.46% top1_rec=97.72% pmass=89.75%
+[C1-ORACLE] 512-INT5-2P      M=128 | val_rec=90.05% top1_rec=98.85% pmass=93.06%
+[C1-ORACLE] 512-INT5-2P      M=256 | val_rec=92.77% top1_rec=99.55% pmass=95.44%
+[C1-ORACLE] 512-INT5-2P      M=512 | val_rec=94.87% top1_rec=99.91% pmass=97.18%
+
+--- C3-B128-ONLY: REP-512-2P B IN {128, 64} K=16 PARITY (FP32/INT8/TERN-1P/TERN-2P) ---
+
+[C3-B] B=128 K=16 sub=4 code=2048.0KiB cent_int8=8.0KiB
+[C3-S1] B=128 act=INT5 cent=FP32    | dense=3.2364 s1=4.5425 top1=20.71% top5=44.85%
+[C3-S2] B=128 act=INT5 cent=FP32    M= 64 s2=16.1KiB | cal=83.91% val=78.93% top1_rec=91.18% pmass=81.98% agree=99.16% | hit=1.8605 f30=11.4186 hyb=3.5558
+[C3-S2] B=128 act=INT5 cent=FP32    M=128 s2=32.2KiB | cal=88.68% val=84.47% top1_rec=95.21% pmass=87.61% agree=99.64% | hit=2.1424 f30=9.1611 hyb=3.4472
+[C3-S2] B=128 act=INT5 cent=FP32    M=256 s2=64.5KiB | cal=92.31% val=88.70% top1_rec=97.72% pmass=91.94% agree=99.89% | hit=2.3833 f30=7.4742 hyb=3.3720
+[C3-S1] B=128 act=INT5 cent=INT8    | dense=3.2364 s1=4.5423 top1=20.71% top5=44.85%
+[C3-S2] B=128 act=INT5 cent=INT8    M= 64 s2=16.1KiB | cal=83.89% val=78.93% top1_rec=91.16% pmass=81.99% agree=99.19% | hit=1.8610 f30=11.4186 hyb=3.5555
+[C3-S2] B=128 act=INT5 cent=INT8    M=128 s2=32.2KiB | cal=88.66% val=84.45% top1_rec=95.21% pmass=87.59% agree=99.64% | hit=2.1415 f30=9.1704 hyb=3.4474
+[C3-S2] B=128 act=INT5 cent=INT8    M=256 s2=64.5KiB | cal=92.33% val=88.65% top1_rec=97.69% pmass=91.94% agree=99.89% | hit=2.3819 f30=7.4935 hyb=3.3738
+[C3-S1] B=128 act=INT5 cent=TERN-1P | dense=3.2364 s1=4.7396 top1=18.58% top5=41.25%
+[C3-S2] B=128 act=INT5 cent=TERN-1P M= 64 s2=16.1KiB | cal=82.43% val=76.58% top1_rec=88.09% pmass=79.45% agree=98.35% | hit=1.7918 f30=12.4109 hyb=3.7138
+[C3-S2] B=128 act=INT5 cent=TERN-1P M=128 s2=32.2KiB | cal=87.71% val=83.05% top1_rec=93.94% pmass=86.16% agree=99.43% | hit=2.0882 f30=9.7513 hyb=3.5432
+[C3-S2] B=128 act=INT5 cent=TERN-1P M=256 s2=64.5KiB | cal=91.62% val=87.88% top1_rec=97.06% pmass=90.99% agree=99.77% | hit=2.3426 f30=7.8048 hyb=3.4313
+[C3-S1] B=128 act=INT5 cent=TERN-2P | dense=3.2364 s1=4.5811 top1=20.09% top5=43.65%
+[C3-S2] B=128 act=INT5 cent=TERN-2P M= 64 s2=16.1KiB | cal=83.68% val=78.35% top1_rec=90.26% pmass=81.36% agree=99.05% | hit=1.8424 f30=11.6629 hyb=3.5910
+[C3-S2] B=128 act=INT5 cent=TERN-2P M=128 s2=32.2KiB | cal=88.52% val=83.88% top1_rec=94.96% pmass=87.33% agree=99.59% | hit=2.1188 f30=9.4054 hyb=3.4732
+[C3-S2] B=128 act=INT5 cent=TERN-2P M=256 s2=64.5KiB | cal=92.18% val=88.63% top1_rec=97.65% pmass=91.76% agree=99.89% | hit=2.3823 f30=7.5002 hyb=3.3814
+[C3-S1] B=128 act=INT4 cent=FP32    | dense=3.2636 s1=4.5736 top1=20.30% top5=43.81%
+[C3-S2] B=128 act=INT4 cent=FP32    M= 64 s2=16.1KiB | cal=83.64% val=78.46% top1_rec=90.46% pmass=81.38% agree=98.98% | hit=1.8747 f30=11.6203 hyb=3.5948
+[C3-S2] B=128 act=INT4 cent=FP32    M=128 s2=32.2KiB | cal=88.58% val=84.43% top1_rec=94.89% pmass=87.28% agree=99.59% | hit=2.1639 f30=9.1848 hyb=3.4694
+[C3-S2] B=128 act=INT4 cent=FP32    M=256 s2=64.5KiB | cal=92.23% val=88.68% top1_rec=97.60% pmass=91.81% agree=99.89% | hit=2.4029 f30=7.4928 hyb=3.3921
+[C3-S1] B=128 act=INT4 cent=INT8    | dense=3.2636 s1=4.5736 top1=20.34% top5=43.81%
+[C3-S2] B=128 act=INT4 cent=INT8    M= 64 s2=16.1KiB | cal=83.66% val=78.44% top1_rec=90.53% pmass=81.41% agree=98.98% | hit=1.8744 f30=11.6294 hyb=3.5955
+[C3-S2] B=128 act=INT4 cent=INT8    M=128 s2=32.2KiB | cal=88.58% val=84.43% top1_rec=94.89% pmass=87.29% agree=99.57% | hit=2.1632 f30=9.1842 hyb=3.4694
+[C3-S2] B=128 act=INT4 cent=INT8    M=256 s2=64.5KiB | cal=92.23% val=88.68% top1_rec=97.60% pmass=91.82% agree=99.89% | hit=2.4029 f30=7.4931 hyb=3.3922
+[C3-S1] B=128 act=INT4 cent=TERN-1P | dense=3.2636 s1=4.7718 top1=17.86% top5=40.80%
+[C3-S2] B=128 act=INT4 cent=TERN-1P M= 64 s2=16.1KiB | cal=82.06% val=76.31% top1_rec=87.64% pmass=79.03% agree=98.33% | hit=1.8049 f30=12.5345 hyb=3.7452
+[C3-S2] B=128 act=INT4 cent=TERN-1P M=128 s2=32.2KiB | cal=87.57% val=82.89% top1_rec=93.54% pmass=85.80% agree=99.37% | hit=2.1066 f30=9.8166 hyb=3.5651
+[C3-S2] B=128 act=INT4 cent=TERN-1P M=256 s2=64.5KiB | cal=91.51% val=87.59% top1_rec=96.84% pmass=90.78% agree=99.71% | hit=2.3549 f30=7.9348 hyb=3.4627
+[C3-S1] B=128 act=INT4 cent=TERN-2P | dense=3.2636 s1=4.6130 top1=19.76% top5=42.95%
+[C3-S2] B=128 act=INT4 cent=TERN-2P M= 64 s2=16.1KiB | cal=83.37% val=78.07% top1_rec=90.10% pmass=80.94% agree=98.71% | hit=1.8595 f30=11.7815 hyb=3.6199
+[C3-S2] B=128 act=INT4 cent=TERN-2P M=128 s2=32.2KiB | cal=88.47% val=83.88% top1_rec=94.64% pmass=87.02% agree=99.57% | hit=2.1390 f30=9.4054 hyb=3.4910
+[C3-S2] B=128 act=INT4 cent=TERN-2P M=256 s2=64.5KiB | cal=92.02% val=88.54% top1_rec=97.45% pmass=91.65% agree=99.84% | hit=2.3987 f30=7.5458 hyb=3.4023
+
+[C3-B] B= 64 K=16 sub=8 code=1024.0KiB cent_int8=8.0KiB
+[C3-S1] B= 64 act=INT5 cent=FP32    | dense=3.2375 s1=5.7831 top1=10.47% top5=23.55%
+[C3-S2] B= 64 act=INT5 cent=FP32    M= 64 s2=16.1KiB | cal=67.87% val=62.91% top1_rec=70.57% pmass=63.24% agree=90.42% | hit=1.5253 f30=18.2624 hyb=4.7333
+[C3-S2] B= 64 act=INT5 cent=FP32    M=128 s2=32.2KiB | cal=77.20% val=72.85% top1_rec=80.47% pmass=73.16% agree=94.96% | hit=1.8517 f30=14.0317 hyb=4.2573
+[C3-S2] B= 64 act=INT5 cent=FP32    M=256 s2=64.5KiB | cal=84.85% val=79.93% top1_rec=87.70% pmass=81.29% agree=97.76% | hit=2.1114 f30=11.0939 hyb=3.9432
+[C3-S1] B= 64 act=INT5 cent=INT8    | dense=3.2375 s1=5.7828 top1=10.44% top5=23.58%
+[C3-S2] B= 64 act=INT5 cent=INT8    M= 64 s2=16.1KiB | cal=67.86% val=62.93% top1_rec=70.57% pmass=63.21% agree=90.37% | hit=1.5279 f30=18.2525 hyb=4.7328
+[C3-S2] B= 64 act=INT5 cent=INT8    M=128 s2=32.2KiB | cal=77.27% val=72.90% top1_rec=80.47% pmass=73.18% agree=94.98% | hit=1.8521 f30=14.0131 hyb=4.2547
+[C3-S2] B= 64 act=INT5 cent=INT8    M=256 s2=64.5KiB | cal=84.83% val=79.95% top1_rec=87.75% pmass=81.30% agree=97.78% | hit=2.1122 f30=11.0818 hyb=3.9401
+[C3-S1] B= 64 act=INT5 cent=TERN-1P | dense=3.2375 s1=5.9581 top1=10.13% top5=21.27%
+[C3-S2] B= 64 act=INT5 cent=TERN-1P M= 64 s2=16.1KiB | cal=64.25% val=59.79% top1_rec=67.00% pmass=59.75% agree=87.39% | hit=1.4842 f30=19.6142 hyb=5.0025
+[C3-S2] B= 64 act=INT5 cent=TERN-1P M=128 s2=32.2KiB | cal=74.61% val=70.05% top1_rec=77.03% pmass=70.04% agree=93.60% | hit=1.8077 f30=15.2360 hyb=4.4885
+[C3-S2] B= 64 act=INT5 cent=TERN-1P M=256 s2=64.5KiB | cal=82.73% val=78.25% top1_rec=85.17% pmass=78.75% agree=96.84% | hit=2.0791 f30=11.7962 hyb=4.0776
+[C3-S1] B= 64 act=INT5 cent=TERN-2P | dense=3.2375 s1=5.8079 top1=10.58% top5=23.17%
+[C3-S2] B= 64 act=INT5 cent=TERN-2P M= 64 s2=16.1KiB | cal=67.13% val=62.18% top1_rec=69.91% pmass=62.52% agree=89.60% | hit=1.5250 f30=18.5712 hyb=4.7973
+[C3-S2] B= 64 act=INT5 cent=TERN-2P M=128 s2=32.2KiB | cal=76.50% val=72.13% top1_rec=79.72% pmass=72.40% agree=94.62% | hit=1.8400 f30=14.3401 hyb=4.3140
+[C3-S2] B= 64 act=INT5 cent=TERN-2P M=256 s2=64.5KiB | cal=84.34% val=79.63% top1_rec=87.14% pmass=80.72% agree=97.51% | hit=2.1150 f30=11.2225 hyb=3.9772
+[C3-S1] B= 64 act=INT4 cent=FP32    | dense=3.2642 s1=5.8107 top1=10.22% top5=23.28%
+[C3-S2] B= 64 act=INT4 cent=FP32    M= 64 s2=16.1KiB | cal=67.45% val=62.39% top1_rec=70.12% pmass=62.69% agree=90.03% | hit=1.5461 f30=18.4706 hyb=4.7686
+[C3-S2] B= 64 act=INT4 cent=FP32    M=128 s2=32.2KiB | cal=77.09% val=72.56% top1_rec=80.24% pmass=72.86% agree=94.85% | hit=1.8596 f30=14.1586 hyb=4.2854
+[C3-S2] B= 64 act=INT4 cent=FP32    M=256 s2=64.5KiB | cal=84.54% val=79.84% top1_rec=87.32% pmass=80.84% agree=97.74% | hit=2.1371 f30=11.1323 hyb=3.9644
+[C3-S1] B= 64 act=INT4 cent=INT8    | dense=3.2642 s1=5.8105 top1=10.26% top5=23.26%
+[C3-S2] B= 64 act=INT4 cent=INT8    M= 64 s2=16.1KiB | cal=67.46% val=62.41% top1_rec=70.03% pmass=62.69% agree=90.03% | hit=1.5452 f30=18.4580 hyb=4.7657
+[C3-S2] B= 64 act=INT4 cent=INT8    M=128 s2=32.2KiB | cal=77.06% val=72.54% top1_rec=80.24% pmass=72.88% agree=94.85% | hit=1.8596 f30=14.1689 hyb=4.2863
+[C3-S2] B= 64 act=INT4 cent=INT8    M=256 s2=64.5KiB | cal=84.56% val=79.84% top1_rec=87.27% pmass=80.83% agree=97.74% | hit=2.1390 f30=11.1349 hyb=3.9669
+[C3-S1] B= 64 act=INT4 cent=TERN-1P | dense=3.2642 s1=5.9834 top1=9.88% top5=20.75%
+[C3-S2] B= 64 act=INT4 cent=TERN-1P M= 64 s2=16.1KiB | cal=63.75% val=59.31% top1_rec=66.61% pmass=59.25% agree=87.32% | hit=1.4910 f30=19.7977 hyb=5.0300
+[C3-S2] B= 64 act=INT4 cent=TERN-1P M=128 s2=32.2KiB | cal=74.22% val=69.67% top1_rec=76.20% pmass=69.48% agree=93.31% | hit=1.8302 f30=15.4062 hyb=4.5292
+[C3-S2] B= 64 act=INT4 cent=TERN-1P M=256 s2=64.5KiB | cal=82.50% val=78.14% top1_rec=84.81% pmass=78.39% agree=96.81% | hit=2.0997 f30=11.8487 hyb=4.0983
+[C3-S1] B= 64 act=INT4 cent=TERN-2P | dense=3.2642 s1=5.8353 top1=10.53% top5=22.76%
+[C3-S2] B= 64 act=INT4 cent=TERN-2P M= 64 s2=16.1KiB | cal=66.45% val=61.62% top1_rec=69.24% pmass=61.82% agree=89.29% | hit=1.5422 f30=18.8079 hyb=4.8413
+[C3-S2] B= 64 act=INT4 cent=TERN-2P M=128 s2=32.2KiB | cal=76.20% val=72.04% top1_rec=79.50% pmass=72.19% agree=94.51% | hit=1.8586 f30=14.3797 hyb=4.3324
+[C3-S2] B= 64 act=INT4 cent=TERN-2P M=256 s2=64.5KiB | cal=84.05% val=79.20% top1_rec=86.64% pmass=80.26% agree=97.40% | hit=2.1235 f30=11.4019 hyb=4.0094
+[C3-SAVE] wrote /mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/tg0a3_best_pq_b128_k16.bin
+=== TG0A3_B128_DONE ===
