@@ -1,0 +1,53 @@
+=== TG1-B v2 ALL-CORE PURE-INTEGER WASM SIMD128 ENGINE (ZERO JS BIGINT) ===
+host=wick arch=x64 cpus=32 model=AMD Ryzen 9 9950X 16-Core Processor
+loadavg=2.03,1.44,3.33
+file=/mnt/nvme2tb/claude/uor-native/runs/t7-codechat/t7_tiled_int5.uorlh2 bytes=78405520 (74.77 MiB) act_planes=4 rms_mult=5
+wasm_bytes=16687 valid=true fp_opcodes=0 mem_pages=1277
+TABLE_CHECKSUMS_OK 2i=0x036333726ab24309 cl06=0xb51522f411ed931d sig=0xe3a00017e4677529
+[PARITY WASM W= 1] exact=true mismatches=0/32
+[PARITY WASM W= 4] exact=true mismatches=0/32
+[PARITY WASM W= 8] exact=true mismatches=0/32
+[PARITY WASM W=12] exact=true mismatches=0/32
+[PARITY WASM W=16] exact=true mismatches=0/32
+
+--- MTP-4 SPECULATIVE === GREEDY AR BIT-EXACTNESS (64 tokens) ---
+[SPEC_EQ_AR FULL         W= 1] exact=true mismatches=0/64 avg_acc=1.524 (64/42)
+[SPEC_EQ_AR STAGE3A_FAST W= 1] exact=true mismatches=0/64 avg_acc=1.306 (64/49)
+[SPEC_EQ_AR FULL         W= 4] exact=true mismatches=0/64 avg_acc=1.524 (64/42)
+[SPEC_EQ_AR STAGE3A_FAST W= 4] exact=true mismatches=0/64 avg_acc=1.306 (64/49)
+[SPEC_EQ_AR FULL         W= 8] exact=true mismatches=0/64 avg_acc=1.524 (64/42)
+[SPEC_EQ_AR STAGE3A_FAST W= 8] exact=true mismatches=0/64 avg_acc=1.306 (64/49)
+[SPEC_EQ_AR FULL         W=12] exact=true mismatches=0/64 avg_acc=1.524 (64/42)
+[SPEC_EQ_AR STAGE3A_FAST W=12] exact=true mismatches=0/64 avg_acc=1.306 (64/49)
+[SPEC_EQ_AR FULL         W=16] exact=true mismatches=0/64 avg_acc=1.524 (64/42)
+[SPEC_EQ_AR STAGE3A_FAST W=16] exact=true mismatches=0/64 avg_acc=1.306 (64/49)
+
+--- SINGLE-STREAM INTRA-TOKEN CPU-ONLY BENCHMARK (steps=128, warmup=16) ---
+EXACT_DRAM_FULL_B=116375 (113.65 KiB/tok <= 128.00 KiB) | EXACT_DRAM_STAGE3A_FAST_B=34050 (33.25 KiB/tok)
+B4_MEM_USED=1555648 B (1519.2 KiB < 2048 KiB)
+TG1C_FULL_G1           W= 1 tok_s=  376.5 us_tok=2655.9 bar_us=0.00 | emb=2.5 bot=601.2 top0=587.5 moeLo=311.7 top1=583.1 up_s16=238.5 ro=329.2 fp_opcodes=0
+TG1C_STAGE3A_G1        W= 1 tok_s= 1109.4 us_tok= 901.4 bar_us=0.00 | emb=2.3 bot=579.3 ro=318.7 | EST_80_20_FROM_MEASURED=798.5 tok/s (1252.3 us)
+TG1C_FULL_MTP4         W= 1 tok_s=  164.3 us_tok=6084.9 avg_acc=1.707 (128/75) | draft_rnd=1335.1 verify_rnd=8373.8 rb_rnd=420.2
+TG1C_STAGE3A_MTP4      W= 1 tok_s=  315.6 us_tok=3168.4 avg_acc=1.580 (128/81) | draft_rnd=1332.0 verify_rnd=3563.9 rb_rnd=4.1
+TG1C_STAGE3A_B4_VERIFY W= 1 VERIFY_CEILING_ACC4= 1122.5 tok/s verify_4tok_us=3563.5 (4 tok/round, excludes draft)
+TG1C_FULL_G1           W= 4 tok_s= 1170.5 us_tok= 854.3 bar_us=0.24 | emb=2.4 bot=187.7 top0=182.3 moeLo=87.7 top1=184.6 up_s16=79.4 ro=127.1 fp_opcodes=0
+TG1C_STAGE3A_G1        W= 4 tok_s= 3205.6 us_tok= 312.0 bar_us=0.24 | emb=2.4 bot=182.3 ro=127.1 | EST_80_20_FROM_MEASURED=2378.5 tok/s (420.4 us)
+TG1C_FULL_MTP4         W= 4 tok_s=  503.1 us_tok=1987.7 avg_acc=1.707 (128/75) | draft_rnd=475.4 verify_rnd=2672.6 rb_rnd=155.3
+TG1C_STAGE3A_MTP4      W= 4 tok_s=  933.8 us_tok=1070.9 avg_acc=1.580 (128/81) | draft_rnd=472.4 verify_rnd=1182.0 rb_rnd=2.6
+TG1C_STAGE3A_B4_VERIFY W= 4 VERIFY_CEILING_ACC4= 3267.5 tok/s verify_4tok_us=1224.2 (4 tok/round, excludes draft)
+TG1C_FULL_G1           W= 8 tok_s= 1376.5 us_tok= 726.5 bar_us=0.39 | emb=2.5 bot=161.0 top0=157.3 moeLo=69.8 top1=157.7 up_s16=66.4 ro=111.6 fp_opcodes=0
+TG1C_STAGE3A_G1        W= 8 tok_s= 4427.4 us_tok= 225.9 bar_us=0.39 | emb=2.6 bot=127.4 ro=95.7 | EST_80_20_FROM_MEASURED=3067.6 tok/s (326.0 us)
+TG1C_FULL_MTP4         W= 8 tok_s=  755.5 us_tok=1323.6 avg_acc=1.707 (128/75) | draft_rnd=331.4 verify_rnd=1766.3 rb_rnd=101.2
+TG1C_STAGE3A_MTP4      W= 8 tok_s= 1166.8 us_tok= 857.0 avg_acc=1.580 (128/81) | draft_rnd=386.3 verify_rnd=939.3 rb_rnd=3.4
+TG1C_STAGE3A_B4_VERIFY W= 8 VERIFY_CEILING_ACC4= 5069.0 tok/s verify_4tok_us= 789.1 (4 tok/round, excludes draft)
+TG1C_FULL_G1           W=12 tok_s= 1837.6 us_tok= 544.2 bar_us=1.14 | emb=2.6 bot=121.3 top0=117.2 moeLo=50.9 top1=114.0 up_s16=53.5 ro=84.4 fp_opcodes=0
+TG1C_STAGE3A_G1        W=12 tok_s= 4858.4 us_tok= 205.8 bar_us=1.14 | emb=2.7 bot=123.1 ro=79.9 | EST_80_20_FROM_MEASURED=3656.3 tok/s (273.5 us)
+TG1C_FULL_MTP4         W=12 tok_s=  840.3 us_tok=1190.1 avg_acc=1.707 (128/75) | draft_rnd=286.3 verify_rnd=1589.8 rb_rnd=101.0
+TG1C_STAGE3A_MTP4      W=12 tok_s= 1360.1 us_tok= 735.3 avg_acc=1.580 (128/81) | draft_rnd=323.9 verify_rnd=811.0 rb_rnd=4.2
+TG1C_STAGE3A_B4_VERIFY W=12 VERIFY_CEILING_ACC4= 4348.9 tok/s verify_4tok_us= 919.8 (4 tok/round, excludes draft)
+TG1C_FULL_G1           W=16 tok_s= 1613.5 us_tok= 619.8 bar_us=1.19 | emb=2.8 bot=128.6 top0=129.0 moeLo=55.6 top1=127.3 up_s16=80.4 ro=95.9 fp_opcodes=0
+TG1C_STAGE3A_G1        W=16 tok_s= 3396.1 us_tok= 294.5 bar_us=1.19 | emb=2.8 bot=164.5 ro=126.9 | EST_80_20_FROM_MEASURED=2781.5 tok/s (359.5 us)
+TG1C_FULL_MTP4         W=16 tok_s=  721.3 us_tok=1386.4 avg_acc=1.707 (128/75) | draft_rnd=341.9 verify_rnd=1863.2 rb_rnd=101.6
+TG1C_STAGE3A_MTP4      W=16 tok_s= 1145.6 us_tok= 872.9 avg_acc=1.580 (128/81) | draft_rnd=410.7 verify_rnd=936.8 rb_rnd=5.3
+TG1C_STAGE3A_B4_VERIFY W=16 VERIFY_CEILING_ACC4= 5030.2 tok/s verify_4tok_us= 795.2 (4 tok/round, excludes draft)
+END_LOADAVG=2.59,1.56,3.36

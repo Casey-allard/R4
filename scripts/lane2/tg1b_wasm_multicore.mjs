@@ -37,6 +37,8 @@ const R_PK = 128;
 const R_PK2 = 64;
 const R_E = 32;
 const K_MOE = 2;
+const N_MTP = 3;
+const MTP_R = 512;
 const Q12 = 4096;
 const Q15_UNIT = 32767;
 const NE_2I2I = N_2I * N_2I;
@@ -112,8 +114,10 @@ const i32Shl = () => [0x74], i32ShrS = () => [0x75], i32ShrU = () => [0x76], i32
 const i64Clz = () => [0x79];
 const i64Add = () => [0x7c], i64Sub = () => [0x7d], i64Mul = () => [0x7e];
 const i64DivS = () => [0x7f], i64DivU = () => [0x80];
+const i64Xor = () => [0x85];
 const i64Shl = () => [0x86], i64ShrS = () => [0x87], i64ShrU = () => [0x88];
 const i32WrapI64 = () => [0xa7], i64ExtI32S = () => [0xac], i64ExtI32U = () => [0xad];
+const select = () => [0x1b];
 const call = (idx) => [0x10, ...uleb(idx)];
 const br = (d) => [0x0c, ...uleb(d)], brIf = (d) => [0x0d, ...uleb(d)];
 const ret = () => [0x0f], end = () => [0x0b];
@@ -134,7 +138,7 @@ const i8x16Add = () => simd(0x6e), i8x16Sub = () => simd(0x71);
 const i16x8ExtAddS = () => simd(0x7c), i32x4ExtAddS = () => simd(0x7e);
 const i16x8Bitmask = () => simd(0x84);
 const i16x8ExtendLowS = () => simd(0x87), i16x8ExtendHighS = () => simd(0x88);
-const i16x8Add = () => simd(0x8e);
+const i16x8Add = () => simd(0x8e), i32x4Add = () => simd(0xae);
 
 function countFpOpcodes(codeBytes) {
   let count = 0, i = 0;
@@ -185,7 +189,8 @@ const SCR_HEAD_BASE = 262144; // 16 heads * 1024 B = 16 KB (ends 278,528)
 const SCR_ROTOR = 278528;     // 256 B (ends 278,784)
 const SCR_TF_I64 = 279040;    // PQ_B*PQ_K*8 = 16 KB (ends 295,424)
 const OFF_STATE = 327680;     // 320 KB (state size = 1,188,608 B -> ends 1,516,288 < 2 MiB!)
-const OFF_MODEL = 2 * 1024 * 1024;
+const OFF_B4 = 2 * 1024 * 1024;
+const OFF_MODEL = 4 * 1024 * 1024;
 
 // -----------------------------------------------------------------------------
 // Build Complete Zero-FP WASM SIMD128 Module (ALL math inside WASM, ZERO JS BigInt!)
@@ -207,12 +212,16 @@ function buildWasmModule(memPages) {
     [0x60, ...vec([I32, I32, I32, I32, I32, I32, I32, I32]), ...vec([I32])], // 11: pq_lut_build_i8
     [0x60, ...vec([I32, I32, I32, I32, I32, I32, I32, I32]), ...vec([])], // 12: cl_perm_apply
     [0x60, ...vec([I32, I32, I32, I32, I32]), ...vec([])], // 13: cl_blend
-    [0x60, ...vec([I32, I32, I32]), ...vec([])], // 14: pool_fin
+    [0x60, ...vec([I32, I32, I32]), ...vec([])], // 14: pool_fin / relu2_q12
+    [0x60, ...vec([I32, I32, I32, I32, I32, I32]), ...vec([])], // 15: merge_heaps
+    [0x60, ...vec([I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32]), ...vec([])], // 16: matvec_1p/2p_bN
+    [0x60, ...vec([I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32]), ...vec([])], // 17: pq_scan_tiles_bN
   ]);
   const imports = vec([[...encStr('env'), ...encStr('mem'), 0x02, 0x03, ...uleb(memPages), ...uleb(memPages)]]);
   const funcs = vec([
     [0], [1], [2], [2], [3], [4], [5], [6], [7], [8], [9], [6],
-    [6], [6], [6], [9], [9], [10], [11], [12], [13], [14],
+    [6], [6], [6], [9], [9], [10], [11], [12], [13], [14], [15],
+    [16], [16], [17], [14], [13], [13],
   ]);
   const exports = vec([
     [...encStr('matvec_1p_batch'), 0, 2],
@@ -234,6 +243,13 @@ function buildWasmModule(memPages) {
     [...encStr('cl_perm_apply'), 0, 19],
     [...encStr('cl_blend'), 0, 20],
     [...encStr('pool_fin'), 0, 21],
+    [...encStr('merge_heaps'), 0, 22],
+    [...encStr('matvec_1p_bN'), 0, 23],
+    [...encStr('matvec_2p_bN'), 0, 24],
+    [...encStr('pq_scan_tiles_bN'), 0, 25],
+    [...encStr('relu2_q12'), 0, 26],
+    [...encStr('mtp_res_hc'), 0, 27],
+    [...encStr('pool_inj_nomut'), 0, 28],
   ]);
 
   // f0: isqrt64
@@ -269,17 +285,51 @@ function buildWasmModule(memPages) {
     ...lGet(0), ...lGet(1), ...i64ExtI32S(), ...i64Shl(), ...end(),
   ];
 
-  // f2: matvec_1p_batch (SIMD128 i8x16.popcnt!)
+  // f2: matvec_1p_batch (SIMD128 i8x16.popcnt! AP=4 plane-inverted fast path loads weights once)
+  const hsumToI64 = (vLoc, tmpLoc) => [
+    ...lGet(vLoc), ...i32x4ExtAddS(), ...lSet(tmpLoc),
+    ...lGet(tmpLoc), ...i32x4Extract(0), ...lGet(tmpLoc), ...i32x4Extract(1), ...i32Add(),
+    ...lGet(tmpLoc), ...i32x4Extract(2), ...i32Add(), ...lGet(tmpLoc), ...i32x4Extract(3), ...i32Add(),
+    ...i64ExtI32S(),
+  ];
+  const popDiffExtAdd = (wpL, wnL, xpL, xnL, accL) => [
+    ...lGet(wpL), ...lGet(xpL), ...v128And(), ...i8x16Popcnt(), ...lGet(wnL), ...lGet(xnL), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
+    ...lGet(wpL), ...lGet(xnL), ...v128And(), ...i8x16Popcnt(), ...lGet(wnL), ...lGet(xpL), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
+    ...i8x16Sub(), ...i16x8ExtAddS(), ...lGet(accL), ...i16x8Add(), ...lSet(accL),
+  ];
   const f2 = [
-    ...vec([[8, I32], [2, I64], [6, V128]]),
+    ...vec([[8, I32], [2, I64], [6, V128], [2, I32], [4, V128]]),
+    // extra: 27=n2, 28=n3 (I32), 29=a0, 30=a1, 31=a2, 32=a3 (V128)
     ...lGet(7), ...i32C(3), ...i32ShrU(), ...lSet(11),
+    ...lGet(11), ...i32C(1), ...i32Shl(), ...lTee(27), ...lGet(11), ...i32Add(), ...lSet(28),
     ...i32C(15), ...lGet(10), ...i32Sub(), ...lSet(18),
     ...lGet(5), ...lSet(12),
     ...lGet(5), ...lGet(6), ...i32GeS(), ...iff(), ...ret(), ...end(),
     ...loop(),
       ...lGet(0), ...lGet(12), ...lGet(1), ...i32Mul(), ...i32Add(), ...lSet(15),
       ...lGet(15), ...lGet(11), ...i32C(1), ...i32Shl(), ...i32Add(), ...i32Load16U(0), ...lSet(17),
-      ...i64C(0), ...lSet(19), ...i32C(0), ...lSet(13),
+      ...i64C(0), ...lSet(19),
+      ...lGet(8), ...i32C(4), ...i32Eq(), ...lGet(11), ...i32C(15), ...i32And(), ...i32Eqz(), ...i32And(), ...iff(),
+        // Plane-inverted AP=4 fast path: load wp/wn once per 16B chunk across all 4 activation planes
+        ...i32C(0), ...i16x8Splat(), ...lTee(29), ...lTee(30), ...lTee(31), ...lSet(32),
+        ...i32C(0), ...lSet(14),
+        ...loop(),
+          ...lGet(15), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(21),
+          ...lGet(15), ...lGet(11), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(22),
+          ...[0, 11, 27, 28].flatMap((pOffLoc, p) => [
+            ...lGet(2), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(23),
+            ...lGet(3), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(24),
+            ...popDiffExtAdd(21, 22, 23, 24, 29 + p),
+          ]),
+          ...lGet(14), ...i32C(16), ...i32Add(), ...lTee(14), ...lGet(11), ...i32LtS(), ...brIf(0),
+        ...end(),
+        ...hsumToI64(29, 26),
+        ...hsumToI64(30, 26), ...i64C(1), ...i64Shl(), ...i64Add(),
+        ...hsumToI64(31, 26), ...i64C(2), ...i64Shl(), ...i64Add(),
+        ...hsumToI64(32, 26), ...i64C(3), ...i64Shl(), ...i64Add(),
+        ...lSet(19),
+      ...els(),
+      ...i32C(0), ...lSet(13),
       ...loop(),
         ...i32C(0), ...lSet(16),
         ...lGet(11), ...i32C(15), ...i32And(), ...i32Eqz(), ...iff(),
@@ -289,9 +339,7 @@ function buildWasmModule(memPages) {
             ...lGet(15), ...lGet(11), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(22),
             ...lGet(2), ...lGet(13), ...lGet(11), ...i32Mul(), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(23),
             ...lGet(3), ...lGet(13), ...lGet(11), ...i32Mul(), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(24),
-            ...lGet(21), ...lGet(23), ...v128And(), ...i8x16Popcnt(), ...lGet(22), ...lGet(24), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
-            ...lGet(21), ...lGet(24), ...v128And(), ...i8x16Popcnt(), ...lGet(22), ...lGet(23), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
-            ...i8x16Sub(), ...i16x8ExtAddS(), ...lGet(25), ...i16x8Add(), ...lSet(25),
+            ...popDiffExtAdd(21, 22, 23, 24, 25),
             ...lGet(14), ...i32C(16), ...i32Add(), ...lTee(14), ...lGet(11), ...i32LtS(), ...brIf(0),
           ...end(),
           ...lGet(25), ...i32x4ExtAddS(), ...lSet(26),
@@ -311,6 +359,7 @@ function buildWasmModule(memPages) {
         ...lGet(19), ...lGet(16), ...i64ExtI32S(), ...lGet(13), ...i64ExtI32U(), ...i64Shl(), ...i64Add(), ...lSet(19),
         ...lGet(13), ...i32C(1), ...i32Add(), ...lTee(13), ...lGet(8), ...i32LtS(), ...brIf(0),
       ...end(),
+      ...end(),
       ...lGet(4), ...lGet(12), ...i32C(2), ...i32Shl(), ...i32Add(),
       ...lGet(19), ...lGet(17), ...i64ExtI32U(), ...i64Mul(), ...lGet(9), ...i64ExtI32S(), ...i64Mul(), ...lGet(18), ...call(1), ...i32WrapI64(), ...i32Store(0, 2),
       ...lGet(12), ...i32C(1), ...i32Add(), ...lTee(12), ...lGet(6), ...i32LtS(), ...brIf(0),
@@ -318,17 +367,51 @@ function buildWasmModule(memPages) {
     ...end(),
   ];
 
-  // f3: matvec_2p_batch (SIMD128 i8x16.popcnt!)
+  // f3: matvec_2p_batch (SIMD128 i8x16.popcnt! AP=4 plane-inverted fast path loads weights once)
   const f3 = [
-    ...vec([[8, I32], [3, I64], [7, V128]]),
+    ...vec([[8, I32], [3, I64], [7, V128], [2, I32], [8, V128]]),
+    // extra: 29=n2, 30=n3 (I32), 31..34=a1_0..a1_3, 35..38=a2_0..a2_3 (V128)
     ...lGet(7), ...i32C(3), ...i32ShrU(), ...lSet(11),
+    ...lGet(11), ...i32C(1), ...i32Shl(), ...lTee(29), ...lGet(11), ...i32Add(), ...lSet(30),
     ...i32C(15), ...lGet(10), ...i32Sub(), ...lSet(18),
     ...lGet(5), ...lSet(12),
     ...lGet(5), ...lGet(6), ...i32GeS(), ...iff(), ...ret(), ...end(),
     ...loop(),
       ...lGet(0), ...lGet(12), ...lGet(1), ...i32Mul(), ...i32Add(), ...lSet(15),
       ...lGet(15), ...lGet(11), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load16U(0), ...lSet(17),
-      ...i64C(0), ...lSet(19), ...i64C(0), ...lSet(20), ...i32C(0), ...lSet(13),
+      ...i64C(0), ...lSet(19), ...i64C(0), ...lSet(20),
+      ...lGet(8), ...i32C(4), ...i32Eq(), ...lGet(11), ...i32C(15), ...i32And(), ...i32Eqz(), ...i32And(), ...iff(),
+        ...i32C(0), ...i16x8Splat(), ...lTee(31), ...lTee(32), ...lTee(33), ...lTee(34), ...lTee(35), ...lTee(36), ...lTee(37), ...lSet(38),
+        ...i32C(0), ...lSet(14),
+        ...loop(),
+          ...lGet(15), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(22),
+          ...lGet(15), ...lGet(11), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(23),
+          ...[0, 11, 29, 30].flatMap((pOffLoc, p) => [
+            ...lGet(2), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(24),
+            ...lGet(3), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(25),
+            ...popDiffExtAdd(22, 23, 24, 25, 31 + p),
+          ]),
+          ...lGet(15), ...lGet(29), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(22),
+          ...lGet(15), ...lGet(30), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(23),
+          ...[0, 11, 29, 30].flatMap((pOffLoc, p) => [
+            ...lGet(2), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(24),
+            ...lGet(3), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(25),
+            ...popDiffExtAdd(22, 23, 24, 25, 35 + p),
+          ]),
+          ...lGet(14), ...i32C(16), ...i32Add(), ...lTee(14), ...lGet(11), ...i32LtS(), ...brIf(0),
+        ...end(),
+        ...hsumToI64(31, 28),
+        ...hsumToI64(32, 28), ...i64C(1), ...i64Shl(), ...i64Add(),
+        ...hsumToI64(33, 28), ...i64C(2), ...i64Shl(), ...i64Add(),
+        ...hsumToI64(34, 28), ...i64C(3), ...i64Shl(), ...i64Add(),
+        ...lSet(19),
+        ...hsumToI64(35, 28),
+        ...hsumToI64(36, 28), ...i64C(1), ...i64Shl(), ...i64Add(),
+        ...hsumToI64(37, 28), ...i64C(2), ...i64Shl(), ...i64Add(),
+        ...hsumToI64(38, 28), ...i64C(3), ...i64Shl(), ...i64Add(),
+        ...lSet(20),
+      ...els(),
+      ...i32C(0), ...lSet(13),
       ...loop(),
         ...i32C(0), ...i16x8Splat(), ...lSet(26), ...i32C(0), ...i16x8Splat(), ...lSet(27), ...i32C(0), ...lSet(14),
         ...loop(),
@@ -336,14 +419,10 @@ function buildWasmModule(memPages) {
           ...lGet(3), ...lGet(13), ...lGet(11), ...i32Mul(), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(25),
           ...lGet(15), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(22),
           ...lGet(15), ...lGet(11), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(23),
-          ...lGet(22), ...lGet(24), ...v128And(), ...i8x16Popcnt(), ...lGet(23), ...lGet(25), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
-          ...lGet(22), ...lGet(25), ...v128And(), ...i8x16Popcnt(), ...lGet(23), ...lGet(24), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
-          ...i8x16Sub(), ...i16x8ExtAddS(), ...lGet(26), ...i16x8Add(), ...lSet(26),
+          ...popDiffExtAdd(22, 23, 24, 25, 26),
           ...lGet(15), ...lGet(11), ...i32C(1), ...i32Shl(), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(22),
           ...lGet(15), ...lGet(11), ...i32C(3), ...i32Mul(), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(23),
-          ...lGet(22), ...lGet(24), ...v128And(), ...i8x16Popcnt(), ...lGet(23), ...lGet(25), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
-          ...lGet(22), ...lGet(25), ...v128And(), ...i8x16Popcnt(), ...lGet(23), ...lGet(24), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
-          ...i8x16Sub(), ...i16x8ExtAddS(), ...lGet(27), ...i16x8Add(), ...lSet(27),
+          ...popDiffExtAdd(22, 23, 24, 25, 27),
           ...lGet(14), ...i32C(16), ...i32Add(), ...lTee(14), ...lGet(11), ...i32LtS(), ...brIf(0),
         ...end(),
         ...lGet(26), ...i32x4ExtAddS(), ...lSet(28),
@@ -353,6 +432,7 @@ function buildWasmModule(memPages) {
         ...lGet(28), ...i32x4Extract(0), ...lGet(28), ...i32x4Extract(1), ...i32Add(), ...lGet(28), ...i32x4Extract(2), ...i32Add(), ...lGet(28), ...i32x4Extract(3), ...i32Add(),
         ...i64ExtI32S(), ...lGet(13), ...i64ExtI32U(), ...i64Shl(), ...lGet(20), ...i64Add(), ...lSet(20),
         ...lGet(13), ...i32C(1), ...i32Add(), ...lTee(13), ...lGet(8), ...i32LtS(), ...brIf(0),
+      ...end(),
       ...end(),
       ...lGet(19), ...i64C(1), ...i64Shl(), ...lGet(20), ...i64Add(), ...lSet(21),
       ...lGet(4), ...lGet(12), ...i32C(2), ...i32Shl(), ...i32Add(),
@@ -459,9 +539,18 @@ function buildWasmModule(memPages) {
         ...lGet(30), ...lGet(29), ...i32C(4), ...i8x16ShrU(), ...i8x16Swizzle(), ...lSet(31),
         ...lGet(27), ...lGet(31), ...i16x8ExtendLowS(), ...i16x8Add(), ...lSet(27),
         ...lGet(28), ...lGet(31), ...i16x8ExtendHighS(), ...i16x8Add(), ...lSet(28),
-        ...lGet(11), ...i32C(16), ...i32Add(), ...lSet(11),
-        ...lGet(12), ...i32C(32), ...i32Add(), ...lSet(12),
-        ...lGet(10), ...i32C(1), ...i32Add(), ...lTee(10), ...i32C(64), ...i32LtS(), ...brIf(0),
+        ...lGet(11), ...v128Load(16, 0), ...lSet(29),
+        ...lGet(12), ...v128Load(32, 0), ...lSet(30),
+        ...lGet(30), ...lGet(29), ...lGet(26), ...v128And(), ...i8x16Swizzle(), ...lSet(31),
+        ...lGet(27), ...lGet(31), ...i16x8ExtendLowS(), ...i16x8Add(), ...lSet(27),
+        ...lGet(28), ...lGet(31), ...i16x8ExtendHighS(), ...i16x8Add(), ...lSet(28),
+        ...lGet(12), ...v128Load(48, 0), ...lSet(30),
+        ...lGet(30), ...lGet(29), ...i32C(4), ...i8x16ShrU(), ...i8x16Swizzle(), ...lSet(31),
+        ...lGet(27), ...lGet(31), ...i16x8ExtendLowS(), ...i16x8Add(), ...lSet(27),
+        ...lGet(28), ...lGet(31), ...i16x8ExtendHighS(), ...i16x8Add(), ...lSet(28),
+        ...lGet(11), ...i32C(32), ...i32Add(), ...lSet(11),
+        ...lGet(12), ...i32C(64), ...i32Add(), ...lSet(12),
+        ...lGet(10), ...i32C(1), ...i32Add(), ...lTee(10), ...i32C(32), ...i32LtS(), ...brIf(0),
       ...end(),
       ...lGet(27), ...lGet(32), ...i16x8GeS(), ...lGet(28), ...lGet(32), ...i16x8GeS(), ...v128Or(), ...i16x8Bitmask(), ...lTee(13),
       ...iff(),
@@ -551,16 +640,49 @@ function buildWasmModule(memPages) {
     ...lGet(17), ...end(),
   ];
 
-  // f6: stage2_2p_batch (SIMD128 i8x16.popcnt!)
+  // f6: stage2_2p_batch (SIMD128 i8x16.popcnt! AP=4 plane-inverted fast path loads W_ro once)
   const f6 = [
-    ...vec([[9, I32], [2, I64], [7, V128]]),
+    ...vec([[9, I32], [2, I64], [7, V128], [8, V128]]),
+    // extra: 30..33=a1_0..a1_3, 34..37=a2_0..a2_3 (V128)
     ...i32C(-2147483648), ...lSet(18), ...i32C(0), ...lSet(19), ...lGet(8), ...lSet(12),
     ...lGet(8), ...lGet(9), ...i32GeS(), ...iff(), ...lGet(10), ...lGet(18), ...i32Store(0, 2), ...lGet(10), ...lGet(19), ...i32Store(4, 2), ...ret(), ...end(),
     ...loop(),
       ...lGet(7), ...lGet(12), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(13),
       ...lGet(0), ...lGet(13), ...i32C(row2pB(RO_DIM)), ...i32Mul(), ...i32Add(), ...lSet(16),
       ...lGet(16), ...i32Load16U(256), ...lSet(17),
-      ...i64C(0), ...lSet(21), ...i64C(0), ...lSet(22), ...i32C(0), ...lSet(15),
+      ...i64C(0), ...lSet(21), ...i64C(0), ...lSet(22),
+      ...lGet(10), ...i32Load(8, 2), ...i32C(4), ...i32Eq(), ...iff(),
+        ...i32C(0), ...i16x8Splat(), ...lTee(30), ...lTee(31), ...lTee(32), ...lTee(33), ...lTee(34), ...lTee(35), ...lTee(36), ...lSet(37),
+        ...i32C(0), ...lSet(14),
+        ...loop(),
+          ...lGet(16), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(23),
+          ...lGet(16), ...lGet(14), ...i32Add(), ...v128Load(64, 0), ...lSet(24),
+          ...[0, 64, 128, 192].flatMap((pOff, p) => [
+            ...lGet(3), ...lGet(14), ...i32Add(), ...v128Load(pOff, 0), ...lSet(25),
+            ...lGet(4), ...lGet(14), ...i32Add(), ...v128Load(pOff, 0), ...lSet(26),
+            ...popDiffExtAdd(23, 24, 25, 26, 30 + p),
+          ]),
+          ...lGet(16), ...lGet(14), ...i32Add(), ...v128Load(128, 0), ...lSet(23),
+          ...lGet(16), ...lGet(14), ...i32Add(), ...v128Load(192, 0), ...lSet(24),
+          ...[0, 64, 128, 192].flatMap((pOff, p) => [
+            ...lGet(3), ...lGet(14), ...i32Add(), ...v128Load(pOff, 0), ...lSet(25),
+            ...lGet(4), ...lGet(14), ...i32Add(), ...v128Load(pOff, 0), ...lSet(26),
+            ...popDiffExtAdd(23, 24, 25, 26, 34 + p),
+          ]),
+          ...lGet(14), ...i32C(16), ...i32Add(), ...lTee(14), ...i32C(64), ...i32LtS(), ...brIf(0),
+        ...end(),
+        ...hsumToI64(30, 29),
+        ...hsumToI64(31, 29), ...i64C(1), ...i64Shl(), ...i64Add(),
+        ...hsumToI64(32, 29), ...i64C(2), ...i64Shl(), ...i64Add(),
+        ...hsumToI64(33, 29), ...i64C(3), ...i64Shl(), ...i64Add(),
+        ...lSet(21),
+        ...hsumToI64(34, 29),
+        ...hsumToI64(35, 29), ...i64C(1), ...i64Shl(), ...i64Add(),
+        ...hsumToI64(36, 29), ...i64C(2), ...i64Shl(), ...i64Add(),
+        ...hsumToI64(37, 29), ...i64C(3), ...i64Shl(), ...i64Add(),
+        ...lSet(22),
+      ...els(),
+      ...i32C(0), ...lSet(15),
       ...loop(),
         ...i32C(0), ...i16x8Splat(), ...lSet(27), ...i32C(0), ...i16x8Splat(), ...lSet(28), ...i32C(0), ...lSet(14),
         ...loop(),
@@ -568,14 +690,10 @@ function buildWasmModule(memPages) {
           ...lGet(4), ...lGet(15), ...i32C(6), ...i32Shl(), ...i32Add(), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(26),
           ...lGet(16), ...lGet(14), ...i32Add(), ...v128Load(0, 0), ...lSet(23),
           ...lGet(16), ...lGet(14), ...i32Add(), ...v128Load(64, 0), ...lSet(24),
-          ...lGet(23), ...lGet(25), ...v128And(), ...i8x16Popcnt(), ...lGet(24), ...lGet(26), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
-          ...lGet(23), ...lGet(26), ...v128And(), ...i8x16Popcnt(), ...lGet(24), ...lGet(25), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
-          ...i8x16Sub(), ...i16x8ExtAddS(), ...lGet(27), ...i16x8Add(), ...lSet(27),
+          ...popDiffExtAdd(23, 24, 25, 26, 27),
           ...lGet(16), ...lGet(14), ...i32Add(), ...v128Load(128, 0), ...lSet(23),
           ...lGet(16), ...lGet(14), ...i32Add(), ...v128Load(192, 0), ...lSet(24),
-          ...lGet(23), ...lGet(25), ...v128And(), ...i8x16Popcnt(), ...lGet(24), ...lGet(26), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
-          ...lGet(23), ...lGet(26), ...v128And(), ...i8x16Popcnt(), ...lGet(24), ...lGet(25), ...v128And(), ...i8x16Popcnt(), ...i8x16Add(),
-          ...i8x16Sub(), ...i16x8ExtAddS(), ...lGet(28), ...i16x8Add(), ...lSet(28),
+          ...popDiffExtAdd(23, 24, 25, 26, 28),
           ...lGet(14), ...i32C(16), ...i32Add(), ...lTee(14), ...i32C(64), ...i32LtS(), ...brIf(0),
         ...end(),
         ...lGet(27), ...i32x4ExtAddS(), ...lSet(29),
@@ -585,6 +703,7 @@ function buildWasmModule(memPages) {
         ...lGet(29), ...i32x4Extract(0), ...lGet(29), ...i32x4Extract(1), ...i32Add(), ...lGet(29), ...i32x4Extract(2), ...i32Add(), ...lGet(29), ...i32x4Extract(3), ...i32Add(),
         ...i64ExtI32S(), ...lGet(15), ...i64ExtI32U(), ...i64Shl(), ...lGet(22), ...i64Add(), ...lSet(22),
         ...lGet(15), ...i32C(1), ...i32Add(), ...lTee(15), ...lGet(10), ...i32Load(8, 2), ...i32LtS(), ...brIf(0),
+      ...end(),
       ...end(),
       ...lGet(21), ...i64C(1), ...i64Shl(), ...lGet(22), ...i64Add(),
       ...lGet(17), ...i64ExtI32U(), ...i64Mul(), ...lGet(5), ...i64ExtI32S(), ...i64Mul(),
@@ -618,8 +737,8 @@ function buildWasmModule(memPages) {
     ...loop(),
       ...lGet(0), ...lGet(4), ...i32C(2), ...i32Shl(), ...i32Add(), ...i64Load32S(0),
       ...lGet(1), ...lGet(4), ...i32C(1), ...i32Shl(), ...i32Add(), ...i64Load16S(0), ...i64Mul(), ...lSet(9),
-      ...lGet(9), ...i64C(1n << 42n), ...i64GtS(), ...iff(), ...i64C(1n << 42n), ...lSet(9), ...end(),
-      ...lGet(9), ...i64C(-(1n << 42n)), ...i64LtS(), ...iff(), ...i64C(-(1n << 42n)), ...lSet(9), ...end(),
+      ...i64C(1n << 42n), ...lGet(9), ...lGet(9), ...i64C(1n << 42n), ...i64GtS(), ...select(), ...lSet(9),
+      ...i64C(-(1n << 42n)), ...lGet(9), ...lGet(9), ...i64C(-(1n << 42n)), ...i64LtS(), ...select(), ...lSet(9),
       ...lGet(2), ...lGet(4), ...i32C(2), ...i32Shl(), ...i32Add(),
       ...lGet(9), ...lGet(8), ...i64Mul(), ...lGet(5), ...i64ExtI32U(), ...i64ShrS(), ...i32WrapI64(), ...i32Store(0, 2),
       ...lGet(4), ...i32C(1), ...i32Add(), ...lTee(4), ...lGet(3), ...i32LtS(), ...brIf(0),
@@ -627,22 +746,23 @@ function buildWasmModule(memPages) {
     ...end(),
   ];
 
-  // f8: fast register-packed quant_act_planes — exact 1-division clz64 reciprocal!
+  // f8: branchless register-packed quant_act_planes — exact 1-division clz64 reciprocal!
   const f8Body = [
-    ...vec([[17, I32], [6, I64]]),
-    // i32: 7..22 as before + 23=sh
-    // i64: 24=ss, 25=rms, 26=prod, 27=step, 28=inv, 29=half
+    ...vec([[17, I32], [7, I64]]),
+    // i32: 7=nBytes, 8=maxQ, 9=by, 10=j, 11=i, 12=q/pos, 13=neg/negMask, 14..17=p0..p3, 18..21=n0..n3, 22=negMax, 23=sh
+    // i64: 24=ss, 25=rms, 26=prod, 27=step, 28=inv, 29=half, 30=sgn
     ...lGet(4), ...i32C(3), ...i32ShrU(), ...lSet(7),
     ...i32C(1), ...lGet(5), ...i32Shl(), ...i32C(1), ...i32Sub(), ...lSet(8),
+    ...i32C(0), ...lGet(8), ...i32Sub(), ...lSet(22), // negMax = -maxQ
     ...i64C(0), ...lSet(24), ...i32C(0), ...lSet(11),
     ...loop(),
       ...lGet(0), ...lGet(11), ...i32C(2), ...i32Shl(), ...i32Add(), ...i64Load32S(0), ...lTee(26), ...lGet(26), ...i64Mul(), ...lGet(24), ...i64Add(), ...lSet(24),
       ...lGet(11), ...i32C(1), ...i32Add(), ...lTee(11), ...lGet(4), ...i32LtS(), ...brIf(0),
     ...end(),
     ...lGet(24), ...lGet(4), ...i64ExtI32U(), ...i64DivU(), ...call(0), ...lSet(25),
-    ...lGet(25), ...i64C(1), ...i64LtS(), ...iff(), ...i64C(1), ...lSet(25), ...end(),
+    ...i64C(1), ...lGet(25), ...lGet(25), ...i64C(1), ...i64LtS(), ...select(), ...lSet(25),
     ...lGet(25), ...lGet(6), ...i64ExtI32S(), ...i64DivS(), ...lSet(27),
-    ...lGet(27), ...i64C(1), ...i64LtS(), ...iff(), ...i64C(1), ...lSet(27), ...end(),
+    ...i64C(1), ...lGet(27), ...lGet(27), ...i64C(1), ...i64LtS(), ...select(), ...lSet(27),
     // bits = 64 - clz64(rms); sh = bits + 18; inv = (rms_mult << sh) / rms; half = 1 << (sh - 1)
     ...i32C(64), ...lGet(25), ...i64Clz(), ...i32WrapI64(), ...i32Sub(), ...i32C(18), ...i32Add(), ...lSet(23),
     ...lGet(6), ...i64ExtI32U(), ...lGet(23), ...i64ExtI32U(), ...i64Shl(), ...lGet(25), ...i64DivU(), ...lSet(28),
@@ -654,31 +774,30 @@ function buildWasmModule(memPages) {
       ...i32C(0), ...lSet(10),
       ...loop(),
         ...lGet(9), ...i32C(3), ...i32Shl(), ...lGet(10), ...i32Add(), ...lSet(11),
-        ...lGet(0), ...lGet(11), ...i32C(2), ...i32Shl(), ...i32Add(), ...i64Load32S(0), ...lGet(28), ...i64Mul(), ...lSet(26),
-        ...lGet(26), ...i64C(0), ...i64LtS(), ...iff(I64),
-          ...i64C(0), ...i64C(0), ...lGet(26), ...i64Sub(), ...lGet(29), ...i64Add(), ...lGet(23), ...i64ExtI32U(), ...i64ShrS(), ...i64Sub(),
-        ...els(),
-          ...lGet(26), ...lGet(29), ...i64Add(), ...lGet(23), ...i64ExtI32U(), ...i64ShrS(),
-        ...end(),
+        ...lGet(0), ...lGet(11), ...i32C(2), ...i32Shl(), ...i32Add(), ...i64Load32S(0), ...lGet(28), ...i64Mul(), ...lTee(26),
+        ...i64C(63), ...i64ShrS(), ...lSet(30), // sgn = prod >> 63
+        // abs_p = (prod ^ sgn) - sgn; q_abs = (abs_p + half) >> sh; q = (q_abs ^ sgn) - sgn
+        ...lGet(26), ...lGet(30), ...i64Xor(), ...lGet(30), ...i64Sub(),
+        ...lGet(29), ...i64Add(), ...lGet(23), ...i64ExtI32U(), ...i64ShrS(),
+        ...lGet(30), ...i64Xor(), ...lGet(30), ...i64Sub(),
         ...i32WrapI64(), ...lSet(12),
-        ...lGet(12), ...lGet(8), ...i32GtS(), ...iff(), ...lGet(8), ...lSet(12), ...end(),
-        ...lGet(12), ...i32C(0), ...lGet(8), ...i32Sub(), ...i32LtS(), ...iff(), ...i32C(0), ...lGet(8), ...i32Sub(), ...lSet(12), ...end(),
+        // branchless clamp to [-maxQ, +maxQ]
+        ...lGet(8), ...lGet(12), ...lGet(12), ...lGet(8), ...i32GtS(), ...select(), ...lSet(12),
+        ...lGet(22), ...lGet(12), ...lGet(12), ...lGet(22), ...i32LtS(), ...select(), ...lSet(12),
         ...lGet(3), ...iff(), ...lGet(3), ...lGet(11), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(12), ...i32Store(0, 2), ...end(),
-        ...lGet(12), ...iff(),
-          ...i32C(1), ...lGet(10), ...i32Shl(), ...lSet(22),
-          ...lGet(12), ...i32C(0), ...i32GtS(), ...iff(),
-            ...lGet(12), ...i32C(1), ...i32And(), ...iff(), ...lGet(14), ...lGet(22), ...i32Or(), ...lSet(14), ...end(),
-            ...lGet(12), ...i32C(2), ...i32And(), ...iff(), ...lGet(15), ...lGet(22), ...i32Or(), ...lSet(15), ...end(),
-            ...lGet(12), ...i32C(4), ...i32And(), ...iff(), ...lGet(16), ...lGet(22), ...i32Or(), ...lSet(16), ...end(),
-            ...lGet(12), ...i32C(8), ...i32And(), ...iff(), ...lGet(17), ...lGet(22), ...i32Or(), ...lSet(17), ...end(),
-          ...els(),
-            ...i32C(0), ...lGet(12), ...i32Sub(), ...lSet(13),
-            ...lGet(13), ...i32C(1), ...i32And(), ...iff(), ...lGet(18), ...lGet(22), ...i32Or(), ...lSet(18), ...end(),
-            ...lGet(13), ...i32C(2), ...i32And(), ...iff(), ...lGet(19), ...lGet(22), ...i32Or(), ...lSet(19), ...end(),
-            ...lGet(13), ...i32C(4), ...i32And(), ...iff(), ...lGet(20), ...lGet(22), ...i32Or(), ...lSet(20), ...end(),
-            ...lGet(13), ...i32C(8), ...i32And(), ...iff(), ...lGet(21), ...lGet(22), ...i32Or(), ...lSet(21), ...end(),
-          ...end(),
-        ...end(),
+        // branchless split: negMask = q >> 31; pos = q & ~negMask; neg = (0 - q) & negMask
+        ...lGet(12), ...i32C(31), ...i32ShrS(), ...lSet(13), // 13 = negMask
+        ...i32C(0), ...lGet(12), ...i32Sub(), ...lGet(13), ...i32And(), ...lSet(13), // 13 = neg (uses old 13=negMask)
+        ...lGet(12), ...lGet(12), ...i32C(31), ...i32ShrS(), ...i32C(-1), ...i32Xor(), ...i32And(), ...lSet(12), // 12 = pos
+        // branchless plane accumulation for bit j = lGet(10)
+        ...lGet(14), ...lGet(12), ...i32C(1), ...i32And(), ...lGet(10), ...i32Shl(), ...i32Or(), ...lSet(14),
+        ...lGet(15), ...lGet(12), ...i32C(1), ...i32ShrU(), ...i32C(1), ...i32And(), ...lGet(10), ...i32Shl(), ...i32Or(), ...lSet(15),
+        ...lGet(16), ...lGet(12), ...i32C(2), ...i32ShrU(), ...i32C(1), ...i32And(), ...lGet(10), ...i32Shl(), ...i32Or(), ...lSet(16),
+        ...lGet(17), ...lGet(12), ...i32C(3), ...i32ShrU(), ...i32C(1), ...i32And(), ...lGet(10), ...i32Shl(), ...i32Or(), ...lSet(17),
+        ...lGet(18), ...lGet(13), ...i32C(1), ...i32And(), ...lGet(10), ...i32Shl(), ...i32Or(), ...lSet(18),
+        ...lGet(19), ...lGet(13), ...i32C(1), ...i32ShrU(), ...i32C(1), ...i32And(), ...lGet(10), ...i32Shl(), ...i32Or(), ...lSet(19),
+        ...lGet(20), ...lGet(13), ...i32C(2), ...i32ShrU(), ...i32C(1), ...i32And(), ...lGet(10), ...i32Shl(), ...i32Or(), ...lSet(20),
+        ...lGet(21), ...lGet(13), ...i32C(3), ...i32ShrU(), ...i32C(1), ...i32And(), ...lGet(10), ...i32Shl(), ...i32Or(), ...lSet(21),
         ...lGet(10), ...i32C(1), ...i32Add(), ...lTee(10), ...i32C(8), ...i32LtS(), ...brIf(0),
       ...end(),
       ...lGet(1), ...lGet(9), ...i32Add(), ...lGet(14), ...i32Store8(0),
@@ -942,11 +1061,12 @@ function buildWasmModule(memPages) {
       ...lGet(4), ...lGet(5), ...i32Add(), ...i32Load8U(3 * (D >> 3)), ...lSet(10),
       ...i32C(0), ...lSet(6),
       ...loop(),
-        ...i32C(3), ...lSet(11),
-        ...lGet(7), ...i32C(1), ...i32And(), ...iff(), ...lGet(11), ...i32C(2), ...i32Add(), ...lSet(11), ...end(),
-        ...lGet(8), ...i32C(1), ...i32And(), ...iff(), ...lGet(11), ...i32C(2), ...i32Sub(), ...lSet(11), ...end(),
-        ...lGet(9), ...i32C(1), ...i32And(), ...iff(), ...lGet(11), ...i32C(1), ...i32Add(), ...lSet(11), ...end(),
-        ...lGet(10), ...i32C(1), ...i32And(), ...iff(), ...lGet(11), ...i32C(1), ...i32Sub(), ...lSet(11), ...end(),
+        ...i32C(3),
+        ...lGet(7), ...i32C(1), ...i32And(), ...i32C(1), ...i32Shl(), ...i32Add(),
+        ...lGet(8), ...i32C(1), ...i32And(), ...i32C(1), ...i32Shl(), ...i32Sub(),
+        ...lGet(9), ...i32C(1), ...i32And(), ...i32Add(),
+        ...lGet(10), ...i32C(1), ...i32And(), ...i32Sub(),
+        ...lSet(11),
         ...lGet(3), ...lGet(5), ...i32C(3), ...i32Shl(), ...lGet(6), ...i32Add(), ...i32C(2), ...i32Shl(), ...i32Add(),
         ...lGet(12), ...lGet(11), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Store(0, 2),
         ...lGet(7), ...i32C(1), ...i32ShrU(), ...lSet(7),
@@ -984,14 +1104,25 @@ function buildWasmModule(memPages) {
     ...end(),
   ];
 
-  // f14: vec_add(0=a, 1=b, 2=out, 3=n)
+  // f14: vec_add(0=a, 1=b, 2=out, 3=n) — SIMD128 i32x4.add fast path
   const f14 = [
-    ...vec([[1, I32]]), ...i32C(0), ...lSet(4),
-    ...loop(),
-      ...lGet(2), ...lGet(4), ...i32C(2), ...i32Shl(), ...i32Add(),
-      ...lGet(0), ...lGet(4), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
-      ...lGet(1), ...lGet(4), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Add(), ...i32Store(0, 2),
-      ...lGet(4), ...i32C(1), ...i32Add(), ...lTee(4), ...lGet(3), ...i32LtS(), ...brIf(0),
+    ...vec([[2, I32]]), // 4=i, 5=nb
+    ...i32C(0), ...lSet(4),
+    ...lGet(3), ...i32C(3), ...i32And(), ...i32Eqz(), ...lGet(3), ...i32C(0), ...i32GtS(), ...i32And(), ...iff(),
+      ...lGet(3), ...i32C(2), ...i32Shl(), ...lSet(5),
+      ...loop(),
+        ...lGet(2), ...lGet(4), ...i32Add(),
+        ...lGet(0), ...lGet(4), ...i32Add(), ...v128Load(0, 2),
+        ...lGet(1), ...lGet(4), ...i32Add(), ...v128Load(0, 2), ...i32x4Add(), ...v128Store(0, 2),
+        ...lGet(4), ...i32C(16), ...i32Add(), ...lTee(4), ...lGet(5), ...i32LtS(), ...brIf(0),
+      ...end(),
+    ...els(),
+      ...loop(),
+        ...lGet(2), ...lGet(4), ...i32C(2), ...i32Shl(), ...i32Add(),
+        ...lGet(0), ...lGet(4), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+        ...lGet(1), ...lGet(4), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Add(), ...i32Store(0, 2),
+        ...lGet(4), ...i32C(1), ...i32Add(), ...lTee(4), ...lGet(3), ...i32LtS(), ...brIf(0),
+      ...end(),
     ...end(),
     ...end(),
   ];
@@ -1063,72 +1194,76 @@ function buildWasmModule(memPages) {
   ];
 
   // f18: pq_lut_build_i8(0=zq, 1=cent, 2=csc_u16, 3=ti8, 4=zsc, 5=sh_cent, 6=bv_shift, 7=unused) -> b_mul
+  // Hoists zq[0..3] per block, uses i32 inner 4-MAC, branchless abs/max/round/clamp!
   const f18 = [
-    ...vec([[5, I32], [5, I64]]),
-    // i32: 8=b, 9=k, 10=i, 11=cb, 12=exp2
-    // i64: 13=bsc, 14=mx, 15=v, 16=num, 17=den
-    ...i64C(0), ...lSet(14), ...i32C(0), ...lSet(8),
+    ...vec([[9, I32], [6, I64]]),
+    // i32: 8=b, 9=k, 10=i, 11=cb, 12=exp2, 13=z0, 14=z1, 15=z2, 16=z3
+    // i64: 17=bsc, 18=mx, 19=v, 20=num, 21=den, 22=sgn
+    ...i64C(0), ...lSet(18), ...i32C(0), ...lSet(8),
     ...loop(),
-      ...lGet(2), ...lGet(8), ...i32C(1), ...i32Shl(), ...i32Add(), ...i64Load16U(0), ...lSet(13),
+      ...lGet(2), ...lGet(8), ...i32C(1), ...i32Shl(), ...i32Add(), ...i64Load16U(0), ...lSet(17),
+      ...lGet(0), ...lGet(8), ...i32C(4), ...i32Shl(), ...i32Add(), ...lTee(10),
+      ...i32Load(0, 2), ...lSet(13),
+      ...lGet(10), ...i32Load(4, 2), ...lSet(14),
+      ...lGet(10), ...i32Load(8, 2), ...lSet(15),
+      ...lGet(10), ...i32Load(12, 2), ...lSet(16),
       ...i32C(0), ...lSet(9),
       ...loop(),
         ...lGet(1), ...lGet(8), ...i32C(4), ...i32Shl(), ...lGet(9), ...i32Add(), ...i32C(2), ...i32Shl(), ...i32Add(), ...lSet(11),
-        ...lGet(0), ...lGet(8), ...i32C(4), ...i32Shl(), ...i32Add(), ...lTee(10), ...i64Load32S(0), ...lGet(11), ...i64Load8S(0), ...i64Mul(),
-        ...lGet(10), ...i64Load32S(4), ...lGet(11), ...i64Load8S(1), ...i64Mul(), ...i64Add(),
-        ...lGet(10), ...i64Load32S(8), ...lGet(11), ...i64Load8S(2), ...i64Mul(), ...i64Add(),
-        ...lGet(10), ...i64Load32S(12), ...lGet(11), ...i64Load8S(3), ...i64Mul(), ...i64Add(),
-        ...lGet(13), ...i64Mul(), ...lSet(15),
-        ...i32C(SCR_TF_I64), ...lGet(8), ...i32C(4), ...i32Shl(), ...lGet(9), ...i32Add(), ...i32C(3), ...i32Shl(), ...i32Add(), ...lGet(15), ...i64Store(0, 3),
-        ...lGet(15), ...i64C(0), ...i64LtS(), ...iff(I64), ...i64C(0), ...lGet(15), ...i64Sub(), ...els(), ...lGet(15), ...end(), ...lTee(15),
-        ...lGet(14), ...i64GtS(), ...iff(), ...lGet(15), ...lSet(14), ...end(),
+        ...lGet(13), ...lGet(11), ...i32Load8S(0), ...i32Mul(),
+        ...lGet(14), ...lGet(11), ...i32Load8S(1), ...i32Mul(), ...i32Add(),
+        ...lGet(15), ...lGet(11), ...i32Load8S(2), ...i32Mul(), ...i32Add(),
+        ...lGet(16), ...lGet(11), ...i32Load8S(3), ...i32Mul(), ...i32Add(),
+        ...i64ExtI32S(), ...lGet(17), ...i64Mul(), ...lSet(19),
+        ...i32C(SCR_TF_I64), ...lGet(8), ...i32C(4), ...i32Shl(), ...lGet(9), ...i32Add(), ...i32C(3), ...i32Shl(), ...i32Add(), ...lGet(19), ...i64Store(0, 3),
+        // branchless abs & max
+        ...lGet(19), ...i64C(63), ...i64ShrS(), ...lSet(22),
+        ...lGet(19), ...lGet(22), ...i64Xor(), ...lGet(22), ...i64Sub(), ...lSet(19),
+        ...lGet(19), ...lGet(18), ...lGet(19), ...lGet(18), ...i64GtS(), ...select(), ...lSet(18),
         ...lGet(9), ...i32C(1), ...i32Add(), ...lTee(9), ...i32C(16), ...i32LtS(), ...brIf(0),
       ...end(),
       ...lGet(8), ...i32C(1), ...i32Add(), ...lTee(8), ...i32C(PQ_B), ...i32LtS(), ...brIf(0),
     ...end(),
-    ...lGet(14), ...i64Eqz(), ...iff(), ...i64C(1), ...lSet(14), ...end(),
+    ...i64C(1), ...lGet(18), ...lGet(18), ...i64Eqz(), ...select(), ...lSet(18),
     // Normalized 1-division reciprocal (exact match to uor_tg1_export_pack.cu!)
-    // bits = 64 - clz64(mx) -> reuse 12=sh_in, 13=inv, 15=ts/prod/q, 16=mx_s, 17=half (recompute den later!)
-    ...i32C(64), ...lGet(14), ...i64Clz(), ...i32WrapI64(), ...i32Sub(), ...lTee(12),
+    ...i32C(64), ...lGet(18), ...i64Clz(), ...i32WrapI64(), ...i32Sub(), ...lTee(12),
     ...i32C(36), ...i32GtS(), ...iff(I32), ...lGet(12), ...i32C(36), ...i32Sub(), ...els(), ...i32C(0), ...end(), ...lSet(12),
-    ...lGet(14), ...lGet(12), ...i64ExtI32U(), ...i64ShrU(), ...lSet(16),
-    ...lGet(16), ...i64Eqz(), ...iff(), ...i64C(1), ...lSet(16), ...end(),
-    // sh = (64 - clz64(mx_s)) + 18 (store in 8=sh)
-    ...i32C(64), ...lGet(16), ...i64Clz(), ...i32WrapI64(), ...i32Sub(), ...i32C(18), ...i32Add(), ...lSet(8),
-    ...i64C(127), ...lGet(8), ...i64ExtI32U(), ...i64Shl(), ...lGet(16), ...i64DivU(), ...lSet(13), // inv
-    ...i64C(1), ...lGet(8), ...i32C(1), ...i32Sub(), ...i64ExtI32U(), ...i64Shl(), ...lSet(17), // half
+    ...lGet(18), ...lGet(12), ...i64ExtI32U(), ...i64ShrU(), ...lSet(20),
+    ...i64C(1), ...lGet(20), ...lGet(20), ...i64Eqz(), ...select(), ...lSet(20),
+    ...i32C(64), ...lGet(20), ...i64Clz(), ...i32WrapI64(), ...i32Sub(), ...i32C(18), ...i32Add(), ...lSet(8),
+    ...i64C(127), ...lGet(8), ...i64ExtI32U(), ...i64Shl(), ...lGet(20), ...i64DivU(), ...lSet(17), // inv
+    ...i64C(1), ...lGet(8), ...i32C(1), ...i32Sub(), ...i64ExtI32U(), ...i64Shl(), ...lSet(21), // half
     ...i32C(0), ...lSet(10),
     ...loop(),
       ...i32C(SCR_TF_I64), ...lGet(10), ...i32C(3), ...i32Shl(), ...i32Add(), ...i64Load(0, 3),
-      ...lGet(12), ...i64ExtI32U(), ...i64ShrS(), ...lGet(13), ...i64Mul(), ...lSet(15),
-      ...lGet(15), ...i64C(0), ...i64LtS(), ...iff(I64),
-        ...i64C(0), ...i64C(0), ...lGet(15), ...i64Sub(), ...lGet(17), ...i64Add(), ...lGet(8), ...i64ExtI32U(), ...i64ShrS(), ...i64Sub(),
-      ...els(),
-        ...lGet(15), ...lGet(17), ...i64Add(), ...lGet(8), ...i64ExtI32U(), ...i64ShrS(),
-      ...end(),
-      ...lSet(15),
-      ...lGet(15), ...i64C(127), ...i64GtS(), ...iff(), ...i64C(127), ...lSet(15), ...end(),
-      ...lGet(15), ...i64C(-127), ...i64LtS(), ...iff(), ...i64C(-127), ...lSet(15), ...end(),
-      ...lGet(3), ...lGet(10), ...i32Add(), ...lGet(15), ...i32WrapI64(), ...i32Store8(0),
+      ...lGet(12), ...i64ExtI32U(), ...i64ShrS(), ...lGet(17), ...i64Mul(), ...lTee(19),
+      ...i64C(63), ...i64ShrS(), ...lSet(22),
+      ...lGet(19), ...lGet(22), ...i64Xor(), ...lGet(22), ...i64Sub(),
+      ...lGet(21), ...i64Add(), ...lGet(8), ...i64ExtI32U(), ...i64ShrS(),
+      ...lGet(22), ...i64Xor(), ...lGet(22), ...i64Sub(), ...lSet(19),
+      ...i64C(127), ...lGet(19), ...lGet(19), ...i64C(127), ...i64GtS(), ...select(), ...lSet(19),
+      ...i64C(-127), ...lGet(19), ...lGet(19), ...i64C(-127), ...i64LtS(), ...select(), ...lSet(19),
+      ...lGet(3), ...lGet(10), ...i32Add(), ...lGet(19), ...i32WrapI64(), ...i32Store8(0),
       ...lGet(10), ...i32C(1), ...i32Add(), ...lTee(10), ...i32C(PQ_B * PQ_K), ...i32LtS(), ...brIf(0),
     ...end(),
     // b_mul
     ...i32C(15), ...lGet(5), ...i32Sub(), ...lGet(6), ...i32Sub(), ...lSet(12),
-    ...lGet(14), ...lGet(4), ...i64ExtI32S(), ...i64Mul(), ...lSet(17),
-    ...lGet(17), ...i64C(0), ...i64GtS(), ...iff(I32),
-      ...i64C(127n * 4096n * 65536n), ...lSet(16),
+    ...lGet(18), ...lGet(4), ...i64ExtI32S(), ...i64Mul(), ...lSet(21),
+    ...lGet(21), ...i64C(0), ...i64GtS(), ...iff(I32),
+      ...i64C(127n * 4096n * 65536n), ...lSet(20),
       ...lGet(12), ...i32C(0), ...i32GeS(), ...iff(),
         ...lGet(12), ...i32C(28), ...i32GtS(), ...iff(),
-          ...lGet(17), ...lGet(12), ...i32C(28), ...i32Sub(), ...i64ExtI32U(), ...i64ShrU(), ...lSet(17),
+          ...lGet(21), ...lGet(12), ...i32C(28), ...i32Sub(), ...i64ExtI32U(), ...i64ShrU(), ...lSet(21),
           ...i32C(28), ...lSet(12),
         ...end(),
-        ...lGet(16), ...lGet(12), ...i64ExtI32U(), ...i64Shl(), ...lSet(16),
+        ...lGet(20), ...lGet(12), ...i64ExtI32U(), ...i64Shl(), ...lSet(20),
       ...els(),
-        ...i32C(0), ...lGet(12), ...i32Sub(), ...lTee(12), ...i32C(63), ...i32GeS(), ...iff(), ...i64C(0), ...lSet(16),
-        ...els(), ...lGet(16), ...lGet(12), ...i64ExtI32U(), ...i64ShrU(), ...lSet(16), ...end(),
+        ...i32C(0), ...lGet(12), ...i32Sub(), ...lTee(12), ...i32C(63), ...i32GeS(), ...iff(), ...i64C(0), ...lSet(20),
+        ...els(), ...lGet(20), ...lGet(12), ...i64ExtI32U(), ...i64ShrU(), ...lSet(20), ...end(),
       ...end(),
-      ...lGet(17), ...i64Eqz(), ...iff(I32), ...i32C(32767),
+      ...lGet(21), ...i64Eqz(), ...iff(I32), ...i32C(32767),
       ...els(),
-        ...lGet(16), ...lGet(17), ...i64DivU(), ...lTee(15), ...i64C(32767), ...i64GtU(), ...iff(I32), ...i32C(32767), ...els(), ...lGet(15), ...i32WrapI64(), ...end(),
+        ...lGet(20), ...lGet(21), ...i64DivU(), ...lTee(19), ...i64C(32767), ...i64GtU(), ...iff(I32), ...i32C(32767), ...els(), ...lGet(19), ...i32WrapI64(), ...end(),
       ...end(),
     ...els(), ...i32C(0), ...end(),
     ...end(),
@@ -1178,7 +1313,463 @@ function buildWasmModule(memPages) {
     ...end(),
   ];
 
-  const bodies = [f0, f1, f2, f3, f4, f5, f6, f7, f8Body, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21]
+  // f22: merge_heaps(0=heapsBase, 1=wHszBase, 2=W, 3=outCands, 4=gHeapS, 5=gHeapT)
+  const f22 = [
+    ...vec([[12, I32]]),
+    // 6=w, 7=i, 8=hsz, 9=hsOff, 10=sc, 11=tk, 12=hs, 13=c, 14=p, 15=sm, 16=r, 17=t
+    ...i32C(0), ...lSet(12), ...i32C(0), ...lSet(6),
+    ...lGet(2), ...i32C(0), ...i32GtS(), ...iff(),
+    ...loop(),
+      ...lGet(1), ...lGet(6), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(8),
+      ...lGet(0), ...lGet(6), ...i32C(2112), ...i32Mul(), ...i32Add(), ...lSet(9),
+      ...lGet(8), ...i32C(0), ...i32GtS(), ...iff(),
+      ...i32C(0), ...lSet(7),
+      ...loop(),
+        ...lGet(9), ...lGet(7), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(10),
+        ...lGet(9), ...lGet(7), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2), ...lSet(11),
+        ...lGet(12), ...i32C(PQ_M), ...i32LtS(), ...iff(),
+          ...lGet(4), ...lGet(12), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(10), ...i32Store(0, 2),
+          ...lGet(5), ...lGet(12), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(11), ...i32Store(0, 2),
+          ...lGet(12), ...lTee(13), ...i32C(1), ...i32Add(), ...lSet(12),
+          ...blk(), ...loop(),
+            ...lGet(13), ...i32Eqz(), ...brIf(1),
+            ...lGet(13), ...i32C(1), ...i32Sub(), ...i32C(1), ...i32ShrS(), ...lSet(14),
+            ...lGet(4), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+            ...lGet(4), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32LtS(),
+            ...lGet(4), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+            ...lGet(4), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Eq(),
+            ...lGet(5), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+            ...lGet(5), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32GtS(), ...i32And(),
+            ...i32Or(), ...iff(),
+              ...lGet(4), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(17),
+              ...lGet(4), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(4), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Store(0, 2),
+              ...lGet(4), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(17), ...i32Store(0, 2),
+              ...lGet(5), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(17),
+              ...lGet(5), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(5), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Store(0, 2),
+              ...lGet(5), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(17), ...i32Store(0, 2),
+              ...lGet(14), ...lSet(13), ...br(1),
+            ...end(),
+          ...end(), ...end(),
+        ...els(),
+          ...lGet(10), ...lGet(4), ...i32Load(0, 2), ...i32GtS(),
+          ...lGet(10), ...lGet(4), ...i32Load(0, 2), ...i32Eq(),
+          ...lGet(11), ...lGet(5), ...i32Load(0, 2), ...i32LtS(), ...i32And(), ...i32Or(), ...iff(),
+            ...lGet(4), ...lGet(10), ...i32Store(0, 2),
+            ...lGet(5), ...lGet(11), ...i32Store(0, 2),
+            ...i32C(0), ...lSet(13),
+            ...blk(), ...loop(),
+              ...lGet(13), ...i32C(1), ...i32Shl(), ...i32C(1), ...i32Add(), ...lTee(14), ...i32C(PQ_M), ...i32GeS(), ...brIf(1),
+              ...lGet(14), ...lSet(15),
+              ...lGet(14), ...i32C(1), ...i32Add(), ...lTee(16), ...i32C(PQ_M), ...i32LtS(), ...iff(),
+                ...lGet(4), ...lGet(16), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+                ...lGet(4), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32LtS(),
+                ...lGet(4), ...lGet(16), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+                ...lGet(4), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Eq(),
+                ...lGet(5), ...lGet(16), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+                ...lGet(5), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32GtS(), ...i32And(),
+                ...i32Or(), ...iff(), ...lGet(16), ...lSet(15), ...end(),
+              ...end(),
+              ...lGet(4), ...lGet(15), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+              ...lGet(4), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32LtS(),
+              ...lGet(4), ...lGet(15), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+              ...lGet(4), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Eq(),
+              ...lGet(5), ...lGet(15), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+              ...lGet(5), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32GtS(), ...i32And(),
+              ...i32Or(), ...iff(),
+                ...lGet(4), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(17),
+                ...lGet(4), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(4), ...lGet(15), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Store(0, 2),
+                ...lGet(4), ...lGet(15), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(17), ...i32Store(0, 2),
+                ...lGet(5), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(17),
+                ...lGet(5), ...lGet(13), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(5), ...lGet(15), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Store(0, 2),
+                ...lGet(5), ...lGet(15), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(17), ...i32Store(0, 2),
+                ...lGet(15), ...lSet(13), ...br(1),
+              ...end(),
+            ...end(), ...end(),
+          ...end(),
+        ...end(),
+        ...lGet(7), ...i32C(1), ...i32Add(), ...lTee(7), ...lGet(8), ...i32LtS(), ...brIf(0),
+      ...end(),
+      ...end(),
+      ...lGet(6), ...i32C(1), ...i32Add(), ...lTee(6), ...lGet(2), ...i32LtS(), ...brIf(0),
+    ...end(),
+    ...end(),
+    ...lGet(12), ...i32C(0), ...i32GtS(), ...iff(),
+    ...i32C(0), ...lSet(7),
+    ...loop(),
+      ...lGet(3), ...lGet(7), ...i32C(2), ...i32Shl(), ...i32Add(),
+      ...lGet(5), ...lGet(7), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Store(0, 2),
+      ...lGet(7), ...i32C(1), ...i32Add(), ...lTee(7), ...lGet(12), ...i32LtS(), ...brIf(0),
+    ...end(),
+    ...end(),
+    ...end(),
+  ];
+
+  // f23: matvec_1p_bN(0=W, 1=rowStride, 2=xpBase, 3=xnBase, 4=outBase, 5=r0, 6=r1, 7=cols, 8=ap, 9=ascBase, 10=sh, 11=B, 12=xStride, 13=outStride)
+  const f23 = [
+    ...vec([[13, I32], [2, I64], [10, V128]]),
+    // I32: 14=nBytes, 15=r, 16=row, 17=wSc, 18=b, 19=xp, 20=xn, 21=asc, 22=p, 23=i, 24=n2, 25=n3, 26=shEff
+    // I64: 27=dot, 28=acc
+    // V128: 29=wp, 30=wn, 31=xpb, 32=xnb, 33=a0, 34=a1, 35=a2, 36=a3, 37=accV, 38=tmpV
+    ...lGet(7), ...i32C(3), ...i32ShrU(), ...lSet(14),
+    ...lGet(14), ...i32C(1), ...i32Shl(), ...lTee(24), ...lGet(14), ...i32Add(), ...lSet(25),
+    ...i32C(15), ...lGet(10), ...i32Sub(), ...lSet(26),
+    ...lGet(5), ...lSet(15),
+    ...lGet(5), ...lGet(6), ...i32GeS(), ...lGet(11), ...i32C(0), ...i32LeS(), ...i32Or(), ...iff(), ...ret(), ...end(),
+    ...loop(), // r = r0..r1-1
+      ...lGet(0), ...lGet(15), ...lGet(1), ...i32Mul(), ...i32Add(), ...lSet(16),
+      ...lGet(16), ...lGet(24), ...i32Add(), ...i32Load16U(0), ...lSet(17),
+      ...i32C(0), ...lSet(18),
+      ...loop(), // b = 0..B-1 (row stays L1D-hot across all B tokens!)
+        ...lGet(2), ...lGet(18), ...lGet(12), ...i32Mul(), ...i32Add(), ...lSet(19),
+        ...lGet(3), ...lGet(18), ...lGet(12), ...i32Mul(), ...i32Add(), ...lSet(20),
+        ...lGet(9), ...lGet(18), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(21),
+        ...i64C(0), ...lSet(27),
+        ...lGet(8), ...i32C(4), ...i32Eq(), ...lGet(14), ...i32C(15), ...i32And(), ...i32Eqz(), ...i32And(), ...iff(),
+          ...i32C(0), ...i16x8Splat(), ...lTee(33), ...lTee(34), ...lTee(35), ...lSet(36),
+          ...i32C(0), ...lSet(23),
+          ...loop(),
+            ...lGet(16), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(29),
+            ...lGet(16), ...lGet(14), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(30),
+            ...[0, 14, 24, 25].flatMap((pOffLoc, p) => [
+              ...lGet(19), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(31),
+              ...lGet(20), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(32),
+              ...popDiffExtAdd(29, 30, 31, 32, 33 + p),
+            ]),
+            ...lGet(23), ...i32C(16), ...i32Add(), ...lTee(23), ...lGet(14), ...i32LtS(), ...brIf(0),
+          ...end(),
+          ...hsumToI64(33, 38),
+          ...hsumToI64(34, 38), ...i64C(1), ...i64Shl(), ...i64Add(),
+          ...hsumToI64(35, 38), ...i64C(2), ...i64Shl(), ...i64Add(),
+          ...hsumToI64(36, 38), ...i64C(3), ...i64Shl(), ...i64Add(),
+          ...lSet(27),
+        ...els(),
+          ...i32C(0), ...lSet(22),
+          ...loop(),
+            ...i64C(0), ...lSet(28),
+            ...lGet(14), ...i32C(15), ...i32And(), ...i32Eqz(), ...iff(),
+              ...i32C(0), ...i16x8Splat(), ...lSet(37), ...i32C(0), ...lSet(23),
+              ...loop(),
+                ...lGet(16), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(29),
+                ...lGet(16), ...lGet(14), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(30),
+                ...lGet(19), ...lGet(22), ...lGet(14), ...i32Mul(), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(31),
+                ...lGet(20), ...lGet(22), ...lGet(14), ...i32Mul(), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(32),
+                ...popDiffExtAdd(29, 30, 31, 32, 37),
+                ...lGet(23), ...i32C(16), ...i32Add(), ...lTee(23), ...lGet(14), ...i32LtS(), ...brIf(0),
+              ...end(),
+              ...hsumToI64(37, 38), ...lSet(28),
+            ...els(),
+              ...i32C(0), ...lSet(23),
+              ...loop(),
+                ...lGet(16), ...lGet(23), ...i32Add(), ...i32Load8U(0), ...lGet(19), ...lGet(22), ...lGet(14), ...i32Mul(), ...i32Add(), ...lGet(23), ...i32Add(), ...i32Load8U(0), ...i32And(), ...i32Popcnt(),
+                ...lGet(16), ...lGet(14), ...i32Add(), ...lGet(23), ...i32Add(), ...i32Load8U(0), ...lGet(20), ...lGet(22), ...lGet(14), ...i32Mul(), ...i32Add(), ...lGet(23), ...i32Add(), ...i32Load8U(0), ...i32And(), ...i32Popcnt(), ...i32Add(),
+                ...lGet(16), ...lGet(23), ...i32Add(), ...i32Load8U(0), ...lGet(20), ...lGet(22), ...lGet(14), ...i32Mul(), ...i32Add(), ...lGet(23), ...i32Add(), ...i32Load8U(0), ...i32And(), ...i32Popcnt(), ...i32Sub(),
+                ...lGet(16), ...lGet(14), ...i32Add(), ...lGet(23), ...i32Add(), ...i32Load8U(0), ...lGet(19), ...lGet(22), ...lGet(14), ...i32Mul(), ...i32Add(), ...lGet(23), ...i32Add(), ...i32Load8U(0), ...i32And(), ...i32Popcnt(), ...i32Sub(),
+                ...i64ExtI32S(), ...lGet(28), ...i64Add(), ...lSet(28),
+                ...lGet(23), ...i32C(1), ...i32Add(), ...lTee(23), ...lGet(14), ...i32LtS(), ...brIf(0),
+              ...end(),
+            ...end(),
+            ...lGet(27), ...lGet(28), ...lGet(22), ...i64ExtI32U(), ...i64Shl(), ...i64Add(), ...lSet(27),
+            ...lGet(22), ...i32C(1), ...i32Add(), ...lTee(22), ...lGet(8), ...i32LtS(), ...brIf(0),
+          ...end(),
+        ...end(),
+        ...lGet(4), ...lGet(18), ...lGet(13), ...i32Mul(), ...i32Add(), ...lGet(15), ...i32C(2), ...i32Shl(), ...i32Add(),
+        ...lGet(27), ...lGet(17), ...i64ExtI32U(), ...i64Mul(), ...lGet(21), ...i64ExtI32S(), ...i64Mul(), ...lGet(26), ...call(1), ...i32WrapI64(), ...i32Store(0, 2),
+        ...lGet(18), ...i32C(1), ...i32Add(), ...lTee(18), ...lGet(11), ...i32LtS(), ...brIf(0),
+      ...end(),
+      ...lGet(15), ...i32C(1), ...i32Add(), ...lTee(15), ...lGet(6), ...i32LtS(), ...brIf(0),
+    ...end(),
+    ...end(),
+  ];
+
+  // f24: matvec_2p_bN(0=W, 1=rowStride, 2=xpBase, 3=xnBase, 4=outBase, 5=r0, 6=r1, 7=cols, 8=ap, 9=ascBase, 10=sh, 11=B, 12=xStride, 13=outStride)
+  const f24 = [
+    ...vec([[13, I32], [3, I64], [15, V128]]),
+    // I32: 14=nBytes, 15=r, 16=row, 17=wSc, 18=b, 19=xp, 20=xn, 21=asc, 22=p, 23=i, 24=n2, 25=n3, 26=shEff
+    // I64: 27=d1, 28=d2, 29=dt
+    // V128: 30=wp, 31=wn, 32=xpb, 33=xnb, 34..37=a1_0..3, 38..41=a2_0..3, 42=ac1, 43=ac2, 44=tmpV
+    ...lGet(7), ...i32C(3), ...i32ShrU(), ...lSet(14),
+    ...lGet(14), ...i32C(1), ...i32Shl(), ...lTee(24), ...lGet(14), ...i32Add(), ...lSet(25),
+    ...i32C(15), ...lGet(10), ...i32Sub(), ...lSet(26),
+    ...lGet(5), ...lSet(15),
+    ...lGet(5), ...lGet(6), ...i32GeS(), ...lGet(11), ...i32C(0), ...i32LeS(), ...i32Or(), ...iff(), ...ret(), ...end(),
+    ...loop(),
+      ...lGet(0), ...lGet(15), ...lGet(1), ...i32Mul(), ...i32Add(), ...lSet(16),
+      ...lGet(16), ...lGet(14), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load16U(0), ...lSet(17),
+      ...i32C(0), ...lSet(18),
+      ...loop(),
+        ...lGet(2), ...lGet(18), ...lGet(12), ...i32Mul(), ...i32Add(), ...lSet(19),
+        ...lGet(3), ...lGet(18), ...lGet(12), ...i32Mul(), ...i32Add(), ...lSet(20),
+        ...lGet(9), ...lGet(18), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(21),
+        ...i64C(0), ...lSet(27), ...i64C(0), ...lSet(28),
+        ...lGet(8), ...i32C(4), ...i32Eq(), ...lGet(14), ...i32C(15), ...i32And(), ...i32Eqz(), ...i32And(), ...iff(),
+          ...i32C(0), ...i16x8Splat(), ...lTee(34), ...lTee(35), ...lTee(36), ...lTee(37), ...lTee(38), ...lTee(39), ...lTee(40), ...lSet(41),
+          ...i32C(0), ...lSet(23),
+          ...loop(),
+            ...lGet(16), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(30),
+            ...lGet(16), ...lGet(14), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(31),
+            ...[0, 14, 24, 25].flatMap((pOffLoc, p) => [
+              ...lGet(19), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(32),
+              ...lGet(20), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(33),
+              ...popDiffExtAdd(30, 31, 32, 33, 34 + p),
+            ]),
+            ...lGet(16), ...lGet(24), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(30),
+            ...lGet(16), ...lGet(25), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(31),
+            ...[0, 14, 24, 25].flatMap((pOffLoc, p) => [
+              ...lGet(19), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(32),
+              ...lGet(20), ...(pOffLoc ? [...lGet(pOffLoc), ...i32Add()] : []), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(33),
+              ...popDiffExtAdd(30, 31, 32, 33, 38 + p),
+            ]),
+            ...lGet(23), ...i32C(16), ...i32Add(), ...lTee(23), ...lGet(14), ...i32LtS(), ...brIf(0),
+          ...end(),
+          ...hsumToI64(34, 44),
+          ...hsumToI64(35, 44), ...i64C(1), ...i64Shl(), ...i64Add(),
+          ...hsumToI64(36, 44), ...i64C(2), ...i64Shl(), ...i64Add(),
+          ...hsumToI64(37, 44), ...i64C(3), ...i64Shl(), ...i64Add(), ...lSet(27),
+          ...hsumToI64(38, 44),
+          ...hsumToI64(39, 44), ...i64C(1), ...i64Shl(), ...i64Add(),
+          ...hsumToI64(40, 44), ...i64C(2), ...i64Shl(), ...i64Add(),
+          ...hsumToI64(41, 44), ...i64C(3), ...i64Shl(), ...i64Add(), ...lSet(28),
+        ...els(),
+          ...i32C(0), ...lSet(22),
+          ...loop(),
+            ...i32C(0), ...i16x8Splat(), ...lSet(42), ...i32C(0), ...i16x8Splat(), ...lSet(43), ...i32C(0), ...lSet(23),
+            ...loop(),
+              ...lGet(19), ...lGet(22), ...lGet(14), ...i32Mul(), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(32),
+              ...lGet(20), ...lGet(22), ...lGet(14), ...i32Mul(), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(33),
+              ...lGet(16), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(30),
+              ...lGet(16), ...lGet(14), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(31),
+              ...popDiffExtAdd(30, 31, 32, 33, 42),
+              ...lGet(16), ...lGet(24), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(30),
+              ...lGet(16), ...lGet(25), ...i32Add(), ...lGet(23), ...i32Add(), ...v128Load(0, 0), ...lSet(31),
+              ...popDiffExtAdd(30, 31, 32, 33, 43),
+              ...lGet(23), ...i32C(16), ...i32Add(), ...lTee(23), ...lGet(14), ...i32LtS(), ...brIf(0),
+            ...end(),
+            ...hsumToI64(42, 44), ...lGet(22), ...i64ExtI32U(), ...i64Shl(), ...lGet(27), ...i64Add(), ...lSet(27),
+            ...hsumToI64(43, 44), ...lGet(22), ...i64ExtI32U(), ...i64Shl(), ...lGet(28), ...i64Add(), ...lSet(28),
+            ...lGet(22), ...i32C(1), ...i32Add(), ...lTee(22), ...lGet(8), ...i32LtS(), ...brIf(0),
+          ...end(),
+        ...end(),
+        ...lGet(27), ...i64C(1), ...i64Shl(), ...lGet(28), ...i64Add(), ...lSet(29),
+        ...lGet(4), ...lGet(18), ...lGet(13), ...i32Mul(), ...i32Add(), ...lGet(15), ...i32C(2), ...i32Shl(), ...i32Add(),
+        ...lGet(29), ...lGet(17), ...i64ExtI32U(), ...i64Mul(), ...lGet(21), ...i64ExtI32S(), ...i64Mul(), ...lGet(26), ...call(1), ...i32WrapI64(), ...i32Store(0, 2),
+        ...lGet(18), ...i32C(1), ...i32Add(), ...lTee(18), ...lGet(11), ...i32LtS(), ...brIf(0),
+      ...end(),
+      ...lGet(15), ...i32C(1), ...i32Add(), ...lTee(15), ...lGet(6), ...i32LtS(), ...brIf(0),
+    ...end(),
+    ...end(),
+  ];
+
+  // f25: pq_scan_tiles_bN(0=pqCodes, 1=ti8Base, 2=bvocab, 3=bMulBase, 4=t0, 5=t1, 6=heapsBase, 7=hszOutBase, 8=B, 9=heapTokStride, 10=hszTokStride)
+  // Streams 2 MiB pqCodes from L3 ONCE across all B tokens! Uses hp+2048..2079 for v128 temp and hp+2080..2095 for per-token (hs,minSc,thresh).
+  const f25 = [
+    ...vec([[19, I32], [7, V128]]),
+    // I32: 11=tile, 12=b, 13=bp, 14=pqPtr, 15=tiPtr, 16=mask, 17=lane, 18=sc, 19=tk, 20=hp, 21=hs, 22=minSc, 23=c, 24=p, 25=sm, 26=t, 27=bMul, 28=bBias, 29=th
+    // V128: 30=vMask0f, 31=vAccLo, 32=vAccHi, 33=vCode, 34=vLut, 35=vRes, 36=vThresh
+    ...lGet(4), ...lGet(5), ...i32GeS(), ...lGet(8), ...i32C(0), ...i32LeS(), ...i32Or(), ...iff(), ...ret(), ...end(),
+    ...i32C(0x0f), ...i8x16Splat(), ...lSet(30),
+    // init per-token heap state (hs=0 @ +2080, minSc=INT_MIN @ +2084, thresh=-32768 @ +2088)
+    ...i32C(0), ...lSet(12),
+    ...loop(),
+      ...lGet(6), ...lGet(12), ...lGet(9), ...i32Mul(), ...i32Add(), ...lTee(20),
+      ...i32C(0), ...i32Store(2080, 2),
+      ...lGet(20), ...i32C(-2147483648), ...i32Store(2084, 2),
+      ...lGet(20), ...i32C(-32768), ...i32Store(2088, 2),
+      ...lGet(12), ...i32C(1), ...i32Add(), ...lTee(12), ...lGet(8), ...i32LtS(), ...brIf(0),
+    ...end(),
+    ...lGet(4), ...lSet(11),
+    ...loop(), // tile = t0..t1-1 (each 1 KB tile stays L1D-hot for all B tokens!)
+      ...i32C(0), ...lSet(12),
+      ...loop(), // b = 0..B-1
+        ...lGet(6), ...lGet(12), ...lGet(9), ...i32Mul(), ...i32Add(), ...lSet(20),
+        ...lGet(20), ...i32Load(2088, 2), ...i16x8Splat(), ...lSet(36),
+        ...i32C(0), ...i16x8Splat(), ...lSet(31), ...i32C(0), ...i16x8Splat(), ...lSet(32),
+        ...lGet(0), ...lGet(11), ...i32C(10), ...i32Shl(), ...i32Add(), ...lSet(14),
+        ...lGet(1), ...lGet(12), ...i32C(11), ...i32Shl(), ...i32Add(), ...lSet(15),
+        ...i32C(0), ...lSet(13),
+        ...loop(),
+          ...lGet(14), ...v128Load(0, 0), ...lSet(33),
+          ...lGet(15), ...v128Load(0, 0), ...lSet(34),
+          ...lGet(34), ...lGet(33), ...lGet(30), ...v128And(), ...i8x16Swizzle(), ...lSet(35),
+          ...lGet(31), ...lGet(35), ...i16x8ExtendLowS(), ...i16x8Add(), ...lSet(31),
+          ...lGet(32), ...lGet(35), ...i16x8ExtendHighS(), ...i16x8Add(), ...lSet(32),
+          ...lGet(15), ...v128Load(16, 0), ...lSet(34),
+          ...lGet(34), ...lGet(33), ...i32C(4), ...i8x16ShrU(), ...i8x16Swizzle(), ...lSet(35),
+          ...lGet(31), ...lGet(35), ...i16x8ExtendLowS(), ...i16x8Add(), ...lSet(31),
+          ...lGet(32), ...lGet(35), ...i16x8ExtendHighS(), ...i16x8Add(), ...lSet(32),
+          ...lGet(14), ...v128Load(16, 0), ...lSet(33),
+          ...lGet(15), ...v128Load(32, 0), ...lSet(34),
+          ...lGet(34), ...lGet(33), ...lGet(30), ...v128And(), ...i8x16Swizzle(), ...lSet(35),
+          ...lGet(31), ...lGet(35), ...i16x8ExtendLowS(), ...i16x8Add(), ...lSet(31),
+          ...lGet(32), ...lGet(35), ...i16x8ExtendHighS(), ...i16x8Add(), ...lSet(32),
+          ...lGet(15), ...v128Load(48, 0), ...lSet(34),
+          ...lGet(34), ...lGet(33), ...i32C(4), ...i8x16ShrU(), ...i8x16Swizzle(), ...lSet(35),
+          ...lGet(31), ...lGet(35), ...i16x8ExtendLowS(), ...i16x8Add(), ...lSet(31),
+          ...lGet(32), ...lGet(35), ...i16x8ExtendHighS(), ...i16x8Add(), ...lSet(32),
+          ...lGet(14), ...i32C(32), ...i32Add(), ...lSet(14),
+          ...lGet(15), ...i32C(64), ...i32Add(), ...lSet(15),
+          ...lGet(13), ...i32C(1), ...i32Add(), ...lTee(13), ...i32C(32), ...i32LtS(), ...brIf(0),
+        ...end(),
+        ...lGet(31), ...lGet(36), ...i16x8GeS(), ...lGet(32), ...lGet(36), ...i16x8GeS(), ...v128Or(), ...i16x8Bitmask(), ...lTee(16),
+        ...iff(),
+          ...lGet(3), ...lGet(12), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lTee(27),
+          ...i32C(32767), ...i32Mul(), ...i32C(16), ...i32ShrS(), ...i32C(2), ...i32Add(), ...lSet(28),
+          ...lGet(20), ...lGet(31), ...v128Store(2048, 1),
+          ...lGet(20), ...lGet(32), ...v128Store(2064, 1),
+          ...lGet(20), ...i32Load(2080, 2), ...lSet(21),
+          ...lGet(20), ...i32Load(2084, 2), ...lSet(22),
+          ...i32C(0), ...lSet(17),
+          ...loop(),
+            ...lGet(16), ...i32C(1), ...lGet(17), ...i32C(7), ...i32And(), ...i32Shl(), ...i32And(), ...iff(),
+              ...lGet(11), ...i32C(4), ...i32Shl(), ...lGet(17), ...i32Add(), ...lSet(19),
+              ...lGet(20), ...lGet(17), ...i32C(1), ...i32Shl(), ...i32Add(), ...i32Load16S(2048),
+              ...lGet(2), ...lGet(19), ...i32C(1), ...i32Shl(), ...i32Add(), ...i32Load16S(0), ...lGet(27), ...i32Mul(), ...i32C(16), ...i32ShrS(),
+              ...i32Add(), ...lSet(18),
+              ...lGet(21), ...i32C(PQ_M), ...i32LtS(), ...iff(),
+                ...lGet(20), ...lGet(21), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(18), ...i32Store(0, 2),
+                ...lGet(20), ...lGet(21), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(19), ...i32Store(1024, 2),
+                ...lGet(21), ...lTee(23), ...i32C(1), ...i32Add(), ...lSet(21),
+                ...blk(), ...loop(),
+                  ...lGet(23), ...i32Eqz(), ...brIf(1),
+                  ...lGet(23), ...i32C(1), ...i32Sub(), ...i32C(1), ...i32ShrS(), ...lSet(24),
+                  ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+                  ...lGet(20), ...lGet(24), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32LtS(),
+                  ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+                  ...lGet(20), ...lGet(24), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Eq(),
+                  ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2),
+                  ...lGet(20), ...lGet(24), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2), ...i32GtS(), ...i32And(),
+                  ...i32Or(), ...iff(),
+                    ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(26),
+                    ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(20), ...lGet(24), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Store(0, 2),
+                    ...lGet(20), ...lGet(24), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(26), ...i32Store(0, 2),
+                    ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2), ...lSet(26),
+                    ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(20), ...lGet(24), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2), ...i32Store(1024, 2),
+                    ...lGet(20), ...lGet(24), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(26), ...i32Store(1024, 2),
+                    ...lGet(24), ...lSet(23), ...br(1),
+                  ...end(),
+                ...end(), ...end(),
+                ...lGet(21), ...i32C(PQ_M), ...i32Eq(), ...iff(),
+                  ...lGet(20), ...i32Load(0, 2), ...lTee(22), ...lGet(28), ...i32Sub(), ...lTee(29),
+                  ...i32C(-32768), ...i32LtS(), ...iff(), ...i32C(-32768), ...lSet(29), ...end(),
+                  ...lGet(20), ...lGet(29), ...i32Store(2088, 2),
+                ...end(),
+              ...els(),
+                ...lGet(18), ...lGet(22), ...i32GtS(),
+                ...lGet(18), ...lGet(22), ...i32Eq(),
+                ...lGet(19), ...lGet(20), ...i32Load(1024, 2), ...i32LtS(), ...i32And(), ...i32Or(), ...iff(),
+                  ...lGet(20), ...lGet(18), ...i32Store(0, 2),
+                  ...lGet(20), ...lGet(19), ...i32Store(1024, 2),
+                  ...i32C(0), ...lSet(23),
+                  ...blk(), ...loop(),
+                    ...lGet(23), ...i32C(1), ...i32Shl(), ...i32C(1), ...i32Add(), ...lTee(24), ...i32C(PQ_M), ...i32GeS(), ...brIf(1),
+                    ...lGet(24), ...lSet(25),
+                    ...lGet(24), ...i32C(1), ...i32Add(), ...lTee(26), ...i32C(PQ_M), ...i32LtS(), ...iff(),
+                      ...lGet(20), ...lGet(26), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+                      ...lGet(20), ...lGet(24), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32LtS(),
+                      ...lGet(20), ...lGet(26), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+                      ...lGet(20), ...lGet(24), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Eq(),
+                      ...lGet(20), ...lGet(26), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2),
+                      ...lGet(20), ...lGet(24), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2), ...i32GtS(), ...i32And(),
+                      ...i32Or(), ...iff(), ...lGet(26), ...lSet(25), ...end(),
+                    ...end(),
+                    ...lGet(20), ...lGet(25), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+                    ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32LtS(),
+                    ...lGet(20), ...lGet(25), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+                    ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Eq(),
+                    ...lGet(20), ...lGet(25), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2),
+                    ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2), ...i32GtS(), ...i32And(),
+                    ...i32Or(), ...iff(),
+                      ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...lSet(26),
+                      ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(20), ...lGet(25), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2), ...i32Store(0, 2),
+                      ...lGet(20), ...lGet(25), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(26), ...i32Store(0, 2),
+                      ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2), ...lSet(26),
+                      ...lGet(20), ...lGet(23), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(20), ...lGet(25), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(1024, 2), ...i32Store(1024, 2),
+                      ...lGet(20), ...lGet(25), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(26), ...i32Store(1024, 2),
+                      ...lGet(25), ...lSet(23), ...br(1),
+                    ...end(),
+                  ...end(), ...end(),
+                  ...lGet(20), ...i32Load(0, 2), ...lTee(22), ...lGet(28), ...i32Sub(), ...lTee(29),
+                  ...i32C(-32768), ...i32LtS(), ...iff(), ...i32C(-32768), ...lSet(29), ...end(),
+                  ...lGet(20), ...lGet(29), ...i32Store(2088, 2),
+                ...end(),
+              ...end(),
+            ...end(),
+            ...lGet(17), ...i32C(1), ...i32Add(), ...lTee(17), ...i32C(16), ...i32LtS(), ...brIf(0),
+          ...end(),
+          ...lGet(20), ...lGet(21), ...i32Store(2080, 2),
+          ...lGet(20), ...lGet(22), ...i32Store(2084, 2),
+        ...end(),
+        ...lGet(12), ...i32C(1), ...i32Add(), ...lTee(12), ...lGet(8), ...i32LtS(), ...brIf(0),
+      ...end(),
+      ...lGet(11), ...i32C(1), ...i32Add(), ...lTee(11), ...lGet(5), ...i32LtS(), ...brIf(0),
+    ...end(),
+    // write out final hsz for each token
+    ...i32C(0), ...lSet(12),
+    ...loop(),
+      ...lGet(7), ...lGet(12), ...lGet(10), ...i32Mul(), ...i32Add(),
+      ...lGet(6), ...lGet(12), ...lGet(9), ...i32Mul(), ...i32Add(), ...i32Load(2080, 2), ...i32Store(0, 2),
+      ...lGet(12), ...i32C(1), ...i32Add(), ...lTee(12), ...lGet(8), ...i32LtS(), ...brIf(0),
+    ...end(),
+    ...end(),
+  ];
+
+  // f26: relu2_q12(0=pre, 1=h, 2=n)
+  const f26 = [
+    ...vec([[1, I32], [1, I64]]),
+    ...i32C(0), ...lSet(3),
+    ...loop(),
+      ...lGet(0), ...lGet(3), ...i32C(2), ...i32Shl(), ...i32Add(), ...i64Load32S(0), ...lTee(4),
+      ...i64C(0), ...i64GtS(), ...iff(),
+        ...i64C(16777216), ...lGet(4), ...lGet(4), ...i64C(16777216), ...i64GtS(), ...select(), ...lSet(4),
+        ...lGet(4), ...lGet(4), ...i64Mul(), ...i64C(12), ...i64ShrS(), ...lSet(4),
+        ...i64C(2147483647), ...lGet(4), ...lGet(4), ...i64C(2147483647), ...i64GtS(), ...select(), ...lSet(4),
+        ...lGet(1), ...lGet(3), ...i32C(2), ...i32Shl(), ...i32Add(), ...lGet(4), ...i32WrapI64(), ...i32Store(0, 2),
+      ...els(),
+        ...lGet(1), ...lGet(3), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32C(0), ...i32Store(0, 2),
+      ...end(),
+      ...lGet(3), ...i32C(1), ...i32Add(), ...lTee(3), ...lGet(2), ...i32LtS(), ...brIf(0),
+    ...end(),
+    ...end(),
+  ];
+
+  // f27: mtp_res_hc(0=hc, 1=bout, 2=sc_i16, 3=out_hc, 4=n)
+  const f27 = [
+    ...vec([[1, I32]]),
+    ...i32C(0), ...lSet(5),
+    ...loop(),
+      ...lGet(3), ...lGet(5), ...i32C(2), ...i32Shl(), ...i32Add(),
+      ...lGet(0), ...lGet(5), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+      ...lGet(1), ...lGet(5), ...i32C(2), ...i32Shl(), ...i32Add(), ...i64Load32S(0),
+      ...lGet(2), ...lGet(5), ...i32C(1), ...i32Shl(), ...i32Add(), ...i64Load16S(0),
+      ...i64Mul(), ...i64C(12), ...i64ShrS(), ...i32WrapI64(), ...i32Add(), ...i32Store(0, 2),
+      ...lGet(5), ...i32C(1), ...i32Add(), ...lTee(5), ...lGet(4), ...i32LtS(), ...brIf(0),
+    ...end(),
+    ...end(),
+  ];
+
+  // f28: pool_inj_nomut(0=bot, 1=up_st, 2=w_up_i16, 3=has_up, 4=out) — D=2048
+  const f28 = [
+    ...vec([[1, I32]]),
+    ...i32C(0), ...lSet(5),
+    ...lGet(3), ...iff(),
+      ...loop(),
+        ...lGet(4), ...lGet(5), ...i32C(2), ...i32Shl(), ...i32Add(),
+        ...lGet(0), ...lGet(5), ...i32C(2), ...i32Shl(), ...i32Add(), ...i32Load(0, 2),
+        ...lGet(2), ...lGet(5), ...i32C(1), ...i32Shl(), ...i32Add(), ...i64Load16S(0),
+        ...lGet(1), ...lGet(5), ...i32C(2), ...i32Shl(), ...i32Add(), ...i64Load32S(0),
+        ...i64Mul(), ...i64C(12), ...i64ShrS(), ...i32WrapI64(), ...i32Add(), ...i32Store(0, 2),
+        ...lGet(5), ...i32C(1), ...i32Add(), ...lTee(5), ...i32C(D), ...i32LtS(), ...brIf(0),
+      ...end(),
+    ...els(),
+      ...loop(),
+        ...lGet(4), ...lGet(5), ...i32Add(),
+        ...lGet(0), ...lGet(5), ...i32Add(), ...v128Load(0, 2), ...v128Store(0, 2),
+        ...lGet(5), ...i32C(16), ...i32Add(), ...lTee(5), ...i32C(D * 4), ...i32LtS(), ...brIf(0),
+      ...end(),
+    ...end(),
+    ...end(),
+  ];
+
+  const bodies = [f0, f1, f2, f3, f4, f5, f6, f7, f8Body, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28]
     .map((b) => [...uleb(b.length), ...b]);
   const codePayload = vec(bodies);
   const fpCount = countFpOpcodes(Uint8Array.from(codePayload));
@@ -1192,6 +1783,7 @@ function buildWasmModule(memPages) {
 // -----------------------------------------------------------------------------
 // Shared Memory Layout
 // -----------------------------------------------------------------------------
+const OFF_GHEAP_S = 1540096, OFF_GHEAP_T = 1540608;
 const OFF_SYNC = 0, OFF_DONE = 256;
 const OFF_X = 4096, OFF_BOT = 12288, OFF_TMP0 = 20480, OFF_TMP1 = 28672, OFF_XN = 36864;
 const OFF_Q = 45056, OFF_K = 47104, OFF_V = 49152, OFF_QR = 51200, OFF_KR = 53248, OFF_COMB = 55296;
@@ -1203,80 +1795,212 @@ const OFF_HN = 125952, OFF_HC = 134144, OFF_Z = 142336, OFF_ZQ = 144384, OFF_TI8
 const OFF_QI = 148480, OFF_QG = 148608, OFF_POOL = 149248, OFF_UP_ST = 157440;
 const OFF_CANDS = 165632, OFF_LOGITS = 166144, OFF_W_BEST = 166656, OFF_W_HSZ = 167168, OFF_HEAPS = 167424;
 
+// Batch-4 & Rollback Memory Layout inside [2 MiB .. 4 MiB)
+let _b4p = OFF_B4;
+const _alloc = (n) => { const p = _b4p; _b4p += (n + 63) & ~63; return p; };
+const B4_X = _alloc(4 * 8192);
+const B4_BOT = _alloc(4 * 8192);
+const B4_TMP0 = _alloc(4 * 8192);
+const B4_TMP1 = _alloc(4 * 8192);
+const B4_XN = _alloc(4 * 8192);
+const B4_Q = _alloc(4 * 2048);
+const B4_K = _alloc(4 * 2048);
+const B4_V = _alloc(4 * 2048);
+const B4_COMB = _alloc(4 * 2048);
+const B4_AO = _alloc(4 * 8192);
+const B4_XMID = _alloc(4 * 8192);
+const B4_FG = _alloc(4 * 2048);
+const B4_FU = _alloc(4 * 2048);
+const B4_FH = _alloc(4 * 2048);
+const B4_FD = _alloc(4 * 8192);
+const B4_XP = _alloc(4 * 1024);
+const B4_XNG = _alloc(4 * 1024);
+const B4_HN = _alloc(4 * 8192);
+const B4_HC = _alloc(4 * 8192);
+const B4_Z = _alloc(4 * 2048);
+const B4_ZQ = _alloc(4 * 2048);
+const B4_TI8 = _alloc(4 * 2048);
+const B4_CANDS = _alloc(4 * 512);
+const B4_LOGITS = _alloc(4 * 512);
+const B4_ASC = _alloc(64);
+const B4_BMUL = _alloc(64);
+const B4_ZPK = _alloc(4 * 512);
+const B4_MTP_PRE = _alloc(N_MTP * 2048);
+const B4_MTP_H = _alloc(N_MTP * 2048);
+const B4_MTP_BOUT = _alloc(N_MTP * 8192);
+const B4_MTP_ASC = _alloc(64);
+const B4_HEAP_STRIDE = 32 * 2112; // 67584 B per token
+const B4_W_HSZ_STRIDE = 32 * 4;   // 128 B per token
+const B4_W_BEST_STRIDE = 32 * 16; // 512 B per token
+const B4_HEAPS = _alloc(4 * B4_HEAP_STRIDE);
+const B4_W_HSZ = _alloc(4 * B4_W_HSZ_STRIDE);
+const B4_W_BEST = _alloc(4 * B4_W_BEST_STRIDE);
+const SNAP_R = _alloc(3 * 4 * 256);
+const SNAP_V11 = _alloc(3 * 4 * 65536);
+const SNAP_RING_SLOT = 128 + 512 + 2048; // 2688 B (k2i + kg + vH)
+const SNAP_RING = _alloc(3 * 4 * ((SNAP_RING_SLOT + 63) & ~63));
+const SNAP_RING_STRIDE = (SNAP_RING_SLOT + 63) & ~63;
+const B4_END = _b4p;
+if (B4_END > OFF_MODEL) throw new Error(`B4 layout overflow: ${B4_END} > ${OFF_MODEL}`);
+
 const CMD_EXIT = 0, CMD_BAR = 1, CMD_MATVEC_1P = 2, CMD_MATVEC_2P = 3,
       CMD_QKV = 4, CMD_WGU = 5, CMD_ATTN = 6, CMD_MOE_V = 7,
-      CMD_PQ_S1 = 8, CMD_PQ_S2 = 9, CMD_MOE_U = 10;
+      CMD_PQ_S1 = 8, CMD_PQ_S2 = 9, CMD_MOE_U = 10,
+      CMD_MATVEC_1P_B4 = 11, CMD_MATVEC_2P_B4 = 12, CMD_QKV_B4 = 13, CMD_WGU_B4 = 14,
+      CMD_ATTN_B4 = 15, CMD_PQ_S1_B4 = 16, CMD_PQ_S2_B4 = 17, CMD_MTP_A = 18, CMD_MTP_B = 19;
+
+// Shared slice dispatcher used by BOTH workers (wid=1..W-1) and main thread (wid=0)
+function splitRange(wid, numWorkers, n) {
+  const base = Math.floor(n / numWorkers), rem = n % numWorkers;
+  const s = wid * base + Math.min(wid, rem);
+  return [s, s + base + (wid < rem ? 1 : 0)];
+}
+function execSlice(ex, wid, numWorkers, cmd, a, i32Mem, wHszMem) {
+  if (cmd === CMD_MATVEC_1P) {
+    const [r0, r1] = splitRange(wid, numWorkers, a[5]);
+    ex.matvec_1p_batch(a[0], a[1], a[2], a[3], a[4], r0, r1, a[6], a[7], a[8], a[9]);
+  } else if (cmd === CMD_MATVEC_2P) {
+    const [r0, r1] = splitRange(wid, numWorkers, a[5]);
+    ex.matvec_2p_batch(a[0], a[1], a[2], a[3], a[4], r0, r1, a[6], a[7], a[8], a[9]);
+  } else if (cmd === CMD_QKV) {
+    const [r0, r1] = splitRange(wid, numWorkers, 3 * R_ATTN);
+    const runS = (bw, out, sh, s0, s1) => {
+      const s = Math.max(r0, s0) - s0, e = Math.min(r1, s1) - s0;
+      if (s < e) ex.matvec_1p_batch(bw, a[3], OFF_XP, OFF_XNG, out, s, e, D, a[4], a[5], sh);
+    };
+    runS(a[0], OFF_Q, a[6], 0, R_ATTN);
+    runS(a[1], OFF_K, a[7], R_ATTN, 2 * R_ATTN);
+    runS(a[2], OFF_V, a[8], 2 * R_ATTN, 3 * R_ATTN);
+  } else if (cmd === CMD_WGU) {
+    const [r0, r1] = splitRange(wid, numWorkers, 2 * S_INTER);
+    const ga = Math.max(r0, 0), gb = Math.min(r1, S_INTER);
+    if (ga < gb) ex.matvec_1p_batch(a[0], a[2], OFF_XP, OFF_XNG, OFF_FG, ga, gb, D, a[3], a[4], a[5]);
+    const ua = Math.max(r0, S_INTER) - S_INTER, ub = Math.min(r1, 2 * S_INTER) - S_INTER;
+    if (ua < ub) ex.matvec_1p_batch(a[1], a[2], OFF_XP, OFF_XNG, OFF_FU, ua, ub, D, a[3], a[4], a[6]);
+  } else if (cmd === CMD_ATTN) {
+    const [h0, h1] = splitRange(wid, numWorkers, H_S3);
+    ex.blk_attn_fused(
+      a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+      OFF_Q, OFF_K, OFF_V, OFF_QR, OFF_KR, OFF_QI, OFF_QG, OFF_COMB,
+      a[8], a[9], a[10], h0, h1, a[11]
+    );
+  } else if (cmd === CMD_MOE_V) {
+    const [d0, d1] = splitRange(wid, numWorkers, D);
+    ex.moe_v_apply_batch(a[0], a[1], OFF_HSC, OFF_EIDX, OFF_WK, a[2], a[3], d0, d1);
+  } else if (cmd === CMD_PQ_S1) {
+    const [t0, t1] = splitRange(wid, numWorkers, TILES);
+    const hp = OFF_HEAPS + wid * 2112;
+    Atomics.store(wHszMem, wid, ex.pq_scan_tiles_topm(a[0], OFF_TI8, a[1], a[2], t0, t1, hp, hp + 1024, PQ_M));
+  } else if (cmd === CMD_PQ_S2) {
+    const [c0, c1] = splitRange(wid, numWorkers, PQ_M);
+    const ob = OFF_W_BEST + wid * 16;
+    i32Mem[(ob >> 2) + 2] = a[4];
+    ex.stage2_2p_batch(a[0], a[1], a[2], OFF_XP, OFF_XNG, a[3], a[5], OFF_CANDS, c0, c1, ob, OFF_LOGITS);
+  } else if (cmd === CMD_MOE_U) {
+    const [r0, r1] = splitRange(wid, numWorkers, K_MOE * R_E);
+    const a0 = Math.max(r0, 0), b0 = Math.min(r1, R_E);
+    if (a0 < b0) ex.matvec_1p_batch(a[0] + a[6] * R_E * a[1], a[1], OFF_XP, OFF_XNG, a[2], a0, b0, D, a[3], a[4], a[5]);
+    const a1 = Math.max(r0, R_E) - R_E, b1 = Math.min(r1, K_MOE * R_E) - R_E;
+    if (a1 < b1) ex.matvec_1p_batch(a[0] + a[7] * R_E * a[1], a[1], OFF_XP, OFF_XNG, a[2] + R_E * 4, a1, b1, D, a[3], a[4], a[5]);
+  } else if (cmd === CMD_MATVEC_1P_B4) {
+    // a: [W, rowStride, xpBase, xnBase, outBase, rows, cols, ap, ascBase, sh, B, outStride]
+    const [r0, r1] = splitRange(wid, numWorkers, a[5]);
+    ex.matvec_1p_bN(a[0], a[1], a[2], a[3], a[4], r0, r1, a[6], a[7], a[8], a[9], a[10], 1024, a[11]);
+  } else if (cmd === CMD_MATVEC_2P_B4) {
+    const [r0, r1] = splitRange(wid, numWorkers, a[5]);
+    ex.matvec_2p_bN(a[0], a[1], a[2], a[3], a[4], r0, r1, a[6], a[7], a[8], a[9], a[10], 1024, a[11]);
+  } else if (cmd === CMD_QKV_B4) {
+    // a: [wq, wk, wv, rsD, AP, sh0, sh1, sh2, B]
+    const [r0, r1] = splitRange(wid, numWorkers, 3 * R_ATTN);
+    const runS = (bw, out, sh, s0, s1) => {
+      const s = Math.max(r0, s0) - s0, e = Math.min(r1, s1) - s0;
+      if (s < e) ex.matvec_1p_bN(bw, a[3], B4_XP, B4_XNG, out, s, e, D, a[4], B4_ASC, sh, a[8], 1024, 2048);
+    };
+    runS(a[0], B4_Q, a[5], 0, R_ATTN);
+    runS(a[1], B4_K, a[6], R_ATTN, 2 * R_ATTN);
+    runS(a[2], B4_V, a[7], 2 * R_ATTN, 3 * R_ATTN);
+  } else if (cmd === CMD_WGU_B4) {
+    // a: [wg, wu, rsD, AP, sh4, sh5, B]
+    const [r0, r1] = splitRange(wid, numWorkers, 2 * S_INTER);
+    const ga = Math.max(r0, 0), gb = Math.min(r1, S_INTER);
+    if (ga < gb) ex.matvec_1p_bN(a[0], a[2], B4_XP, B4_XNG, B4_FG, ga, gb, D, a[3], B4_ASC, a[4], a[6], 1024, 2048);
+    const ua = Math.max(r0, S_INTER) - S_INTER, ub = Math.min(r1, 2 * S_INTER) - S_INTER;
+    if (ua < ub) ex.matvec_1p_bN(a[1], a[2], B4_XP, B4_XNG, B4_FU, ua, ub, D, a[3], B4_ASC, a[5], a[6], 1024, 2048);
+  } else if (cmd === CMD_ATTN_B4) {
+    // a: [cEff, rel2i, gamV11f, snapRBase, k2iH, kgH, vH, v11S, za2i, zb2i, coset2i, pos0_and_B_and_si]
+    const pos0 = a[11] & 0xfffff, B = (a[11] >>> 20) & 0xf, si = (a[11] >>> 24) & 0xf;
+    const [h0, h1] = splitRange(wid, numWorkers, H_S3);
+    if (h0 < h1) {
+      const hByteOff = h0 * 4096, hByteLen = (h1 - h0) * 4096;
+      const v11U32 = new Uint8Array(i32Mem.buffer);
+      for (let b = 0; b < B; b++) {
+        ex.blk_attn_fused(
+          a[0], a[1], a[2], a[3] + b * 256, a[4], a[5], a[6], a[7],
+          B4_Q + b * 2048, B4_K + b * 2048, B4_V + b * 2048,
+          OFF_QR, OFF_KR, OFF_QI, OFF_QG, B4_COMB + b * 2048,
+          a[8], a[9], a[10], h0, h1, pos0 + b
+        );
+        const dst = SNAP_V11 + (si * 4 + b) * 65536 + hByteOff;
+        v11U32.copyWithin(dst, a[7] + hByteOff, a[7] + hByteOff + hByteLen);
+      }
+    }
+  } else if (cmd === CMD_PQ_S1_B4) {
+    // a: [pqCodes, bvocab, B]
+    const [t0, t1] = splitRange(wid, numWorkers, TILES);
+    ex.pq_scan_tiles_bN(
+      a[0], B4_TI8, a[1], B4_BMUL, t0, t1,
+      B4_HEAPS + wid * 2112, B4_W_HSZ + wid * 4, a[2], B4_HEAP_STRIDE, B4_W_HSZ_STRIDE
+    );
+  } else if (cmd === CMD_PQ_S2_B4) {
+    // a: [wRo, bvocab, bvShift, AP, shWRo, B]
+    const [c0, c1] = splitRange(wid, numWorkers, PQ_M);
+    for (let b = 0; b < a[5]; b++) {
+      const ob = B4_W_BEST + b * B4_W_BEST_STRIDE + wid * 16;
+      i32Mem[(ob >> 2) + 2] = a[3];
+      ex.stage2_2p_batch(
+        a[0], a[1], a[2], B4_XP + b * 1024, B4_XNG + b * 1024,
+        i32Mem[(B4_ASC >> 2) + b], a[4], B4_CANDS + b * 512, c0, c1, ob, B4_LOGITS + b * 512
+      );
+    }
+  } else if (cmd === CMD_MTP_A) {
+    // a: [A0, A1, A2, rsD, AP, asc, sh0, sh1, sh2]
+    const [r0, r1] = splitRange(wid, numWorkers, N_MTP * MTP_R);
+    for (let k = 0; k < N_MTP; k++) {
+      const s = Math.max(r0, k * MTP_R) - k * MTP_R;
+      const e = Math.min(r1, (k + 1) * MTP_R) - k * MTP_R;
+      if (s < e) ex.matvec_1p_batch(a[k], a[3], OFF_XP, OFF_XNG, B4_MTP_PRE + k * 2048, s, e, D, a[4], a[5], a[6 + k]);
+    }
+  } else if (cmd === CMD_MTP_B) {
+    // a: [B0, B1, B2, rsMtp, AP, sh0, sh1, sh2]
+    const [r0, r1] = splitRange(wid, numWorkers, N_MTP * D);
+    for (let k = 0; k < N_MTP; k++) {
+      const s = Math.max(r0, k * D) - k * D;
+      const e = Math.min(r1, (k + 1) * D) - k * D;
+      if (s < e) ex.matvec_1p_batch(a[k], a[3], B4_XP + k * 1024, B4_XNG + k * 1024, B4_MTP_BOUT + k * 8192, s, e, MTP_R, a[4], i32Mem[(B4_MTP_ASC >> 2) + k], a[5 + k]);
+    }
+  }
+}
 
 if (!isMainThread) {
   const { sab, sharedMem, wasmBytes, wid, numWorkers, initGen } = workerData;
   const ctrl = new Int32Array(sab, OFF_SYNC, 32);
-  const done = new Int32Array(sab, OFF_DONE, 32);
+  const done = new Int32Array(sab, OFF_DONE, 32 * 16);
   const wHsz = new Int32Array(sab, OFF_W_HSZ, 32);
+  const i32Mem = new Int32Array(sab);
+  const wArgs = new Int32Array(12);
   const mod = new WebAssembly.Module(wasmBytes);
   const ex = new WebAssembly.Instance(mod, { env: { mem: sharedMem } }).exports;
-  const split = (n) => {
-    const base = Math.floor(n / numWorkers), rem = n % numWorkers;
-    const s = wid * base + Math.min(wid, rem);
-    return [s, s + base + (wid < rem ? 1 : 0)];
-  };
   let seen = initGen;
   while (true) {
     let g;
     while ((g = Atomics.load(ctrl, 0)) === seen) {}
     seen = g;
     const cmd = Atomics.load(ctrl, 1);
-    if (cmd === CMD_EXIT) { Atomics.store(done, wid, g); break; }
-    if (cmd === CMD_BAR) { Atomics.store(done, wid, g); continue; }
-    if (cmd === CMD_MATVEC_1P) {
-      const [r0, r1] = split(ctrl[7]);
-      ex.matvec_1p_batch(ctrl[2], ctrl[3], ctrl[4], ctrl[5], ctrl[6], r0, r1, ctrl[8], ctrl[9], ctrl[10], ctrl[11]);
-    } else if (cmd === CMD_MATVEC_2P) {
-      const [r0, r1] = split(ctrl[7]);
-      ex.matvec_2p_batch(ctrl[2], ctrl[3], ctrl[4], ctrl[5], ctrl[6], r0, r1, ctrl[8], ctrl[9], ctrl[10], ctrl[11]);
-    } else if (cmd === CMD_QKV) {
-      const wq = ctrl[2], wk = ctrl[3], wv = ctrl[4], rs = ctrl[5], ap = ctrl[6], asc = ctrl[7];
-      const [r0, r1] = split(3 * R_ATTN);
-      const runS = (bw, out, sh, s0, s1) => {
-        const a = Math.max(r0, s0) - s0, b = Math.min(r1, s1) - s0;
-        if (a < b) ex.matvec_1p_batch(bw, rs, OFF_XP, OFF_XNG, out, a, b, D, ap, asc, sh);
-      };
-      runS(wq, OFF_Q, ctrl[8], 0, R_ATTN);
-      runS(wk, OFF_K, ctrl[9], R_ATTN, 2 * R_ATTN);
-      runS(wv, OFF_V, ctrl[10], 2 * R_ATTN, 3 * R_ATTN);
-    } else if (cmd === CMD_WGU) {
-      const [r0, r1] = split(2 * S_INTER);
-      const ga = Math.max(r0, 0), gb = Math.min(r1, S_INTER);
-      if (ga < gb) ex.matvec_1p_batch(ctrl[2], ctrl[4], OFF_XP, OFF_XNG, OFF_FG, ga, gb, D, ctrl[5], ctrl[6], ctrl[7]);
-      const ua = Math.max(r0, S_INTER) - S_INTER, ub = Math.min(r1, 2 * S_INTER) - S_INTER;
-      if (ua < ub) ex.matvec_1p_batch(ctrl[3], ctrl[4], OFF_XP, OFF_XNG, OFF_FU, ua, ub, D, ctrl[5], ctrl[6], ctrl[8]);
-    } else if (cmd === CMD_ATTN) {
-      const [h0, h1] = split(H_S3);
-      ex.blk_attn_fused(
-        ctrl[2], ctrl[3], ctrl[4], ctrl[5], ctrl[6], ctrl[7], ctrl[8], ctrl[9],
-        OFF_Q, OFF_K, OFF_V, OFF_QR, OFF_KR, OFF_QI, OFF_QG, OFF_COMB,
-        ctrl[10], ctrl[11], ctrl[12], h0, h1, ctrl[13]
-      );
-    } else if (cmd === CMD_MOE_V) {
-      const [d0, d1] = split(D);
-      ex.moe_v_apply_batch(ctrl[2], ctrl[3], OFF_HSC, OFF_EIDX, OFF_WK, ctrl[4], ctrl[5], d0, d1);
-    } else if (cmd === CMD_PQ_S1) {
-      const [t0, t1] = split(TILES);
-      const hp = OFF_HEAPS + wid * 2112;
-      Atomics.store(wHsz, wid, ex.pq_scan_tiles_topm(ctrl[2], OFF_TI8, ctrl[3], ctrl[4], t0, t1, hp, hp + 1024, PQ_M));
-    } else if (cmd === CMD_PQ_S2) {
-      const [c0, c1] = split(PQ_M);
-      const ob = OFF_W_BEST + wid * 16;
-      Atomics.store(new Int32Array(sab, ob, 4), 2, ctrl[6]);
-      ex.stage2_2p_batch(ctrl[2], ctrl[3], ctrl[4], OFF_XP, OFF_XNG, ctrl[5], ctrl[7], OFF_CANDS, c0, c1, ob, OFF_LOGITS);
-    } else if (cmd === CMD_MOE_U) {
-      const U = ctrl[2], rs = ctrl[3], out = ctrl[4], ap = ctrl[5], asc = ctrl[6], sh = ctrl[7], e0 = ctrl[8], e1 = ctrl[9];
-      const [r0, r1] = split(K_MOE * R_E);
-      const a0 = Math.max(r0, 0), b0 = Math.min(r1, R_E);
-      if (a0 < b0) ex.matvec_1p_batch(U + e0 * R_E * rs, rs, OFF_XP, OFF_XNG, out, a0, b0, D, ap, asc, sh);
-      const a1 = Math.max(r0, R_E) - R_E, b1 = Math.min(r1, K_MOE * R_E) - R_E;
-      if (a1 < b1) ex.matvec_1p_batch(U + e1 * R_E * rs, rs, OFF_XP, OFF_XNG, out + R_E * 4, a1, b1, D, ap, asc, sh);
-    }
-    Atomics.store(done, wid, g);
+    if (cmd === CMD_EXIT) { Atomics.store(done, wid * 16, g); break; }
+    if (cmd === CMD_BAR) { Atomics.store(done, wid * 16, g); continue; }
+    for (let i = 0; i < 12; i++) wArgs[i] = ctrl[2 + i];
+    execSlice(ex, wid, numWorkers, cmd, wArgs, i32Mem, wHsz);
+    Atomics.store(done, wid * 16, g);
   }
   process.exit(0);
 }
@@ -1303,12 +2027,16 @@ function parseHeader(buf) {
     shMoeU: Array.from({ length: N_MOE_B }, (_, i) => dv.getInt8(170 + i)),
     shMoeV: Array.from({ length: N_MOE_B }, (_, i) => dv.getInt8(175 + i)),
     shMoeAl: Array.from({ length: N_MOE_B }, (_, i) => dv.getInt8(180 + i)),
+    shMtpA: Array.from({ length: N_MTP }, (_, i) => dv.getInt8(185 + i)),
+    shMtpB: Array.from({ length: N_MTP }, (_, i) => dv.getInt8(188 + i)),
     offTables: Number(dv.getBigUint64(200, true)), offEmb2p: Number(dv.getBigUint64(208, true)),
     offReadout: Number(dv.getBigUint64(216, true)), offBlocks: Number(dv.getBigUint64(224, true)),
     offClRtrs: Number(dv.getBigUint64(232, true)), offMoes: Number(dv.getBigUint64(240, true)),
+    offMtps: Number(dv.getBigUint64(248, true)),
     offMisc: Number(dv.getBigUint64(256, true)), totalBytes: Number(dv.getBigUint64(264, true)),
     fnv2i: dv.getBigUint64(272, true), fnvCl06: dv.getBigUint64(280, true), fnvSig: dv.getBigUint64(288, true),
     bvShift: dv.getUint32(296, true),
+    nMtp: dv.getUint32(88, true), mtpR: dv.getUint32(92, true),
   };
 }
 function mapPointers(base, hdr) {
@@ -1338,16 +2066,26 @@ function mapPointers(base, hdr) {
     const alpha = p; p += NE_2I2I * (R_E + 2); const gateSc = p; p += D * 2; const b1 = p; p += N_2I * 2; const b2 = p; p += N_2I * 2;
     moe.push({ ln, P, K1, K2, U, V, alpha, gateSc, b1, b2 });
   }
+  const mtp = []; p = base + hdr.offMtps;
+  if (hdr.nMtp !== N_MTP || hdr.mtpR !== MTP_R) throw new Error(`Unsupported MTP header: nMtp=${hdr.nMtp} mtpR=${hdr.mtpR}`);
+  for (let k = 0; k < N_MTP; k++) {
+    const A = p; p += mat1pB(MTP_R, D);
+    const B = p; p += mat1pB(D, MTP_R);
+    const sc = p; p += D * 2;
+    mtp.push({ A, B, sc });
+  }
+  if (p !== base + hdr.offMisc) throw new Error(`MTP end mismatch: ${p} !== ${base + hdr.offMisc}`);
   p = base + hdr.offMisc;
   const wUpInj = p; p += D * 2; const lnOut = p; p += D * 2; const scOut = p; p += D * 2; const bOut = p; p += D * 2;
-  return { za2i, zb2i, coset2i, rel2i, clPerm, clSign, clInv, sigLut, emb2p, pRo, wRo, pqCodes, pqCent, pqCentSc, hbar, bvocab, blk, clr, moe, wUpInj, lnOut, scOut, bOut };
+  return { za2i, zb2i, coset2i, rel2i, clPerm, clSign, clInv, sigLut, emb2p, pRo, wRo, pqCodes, pqCent, pqCentSc, hbar, bvocab, blk, clr, moe, mtp, wUpInj, lnOut, scOut, bOut };
 }
 
 function parseArgs(argv) {
-  const out = { model: argv[2], parity: null, selfTest: false, workers: [1, 2, 4, 8, 12, 15], steps: 128, warmup: 16 };
+  const out = { model: argv[2], parity: null, selfTest: false, spec: false, workers: [1, 2, 4, 8, 12, 15], steps: 128, warmup: 16 };
   for (let i = 3; i < argv.length; i++) {
     if (argv[i] === '--parity' && i + 1 < argv.length) out.parity = argv[++i];
     else if (argv[i] === '--self-test') out.selfTest = true;
+    else if (argv[i] === '--spec') out.spec = true;
     else if (argv[i] === '--workers' && i + 1 < argv.length) out.workers = argv[++i].split(',').map(Number);
     else if (argv[i] === '--steps' && i + 1 < argv.length) out.steps = Number(argv[++i]);
     else if (argv[i] === '--warmup' && i + 1 < argv.length) out.warmup = Number(argv[++i]);
@@ -1383,7 +2121,7 @@ if (chk2i !== hdr.fnv2i || chkCl !== hdr.fnvCl06 || chkSig !== hdr.fnvSig) { con
 console.log(`TABLE_CHECKSUMS_OK 2i=${hex64(chk2i)} cl06=${hex64(chkCl)} sig=${hex64(chkSig)}`);
 
 const ex = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes), { env: { mem: sharedMem } }).exports;
-const ctrl = new Int32Array(sab, OFF_SYNC, 32), done = new Int32Array(sab, OFF_DONE, 32);
+const ctrl = new Int32Array(sab, OFF_SYNC, 32), done = new Int32Array(sab, OFF_DONE, 32 * 16);
 const wBest = new Int32Array(sab, OFF_W_BEST, 128), wHsz = new Int32Array(sab, OFF_W_HSZ, 32);
 
 const ST_R = OFF_STATE, ST_K2I = ST_R + 1280, ST_KG = ST_K2I + 40960, ST_VH = ST_KG + 163840, ST_V11 = ST_VH + 655360, ST_END = ST_V11 + 327680;
@@ -1407,8 +2145,8 @@ function resetState() {
 async function spawnPool(W) {
   const workers = [], initGen = Atomics.load(ctrl, 0);
   Atomics.store(ctrl, 1, 99);
-  for (let wid = 0; wid < W; wid++) workers.push(new Worker(new URL(import.meta.url), { workerData: { sab, sharedMem, wasmBytes, wid, numWorkers: W, initGen } }));
-  await new Promise((r) => setTimeout(r, 40));
+  for (let wid = 1; wid < W; wid++) workers.push(new Worker(new URL(import.meta.url), { workerData: { sab, sharedMem, wasmBytes, wid, numWorkers: W, initGen } }));
+  if (workers.length) await new Promise((r) => setTimeout(r, 40));
   return workers;
 }
 async function closePool(workers) {
@@ -1418,68 +2156,16 @@ async function closePool(workers) {
 }
 
 function runCmd(W, genObj, cmd, a) {
-  if (W === 1) {
-    if (cmd === CMD_MATVEC_1P) ex.matvec_1p_batch(a[0], a[1], a[2], a[3], a[4], 0, a[5], a[6], a[7], a[8], a[9]);
-    else if (cmd === CMD_MATVEC_2P) ex.matvec_2p_batch(a[0], a[1], a[2], a[3], a[4], 0, a[5], a[6], a[7], a[8], a[9]);
-    else if (cmd === CMD_QKV) {
-      ex.matvec_1p_batch(a[0], a[3], OFF_XP, OFF_XNG, OFF_Q, 0, R_ATTN, D, a[4], a[5], a[6]);
-      ex.matvec_1p_batch(a[1], a[3], OFF_XP, OFF_XNG, OFF_K, 0, R_ATTN, D, a[4], a[5], a[7]);
-      ex.matvec_1p_batch(a[2], a[3], OFF_XP, OFF_XNG, OFF_V, 0, R_ATTN, D, a[4], a[5], a[8]);
-    } else if (cmd === CMD_WGU) {
-      ex.matvec_1p_batch(a[0], a[2], OFF_XP, OFF_XNG, OFF_FG, 0, S_INTER, D, a[3], a[4], a[5]);
-      ex.matvec_1p_batch(a[1], a[2], OFF_XP, OFF_XNG, OFF_FU, 0, S_INTER, D, a[3], a[4], a[6]);
-    } else if (cmd === CMD_ATTN) {
-      ex.blk_attn_fused(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-                        OFF_Q, OFF_K, OFF_V, OFF_QR, OFF_KR, OFF_QI, OFF_QG, OFF_COMB,
-                        a[8], a[9], a[10], 0, H_S3, a[11]);
-    } else if (cmd === CMD_MOE_V) ex.moe_v_apply_batch(a[0], a[1], OFF_HSC, OFF_EIDX, OFF_WK, a[2], a[3], 0, D);
-    else if (cmd === CMD_PQ_S1) wHsz[0] = ex.pq_scan_tiles_topm(a[0], OFF_TI8, a[1], a[2], 0, TILES, OFF_HEAPS, OFF_HEAPS + 1024, PQ_M);
-    else if (cmd === CMD_PQ_S2) {
-      i32[(OFF_W_BEST >> 2) + 2] = a[4];
-      ex.stage2_2p_batch(a[0], a[1], a[2], OFF_XP, OFF_XNG, a[3], a[5], OFF_CANDS, 0, PQ_M, OFF_W_BEST, OFF_LOGITS);
-    } else if (cmd === CMD_MOE_U) {
-      ex.matvec_1p_batch(a[0] + a[6] * R_E * a[1], a[1], OFF_XP, OFF_XNG, a[2], 0, R_E, D, a[3], a[4], a[5]);
-      ex.matvec_1p_batch(a[0] + a[7] * R_E * a[1], a[1], OFF_XP, OFF_XNG, a[2] + R_E * 4, 0, R_E, D, a[3], a[4], a[5]);
-    }
-    return;
-  }
+  if (W === 1) { execSlice(ex, 0, 1, cmd, a, i32, wHsz); return; }
   const gen = ++genObj.g;
   for (let i = 0; i < a.length; i++) Atomics.store(ctrl, 2 + i, a[i]);
   Atomics.store(ctrl, 1, cmd); Atomics.store(ctrl, 0, gen);
-  for (let wid = 0; wid < W; wid++) while (Atomics.load(done, wid) !== gen) {}
+  if (cmd !== CMD_BAR) execSlice(ex, 0, W, cmd, a, i32, wHsz);
+  for (let wid = 1; wid < W; wid++) while (Atomics.load(done, wid * 16) !== gen) {}
 }
 
 function mergeWorkerHeaps(W) {
-  let n = 0;
-  for (let w = 0; w < W; w++) {
-    const hsz = wHsz[w], hsOff = (OFF_HEAPS + w * 2112) >> 2, htOff = hsOff + 256;
-    for (let i = 0; i < hsz; i++) { mergeSc[n] = i32[hsOff + i]; mergeTk[n] = i32[htOff + i]; n++; }
-  }
-  let hs = 0;
-  for (let i = 0; i < n; i++) {
-    const sc = mergeSc[i], tk = mergeTk[i];
-    if (hs < PQ_M) {
-      gHeapS[hs] = sc; gHeapT[hs] = tk; let c = hs++;
-      while (c > 0) {
-        const p = (c - 1) >> 1;
-        if (gHeapS[c] < gHeapS[p] || (gHeapS[c] === gHeapS[p] && gHeapT[c] > gHeapT[p])) {
-          let t = gHeapS[c]; gHeapS[c] = gHeapS[p]; gHeapS[p] = t; t = gHeapT[c]; gHeapT[c] = gHeapT[p]; gHeapT[p] = t; c = p;
-        } else break;
-      }
-    } else if (sc > gHeapS[0] || (sc === gHeapS[0] && tk < gHeapT[0])) {
-      gHeapS[0] = sc; gHeapT[0] = tk; let c = 0;
-      while (true) {
-        const l = (c << 1) + 1; if (l >= PQ_M) break;
-        let sm = l; const r = l + 1;
-        if (r < PQ_M && (gHeapS[r] < gHeapS[l] || (gHeapS[r] === gHeapS[l] && gHeapT[r] > gHeapT[l]))) sm = r;
-        if (gHeapS[sm] < gHeapS[c] || (gHeapS[sm] === gHeapS[c] && gHeapT[sm] > gHeapT[c])) {
-          let t = gHeapS[c]; gHeapS[c] = gHeapS[sm]; gHeapS[sm] = t; t = gHeapT[c]; gHeapT[c] = gHeapT[sm]; gHeapT[sm] = t; c = sm;
-        } else break;
-      }
-    }
-  }
-  const cOff = OFF_CANDS >> 2;
-  for (let i = 0; i < hs; i++) i32[cOff + i] = gHeapT[i];
+  ex.merge_heaps(OFF_HEAPS, OFF_W_HSZ, W, OFF_CANDS, OFF_GHEAP_S, OFF_GHEAP_T);
 }
 
 function forwardStep(W, st, tok, genObj, timings = null, recordTrace = false, fastExitStage3A = false) {
@@ -1629,7 +2315,359 @@ function forwardStep(W, st, tok, genObj, timings = null, recordTrace = false, fa
   return { bestT, bestL, top128Fnv, clTrace, moeTrace };
 }
 
-async function runParity(W, golden, label) {
+  const draftsOut = [0, 0, 0];
+  const runUpperStage3B = (W, st, genObj, moeTrace, clTrace) => {
+    const AP = hdr.actPlanes, RM = hdr.actRmsMult, rsD = row1pB(D), rsR = row1pB(R_ATTN), rsS = row1pB(S_INTER), rsPK2 = row1pB(R_PK2);
+    const runBlock1 = (bi, slotPos, inPtr, outPtr) => {
+      const bp = P.blk[bi], sh = hdr.shBlk[bi];
+      const Rblk = ST_R + bi * H_S3 * 16;
+      const k2iH = ST_K2I + bi * S3_WIN * 128;
+      const kgH = ST_KG + bi * S3_WIN * 128 * 4;
+      const vH = ST_VH + bi * S3_WIN * R_ATTN * 4;
+      const v11S = ST_V11 + bi * H_S3 * HD * HD * 4;
+      ex.rmsnorm_q12(inPtr, bp.ln1, OFF_XN, D);
+      let asc = ex.quant_act_planes(OFF_XN, OFF_XP, OFF_XNG, 0, D, AP, RM);
+      runCmd(W, genObj, CMD_QKV, [bp.wq, bp.wk, bp.wv, rsD, AP, asc, sh[0], sh[1], sh[2]]);
+      ex.rotor_step(Rblk, bp.qs, bp.kuraK, slotPos);
+      runCmd(W, genObj, CMD_ATTN, [bp.cEff, P.rel2i, bp.gamV11f, Rblk, k2iH, kgH, vH, v11S, P.za2i, P.zb2i, P.coset2i, slotPos]);
+      asc = ex.quant_act_planes(OFF_COMB, OFF_XP, OFF_XNG, 0, R_ATTN, AP, RM);
+      runCmd(W, genObj, CMD_MATVEC_1P, [bp.wo, rsR, OFF_XP, OFF_XNG, OFF_AO, D, R_ATTN, AP, asc, sh[3]]);
+      ex.vec_add(inPtr, OFF_AO, OFF_XMID, D);
+      ex.rmsnorm_q12(OFF_XMID, bp.ln2, OFF_XN, D);
+      asc = ex.quant_act_planes(OFF_XN, OFF_XP, OFF_XNG, 0, D, AP, RM);
+      runCmd(W, genObj, CMD_WGU, [bp.wg, bp.wu, rsD, AP, asc, sh[4], sh[5]]);
+      ex.relu2_gate(OFF_FG, OFF_FU, OFF_FH, S_INTER);
+      asc = ex.quant_act_planes(OFF_FH, OFF_XP, OFF_XNG, 0, S_INTER, AP, RM);
+      runCmd(W, genObj, CMD_MATVEC_1P, [bp.wd, rsS, OFF_XP, OFF_XNG, OFF_FD, D, S_INTER, AP, asc, sh[6]]);
+      ex.vec_add(OFF_XMID, OFF_FD, outPtr, D);
+    };
+    const runMoe1 = (mi, inPtr, outPtr) => {
+      const mp = P.moe[mi];
+      ex.rmsnorm_q12(inPtr, mp.ln, OFF_XN, D);
+      const asc = ex.quant_act_planes(OFF_XN, OFF_XP, OFF_XNG, 0, D, AP, RM);
+      runCmd(W, genObj, CMD_MATVEC_1P, [mp.P, rsD, OFF_XP, OFF_XNG, OFF_ZPK, R_PK, D, AP, asc, hdr.shMoeP[mi]]);
+      const zsc0 = ex.quant_act_planes(OFF_ZPK, OFF_ZP0, OFF_ZN0, 0, R_PK2, AP, RM);
+      const zsc1 = ex.quant_act_planes(OFF_ZPK + R_PK2 * 4, OFF_ZP1, OFF_ZN1, 0, R_PK2, AP, RM);
+      ex.matvec_1p_batch(mp.K1, rsPK2, OFF_ZP0, OFF_ZN0, OFF_S1PK, 0, N_2I, R_PK2, AP, zsc0, hdr.shMoeK1[mi]);
+      ex.matvec_1p_batch(mp.K2, rsPK2, OFF_ZP1, OFF_ZN1, OFF_S2PK, 0, N_2I, R_PK2, AP, zsc1, hdr.shMoeK2[mi]);
+      const s1O = OFF_S1PK >> 2, s2O = OFF_S2PK >> 2, b1O = mp.b1 >> 1, b2O = mp.b2 >> 1;
+      const ti1 = [0, 0, 0, 0], ti2 = [0, 0, 0, 0];
+      const tv1 = [-2147483648, -2147483648, -2147483648, -2147483648], tv2 = [-2147483648, -2147483648, -2147483648, -2147483648];
+      for (let i = 0; i < N_2I; i++) {
+        const s1v = i32[s1O + i], s2v = i32[s2O + i]; s1Pk[i] = s1v; s2Pk[i] = s2v;
+        const sc1 = s1v + i16[b1O + i];
+        if (sc1 > tv1[3]) { let p = 3; while (p > 0 && sc1 > tv1[p - 1]) { tv1[p] = tv1[p - 1]; ti1[p] = ti1[p - 1]; p--; } tv1[p] = sc1; ti1[p] = i; }
+        const sc2 = s2v + i16[b2O + i];
+        if (sc2 > tv2[3]) { let p = 3; while (p > 0 && sc2 > tv2[p - 1]) { tv2[p] = tv2[p - 1]; ti2[p] = ti2[p - 1]; p--; } tv2[p] = sc2; ti2[p] = i; }
+      }
+      let bi0 = ti1[0], bj0 = ti2[0], bi1 = ti1[0], bj1 = ti2[1], bs0 = -2147483648, bs1 = -2147483648;
+      for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) {
+        const sc = tv1[a] + tv2[b];
+        if (sc > bs0) { bs1 = bs0; bi1 = bi0; bj1 = bj0; bs0 = sc; bi0 = ti1[a]; bj0 = ti2[b]; }
+        else if (sc > bs1) { bs1 = sc; bi1 = ti1[a]; bj1 = ti2[b]; }
+      }
+      if (moeTrace) { moeTrace[mi * 4] = bi0; moeTrace[mi * 4 + 1] = bj0; moeTrace[mi * 4 + 2] = bi1; moeTrace[mi * 4 + 3] = bj1; }
+      const eO = OFF_EIDX >> 1;
+      i16[eO] = bi0; i16[eO + 1] = bj0; i16[eO + 2] = bi1; i16[eO + 3] = bj1;
+      i32[OFF_WK >> 2] = sigLutQ12(s1Pk[bi0] + s2Pk[bj0]);
+      i32[(OFF_WK >> 2) + 1] = sigLutQ12(s1Pk[bi1] + s2Pk[bj1]);
+      runCmd(W, genObj, CMD_MOE_U, [mp.U, rsD, OFF_FG, AP, asc, hdr.shMoeU[mi], bi0, bi1]);
+      ex.moe_h_sc(OFF_FG, mp.alpha, mp.V, OFF_EIDX, hdr.shMoeAl[mi], hdr.shMoeV[mi], OFF_HSC);
+      runCmd(W, genObj, CMD_MOE_V, [inPtr, mp.V, mp.gateSc, outPtr]);
+    };
+    const cPos = (st.pos - 1) >> 4;
+    ex.pool_fin(OFF_POOL, OFF_HU, D);
+    for (let m = 0; m < N_UP_M; m++) {
+      const hscCl = ex.quant_act_planes(OFF_HU, OFF_XP, OFF_XNG, 0, D, AP, RM);
+      runCmd(W, genObj, CMD_MATVEC_1P, [P.clr[m].W, rsD, OFF_XP, OFF_XNG, OFF_CLLOG, N_CL, D, AP, hscCl, hdr.shCl[m]]);
+      let bf = 0, bs = -2147483648, bl = 0;
+      const clO = OFF_CLLOG >> 2, cbO = P.clr[m].bias >> 1;
+      for (let f = 0; f < N_CL; f++) { const lr = i32[clO + f]; const sc = lr + i16[cbO + f]; if (sc > bs) { bs = sc; bf = f; bl = lr; } }
+      if (clTrace) clTrace[m] = bf;
+      ex.cl_perm_apply(OFF_HU, OFF_HCL_IN, P.clPerm, P.clSign, P.clInv, bf, 0, D);
+      runBlock1(1 + (m & 1), cPos, OFF_HCL_IN, OFF_HCL_OUT);
+      ex.cl_perm_apply(OFF_HCL_OUT, OFF_HCL_IN, P.clPerm, P.clSign, P.clInv, bf, 1, D);
+      ex.cl_blend(OFF_HU, OFF_HCL_IN, sigLutQ12(bl), OFF_HBLEND, D);
+      runMoe1(m, OFF_HBLEND, OFF_HU);
+    }
+    i32.copyWithin(OFF_UP_ST >> 2, OFF_HU >> 2, (OFF_HU >> 2) + D);
+    st.hasUp = true;
+  };
+
+  function draftMtp3(W, genObj, hnPtr, hcPtr, timings = null) {
+    const t0 = timings ? performance.now() : 0;
+    const AP = hdr.actPlanes, RM = hdr.actRmsMult, rsD = row1pB(D), rsMtp = row1pB(MTP_R);
+    if (hcPtr !== OFF_HC) u8.copyWithin(OFF_HC, hcPtr, hcPtr + 8192);
+    const asc = ex.quant_act_planes(hnPtr, OFF_XP, OFF_XNG, 0, D, AP, RM);
+    runCmd(W, genObj, CMD_MTP_A, [P.mtp[0].A, P.mtp[1].A, P.mtp[2].A, rsD, AP, asc, hdr.shMtpA[0], hdr.shMtpA[1], hdr.shMtpA[2]]);
+    for (let k = 0; k < N_MTP; k++) {
+      ex.relu2_q12(B4_MTP_PRE + k * 2048, B4_MTP_H + k * 2048, MTP_R);
+      i32[(B4_MTP_ASC >> 2) + k] = ex.quant_act_planes(B4_MTP_H + k * 2048, B4_XP + k * 1024, B4_XNG + k * 1024, 0, MTP_R, AP, RM);
+    }
+    runCmd(W, genObj, CMD_MTP_B, [P.mtp[0].B, P.mtp[1].B, P.mtp[2].B, rsMtp, AP, hdr.shMtpB[0], hdr.shMtpB[1], hdr.shMtpB[2]]);
+    for (let k = 0; k < N_MTP; k++) {
+      ex.mtp_res_hc(OFF_HC, B4_MTP_BOUT + k * 8192, P.mtp[k].sc, B4_HC + k * 8192, D);
+      i32[(B4_ASC >> 2) + k] = ex.quant_act_planes(B4_HC + k * 8192, B4_XP + k * 1024, B4_XNG + k * 1024, 0, D, AP, RM);
+    }
+    runCmd(W, genObj, CMD_MATVEC_2P_B4, [P.pRo, row2pB(D), B4_XP, B4_XNG, B4_Z, RO_DIM, D, AP, B4_ASC, hdr.shPRo, N_MTP, 2048]);
+    for (let k = 0; k < N_MTP; k++) {
+      const zsc = ex.quant_act_planes(B4_Z + k * 2048, B4_XP + k * 1024, B4_XNG + k * 1024, B4_ZQ + k * 2048, RO_DIM, AP, RM);
+      i32[(B4_ASC >> 2) + k] = zsc;
+      i32[(B4_BMUL >> 2) + k] = ex.pq_lut_build_i8(B4_ZQ + k * 2048, P.pqCent, P.pqCentSc, B4_TI8 + k * 2048, zsc, hdr.shPqCent, hdr.bvShift, 0);
+    }
+    runCmd(W, genObj, CMD_PQ_S1_B4, [P.pqCodes, P.bvocab, N_MTP]);
+    for (let k = 0; k < N_MTP; k++) {
+      ex.merge_heaps(B4_HEAPS + k * B4_HEAP_STRIDE, B4_W_HSZ + k * B4_W_HSZ_STRIDE, W, B4_CANDS + k * 512, OFF_GHEAP_S, OFF_GHEAP_T);
+    }
+    runCmd(W, genObj, CMD_PQ_S2_B4, [P.wRo, P.bvocab, hdr.bvShift, AP, hdr.shWRo, N_MTP]);
+    for (let k = 0; k < N_MTP; k++) {
+      let bestL = -2147483648, bestT = 0;
+      const baseW = (B4_W_BEST + k * B4_W_BEST_STRIDE) >> 2;
+      for (let w = 0; w < W; w++) {
+        const wl = i32[baseW + w * 4], wt = i32[baseW + w * 4 + 1];
+        if (wl > bestL || (wl === bestL && wt < bestT)) { bestL = wl; bestT = wt; }
+      }
+      draftsOut[k] = bestT;
+    }
+    if (timings) timings.draft += performance.now() - t0;
+    return draftsOut;
+  }
+
+  function forwardStepBatch(W, st, inToks, genObj, fastExitStage3A, timings = null) {
+    const tv0 = timings ? performance.now() : 0;
+    const B = inToks.length, pos0 = st.pos;
+    const AP = hdr.actPlanes, RM = hdr.actRmsMult;
+    const rsD = row1pB(D), rsR = row1pB(R_ATTN), rsS = row1pB(S_INTER), rsPK2 = row1pB(R_PK2);
+    const touched = [];
+
+    for (let b = 0; b < B; b++) ex.emb_gather_2p(P.emb2p, inToks[b], hdr.shEmb, B4_X + b * 8192);
+
+    const runBlockBatch = (bi, si, inBase, outBase) => {
+      touched.push([bi, si]);
+      const bp = P.blk[bi], sh = hdr.shBlk[bi];
+      const Rblk = ST_R + bi * H_S3 * 16;
+      const k2iH = ST_K2I + bi * S3_WIN * 128;
+      const kgH = ST_KG + bi * S3_WIN * 128 * 4;
+      const vH = ST_VH + bi * S3_WIN * R_ATTN * 4;
+      const v11S = ST_V11 + bi * H_S3 * HD * HD * 4;
+
+      for (let b = 0; b < B; b++) {
+        ex.rmsnorm_q12(inBase + b * 8192, bp.ln1, B4_XN + b * 8192, D);
+        i32[(B4_ASC >> 2) + b] = ex.quant_act_planes(B4_XN + b * 8192, B4_XP + b * 1024, B4_XNG + b * 1024, 0, D, AP, RM);
+      }
+      runCmd(W, genObj, CMD_QKV_B4, [bp.wq, bp.wk, bp.wv, rsD, AP, sh[0], sh[1], sh[2], B]);
+
+      // Pre-step rotor snapshots & save ring slots before CMD_ATTN_B4 overwrites them
+      const snapRBase = SNAP_R + si * 4 * 256;
+      for (let b = 0; b < B; b++) {
+        const dstR = snapRBase + b * 256;
+        const srcR = b === 0 ? Rblk : snapRBase + (b - 1) * 256;
+        u8.copyWithin(dstR, srcR, srcR + 256);
+        ex.rotor_step(dstR, bp.qs, bp.kuraK, pos0 + b);
+        const slot = (pos0 + b) & (S3_WIN - 1);
+        const sRing = SNAP_RING + (si * 4 + b) * SNAP_RING_STRIDE;
+        u8.copyWithin(sRing, k2iH + slot * 128, k2iH + slot * 128 + 128);
+        u8.copyWithin(sRing + 128, kgH + slot * 512, kgH + slot * 512 + 512);
+        u8.copyWithin(sRing + 640, vH + slot * 2048, vH + slot * 2048 + 2048);
+      }
+      runCmd(W, genObj, CMD_ATTN_B4, [bp.cEff, P.rel2i, bp.gamV11f, snapRBase, k2iH, kgH, vH, v11S, P.za2i, P.zb2i, P.coset2i, (si << 24) | (B << 20) | pos0]);
+
+      for (let b = 0; b < B; b++) {
+        i32[(B4_ASC >> 2) + b] = ex.quant_act_planes(B4_COMB + b * 2048, B4_XP + b * 1024, B4_XNG + b * 1024, 0, R_ATTN, AP, RM);
+      }
+      runCmd(W, genObj, CMD_MATVEC_1P_B4, [bp.wo, rsR, B4_XP, B4_XNG, B4_AO, D, R_ATTN, AP, B4_ASC, sh[3], B, 8192]);
+
+      for (let b = 0; b < B; b++) {
+        ex.vec_add(inBase + b * 8192, B4_AO + b * 8192, B4_XMID + b * 8192, D);
+        ex.rmsnorm_q12(B4_XMID + b * 8192, bp.ln2, B4_XN + b * 8192, D);
+        i32[(B4_ASC >> 2) + b] = ex.quant_act_planes(B4_XN + b * 8192, B4_XP + b * 1024, B4_XNG + b * 1024, 0, D, AP, RM);
+      }
+      runCmd(W, genObj, CMD_WGU_B4, [bp.wg, bp.wu, rsD, AP, sh[4], sh[5], B]);
+
+      for (let b = 0; b < B; b++) {
+        ex.relu2_gate(B4_FG + b * 2048, B4_FU + b * 2048, B4_FH + b * 2048, S_INTER);
+        i32[(B4_ASC >> 2) + b] = ex.quant_act_planes(B4_FH + b * 2048, B4_XP + b * 1024, B4_XNG + b * 1024, 0, S_INTER, AP, RM);
+      }
+      runCmd(W, genObj, CMD_MATVEC_1P_B4, [bp.wd, rsS, B4_XP, B4_XNG, B4_FD, D, S_INTER, AP, B4_ASC, sh[6], B, 8192]);
+
+      for (let b = 0; b < B; b++) {
+        ex.vec_add(B4_XMID + b * 8192, B4_FD + b * 8192, outBase + b * 8192, D);
+      }
+    };
+
+    const runMoeLoBatch = (mi, inBase, outBase) => {
+      const mp = P.moe[mi];
+      for (let b = 0; b < B; b++) {
+        ex.rmsnorm_q12(inBase + b * 8192, mp.ln, B4_XN + b * 8192, D);
+        i32[(B4_ASC >> 2) + b] = ex.quant_act_planes(B4_XN + b * 8192, B4_XP + b * 1024, B4_XNG + b * 1024, 0, D, AP, RM);
+      }
+      runCmd(W, genObj, CMD_MATVEC_1P_B4, [mp.P, rsD, B4_XP, B4_XNG, B4_ZPK, R_PK, D, AP, B4_ASC, hdr.shMoeP[mi], B, 512]);
+      for (let b = 0; b < B; b++) {
+        const zpk = B4_ZPK + b * 512;
+        const asc = i32[(B4_ASC >> 2) + b];
+        u8.copyWithin(OFF_XP, B4_XP + b * 1024, B4_XP + b * 1024 + 1024);
+        u8.copyWithin(OFF_XNG, B4_XNG + b * 1024, B4_XNG + b * 1024 + 1024);
+        const zsc0 = ex.quant_act_planes(zpk, OFF_ZP0, OFF_ZN0, 0, R_PK2, AP, RM);
+        const zsc1 = ex.quant_act_planes(zpk + R_PK2 * 4, OFF_ZP1, OFF_ZN1, 0, R_PK2, AP, RM);
+        ex.matvec_1p_batch(mp.K1, rsPK2, OFF_ZP0, OFF_ZN0, OFF_S1PK, 0, N_2I, R_PK2, AP, zsc0, hdr.shMoeK1[mi]);
+        ex.matvec_1p_batch(mp.K2, rsPK2, OFF_ZP1, OFF_ZN1, OFF_S2PK, 0, N_2I, R_PK2, AP, zsc1, hdr.shMoeK2[mi]);
+        const s1O = OFF_S1PK >> 2, s2O = OFF_S2PK >> 2, b1O = mp.b1 >> 1, b2O = mp.b2 >> 1;
+        const ti1 = [0, 0, 0, 0], ti2 = [0, 0, 0, 0];
+        const tv1 = [-2147483648, -2147483648, -2147483648, -2147483648], tv2 = [-2147483648, -2147483648, -2147483648, -2147483648];
+        for (let i = 0; i < N_2I; i++) {
+          const s1v = i32[s1O + i], s2v = i32[s2O + i]; s1Pk[i] = s1v; s2Pk[i] = s2v;
+          const sc1 = s1v + i16[b1O + i];
+          if (sc1 > tv1[3]) { let p = 3; while (p > 0 && sc1 > tv1[p - 1]) { tv1[p] = tv1[p - 1]; ti1[p] = ti1[p - 1]; p--; } tv1[p] = sc1; ti1[p] = i; }
+          const sc2 = s2v + i16[b2O + i];
+          if (sc2 > tv2[3]) { let p = 3; while (p > 0 && sc2 > tv2[p - 1]) { tv2[p] = tv2[p - 1]; ti2[p] = ti2[p - 1]; p--; } tv2[p] = sc2; ti2[p] = i; }
+        }
+        let bi0 = ti1[0], bj0 = ti2[0], bi1 = ti1[0], bj1 = ti2[1], bs0 = -2147483648, bs1 = -2147483648;
+        for (let a = 0; a < 4; a++) for (let c = 0; c < 4; c++) {
+          const sc = tv1[a] + tv2[c];
+          if (sc > bs0) { bs1 = bs0; bi1 = bi0; bj1 = bj0; bs0 = sc; bi0 = ti1[a]; bj0 = ti2[c]; }
+          else if (sc > bs1) { bs1 = sc; bi1 = ti1[a]; bj1 = ti2[c]; }
+        }
+        const eO = OFF_EIDX >> 1;
+        i16[eO] = bi0; i16[eO + 1] = bj0; i16[eO + 2] = bi1; i16[eO + 3] = bj1;
+        i32[OFF_WK >> 2] = sigLutQ12(s1Pk[bi0] + s2Pk[bj0]);
+        i32[(OFF_WK >> 2) + 1] = sigLutQ12(s1Pk[bi1] + s2Pk[bj1]);
+        runCmd(W, genObj, CMD_MOE_U, [mp.U, rsD, OFF_FG, AP, asc, hdr.shMoeU[mi], bi0, bi1]);
+        ex.moe_h_sc(OFF_FG, mp.alpha, mp.V, OFF_EIDX, hdr.shMoeAl[mi], hdr.shMoeV[mi], OFF_HSC);
+        runCmd(W, genObj, CMD_MOE_V, [inBase + b * 8192, mp.V, mp.gateSc, outBase + b * 8192]);
+      }
+    };
+
+    runBlockBatch(0, 0, B4_X, B4_BOT);
+    let roInBase = B4_BOT;
+    if (!fastExitStage3A) {
+      for (let b = 0; b < B; b++) {
+        ex.pool_inj_nomut(B4_BOT + b * 8192, OFF_UP_ST, P.wUpInj, st.hasUp ? 1 : 0, B4_TMP0 + b * 8192);
+      }
+      runBlockBatch(3, 1, B4_TMP0, B4_TMP1);
+      runMoeLoBatch(N_UP_M, B4_TMP1, B4_TMP0);
+      runBlockBatch(4, 2, B4_TMP0, B4_TMP1);
+      roInBase = B4_TMP1;
+    }
+
+    for (let b = 0; b < B; b++) {
+      ex.rmsnorm_q12(roInBase + b * 8192, P.lnOut, B4_HN + b * 8192, D);
+      ex.final_center(B4_HN + b * 8192, P.scOut, P.bOut, P.hbar, B4_HC + b * 8192, D);
+      i32[(B4_ASC >> 2) + b] = ex.quant_act_planes(B4_HC + b * 8192, B4_XP + b * 1024, B4_XNG + b * 1024, 0, D, AP, RM);
+    }
+    runCmd(W, genObj, CMD_MATVEC_2P_B4, [P.pRo, row2pB(D), B4_XP, B4_XNG, B4_Z, RO_DIM, D, AP, B4_ASC, hdr.shPRo, B, 2048]);
+    for (let b = 0; b < B; b++) {
+      const zsc = ex.quant_act_planes(B4_Z + b * 2048, B4_XP + b * 1024, B4_XNG + b * 1024, B4_ZQ + b * 2048, RO_DIM, AP, RM);
+      i32[(B4_ASC >> 2) + b] = zsc;
+      i32[(B4_BMUL >> 2) + b] = ex.pq_lut_build_i8(B4_ZQ + b * 2048, P.pqCent, P.pqCentSc, B4_TI8 + b * 2048, zsc, hdr.shPqCent, hdr.bvShift, 0);
+    }
+    runCmd(W, genObj, CMD_PQ_S1_B4, [P.pqCodes, P.bvocab, B]);
+    for (let b = 0; b < B; b++) {
+      ex.merge_heaps(B4_HEAPS + b * B4_HEAP_STRIDE, B4_W_HSZ + b * B4_W_HSZ_STRIDE, W, B4_CANDS + b * 512, OFF_GHEAP_S, OFF_GHEAP_T);
+    }
+    runCmd(W, genObj, CMD_PQ_S2_B4, [P.wRo, P.bvocab, hdr.bvShift, AP, hdr.shWRo, B]);
+
+    const outToks = new Array(B), outLogits = new Array(B);
+    for (let b = 0; b < B; b++) {
+      let bestL = -2147483648, bestT = 0;
+      const baseW = (B4_W_BEST + b * B4_W_BEST_STRIDE) >> 2;
+      for (let w = 0; w < W; w++) {
+        const wl = i32[baseW + w * 4], wt = i32[baseW + w * 4 + 1];
+        if (wl > bestL || (wl === bestL && wt < bestT)) { bestL = wl; bestT = wt; }
+      }
+      outToks[b] = bestT; outLogits[b] = bestL;
+    }
+    if (timings) timings.verify += performance.now() - tv0;
+
+    const commitOrRollback = (nAcc) => {
+      const tr0 = timings ? performance.now() : 0;
+      for (const [bi, si] of touched) {
+        const Rblk = ST_R + bi * H_S3 * 16;
+        const srcR = SNAP_R + (si * 4 + nAcc - 1) * 256;
+        u8.copyWithin(Rblk, srcR, srcR + 256);
+        if (nAcc < B) {
+          const v11S = ST_V11 + bi * H_S3 * HD * HD * 4;
+          const srcV = SNAP_V11 + (si * 4 + nAcc - 1) * 65536;
+          u8.copyWithin(v11S, srcV, srcV + 65536);
+          const k2iH = ST_K2I + bi * S3_WIN * 128;
+          const kgH = ST_KG + bi * S3_WIN * 128 * 4;
+          const vH = ST_VH + bi * S3_WIN * R_ATTN * 4;
+          for (let b = B - 1; b >= nAcc; b--) {
+            const slot = (pos0 + b) & (S3_WIN - 1);
+            const sRing = SNAP_RING + (si * 4 + b) * SNAP_RING_STRIDE;
+            u8.copyWithin(k2iH + slot * 128, sRing, sRing + 128);
+            u8.copyWithin(kgH + slot * 512, sRing + 128, sRing + 640);
+            u8.copyWithin(vH + slot * 2048, sRing + 640, sRing + 2688);
+          }
+        }
+      }
+      if (!fastExitStage3A) {
+        for (let b = 0; b < nAcc; b++) ex.vec_add(OFF_POOL, B4_BOT + b * 8192, OFF_POOL, D);
+        st.pos += nAcc;
+        if ((st.pos & (CHUNK_S - 1)) === 0) runUpperStage3B(W, st, genObj, null, null);
+      } else {
+        st.pos += nAcc;
+      }
+      if (timings) timings.rollback += performance.now() - tr0;
+    };
+    return { outToks, outLogits, commitOrRollback };
+  }
+
+  function runSpeculative(W, genObj, promptIds, targetSteps, fastExit, timings = null) {
+    const st = resetState();
+    let curTok = 1;
+    for (const p of promptIds) curTok = forwardStep(W, st, p, genObj, null, false, fastExit).bestT;
+    let drafts = draftMtp3(W, genObj, OFF_HN, OFF_HC, timings);
+    const outToks = [], outLogits = [];
+    let emitted = 0, rounds = 0;
+    while (emitted < targetSteps) {
+      const rem = targetSteps - emitted;
+      const maxChunk = fastExit ? 4 : (CHUNK_S - (st.pos & (CHUNK_S - 1)));
+      const B = Math.min(4, rem, maxChunk);
+      const inToks = [curTok, drafts[0], drafts[1], drafts[2]].slice(0, B);
+      const res = forwardStepBatch(W, st, inToks, genObj, fastExit, timings);
+      let nAcc = 1;
+      while (nAcc < B && res.outToks[nAcc - 1] === inToks[nAcc]) nAcc++;
+      res.commitOrRollback(nAcc);
+      for (let i = 0; i < nAcc; i++) { outToks.push(res.outToks[i]); outLogits.push(res.outLogits[i]); }
+      emitted += nAcc; rounds++;
+      curTok = res.outToks[nAcc - 1];
+      if (emitted < targetSteps) {
+        drafts = draftMtp3(W, genObj, B4_HN + (nAcc - 1) * 8192, B4_HC + (nAcc - 1) * 8192, timings);
+      }
+    }
+    return { outToks, outLogits, emitted, rounds };
+  }
+
+  async function runSpecVerify(W, promptIds, nSteps = 64) {
+    const workers = W > 1 ? await spawnPool(W) : [];
+    try {
+      const genObj = { g: Atomics.load(ctrl, 0) };
+      let okAll = true;
+      for (const [modeName, fastExit] of [['FULL', false], ['STAGE3A_FAST', true]]) {
+        const stAr = resetState();
+        let lt = 1;
+        for (const p of promptIds) lt = forwardStep(W, stAr, p, genObj, null, false, fastExit).bestT;
+        const arToks = [], arLogits = [];
+        for (let s = 0; s < nSteps; s++) {
+          const r = forwardStep(W, stAr, lt, genObj, null, false, fastExit);
+          arToks.push(r.bestT); arLogits.push(r.bestL); lt = r.bestT;
+        }
+        const sp = runSpeculative(W, genObj, promptIds, nSteps, fastExit, null);
+        let mism = 0;
+        for (let s = 0; s < nSteps; s++) {
+          if (sp.outToks[s] !== arToks[s] || sp.outLogits[s] !== arLogits[s]) {
+            if (mism < 3) console.log(`  [SPEC_EQ_AR ${modeName} MISMATCH s=${s}] got=(${sp.outToks[s]},${sp.outLogits[s]}) exp=(${arToks[s]},${arLogits[s]})`);
+            mism++;
+          }
+        }
+        console.log(`[SPEC_EQ_AR ${modeName.padEnd(12)} W=${String(W).padStart(2)}] exact=${mism === 0} mismatches=${mism}/${nSteps} avg_acc=${(sp.emitted / sp.rounds).toFixed(3)} (${sp.emitted}/${sp.rounds})`);
+        if (mism !== 0) okAll = false;
+      }
+      return okAll;
+    } finally { if (workers.length) await closePool(workers); }
+  }
+
+  async function runParity(W, golden, label) {
   const workers = W > 1 ? await spawnPool(W) : [];
   try {
     const genObj = { g: Atomics.load(ctrl, 0) };
@@ -1655,9 +2693,15 @@ async function runParity(W, golden, label) {
 }
 
 let allOk = true;
+let benchPrompt = [1, 15, 220, 42, 77, 130, 512, 99];
 if (args.parity) {
   const golden = JSON.parse(fs.readFileSync(args.parity, 'utf8'));
+  benchPrompt = golden.prompt_ids;
   for (const W of args.workers) if (!(await runParity(W, golden, 'WASM'))) allOk = false;
+  if (args.spec) {
+    console.log(`\n--- MTP-4 SPECULATIVE === GREEDY AR BIT-EXACTNESS (64 tokens) ---`);
+    for (const W of args.workers) if (!(await runSpecVerify(W, golden.prompt_ids, 64))) allOk = false;
+  }
   if (args.selfTest) {
     console.log(`\n--- PLANTED-DEFECT SELF-TEST ---`);
     const wTest = Math.min(4, args.workers[args.workers.length - 1]);
@@ -1681,13 +2725,14 @@ if (args.steps > 0) {
   const dramFull = dramUp + dramLo + dramRo + dramEmb, dramFast = dramRo + dramEmb;
   console.log(`\n--- SINGLE-STREAM INTRA-TOKEN CPU-ONLY BENCHMARK (steps=${args.steps}, warmup=${args.warmup}) ---`);
   console.log(`EXACT_DRAM_FULL_B=${dramFull} (${(dramFull / 1024).toFixed(2)} KiB/tok <= 128.00 KiB) | EXACT_DRAM_STAGE3A_FAST_B=${dramFast} (${(dramFast / 1024).toFixed(2)} KiB/tok)`);
+  console.log(`B4_MEM_USED=${B4_END - OFF_B4} B (${((B4_END - OFF_B4) / 1024).toFixed(1)} KiB < 2048 KiB)`);
   for (const W of args.workers) {
     const workers = W > 1 ? await spawnPool(W) : [];
     try {
       const genObj = { g: Atomics.load(ctrl, 0) };
       let barUs = 0;
       if (W > 1) { const tb0 = performance.now(); for (let i = 0; i < 1000; i++) runCmd(W, genObj, CMD_BAR, []); barUs = performance.now() - tb0; }
-      // FULL 5-block canonical
+      // FULL 5-block canonical (gamma=1)
       const stF = resetState(); let lt = 1;
       for (let i = 0; i < args.warmup; i++) lt = forwardStep(W, stF, lt, genObj, null, false, false).bestT;
       const tmF = { emb: 0, bot: 0, top0: 0, moeLo: 0, top1: 0, ro: 0, up: 0 };
@@ -1695,13 +2740,13 @@ if (args.steps > 0) {
       for (let i = 0; i < args.steps; i++) lt = forwardStep(W, stF, lt, genObj, tmF, false, false).bestT;
       const usF = ((performance.now() - tF0) * 1000) / args.steps;
       console.log(
-        `TG1B_FULL          W=${String(W).padStart(2)} tok_s=${(1e6 / usF).toFixed(1).padStart(7)} us_tok=${usF.toFixed(1).padStart(6)} bar_us=${barUs.toFixed(2)} | ` +
+        `TG1C_FULL_G1           W=${String(W).padStart(2)} tok_s=${(1e6 / usF).toFixed(1).padStart(7)} us_tok=${usF.toFixed(1).padStart(6)} bar_us=${barUs.toFixed(2)} | ` +
         `emb=${((tmF.emb * 1000) / args.steps).toFixed(1)} bot=${((tmF.bot * 1000) / args.steps).toFixed(1)} ` +
         `top0=${((tmF.top0 * 1000) / args.steps).toFixed(1)} moeLo=${((tmF.moeLo * 1000) / args.steps).toFixed(1)} ` +
         `top1=${((tmF.top1 * 1000) / args.steps).toFixed(1)} up_s16=${((tmF.up * 1000) / args.steps).toFixed(1)} ` +
         `ro=${((tmF.ro * 1000) / args.steps).toFixed(1)} fp_opcodes=${fpCount}`
       );
-      // STAGE 3A FAST-EXIT (1-block bot + readout)
+      // STAGE 3A FAST-EXIT (gamma=1)
       const stS = resetState(); lt = 1;
       for (let i = 0; i < args.warmup; i++) lt = forwardStep(W, stS, lt, genObj, null, false, true).bestT;
       const tmS = { emb: 0, bot: 0, top0: 0, moeLo: 0, top1: 0, ro: 0, up: 0 };
@@ -1710,10 +2755,42 @@ if (args.steps > 0) {
       const usS = ((performance.now() - tS0) * 1000) / args.steps;
       const us80 = 0.8 * usS + 0.2 * usF;
       console.log(
-        `TG1B_STAGE3A_FAST  W=${String(W).padStart(2)} tok_s=${(1e6 / usS).toFixed(1).padStart(7)} us_tok=${usS.toFixed(1).padStart(6)} bar_us=${barUs.toFixed(2)} | ` +
+        `TG1C_STAGE3A_G1        W=${String(W).padStart(2)} tok_s=${(1e6 / usS).toFixed(1).padStart(7)} us_tok=${usS.toFixed(1).padStart(6)} bar_us=${barUs.toFixed(2)} | ` +
         `emb=${((tmS.emb * 1000) / args.steps).toFixed(1)} bot=${((tmS.bot * 1000) / args.steps).toFixed(1)} ` +
         `ro=${((tmS.ro * 1000) / args.steps).toFixed(1)} | EST_80_20_FROM_MEASURED=${(1e6 / us80).toFixed(1)} tok/s (${us80.toFixed(1)} us)`
       );
+      if (args.spec) {
+        // MTP-4 speculative FULL (honest measured avg_acc on benchPrompt)
+        const tmSpF = { draft: 0, verify: 0, rollback: 0 };
+        const tSpF0 = performance.now();
+        const spF = runSpeculative(W, genObj, benchPrompt, args.steps, false, tmSpF);
+        const usSpF = ((performance.now() - tSpF0) * 1000) / spF.emitted;
+        console.log(
+          `TG1C_FULL_MTP4         W=${String(W).padStart(2)} tok_s=${(1e6 / usSpF).toFixed(1).padStart(7)} us_tok=${usSpF.toFixed(1).padStart(6)} avg_acc=${(spF.emitted / spF.rounds).toFixed(3)} (${spF.emitted}/${spF.rounds}) | ` +
+          `draft_rnd=${((tmSpF.draft * 1000) / spF.rounds).toFixed(1)} verify_rnd=${((tmSpF.verify * 1000) / spF.rounds).toFixed(1)} rb_rnd=${((tmSpF.rollback * 1000) / spF.rounds).toFixed(1)}`
+        );
+        // MTP-4 speculative STAGE3A_FAST (honest measured avg_acc on benchPrompt)
+        const tmSpS = { draft: 0, verify: 0, rollback: 0 };
+        const tSpS0 = performance.now();
+        const spS = runSpeculative(W, genObj, benchPrompt, args.steps, true, tmSpS);
+        const usSpS = ((performance.now() - tSpS0) * 1000) / spS.emitted;
+        console.log(
+          `TG1C_STAGE3A_MTP4      W=${String(W).padStart(2)} tok_s=${(1e6 / usSpS).toFixed(1).padStart(7)} us_tok=${usSpS.toFixed(1).padStart(6)} avg_acc=${(spS.emitted / spS.rounds).toFixed(3)} (${spS.emitted}/${spS.rounds}) | ` +
+          `draft_rnd=${((tmSpS.draft * 1000) / spS.rounds).toFixed(1)} verify_rnd=${((tmSpS.verify * 1000) / spS.rounds).toFixed(1)} rb_rnd=${((tmSpS.rollback * 1000) / spS.rounds).toFixed(1)}`
+        );
+        // Pure batch-4 verify latency (VERIFY_CEILING_ACC4, explicitly labeled!)
+        const stV = resetState();
+        const b4Toks = [1, 15, 220, 42];
+        const vRounds = Math.max(8, Math.floor(args.steps / 4));
+        for (let i = 0; i < 4; i++) { const rv = forwardStepBatch(W, stV, b4Toks, genObj, true, null); rv.commitOrRollback(4); }
+        const tmV = { draft: 0, verify: 0, rollback: 0 };
+        const tV0 = performance.now();
+        for (let i = 0; i < vRounds; i++) { const rv = forwardStepBatch(W, stV, b4Toks, genObj, true, tmV); rv.commitOrRollback(4); }
+        const usV = ((performance.now() - tV0) * 1000) / vRounds;
+        console.log(
+          `TG1C_STAGE3A_B4_VERIFY W=${String(W).padStart(2)} VERIFY_CEILING_ACC4=${((4 * 1e6) / usV).toFixed(1).padStart(7)} tok/s verify_4tok_us=${usV.toFixed(1).padStart(6)} (4 tok/round, excludes draft)`
+        );
+      }
     } finally { if (workers.length) await closePool(workers); }
   }
 }

@@ -1,0 +1,48 @@
+=== TG1-B v2 ALL-CORE PURE-INTEGER WASM SIMD128 ENGINE (ZERO JS BIGINT) ===
+host=Caseys-MacBook-Pro.local arch=arm64 cpus=8 model=Apple M1
+loadavg=1.92,2.23,2.42
+file=/Users/casey.allard/.gemini/antigravity/brain/083be5c1-86e5-4aad-9655-3b2a37ea6e8e/scratch/t7_wasm/t7_tiled_int5.uorlh2 bytes=78405520 (74.77 MiB) act_planes=4 rms_mult=5
+wasm_bytes=16687 valid=true fp_opcodes=0 mem_pages=1277
+TABLE_CHECKSUMS_OK 2i=0x036333726ab24309 cl06=0xb51522f411ed931d sig=0xe3a00017e4677529
+[PARITY WASM W= 1] exact=true mismatches=0/32
+[PARITY WASM W= 2] exact=true mismatches=0/32
+[PARITY WASM W= 4] exact=true mismatches=0/32
+
+--- MTP-4 SPECULATIVE === GREEDY AR BIT-EXACTNESS (64 tokens) ---
+[SPEC_EQ_AR FULL         W= 1] exact=true mismatches=0/64 avg_acc=1.524 (64/42)
+[SPEC_EQ_AR STAGE3A_FAST W= 1] exact=true mismatches=0/64 avg_acc=1.306 (64/49)
+[SPEC_EQ_AR FULL         W= 2] exact=true mismatches=0/64 avg_acc=1.524 (64/42)
+[SPEC_EQ_AR STAGE3A_FAST W= 2] exact=true mismatches=0/64 avg_acc=1.306 (64/49)
+[SPEC_EQ_AR FULL         W= 4] exact=true mismatches=0/64 avg_acc=1.524 (64/42)
+[SPEC_EQ_AR STAGE3A_FAST W= 4] exact=true mismatches=0/64 avg_acc=1.306 (64/49)
+
+--- PLANTED-DEFECT SELF-TEST ---
+  [DEFECT_A_1P_BITFLIP MISMATCH s=0] got=(15,65446,0xb23814966bce6e81) exp=(15,64764,0x1d2af6e10c0ef484)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=1] got=(15,64193,0x4fbdfebdf57e4a88) exp=(15,63677,0x408115e407bf20bb)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=2] got=(15,63641,0x6040877af976f07b) exp=(15,63189,0xfafeeef9406e438d)
+[PARITY DEFECT_A_1P_BITFLIP W= 4] exact=false mismatches=32/32
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=0] got=(8,62518,0xc96a18101de92cae) exp=(15,64764,0x1d2af6e10c0ef484)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=1] got=(220,54019,0x6585b5f0a0cacd35) exp=(15,63677,0x408115e407bf20bb)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=2] got=(21,57607,0x18faef1d27c3fc28) exp=(15,63189,0xfafeeef9406e438d)
+[PARITY DEFECT_B_CEFF_PERTURB W= 4] exact=false mismatches=32/32
+[SELFTEST] caught_A=true caught_B=true => PASS
+
+--- SINGLE-STREAM INTRA-TOKEN CPU-ONLY BENCHMARK (steps=256, warmup=32) ---
+EXACT_DRAM_FULL_B=116375 (113.65 KiB/tok <= 128.00 KiB) | EXACT_DRAM_STAGE3A_FAST_B=34050 (33.25 KiB/tok)
+B4_MEM_USED=1555648 B (1519.2 KiB < 2048 KiB)
+TG1C_FULL_G1           W= 1 tok_s=  413.2 us_tok=2420.2 bar_us=0.00 | emb=3.1 bot=509.6 top0=499.0 moeLo=356.4 top1=502.3 up_s16=230.3 ro=316.4 fp_opcodes=0
+TG1C_STAGE3A_G1        W= 1 tok_s= 1254.5 us_tok= 797.2 bar_us=0.00 | emb=3.0 bot=488.6 ro=304.6 | EST_80_20_FROM_MEASURED=891.5 tok/s (1121.8 us)
+TG1C_FULL_MTP4         W= 1 tok_s=  228.6 us_tok=4374.6 avg_acc=2.151 (256/119) | draft_rnd=1174.4 verify_rnd=7586.5 rb_rnd=498.6
+TG1C_STAGE3A_MTP4      W= 1 tok_s=  497.5 us_tok=2010.1 avg_acc=2.207 (256/116) | draft_rnd=1163.7 verify_rnd=3206.3 rb_rnd=4.7
+TG1C_STAGE3A_B4_VERIFY W= 1 VERIFY_CEILING_ACC4= 1233.1 tok/s verify_4tok_us=3243.8 (4 tok/round, excludes draft)
+TG1C_FULL_G1           W= 2 tok_s=  708.7 us_tok=1411.0 bar_us=0.26 | emb=3.2 bot=291.4 top0=285.0 moeLo=197.5 top1=293.5 up_s16=128.1 ro=211.3 fp_opcodes=0
+TG1C_STAGE3A_G1        W= 2 tok_s= 2083.9 us_tok= 479.9 bar_us=0.26 | emb=3.0 bot=281.2 ro=195.1 | EST_80_20_FROM_MEASURED=1501.3 tok/s (666.1 us)
+TG1C_FULL_MTP4         W= 2 tok_s=  385.9 us_tok=2591.3 avg_acc=2.151 (256/119) | draft_rnd=748.2 verify_rnd=4440.6 rb_rnd=292.6
+TG1C_STAGE3A_MTP4      W= 2 tok_s=  724.3 us_tok=1380.6 avg_acc=2.207 (256/116) | draft_rnd=930.6 verify_rnd=2072.4 rb_rnd=3.7
+TG1C_STAGE3A_B4_VERIFY W= 2 VERIFY_CEILING_ACC4= 2082.2 tok/s verify_4tok_us=1921.0 (4 tok/round, excludes draft)
+TG1C_FULL_G1           W= 4 tok_s= 1124.9 us_tok= 888.9 bar_us=0.25 | emb=3.3 bot=181.0 top0=179.2 moeLo=113.4 top1=182.2 up_s16=86.5 ro=142.5 fp_opcodes=0
+TG1C_STAGE3A_G1        W= 4 tok_s= 3165.5 us_tok= 315.9 bar_us=0.25 | emb=3.1 bot=177.7 ro=134.8 | EST_80_20_FROM_MEASURED=2322.8 tok/s (430.5 us)
+TG1C_FULL_MTP4         W= 4 tok_s=  595.5 us_tok=1679.4 avg_acc=2.151 (256/119) | draft_rnd=531.3 verify_rnd=2806.5 rb_rnd=218.5
+TG1C_STAGE3A_MTP4      W= 4 tok_s= 1230.1 us_tok= 812.9 avg_acc=2.207 (256/116) | draft_rnd=506.1 verify_rnd=1241.9 rb_rnd=3.6
+TG1C_STAGE3A_B4_VERIFY W= 4 VERIFY_CEILING_ACC4= 3188.0 tok/s verify_4tok_us=1254.7 (4 tok/round, excludes draft)
+END_LOADAVG=1.92,2.22,2.41

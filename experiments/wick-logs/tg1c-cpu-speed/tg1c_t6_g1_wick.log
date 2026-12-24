@@ -1,0 +1,32 @@
+=== TG1-B v2 ALL-CORE PURE-INTEGER WASM SIMD128 ENGINE (ZERO JS BIGINT) ===
+host=wick arch=x64 cpus=32 model=AMD Ryzen 9 9950X 16-Core Processor
+loadavg=2.59,1.56,3.36
+file=/mnt/nvme2tb/claude/uor-native/runs/t6-s3-scale/t6_250m_tiled_int5.uorlh2 bytes=78405520 (74.77 MiB) act_planes=4 rms_mult=5
+wasm_bytes=16687 valid=true fp_opcodes=0 mem_pages=1277
+TABLE_CHECKSUMS_OK 2i=0x036333726ab24309 cl06=0xb51522f411ed931d sig=0xe3a00017e4677529
+[PARITY WASM W= 1] exact=true mismatches=0/32
+[PARITY WASM W= 4] exact=true mismatches=0/32
+[PARITY WASM W= 8] exact=true mismatches=0/32
+[PARITY WASM W=10] exact=true mismatches=0/32
+[PARITY WASM W=12] exact=true mismatches=0/32
+[PARITY WASM W=14] exact=true mismatches=0/32
+[PARITY WASM W=16] exact=true mismatches=0/32
+
+--- SINGLE-STREAM INTRA-TOKEN CPU-ONLY BENCHMARK (steps=256, warmup=32) ---
+EXACT_DRAM_FULL_B=116375 (113.65 KiB/tok <= 128.00 KiB) | EXACT_DRAM_STAGE3A_FAST_B=34050 (33.25 KiB/tok)
+B4_MEM_USED=1555648 B (1519.2 KiB < 2048 KiB)
+TG1C_FULL_G1           W= 1 tok_s=  384.3 us_tok=2602.1 bar_us=0.00 | emb=2.4 bot=595.0 top0=573.2 moeLo=280.8 top1=576.7 up_s16=231.9 ro=340.4 fp_opcodes=0
+TG1C_STAGE3A_G1        W= 1 tok_s= 1104.0 us_tok= 905.8 bar_us=0.00 | emb=2.4 bot=572.9 ro=329.9 | EST_80_20_FROM_MEASURED=803.2 tok/s (1245.0 us)
+TG1C_FULL_G1           W= 4 tok_s= 1076.3 us_tok= 929.1 bar_us=1.14 | emb=2.6 bot=205.1 top0=204.8 moeLo=90.2 top1=202.5 up_s16=86.8 ro=136.3 fp_opcodes=0
+TG1C_STAGE3A_G1        W= 4 tok_s= 3242.4 us_tok= 308.4 bar_us=1.14 | emb=2.5 bot=187.3 ro=118.3 | EST_80_20_FROM_MEASURED=2311.9 tok/s (432.5 us)
+TG1C_FULL_G1           W= 8 tok_s= 1654.9 us_tok= 604.3 bar_us=0.67 | emb=2.6 bot=128.1 top0=134.9 moeLo=59.9 top1=129.5 up_s16=53.8 ro=95.2 fp_opcodes=0
+TG1C_STAGE3A_G1        W= 8 tok_s= 4845.5 us_tok= 206.4 bar_us=0.67 | emb=2.7 bot=118.2 ro=85.2 | EST_80_20_FROM_MEASURED=3497.1 tok/s (286.0 us)
+TG1C_FULL_G1           W=10 tok_s= 1728.3 us_tok= 578.6 bar_us=0.88 | emb=2.7 bot=123.3 top0=122.7 moeLo=60.7 top1=125.8 up_s16=53.8 ro=89.2 fp_opcodes=0
+TG1C_STAGE3A_G1        W=10 tok_s= 5107.0 us_tok= 195.8 bar_us=0.88 | emb=2.7 bot=112.0 ro=80.8 | EST_80_20_FROM_MEASURED=3671.5 tok/s (272.4 us)
+TG1C_FULL_G1           W=12 tok_s= 1759.5 us_tok= 568.4 bar_us=1.01 | emb=2.7 bot=118.1 top0=126.2 moeLo=61.3 top1=121.3 up_s16=50.3 ro=87.9 fp_opcodes=0
+TG1C_STAGE3A_G1        W=12 tok_s= 5206.9 us_tok= 192.1 bar_us=1.01 | emb=2.8 bot=110.6 ro=78.3 | EST_80_20_FROM_MEASURED=3740.9 tok/s (267.3 us)
+TG1C_FULL_G1           W=14 tok_s= 1752.5 us_tok= 570.6 bar_us=1.29 | emb=2.8 bot=126.7 top0=118.0 moeLo=58.6 top1=118.5 up_s16=55.2 ro=90.4 fp_opcodes=0
+TG1C_STAGE3A_G1        W=14 tok_s= 5268.2 us_tok= 189.8 bar_us=1.29 | emb=2.9 bot=108.8 ro=77.8 | EST_80_20_FROM_MEASURED=3759.7 tok/s (266.0 us)
+TG1C_FULL_G1           W=16 tok_s= 1619.5 us_tok= 617.5 bar_us=3.16 | emb=2.4 bot=128.7 top0=141.3 moeLo=56.8 top1=138.2 up_s16=52.9 ro=96.7 fp_opcodes=0
+TG1C_STAGE3A_G1        W=16 tok_s= 4995.9 us_tok= 200.2 bar_us=3.16 | emb=2.6 bot=114.8 ro=82.5 | EST_80_20_FROM_MEASURED=3525.8 tok/s (283.6 us)
+END_LOADAVG=2.78,1.62,3.37

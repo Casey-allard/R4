@@ -1,0 +1,5 @@
+4ec9c24e879be77b42b0eaad1711abc8952b00831127ea7cc0158d35456eda18  /mnt/nvme2tb/claude/uor-native/runs/t7-codechat/tg1b_wasm_multicore.mjs
+db3cbba40d84e68fa42c7edc021dbee70da11fb84d9da8c291c7b31b21611432  /mnt/nvme2tb/claude/uor-native/runs/t7-codechat/t7_tiled_int5.uorlh2
+7406d181c3e4c968c93c77522d60d32d99edbad467cbfe45e834b942ef223e51  /mnt/nvme2tb/claude/uor-native/runs/t7-codechat/t7_golden_int5.json
+101f259f04553541799fe6e70589f92a6d4fc07571ee5c7e28d11a4090842bbe  /mnt/nvme2tb/claude/uor-native/runs/t6-s3-scale/t6_250m_tiled_int5.uorlh2
+b22cddf7745bfa22acf3f19e6a4b6590933ee4047229e920b2495c669e2d1d3c  /mnt/nvme2tb/claude/uor-native/runs/t6-s3-scale/t6_250m_golden_int5.json
