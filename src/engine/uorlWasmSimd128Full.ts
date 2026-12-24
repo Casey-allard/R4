@@ -289,7 +289,7 @@ function buildTile4CbScaled(cbI8: Int8Array, kTiles: number): Int8Array {
 // 2. UNIFIED FULL-MODEL WASM SIMD128 MODULE BUILDER
 // ============================================================================
 
-function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
+export function buildFullUorlSimd128Wasm(sharedMaxPages?: number): Uint8Array<ArrayBuffer> {
   const encStr = (s: string) => [s.length, ...Array.from(s).map((c) => c.charCodeAt(0))];
   const I32 = 0x7f;
   const I64 = 0x7e;
@@ -501,8 +501,9 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ...encStr('env'),
     ...encStr('memory'),
     0x02,
-    0x00,
-    ...uleb(1),
+    ...(sharedMaxPages !== undefined
+      ? [0x03, ...uleb(1), ...uleb(sharedMaxPages)]
+      : [0x00, ...uleb(1)]),
   ]);
 
   const funcSection = wasmSection(3, [
@@ -511,7 +512,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   ]);
 
   const exportSection = wasmSection(7, [
-    13,
+    21,
     ...encStr('forward_step_full'),
     0x00,
     FN_FORWARD_STEP,
@@ -551,6 +552,30 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ...encStr('speculative_decode_exact_wasm'),
     0x00,
     FN_SPECULATIVE_DECODE,
+    ...encStr('rmsnorm_wasm'),
+    0x00,
+    FN_RMSNORM,
+    ...encStr('encode_int4_wasm'),
+    0x00,
+    FN_ENCODE_INT4,
+    ...encStr('encode_uint4_wasm'),
+    0x00,
+    FN_ENCODE_UINT4,
+    ...encStr('hopf_step_wasm'),
+    0x00,
+    FN_HOPF_STEP,
+    ...encStr('matvec_int4_wasm'),
+    0x00,
+    FN_MATVEC_INT4,
+    ...encStr('matvec_uint4_accum_wasm'),
+    0x00,
+    FN_MATVEC_UINT4_ACCUM,
+    ...encStr('csr_argmax_vocab_wasm'),
+    0x00,
+    FN_CSR_ARGMAX_VOCAB,
+    ...encStr('stage3a_gate_score_wasm'),
+    0x00,
+    FN_STAGE3A_GATE_SCORE,
   ]);
 
   const wrapBody = (code: number[]) => [...uleb(code.length), ...code];
@@ -4190,6 +4215,12 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
         0x0b,
       0x0b,
 
+      // Optional early return after routing (used by intra-token multi-core dispatcher: md[72] @ byte 288)
+      ...localGet(0), ...i32Load(288),
+      0x04, 0x40,
+        0x0f,
+      0x0b,
+
       // 6. Active-6 experts: base (i1) + 2I-rotated delta (120 + i2)
       ...i32Const(0), ...localSet(L_k),
       0x02, 0x40,
@@ -6641,6 +6672,14 @@ interface FullUorlWasmExports {
     statsPtr: number,
     preferBatch4: number
   ): number;
+  rmsnorm_wasm(xPtr: number, outPtr: number, n: number): void;
+  encode_int4_wasm(actPtr: number, len: number, posPtr: number, negPtr: number, actI16Ptr: number, bytesPerRow: number): void;
+  encode_uint4_wasm(actPtr: number, len: number, posPtr: number, bytesPerRow: number): void;
+  hopf_step_wasm(modelDescPtr: number, blkDescPtr: number, stateDescPtr: number, blockIdx: number): void;
+  matvec_int4_wasm(posPtr: number, negPtr: number, scalePtr: number, biasPtr: number, actPosPtr: number, actNegPtr: number, outPtr: number, rows: number, bytesPerRow: number, shift: number, mode: number): void;
+  matvec_uint4_accum_wasm(posPtr: number, negPtr: number, scalePtr: number, actPosPtr: number, outPtr: number, rows: number, bytesPerRow: number, shift: number, wQ15: number): void;
+  csr_argmax_vocab_wasm(modelDescPtr: number, stateDescPtr: number, vPos: number, vNeg: number, vScale: number, vBias: number, roPos: number, roNeg: number, vocab: number, roBytes: number, penaltyPtr: number): number;
+  stage3a_gate_score_wasm(carrierPtr: number, wPtr: number, bQ8: number, d: number): number;
 }
 
 const HEAD_DECAY_Q8_V6 = [128, 176, 208, 224, 236, 244, 250, 254];
@@ -6700,13 +6739,16 @@ export class WasmSimd128FullUorlEngine {
   private readonly decodeOutView: Int32Array;
   private readonly specStatsPtr: number;
   private readonly specStatsView: Int32Array;
+  readonly sharedArenaPtr: number;
+  readonly sharedArenaBytes: number;
+  readonly sharedMaxPages: number;
   readonly speculativeBatch4Active: boolean;
   private static readonly DECODE_OUT_CAP = 1024;
   private static readonly MAX_BATCH4_ARENA_BYTES = 64 * 1024 * 1024;
 
   private activeState: WasmRuntimeStateLike | null = null;
 
-  constructor(model: WasmFullModelLike) {
+  constructor(model: WasmFullModelLike, opts?: { sharedMemory?: boolean; extraBytes?: number }) {
     const h = model.header;
     const isV10 = h.version === UORL_V10_VERSION;
     if (h.version !== 8 && !isV10) {
@@ -7022,13 +7064,27 @@ export class WasmSimd128FullUorlEngine {
       }
     }
 
-    const totalBytes = align4096(cursor);
+    const extraBytes = opts?.extraBytes ? align4096(opts.extraBytes) : 0;
+    const baseBytes = align4096(cursor);
+    const totalBytes = baseBytes + extraBytes;
     const pages = Math.max(1, Math.ceil(totalBytes / 65536));
-    this.memory = new WebAssembly.Memory({ initial: pages });
-    const inst = new WebAssembly.Instance(getCompiledFullWasmModule(), {
-      env: { memory: this.memory },
-    });
-    this.exports = inst.exports as unknown as FullUorlWasmExports;
+    this.sharedArenaPtr = baseBytes;
+    this.sharedArenaBytes = extraBytes;
+    this.sharedMaxPages = pages;
+    if (opts?.sharedMemory) {
+      this.memory = new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true });
+      const sharedMod = new WebAssembly.Module(buildFullUorlSimd128Wasm(pages));
+      const inst = new WebAssembly.Instance(sharedMod, {
+        env: { memory: this.memory },
+      });
+      this.exports = inst.exports as unknown as FullUorlWasmExports;
+    } else {
+      this.memory = new WebAssembly.Memory({ initial: pages });
+      const inst = new WebAssembly.Instance(getCompiledFullWasmModule(), {
+        env: { memory: this.memory },
+      });
+      this.exports = inst.exports as unknown as FullUorlWasmExports;
+    }
 
     // Pass 2: place tensors directly into WASM memory and rebind model TypedArrays
     const buf = this.memory.buffer;
@@ -7058,7 +7114,7 @@ export class WasmSimd128FullUorlEngine {
       return [p.ptr, n.ptr, s.ptr];
     };
 
-    this.modelDescPtr = alloc(288, 16);
+    this.modelDescPtr = alloc(304, 16);
     this.stateDescPtr = alloc(256, 16);
     const headDecaysPtr = alloc(64, 16);
     for (let i = 0; i < 8; i++) {
@@ -7653,7 +7709,7 @@ export class WasmSimd128FullUorlEngine {
     }
   }
 
-  private saveStateOut(state: WasmRuntimeStateLike): void {
+  saveStateOut(state: WasmRuntimeStateLike): void {
     const nb = this.numBlocks;
     const chLen = 3 * this.dModel;
     const hmLen = this.dModel * this.shModes;
@@ -7699,7 +7755,7 @@ export class WasmSimd128FullUorlEngine {
     this.syncTelemetryOut(state);
   }
 
-  private loadStateIn(state: WasmRuntimeStateLike): void {
+  loadStateIn(state: WasmRuntimeStateLike): void {
     const nb = this.numBlocks;
     const chLen = 3 * this.dModel;
     const hmLen = this.dModel * this.shModes;
@@ -7794,7 +7850,7 @@ export class WasmSimd128FullUorlEngine {
     }
   }
 
-  private ensureBound(state: WasmRuntimeStateLike): void {
+  ensureBound(state: WasmRuntimeStateLike): void {
     if (this.activeState === state) return;
     if (this.activeState !== null) {
       this.saveStateOut(this.activeState);

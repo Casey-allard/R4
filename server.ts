@@ -53,8 +53,10 @@ async function startServer() {
   // CRITICAL: Reverse proxy terminates TLS and forwards X-Forwarded-Proto: https.
   app.set('trust proxy', 1);
   app.use((_req, res, next) => {
-    // Allow OAuth popups to keep window.opener and prevent cross-origin iframe COOP/COEP console errors.
-    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    // Enable Cross-Origin Isolation so browsers grant SharedArrayBuffer for all-core WASM SIMD128.
+    // `credentialless` matches public/coi-serviceworker.js and keeps third-party HuggingFace fetches working.
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');
     next();
   });
   app.use(express.json({ limit: '2mb' }));
