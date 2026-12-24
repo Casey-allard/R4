@@ -72,6 +72,9 @@ pub struct ActBitPlanes64 {
     pub max_abs: i64, // exact integer max |x_fwht| in Q16 units
     pub pos: Vec<[u64; 7]>,
     pub neg: Vec<[u64; 7]>,
+    /// Pre-interleaved 256-bit (`4 × u64`) activation planes `[g][b]` for zero-pack WASM SIMD128.
+    pub pos_g256: Vec<[[u64; 4]; 7]>,
+    pub neg_g256: Vec<[[u64; 4]; 7]>,
     pub q_i8: Vec<i8>, // exact same quantized values in [-127, +127] for E8 / UOR-ADDR kernels
 }
 
@@ -121,11 +124,28 @@ impl ActBitPlanes64 {
                 }
             }
         }
+        let mut pos_g256 = Vec::new();
+        let mut neg_g256 = Vec::new();
+        if k % 256 == 0 {
+            let n_g = k / 256;
+            pos_g256.resize(n_g, [[0u64; 4]; 7]);
+            neg_g256.resize(n_g, [[0u64; 4]; 7]);
+            for g in 0..n_g {
+                for b in 0..7 {
+                    for c4 in 0..4 {
+                        pos_g256[g][b][c4] = pos[g * 4 + c4][b];
+                        neg_g256[g][b][c4] = neg[g * 4 + c4][b];
+                    }
+                }
+            }
+        }
         Self {
             k,
             max_abs,
             pos,
             neg,
+            pos_g256,
+            neg_g256,
             q_i8,
         }
     }
@@ -344,30 +364,104 @@ pub fn dot_int4_bp_g256_row(act: &ActBitPlanes64, row_bytes: &[u8]) -> i32 {
         if sq.mant == 0 {
             continue;
         }
-        let mut g_dot: i64 = 0;
-        for c4 in 0..4 {
-            let lane = g * 4 + c4;
-            let w_sign = u64::from_le_bytes(row_bytes[off + c4 * 8..off + c4 * 8 + 8].try_into().unwrap());
-            let w_b0 = u64::from_le_bytes(row_bytes[off + 32 + c4 * 8..off + 32 + c4 * 8 + 8].try_into().unwrap());
-            let w_b1 = u64::from_le_bytes(row_bytes[off + 64 + c4 * 8..off + 64 + c4 * 8 + 8].try_into().unwrap());
-            let w_b2 = u64::from_le_bytes(row_bytes[off + 96 + c4 * 8..off + 96 + c4 * 8 + 8].try_into().unwrap());
-            let xp = &act.pos[lane];
-            let xn = &act.neg[lane];
-            let w_planes = [w_b0, w_b1, w_b2];
-            for m in 0..3 {
-                let wm = w_planes[m];
-                let wp = (!w_sign) & wm;
-                let wn = w_sign & wm;
-                let mut m_dot: i64 = 0;
+        let g_dot: i64;
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            use core::arch::wasm32::*;
+            let mut g_acc16 = i16x8_splat(0);
+            unsafe {
+                let ptr = row_bytes.as_ptr().add(off);
+                let ws0 = core::ptr::read_unaligned(ptr as *const v128);
+                let ws1 = core::ptr::read_unaligned(ptr.add(16) as *const v128);
+                let wb0_0 = core::ptr::read_unaligned(ptr.add(32) as *const v128);
+                let wb0_1 = core::ptr::read_unaligned(ptr.add(48) as *const v128);
+                let wb1_0 = core::ptr::read_unaligned(ptr.add(64) as *const v128);
+                let wb1_1 = core::ptr::read_unaligned(ptr.add(80) as *const v128);
+                let wb2_0 = core::ptr::read_unaligned(ptr.add(96) as *const v128);
+                let wb2_1 = core::ptr::read_unaligned(ptr.add(112) as *const v128);
+                let pg = &act.pos_g256[g];
+                let ng = &act.neg_g256[g];
                 for b in 0..7 {
-                    let c = (xp[b] & wp).count_ones() as i64
-                        - (xp[b] & wn).count_ones() as i64
-                        - (xn[b] & wp).count_ones() as i64
-                        + (xn[b] & wn).count_ones() as i64;
-                    m_dot += c << b;
+                    let pp = pg[b].as_ptr() as *const v128;
+                    let np = ng[b].as_ptr() as *const v128;
+                    let xp0 = core::ptr::read_unaligned(pp);
+                    let xp1 = core::ptr::read_unaligned(pp.add(1));
+                    let xn0 = core::ptr::read_unaligned(np);
+                    let xn1 = core::ptr::read_unaligned(np.add(1));
+                    // v128_bitselect(a, b, mask) = (a & mask) | (b & !mask)
+                    let same0 = v128_bitselect(xn0, xp0, ws0);
+                    let opp0 = v128_bitselect(xp0, xn0, ws0);
+                    let same1 = v128_bitselect(xn1, xp1, ws1);
+                    let opp1 = v128_bitselect(xp1, xn1, ws1);
+                    let c0_s = i8x16_add(
+                        u8x16_popcnt(v128_and(same0, wb0_0)),
+                        u8x16_popcnt(v128_and(same1, wb0_1)),
+                    );
+                    let c1_s = i8x16_add(
+                        u8x16_popcnt(v128_and(same0, wb1_0)),
+                        u8x16_popcnt(v128_and(same1, wb1_1)),
+                    );
+                    let c2_s = i8x16_add(
+                        u8x16_popcnt(v128_and(same0, wb2_0)),
+                        u8x16_popcnt(v128_and(same1, wb2_1)),
+                    );
+                    let c0_o = i8x16_add(
+                        u8x16_popcnt(v128_and(opp0, wb0_0)),
+                        u8x16_popcnt(v128_and(opp1, wb0_1)),
+                    );
+                    let c1_o = i8x16_add(
+                        u8x16_popcnt(v128_and(opp0, wb1_0)),
+                        u8x16_popcnt(v128_and(opp1, wb1_1)),
+                    );
+                    let c2_o = i8x16_add(
+                        u8x16_popcnt(v128_and(opp0, wb2_0)),
+                        u8x16_popcnt(v128_and(opp1, wb2_1)),
+                    );
+                    // Each lane <= 16*(1+2+4) = 112 <= 255 (zero u8 overflow).
+                    let sum_pos = i8x16_add(i8x16_add(c0_s, i8x16_shl(c1_s, 1)), i8x16_shl(c2_s, 2));
+                    let sum_neg = i8x16_add(i8x16_add(c0_o, i8x16_shl(c1_o, 1)), i8x16_shl(c2_o, 2));
+                    // diff16 in [-224, +224]; total sum |g_acc16| <= 224*127 = 28,448 <= 32,767 (zero i16 overflow).
+                    let diff16 = i16x8_sub(
+                        i16x8_extadd_pairwise_u8x16(sum_pos),
+                        i16x8_extadd_pairwise_u8x16(sum_neg),
+                    );
+                    g_acc16 = i16x8_add(g_acc16, i16x8_shl(diff16, b as u32));
                 }
-                g_dot += m_dot << m;
             }
+            let w32 = i32x4_extadd_pairwise_i16x8(g_acc16);
+            g_dot = (i32x4_extract_lane::<0>(w32)
+                + i32x4_extract_lane::<1>(w32)
+                + i32x4_extract_lane::<2>(w32)
+                + i32x4_extract_lane::<3>(w32)) as i64;
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+        {
+            let mut acc_dot: i64 = 0;
+            for c4 in 0..4 {
+                let lane = g * 4 + c4;
+                let w_sign = u64::from_le_bytes(row_bytes[off + c4 * 8..off + c4 * 8 + 8].try_into().unwrap());
+                let w_b0 = u64::from_le_bytes(row_bytes[off + 32 + c4 * 8..off + 32 + c4 * 8 + 8].try_into().unwrap());
+                let w_b1 = u64::from_le_bytes(row_bytes[off + 64 + c4 * 8..off + 64 + c4 * 8 + 8].try_into().unwrap());
+                let w_b2 = u64::from_le_bytes(row_bytes[off + 96 + c4 * 8..off + 96 + c4 * 8 + 8].try_into().unwrap());
+                let xp = &act.pos[lane];
+                let xn = &act.neg[lane];
+                let w_planes = [w_b0, w_b1, w_b2];
+                for m in 0..3 {
+                    let wm = w_planes[m];
+                    let wp = (!w_sign) & wm;
+                    let wn = w_sign & wm;
+                    let mut m_dot: i64 = 0;
+                    for b in 0..7 {
+                        let c = (xp[b] & wp).count_ones() as i64
+                            - (xp[b] & wn).count_ones() as i64
+                            - (xn[b] & wp).count_ones() as i64
+                            + (xn[b] & wn).count_ones() as i64;
+                        m_dot += c << b;
+                    }
+                    acc_dot += m_dot << m;
+                }
+            }
+            g_dot = acc_dot;
         }
         let prod = (g_dot as i128) * (sq.mant as i128);
         let sh = sq.shift as i32 + 28;
@@ -439,14 +533,50 @@ pub fn dot_e8_240_g512_row(act: &ActBitPlanes64, row_bytes: &[u8], e8_tab: &[[i8
         if mant == 0 {
             continue;
         }
-        let mut g_dot: i64 = 0;
-        for b in 0..64 {
-            let code = row_bytes[off + b] as usize;
-            let cv = &e8_tab[code];
-            let xb = &act.q_i8[g * 512 + b * 8..g * 512 + b * 8 + 8];
-            for j in 0..8 {
-                g_dot += (xb[j] as i64) * (cv[j] as i64);
+        let g_dot: i64;
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            use core::arch::wasm32::*;
+            let mut acc = i32x4_splat(0);
+            unsafe {
+                let xbase = act.q_i8.as_ptr().add(g * 512);
+                let cptr = row_bytes.as_ptr().add(off);
+                let mut b = 0usize;
+                while b < 64 {
+                    let c0 = *cptr.add(b) as usize;
+                    let c1 = *cptr.add(b + 1) as usize;
+                    let w0 = core::ptr::read_unaligned(e8_tab[c0].as_ptr() as *const u64);
+                    let w1 = core::ptr::read_unaligned(e8_tab[c1].as_ptr() as *const u64);
+                    let cv16 = u64x2(w0, w1);
+                    let xv16 = core::ptr::read_unaligned(xbase.add(b * 8) as *const v128);
+                    acc = i32x4_add(
+                        acc,
+                        i32x4_dot_i16x8(i16x8_extend_low_i8x16(xv16), i16x8_extend_low_i8x16(cv16)),
+                    );
+                    acc = i32x4_add(
+                        acc,
+                        i32x4_dot_i16x8(i16x8_extend_high_i8x16(xv16), i16x8_extend_high_i8x16(cv16)),
+                    );
+                    b += 2;
+                }
             }
+            g_dot = (i32x4_extract_lane::<0>(acc)
+                + i32x4_extract_lane::<1>(acc)
+                + i32x4_extract_lane::<2>(acc)
+                + i32x4_extract_lane::<3>(acc)) as i64;
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+        {
+            let mut acc_dot: i64 = 0;
+            for b in 0..64 {
+                let code = row_bytes[off + b] as usize;
+                let cv = &e8_tab[code];
+                let xb = &act.q_i8[g * 512 + b * 8..g * 512 + b * 8 + 8];
+                for j in 0..8 {
+                    acc_dot += (xb[j] as i64) * (cv[j] as i64);
+                }
+            }
+            g_dot = acc_dot;
         }
         let prod = (g_dot as i128) * (mant as i128);
         let sh = shift + 28;
@@ -484,14 +614,50 @@ pub fn dot_e8_240_g256_row(act: &ActBitPlanes64, row_bytes: &[u8], e8_tab: &[[i8
         if mant == 0 {
             continue;
         }
-        let mut g_dot: i64 = 0;
-        for b in 0..32 {
-            let code = row_bytes[off + b] as usize;
-            let cv = &e8_tab[code];
-            let xb = &act.q_i8[g * 256 + b * 8..g * 256 + b * 8 + 8];
-            for j in 0..8 {
-                g_dot += (xb[j] as i64) * (cv[j] as i64);
+        let g_dot: i64;
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            use core::arch::wasm32::*;
+            let mut acc = i32x4_splat(0);
+            unsafe {
+                let xbase = act.q_i8.as_ptr().add(g * 256);
+                let cptr = row_bytes.as_ptr().add(off);
+                let mut b = 0usize;
+                while b < 32 {
+                    let c0 = *cptr.add(b) as usize;
+                    let c1 = *cptr.add(b + 1) as usize;
+                    let w0 = core::ptr::read_unaligned(e8_tab[c0].as_ptr() as *const u64);
+                    let w1 = core::ptr::read_unaligned(e8_tab[c1].as_ptr() as *const u64);
+                    let cv16 = u64x2(w0, w1);
+                    let xv16 = core::ptr::read_unaligned(xbase.add(b * 8) as *const v128);
+                    acc = i32x4_add(
+                        acc,
+                        i32x4_dot_i16x8(i16x8_extend_low_i8x16(xv16), i16x8_extend_low_i8x16(cv16)),
+                    );
+                    acc = i32x4_add(
+                        acc,
+                        i32x4_dot_i16x8(i16x8_extend_high_i8x16(xv16), i16x8_extend_high_i8x16(cv16)),
+                    );
+                    b += 2;
+                }
             }
+            g_dot = (i32x4_extract_lane::<0>(acc)
+                + i32x4_extract_lane::<1>(acc)
+                + i32x4_extract_lane::<2>(acc)
+                + i32x4_extract_lane::<3>(acc)) as i64;
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+        {
+            let mut acc_dot: i64 = 0;
+            for b in 0..32 {
+                let code = row_bytes[off + b] as usize;
+                let cv = &e8_tab[code];
+                let xb = &act.q_i8[g * 256 + b * 8..g * 256 + b * 8 + 8];
+                for j in 0..8 {
+                    acc_dot += (xb[j] as i64) * (cv[j] as i64);
+                }
+            }
+            g_dot = acc_dot;
         }
         let prod = (g_dot as i128) * (mant as i128);
         let sh = shift + 28;
@@ -711,7 +877,7 @@ pub fn dot_bw16_4096_g512_row(act: &ActBitPlanes64, row_bytes: &[u8], tab: &Bw16
         if mant == 0 {
             continue;
         }
-        let mut g_dot: i64 = 0;
+        let mut g_dot: i32 = 0;
         for p in 0..16 {
             let bp = &row_bytes[off + p * 3..off + p * 3 + 3];
             let c0 = (bp[0] as usize) | (((bp[1] & 0x0F) as usize) << 8);
@@ -726,7 +892,7 @@ pub fn dot_bw16_4096_g512_row(act: &ActBitPlanes64, row_bytes: &[u8], tab: &Bw16
                     let m8 = m7 | ((m7.count_ones() & 1) << 7);
                     let pos = &tab.rm8_pos[r];
                     for t in 0..8 {
-                        let xv = xb[pos[t] as usize] as i64;
+                        let xv = xb[pos[t] as usize] as i32;
                         if ((m8 >> t) & 1) != 0 {
                             g_dot -= xv;
                         } else {
@@ -735,8 +901,8 @@ pub fn dot_bw16_4096_g512_row(act: &ActBitPlanes64, row_bytes: &[u8], tab: &Bw16
                     }
                 } else {
                     let q = tab.t1[code - 3840];
-                    g_dot += (q[2] as i64) * (xb[q[0] as usize] as i64)
-                        + (q[3] as i64) * (xb[q[1] as usize] as i64);
+                    g_dot += (q[2] as i32) * (xb[q[0] as usize] as i32)
+                        + (q[3] as i32) * (xb[q[1] as usize] as i32);
                 }
             }
         }
@@ -820,25 +986,16 @@ pub struct Q40Luts {
     pub decay_exp: [i32; 257], // domain [-12, 0], step = 12/256 = 3072 Q16
 }
 
+const Q40_LUT_SIGMOID: [i32; 257] = [22,23,25,27,28,30,32,34,36,39,41,44,47,50,53,56,60,64,68,72,77,82,87,92,98,105,111,119,126,134,143,152,162,172,184,195,208,221,236,251,267,284,302,321,342,364,387,412,439,467,497,528,562,598,636,677,720,766,815,867,922,980,1042,1109,1179,1253,1333,1417,1506,1601,1701,1808,1921,2041,2168,2303,2446,2598,2758,2928,3108,3298,3500,3713,3938,4176,4427,4692,4971,5266,5577,5904,6249,6611,6992,7392,7812,8252,8714,9197,9702,10230,10782,11357,11955,12579,13226,13898,14595,15316,16062,16832,17625,18442,19282,20143,21025,21928,22849,23788,24743,25712,26695,27689,28693,29705,30723,31744,32768,33792,34813,35831,36843,37847,38841,39824,40793,41748,42687,43608,44511,45393,46254,47094,47911,48704,49474,50220,50941,51638,52310,52957,53581,54179,54754,55306,55834,56339,56822,57284,57724,58144,58544,58925,59287,59632,59959,60270,60565,60844,61109,61360,61598,61823,62036,62238,62428,62608,62778,62938,63090,63233,63368,63495,63615,63728,63835,63935,64030,64119,64203,64283,64357,64427,64494,64556,64614,64669,64721,64770,64816,64859,64900,64938,64974,65008,65039,65069,65097,65124,65149,65172,65194,65215,65234,65252,65269,65285,65300,65315,65328,65341,65352,65364,65374,65384,65393,65402,65410,65417,65425,65431,65438,65444,65449,65454,65459,65464,65468,65472,65476,65480,65483,65486,65489,65492,65495,65497,65500,65502,65504,65506,65508,65509,65511,65513,65514];
+const Q40_LUT_SOFTPLUS: [i32; 257] = [22,23,25,27,28,30,32,34,36,39,41,44,47,50,53,56,60,64,68,72,77,82,87,92,98,105,112,119,126,135,143,152,162,173,184,196,208,222,236,251,267,284,303,322,343,365,389,414,440,468,498,530,565,601,639,680,724,770,820,872,928,988,1051,1118,1189,1265,1346,1432,1523,1620,1724,1833,1950,2074,2205,2345,2493,2651,2818,2996,3184,3384,3597,3822,4061,4315,4583,4868,5170,5490,5829,6187,6567,6969,7394,7843,8318,8820,9350,9910,10500,11123,11780,12471,13200,13966,14773,15620,16510,17445,18425,19453,20530,21657,22836,24068,25354,26696,28095,29553,31069,32646,34283,35983,37745,39570,41458,43410,45426,47506,49650,51858,54129,56463,58859,61318,63837,66417,69055,71752,74506,77316,80180,83097,86066,89085,92153,95269,98430,101636,104885,108174,111504,114871,118276,121715,125188,128694,132230,135796,139390,143011,146658,150329,154023,157739,161477,165234,169010,172804,176615,180443,184285,188142,192013,195896,199792,203700,207618,211547,215485,219433,223389,227354,231326,235305,239292,243284,247283,251288,255298,259313,263333,267358,271387,275420,279456,283496,287540,291586,295636,299688,303743,307801,311861,315922,319986,324052,328120,332190,336261,340333,344407,348482,352559,356636,360715,364795,368876,372958,377040,381124,385208,389293,393378,397464,401551,405639,409726,413815,417904,421993,426082,430172,434263,438354,442445,446536,450628,454720,458812,462904,466997,471090,475183,479276,483369,487463,491556,495650,499744,503838,507932,512027,516121,520215,524310];
+const Q40_LUT_DECAY_EXP: [i32; 257] = [0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3,3,4,4,4,4,4,5,5,5,5,6,6,6,6,7,7,7,8,8,8,9,9,10,10,11,11,12,12,13,14,14,15,16,16,17,18,19,20,21,22,23,24,25,26,27,29,30,31,33,35,36,38,40,42,44,46,48,50,53,55,58,61,64,67,70,73,77,80,84,88,93,97,102,107,112,117,123,129,135,141,148,155,162,170,178,187,196,205,215,226,236,248,260,272,285,299,313,328,344,360,378,396,415,435,456,477,500,524,550,576,604,633,663,695,728,763,800,838,878,920,964,1011,1059,1110,1163,1219,1278,1339,1403,1471,1541,1615,1693,1774,1859,1948,2042,2140,2243,2350,2463,2581,2705,2835,2971,3113,3263,3419,3584,3756,3936,4125,4323,4530,4747,4975,5214,5464,5726,6001,6289,6591,6907,7239,7586,7950,8332,8732,9151,9590,10050,10533,11038,11568,12123,12705,13314,13953,14623,15325,16060,16831,17639,18485,19372,20302,21276,22298,23368,24489,25664,26896,28187,29539,30957,32443,34000,35631,37341,39133,41011,42980,45042,47204,49469,51843,54331,56939,59671,62535,65536];
+
 impl Q40Luts {
     pub fn build() -> Self {
-        let mut sigmoid = [0i32; 257];
-        let mut softplus = [0i32; 257];
-        let mut decay_exp = [0i32; 257];
-        for i in 0..=256 {
-            let x = -8.0f64 + (i as f64) * (16.0 / 256.0);
-            let s = 1.0 / (1.0 + (-x).exp());
-            let sp = if x > 20.0 { x } else { (1.0 + x.exp()).ln() };
-            sigmoid[i] = (s * 65536.0).round() as i32;
-            softplus[i] = (sp * 65536.0).round() as i32;
-
-            let g = -12.0f64 + (i as f64) * (12.0 / 256.0);
-            decay_exp[i] = (g.exp() * 65536.0).round() as i32;
-        }
         Self {
-            sigmoid,
-            softplus,
-            decay_exp,
+            sigmoid: Q40_LUT_SIGMOID,
+            softplus: Q40_LUT_SOFTPLUS,
+            decay_exp: Q40_LUT_DECAY_EXP,
         }
     }
 

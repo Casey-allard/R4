@@ -3,6 +3,9 @@
 //! Reads hot core, vocab, tokenizer, and streaming OPFS shards (`ple_hybrid` + `moe_L00..L39`)
 //! directly via the single synchronous host import `env.host_read_at`, backed by OPFS
 //! `FileSystemSyncAccessHandle` in a dedicated Web Worker (or `fs.readSync` in Node parity tests).
+//!
+//! Supports `q40_init_tokenizer_only(tok_len)` so WebGPU mode only holds the ~8.9 MB Qwen4
+//! tokenizer in WASM memory instead of duplicating the 1.13 GB hot core + vocab.
 
 use std::cell::UnsafeCell;
 use std::io;
@@ -10,9 +13,13 @@ use std::slice;
 
 use uor_r4_core::q40::format::{
     MoeShardReader, PleShardReader, Q40Config, RandomAccessRead, UorqFile,
+    KIND_E8_240_G256_RAW, KIND_HYBRID_INT4_E8_RAW,
 };
 use uor_r4_core::q40::forward::{Q40Model, Q40State, QsaMode};
-use uor_r4_core::q40::int_ops::fnv1a_i32;
+use uor_r4_core::q40::int_ops::{
+    decode_e8_240_g256_row_q16, decode_int4_bp_g256_row_q16, decode_int4_bp_g64_row_q16,
+    fnv1a_i32, make_e8_256_i8,
+};
 use uor_r4_core::q40::tokenizer::Q40Tokenizer;
 
 #[link(wasm_import_module = "env")]
@@ -78,21 +85,25 @@ fn decode_qsa_mode(mode: u32) -> QsaMode {
     }
 }
 
-struct Q40WasmRuntime {
-    model: Q40Model,
-    state: Q40State,
-    tok: Q40Tokenizer,
-}
+struct TokCell(UnsafeCell<Option<Q40Tokenizer>>);
+unsafe impl Sync for TokCell {}
 
-struct RuntimeCell(UnsafeCell<Option<Q40WasmRuntime>>);
-unsafe impl Sync for RuntimeCell {}
+struct ModelCell(UnsafeCell<Option<(Q40Model, Q40State)>>);
+unsafe impl Sync for ModelCell {}
 
-static RUNTIME: RuntimeCell = RuntimeCell(UnsafeCell::new(None));
+static TOK: TokCell = TokCell(UnsafeCell::new(None));
+static MODEL: ModelCell = ModelCell(UnsafeCell::new(None));
 
 #[inline]
-fn with_rt<R>(f: impl FnOnce(&mut Q40WasmRuntime) -> R) -> Option<R> {
-    let slot = unsafe { &mut *RUNTIME.0.get() };
-    slot.as_mut().map(f)
+fn with_tok<R>(f: impl FnOnce(&Q40Tokenizer) -> R) -> Option<R> {
+    let slot = unsafe { &*TOK.0.get() };
+    slot.as_ref().map(f)
+}
+
+#[inline]
+fn with_model<R>(f: impl FnOnce(&mut Q40Model, &mut Q40State) -> R) -> Option<R> {
+    let slot = unsafe { &mut *MODEL.0.get() };
+    slot.as_mut().map(|(m, s)| f(m, s))
 }
 
 #[no_mangle]
@@ -114,6 +125,24 @@ pub extern "C" fn q40_free(ptr: u32, len: u32) {
     unsafe {
         let _ = Vec::from_raw_parts(ptr as *mut u8, 0, len as usize);
     }
+}
+
+/// Load ONLY the Qwen4 tokenizer (`uorq40_tokenizer.bin`, ~8.9 MB) for WebGPU mode.
+#[no_mangle]
+pub extern "C" fn q40_init_tokenizer_only(tok_len: u32) -> i32 {
+    let tok_bytes = match read_all_from_host(HANDLE_TOKENIZER, tok_len as usize) {
+        Ok(b) => b,
+        Err(_) => return -5,
+    };
+    let tok = match Q40Tokenizer::from_bytes(&tok_bytes) {
+        Ok(t) => t,
+        Err(_) => return -6,
+    };
+    unsafe {
+        *TOK.0.get() = Some(tok);
+        *MODEL.0.get() = None;
+    }
+    0
 }
 
 #[no_mangle]
@@ -169,14 +198,16 @@ pub extern "C" fn q40_init(hot_len: u32, vocab_len: u32, tok_len: u32, max_ctx: 
         Ok(m) => m,
         Err(_) => return -100,
     };
-    let slot = unsafe { &mut *RUNTIME.0.get() };
-    *slot = Some(Q40WasmRuntime { model, state, tok });
+    unsafe {
+        *TOK.0.get() = Some(tok);
+        *MODEL.0.get() = Some((model, state));
+    }
     0
 }
 
 #[no_mangle]
 pub extern "C" fn q40_reset() -> i32 {
-    match with_rt(|rt| rt.state.reset()) {
+    match with_model(|_, state| state.reset()) {
         Some(()) => 0,
         None => -1,
     }
@@ -193,8 +224,8 @@ pub extern "C" fn q40_tokenize(utf8_ptr: u32, utf8_len: u32, out_ids_ptr: u32, m
             Err(_) => return -2,
         }
     };
-    match with_rt(|rt| {
-        let ids = rt.tok.encode(text);
+    match with_tok(|tok| {
+        let ids = tok.encode(text);
         let n = ids.len().min(max_ids as usize);
         if n > 0 && out_ids_ptr != 0 {
             let out = unsafe { slice::from_raw_parts_mut(out_ids_ptr as *mut i32, n) };
@@ -209,8 +240,8 @@ pub extern "C" fn q40_tokenize(utf8_ptr: u32, utf8_len: u32, out_ids_ptr: u32, m
 
 #[no_mangle]
 pub extern "C" fn q40_detokenize_one(tok_id: i32, out_utf8_ptr: u32, max_bytes: u32) -> i32 {
-    match with_rt(|rt| {
-        let piece = rt.tok.decode_token(tok_id);
+    match with_tok(|tok| {
+        let piece = tok.decode_token(tok_id);
         let n = piece.len().min(max_bytes as usize);
         if n > 0 && out_utf8_ptr != 0 {
             let out = unsafe { slice::from_raw_parts_mut(out_utf8_ptr as *mut u8, n) };
@@ -225,10 +256,8 @@ pub extern "C" fn q40_detokenize_one(tok_id: i32, out_utf8_ptr: u32, max_bytes: 
 
 #[no_mangle]
 pub extern "C" fn q40_step(tok_id: i32, compute_next: u32, qsa_mode: u32) -> i32 {
-    match with_rt(|rt| {
-        match rt
-            .model
-            .forward_token_argmax(tok_id, &mut rt.state, decode_qsa_mode(qsa_mode), compute_next != 0)
+    match with_model(|model, state| {
+        match model.forward_token_argmax(tok_id, state, decode_qsa_mode(qsa_mode), compute_next != 0)
         {
             Ok(id) => id,
             Err(_) => -2,
@@ -241,11 +270,8 @@ pub extern "C" fn q40_step(tok_id: i32, compute_next: u32, qsa_mode: u32) -> i32
 
 #[no_mangle]
 pub extern "C" fn q40_step_fnv1a64(tok_id: i32, qsa_mode: u32) -> u64 {
-    match with_rt(|rt| {
-        match rt
-            .model
-            .forward_token_opt(tok_id, &mut rt.state, decode_qsa_mode(qsa_mode), None, true)
-        {
+    match with_model(|model, state| {
+        match model.forward_token_opt(tok_id, state, decode_qsa_mode(qsa_mode), None, true) {
             Ok(logits) => fnv1a_i32(&logits),
             Err(_) => 0,
         }
@@ -253,4 +279,76 @@ pub extern "C" fn q40_step_fnv1a64(tok_id: i32, qsa_mode: u32) -> u64 {
         Some(h) => h,
         None => 0,
     }
+}
+
+/// Decode one `token_embd.weight` row from OPFS directly into Q16 `i32` for WebGPU mode
+/// (saves ~93 MB VRAM by keeping `token_embd.weight` strictly on OPFS disk).
+#[no_mangle]
+pub extern "C" fn q40_decode_emb_row(
+    handle_id: u32,
+    tensor_off_lo: u32,
+    tensor_off_hi: u32,
+    kind: u32,
+    d_model: u32,
+    hot_rows: u32,
+    tok_id: i32,
+    out_q16_ptr: u32,
+) -> i32 {
+    if out_q16_ptr == 0 || d_model == 0 || (d_model % 64) != 0 {
+        return -1;
+    }
+    let d = d_model as usize;
+    let base_off = ((tensor_off_hi as u64) << 32) | (tensor_off_lo as u64);
+    let t_idx = tok_id.max(0) as usize;
+    let rd = HostReader { handle_id };
+    let out = unsafe { slice::from_raw_parts_mut(out_q16_ptr as *mut i32, d) };
+    let e8_tab = make_e8_256_i8();
+    if kind == KIND_HYBRID_INT4_E8_RAW {
+        let hr = hot_rows as usize;
+        let hot_rb = (d / 256) * 132;
+        let tail_rb = (d / 256) * 34;
+        if t_idx < hr {
+            let mut row = vec![0u8; hot_rb];
+            if rd
+                .read_exact_at(&mut row, base_off + 8 + (t_idx * hot_rb) as u64)
+                .is_err()
+            {
+                return -2;
+            }
+            decode_int4_bp_g256_row_q16(&row, out);
+        } else {
+            let mut row = vec![0u8; tail_rb];
+            if rd
+                .read_exact_at(
+                    &mut row,
+                    base_off + 8 + (hr * hot_rb) as u64 + ((t_idx - hr) * tail_rb) as u64,
+                )
+                .is_err()
+            {
+                return -2;
+            }
+            decode_e8_240_g256_row_q16(&row, &e8_tab, out);
+        }
+    } else if kind == KIND_E8_240_G256_RAW {
+        let row_b = (d / 256) * 34;
+        let mut row = vec![0u8; row_b];
+        if rd
+            .read_exact_at(&mut row, base_off + (t_idx * row_b) as u64)
+            .is_err()
+        {
+            return -2;
+        }
+        decode_e8_240_g256_row_q16(&row, &e8_tab, out);
+    } else {
+        let row_b = (d / 64) * 36;
+        let mut row = vec![0u8; row_b];
+        if rd
+            .read_exact_at(&mut row, base_off + (t_idx * row_b) as u64)
+            .is_err()
+        {
+            return -2;
+        }
+        decode_int4_bp_g64_row_q16(&row, out);
+    }
+    0
 }

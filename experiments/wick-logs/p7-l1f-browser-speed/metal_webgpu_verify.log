@@ -1,0 +1,22 @@
+# P7-L1F Real Apple Silicon Metal WebGPU Verification Log
+date: 2026-12-24T01:53:29Z
+url: http://127.0.0.1:4179/?microParity=1
+adapter: apple · metal-3
+console_errors: 0
+uncaught_page_errors: 0
+webgpu_validation_errors: 0 (valErr=none)
+micro_fixture: uorq40_micro_v3.bin (sha256: 7c58a1f6682df05ed993458688d3203c82d6962534c6ef4590fa900fe38b4e11)
+tokens: [10, 17, 24, 31, 38, 45, 52, 59]
+qsa_mode: ratpoly16
+expected_fnv1a64: 0x093efec37767a8ea
+host_verified_screenshot: /Users/casey.allard/.gemini/antigravity/brain/083be5c1-86e5-4aad-9655-3b2a37ea6e8e/browser_evidence/fb86ad9d-3fad-4033-be79-b4f0b327d566/final_step_78.png
+
+## Verbatim `[data-testid="uorq40-webgpu-selftest-result"]`
+PASS · apple · metal-3 · zeroFloatWgsl=true · maxAbsDiff=0 · 6 families verified · 60.7ms · 4L_EXACT_MATCH hash=0x093efec37767a8ea expect=0x093efec37767a8ea valErr=none (116.2ms)
+
+## Bugs Found & Fixed During Live Metal Verification
+1. Reserved WGSL keywords (`active` -> `is_active`, `half` -> `half_rdim`).
+2. Storage buffer stage limit (`9` > default `8`): requested `maxStorageBuffersPerShaderStage: Math.min(10, adapter.limits.maxStorageBuffersPerShaderStage)` in both `UorQ40WebGpuEngine.createDevice()` and `runUorQ40WebGpuSelfTest()`.
+3. `WGSL_QSA_QUANT_2I` unsigned sentinel bug: `best_dot = i128_from_i32(-1)` (`MAX u128`) compared with `u128_ge`, leaving `q_idx=0` (caused `q2i=66, qsa=2791`; fixed with `best_dot = 0` + `have_best = false` -> `maxAbsDiff=0` across all 6 families).
+4. Missing `GPU_USAGE.COPY_SRC` on activation buffer allocator `mk()` (blocked `attnOBuf -> kvBuf` copy at offset `32768`; fixed -> `valErr=none`).
+5. `WGSL_FNV1A64_I32` prime high word typo (`0x01000000u` -> `0x00000100u` matching `0x0100000001b3n`; fixed -> exact 64-bit hash `0x093efec37767a8ea`).

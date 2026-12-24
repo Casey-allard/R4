@@ -1,0 +1,7 @@
+3da6964518ee49a8159f69d1ef91c23d6fb1091156b38e8796960d09122aefb1  experiments/wick-logs/p7-l1f-browser-speed/REPORT.md
+7c277c0b57717fa1b4366ebfe33d149096ffd14631afedefc59063988fa94e90  experiments/wick-logs/p7-l1f-browser-speed/metal_webgpu_verify.log
+cf009adab9a537dbc7d924a9bf232a7386ddca3d57e45af3b215c5fe23aeed5c  experiments/wick-logs/p7-l1f-browser-speed/wasm_build.log
+97cd2b96144ff7c31824d105b49fb386faaacb5fcdd56661b1c09bfd49c2d646  experiments/wick-logs/p7-l1f-browser-speed/wasm_opcode_audit.log
+c842ea2197aa389b55e8de0e3cecc42b7b0143d6ce366439f919e4f0776e8315  experiments/wick-logs/p7-l1f-browser-speed/wasm_simd128_40l.log
+114489a2138dddd38ec9d50210b618f1019c841430c5239bd234d982cb0069f3  experiments/wick-logs/p7-l1f-browser-speed/web_ci.log
+1a43665472503200d8e787ad0732926635322a890aad78f6cf1fe50047dba1fd  public/wasm/uor_r4_q40_wasm.wasm

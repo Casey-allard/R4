@@ -15,12 +15,14 @@ import type {
   UorQ40Manifest,
   UorQ40ManifestFile,
 } from './uorQ40Client.ts';
+import { UorQ40WebGpuEngine, qwen4Config35B } from './uorQ40WebGpu.ts';
 
 interface WasmExports {
   memory: WebAssembly.Memory;
   q40_alloc: (len: number) => number;
   q40_free: (ptr: number, len: number) => void;
   q40_init: (hotLen: number, vocabLen: number, tokLen: number, maxCtx: number) => number;
+  q40_init_tokenizer_only: (tokLen: number) => number;
   q40_reset: () => number;
   q40_tokenize: (utf8Ptr: number, utf8Len: number, outIdsPtr: number, maxIds: number) => number;
   q40_detokenize_one: (tokId: number, outUtf8Ptr: number, maxBytes: number) => number;
@@ -47,6 +49,7 @@ const EOS_IM_END = 248046;
 const EOS_EOT = 248044;
 
 let wasmEx: WasmExports | null = null;
+let gpuEngine: UorQ40WebGpuEngine | null = null;
 let openHandles: SyncAccessHandle[] = [];
 let loadedManifest: UorQ40Manifest | null = null;
 let abortFlag = false;
@@ -91,6 +94,14 @@ function qsaModeToCode(mode: UorQ40Manifest['qsaMode']): number {
 }
 
 function closeAllHandles(): void {
+  if (gpuEngine) {
+    try {
+      gpuEngine.dispose();
+    } catch {
+      // ignore dispose errors
+    }
+    gpuEngine = null;
+  }
   for (const h of openHandles) {
     try {
       h.close();
@@ -357,12 +368,44 @@ async function handleDownloadAndLoad(
   wasmEx = instance.exports as unknown as WasmExports;
 
   const tInit = performance.now();
-  const rc = wasmEx.q40_init(ordered[0].bytes, ordered[1].bytes, ordered[2].bytes, 2048);
-  const initMs = Number((performance.now() - tInit).toFixed(1));
-  if (rc !== 0) {
-    closeAllHandles();
-    throw new Error(`q40_init failed with error code ${rc}`);
+  let backend: 'webgpu' | 'wasm-simd128' = 'wasm-simd128';
+  let adapterLabel: string | undefined;
+  let gpuSlabBytes: number | undefined;
+
+  if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
+    try {
+      const tokRc = wasmEx.q40_init_tokenizer_only(ordered[2].bytes);
+      if (tokRc !== 0) throw new Error(`q40_init_tokenizer_only rc=${tokRc}`);
+      const eng = await UorQ40WebGpuEngine.openOpfs(
+        {
+          hotCore: openHandles[0],
+          hotCoreBytes: ordered[0].bytes,
+          vocab: openHandles[1],
+          vocabBytes: ordered[1].bytes,
+          ple: openHandles[3],
+          moe: openHandles.slice(4),
+        },
+        qwen4Config35B(),
+        2048
+      );
+      gpuEngine = eng;
+      backend = 'webgpu';
+      adapterLabel = eng.adapterLabel;
+      gpuSlabBytes = eng.gpuSlabBytes;
+    } catch (gpuErr) {
+      console.warn('[uorQ40Worker] WebGPU init unavailable, falling back to WASM SIMD128:', gpuErr);
+      gpuEngine = null;
+    }
   }
+
+  if (!gpuEngine) {
+    const rc = wasmEx.q40_init(ordered[0].bytes, ordered[1].bytes, ordered[2].bytes, 2048);
+    if (rc !== 0) {
+      closeAllHandles();
+      throw new Error(`q40_init failed with error code ${rc}`);
+    }
+  }
+  const initMs = Number((performance.now() - tInit).toFixed(1));
   loadedManifest = manifest;
 
   post({
@@ -378,6 +421,9 @@ async function handleDownloadAndLoad(
       hotBootBytes: manifest.hotBootBytes,
       initMs,
       wasmBytes: wasmBytes.byteLength,
+      backend,
+      adapterLabel,
+      gpuSlabBytes,
     } satisfies UorQ40LoadedInfo,
   });
 }
@@ -409,7 +455,11 @@ async function handleGenerate(reqId: number, prompt: string, maxNewTokens: numbe
     throw new Error('Prompt tokenized to 0 tokens.');
   }
 
-  ex.q40_reset();
+  if (gpuEngine) {
+    gpuEngine.reset();
+  } else {
+    ex.q40_reset();
+  }
   const t0 = performance.now();
   let nextTok = 0;
 
@@ -430,7 +480,9 @@ async function handleGenerate(reqId: number, prompt: string, maxNewTokens: numbe
       return;
     }
     post({ type: 'prefill', reqId, done: i + 1, total: promptIds.length });
-    nextTok = ex.q40_step(promptIds[i], i + 1 === promptIds.length ? 1 : 0, modeCode);
+    nextTok = gpuEngine
+      ? await gpuEngine.step(promptIds[i], i + 1 === promptIds.length, loadedManifest.qsaMode)
+      : ex.q40_step(promptIds[i], i + 1 === promptIds.length ? 1 : 0, modeCode);
     if (nextTok < 0) {
       throw new Error(`q40_step prefill error ${nextTok} at pos ${i}`);
     }
@@ -471,7 +523,9 @@ async function handleGenerate(reqId: number, prompt: string, maxNewTokens: numbe
         tokensPerSec,
       });
       if (g + 1 < maxNewTokens) {
-        nextTok = ex.q40_step(nextTok, 1, modeCode);
+        nextTok = gpuEngine
+          ? await gpuEngine.step(nextTok, true, loadedManifest.qsaMode)
+          : ex.q40_step(nextTok, 1, modeCode);
         if (nextTok < 0) {
           throw new Error(`q40_step decode error ${nextTok} at step ${g}`);
         }

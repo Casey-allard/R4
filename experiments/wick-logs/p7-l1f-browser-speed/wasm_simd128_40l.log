@@ -1,0 +1,15 @@
+[q40-wasm] init rc=0 elapsed=488.3ms wasm_bytes=337146
+[40L-wasm-parity] mode=RatPoly16 n_tok=9 wasm_fnv1a64=0x697710cac50e9e63 expect=0x697710cac50e9e63 elapsed=6.764s (1.33 tok/s)
+[40L-wasm-parity] EXACT_MATCH 40-LAYER Rust_CPU == CUDA_SM89 == Browser_WASM32_SIMD128
+[q40-wasm-chat] n_prompt=33 n_gen=62 stopped_eos=true last_tok=248046 elapsed=73.41s (0.84 tok/s)
+```javascript
+function sumEven(arr) {
+  let sum = 0;
+  for (let num of arr) {
+    if (num % 2 === 0) {
+      sum += num;
+    }
+  }
+  return sum;
+}
+```

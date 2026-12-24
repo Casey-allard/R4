@@ -33,6 +33,11 @@ import {
   type UorQ40LoadedInfo,
 } from '../engine/uorQ40Client';
 import {
+  runUorQ40MicroWebGpuParity,
+  runUorQ40WebGpuSelfTest,
+  type UorQ40WebGpuSelfTestResult,
+} from '../engine/uorQ40WebGpu';
+import {
   Gate0MultiCoreBenchmarkReport,
   runNativeHopfGate0MultiCoreBenchmark,
 } from '../engine/nativeHopfGate0';
@@ -178,6 +183,9 @@ export function ModelsView({
   onClearUorQ40Cache,
 }: ModelsViewProps) {
   const [customUorQ40Url, setCustomUorQ40Url] = useState('');
+  const [webGpuSelfTest, setWebGpuSelfTest] = useState<UorQ40WebGpuSelfTestResult | null>(null);
+  const [webGpuMicroStatus, setWebGpuMicroStatus] = useState<string | null>(null);
+  const [webGpuTesting, setWebGpuTesting] = useState(false);
   const [sectionTab, setSectionTab] = useState<ModelsSectionTab>('native');
   const [numPlanes, setNumPlanes] = useState<TernaryPlaneMode>(3);
   const [isDragging, setIsDragging] = useState(false);
@@ -851,22 +859,71 @@ export function ModelsView({
               className="space-y-3 rounded-2xl border border-[var(--studio-accent-border)] bg-[var(--studio-bg-card)] p-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Cpu className="h-4 w-4 text-[var(--studio-accent-text)]" />
                   <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
-                    UORQ40 Flagship (40L Pure-Integer · OPFS + WASM SIMD128)
+                    UORQ40 Flagship (40L Pure-Integer · WebGPU + WASM SIMD128)
                   </h3>
                   <span className="rounded-full bg-[var(--studio-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--studio-accent-text)]">
                     P7-L1E · 21/30 Coding
                   </span>
                 </div>
-                {uorq40Loaded && (
-                  <span className="flex items-center gap-1 font-mono text-[11px] text-[var(--studio-success-text)]">
-                    <Check className="h-3.5 w-3.5" />
-                    <span>Loaded ({uorq40Loaded.qsaMode})</span>
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="uorq40-webgpu-selftest-btn"
+                    disabled={webGpuTesting}
+                    onClick={async () => {
+                      setWebGpuTesting(true);
+                      setWebGpuMicroStatus(null);
+                      try {
+                        const res = await runUorQ40WebGpuSelfTest();
+                        setWebGpuSelfTest(res);
+                        const mp = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('microParity') : null;
+                        if (mp && res.ok) {
+                          const mr = await fetch('./uorq40_micro_v3.bin');
+                          if (!mr.ok) throw new Error(`HTTP ${mr.status} fetching uorq40_micro_v3.bin`);
+                          const buf = new Uint8Array(await mr.arrayBuffer());
+                          const pRes = await runUorQ40MicroWebGpuParity(buf, [10, 17, 24, 31, 38, 45, 52, 59], 'ratpoly16');
+                          setWebGpuMicroStatus(
+                            `${pRes.hashHex === '0x093efec37767a8ea' && !pRes.validationError ? '4L_EXACT_MATCH' : '4L_MISMATCH'} hash=${pRes.hashHex} expect=0x093efec37767a8ea valErr=${pRes.validationError ?? 'none'} (${pRes.elapsedMs}ms)`
+                          );
+                        }
+                      } catch (err) {
+                        setWebGpuMicroStatus(`4L_ERR ${err instanceof Error ? err.message : String(err)}`);
+                      } finally {
+                        setWebGpuTesting(false);
+                      }
+                    }}
+                    className="flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 font-mono text-[10.5px] text-[var(--studio-text-secondary)] hover:border-[var(--studio-border-strong)] disabled:opacity-50"
+                  >
+                    <span>{webGpuTesting ? 'Testing WebGPU…' : 'Verify WebGPU'}</span>
+                  </button>
+                  {uorq40Loaded && (
+                    <span className="flex items-center gap-1 font-mono text-[11px] text-[var(--studio-success-text)]">
+                      <Check className="h-3.5 w-3.5" />
+                      <span>
+                        Loaded ({uorq40Loaded.backend === 'webgpu' ? 'WebGPU countOneBits' : 'WASM SIMD128'} · {uorq40Loaded.qsaMode})
+                      </span>
+                    </span>
+                  )}
+                </div>
               </div>
+              {webGpuSelfTest && (
+                <div
+                  data-testid="uorq40-webgpu-selftest-result"
+                  className={`rounded-lg border px-3 py-1.5 font-mono text-[10.5px] ${
+                    webGpuSelfTest.ok
+                      ? 'border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                      : 'border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
+                  }`}
+                >
+                  {webGpuSelfTest.ok
+                    ? `PASS · ${webGpuSelfTest.adapterLabel} · zeroFloatWgsl=${webGpuSelfTest.zeroFloatWgsl} · maxAbsDiff=${webGpuSelfTest.maxAbsDiff} · ${webGpuSelfTest.kernelsVerified.length} families verified · ${webGpuSelfTest.elapsedMs}ms`
+                    : `FAIL · ${webGpuSelfTest.adapterLabel} · ${webGpuSelfTest.error ?? `maxAbsDiff=${webGpuSelfTest.maxAbsDiff}`}`}
+                  {webGpuMicroStatus ? ` · ${webGpuMicroStatus}` : ''}
+                </div>
+              )}
 
               {PREBUILT_UORQ40_MODELS.map((m) => {
                 const isActive = uorq40Loaded?.modelId === m.id;

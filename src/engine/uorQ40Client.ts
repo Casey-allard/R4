@@ -66,7 +66,7 @@ export const PREBUILT_UORQ40_MODELS: readonly PrebuiltUorQ40Model[] = [
     hotBootLabel: '947.7 MB',
     qsaMode: 'ratpoly16',
     description:
-      '40L pure-integer, zero-FP, zero-softmax UORQ40 (P7-L1E: 21/30 coding — Rust 10/10, JS 8/10, Py 3/10, val_nll 2.4445). Streams 44 shards straight to OPFS disk (resumable) and runs bit-exactly in WASM SIMD128.',
+      '40L pure-integer, zero-FP, zero-softmax UORQ40 (P7-L1E: 21/30 coding — Rust 10/10, JS 8/10, Py 3/10, val_nll 2.4445). Streams 44 shards straight to OPFS disk (resumable) and runs bit-exactly on WebGPU countOneBits with WASM SIMD128 fallback.',
     recommended: true,
   },
 ];
@@ -190,6 +190,9 @@ export interface UorQ40LoadedInfo {
   readonly hotBootBytes: number;
   readonly initMs: number;
   readonly wasmBytes: number;
+  readonly backend?: 'webgpu' | 'wasm-simd128';
+  readonly adapterLabel?: string;
+  readonly gpuSlabBytes?: number;
 }
 
 export interface UorQ40PrefillProgress {
