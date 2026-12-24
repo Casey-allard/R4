@@ -1,0 +1,20 @@
+=== T6 VERIFY: GRAD PARITY vs TG1 + CENTRAL-FD + SPEED BENCH (B=4,8,16) ===
+[PARITY ste_1p=0] loss=10.721497 vs 10.721497 (rep=10.721497) | max_rel_l2=1.919e-06 (b0.g_s3) | min_cos=1.00000000 => PASS
+[PARITY ste_1p=1] loss=10.713527 vs 10.713527 (rep=10.713527) | max_rel_l2=1.609e-06 (b0.g_s3) | min_cos=1.00000000 => PASS
+  [PASS] b0.g_s3[max]     ana=-6.50304e-01 fd=-6.49701e-01 rel=9.272e-04
+  [PASS] b0.omega[max]    ana=-8.84542e-02 fd=-8.85234e-02 rel=7.817e-04
+  [PASS] b0.wq[max]       ana=+1.97667e-02 fd=+1.96996e-02 rel=3.395e-03
+  [PASS] m0.U[max]        ana=-1.40229e-02 fd=-1.40249e-02 rel=1.430e-04
+  [PASS] m0.V[max]        ana=+1.99457e-03 fd=+1.99098e-03 rel=1.799e-03
+  [PASS] m4.U[max]        ana=-1.21977e-03 fd=-1.22101e-03 rel=1.018e-03
+  [PASS] m4.V[max]        ana=-3.56569e-04 fd=-3.63978e-04 rel=2.036e-02
+  [PASS] m4.alpha[max]    ana=-1.43711e-03 fd=-1.44040e-03 rel=2.282e-03
+  [PASS] m4.P[max]        ana=+1.49420e-05 fd=+1.50699e-05 rel=8.484e-03
+  [PASS] w_up_inj[max]    ana=-5.38597e-03 fd=-5.37524e-03 rel=1.992e-03
+[T6-FD] 10/10 PASS
+
+--- T6 SPEED BENCH (S=512, L=8, ste_1p=true, MTP-4 ON, 20 timed steps) ---
+[BENCH B= 4 T=2048] 167.78 ms/step |  12206.3 tok/s | 1.10x vs TG1-A(11,071) | VRAM=5.57 GiB
+[BENCH B= 8 T=4096] 198.21 ms/step |  20665.1 tok/s | 1.87x vs TG1-A(11,071) | VRAM=7.88 GiB
+[BENCH B=16 T=8192] 259.48 ms/step |  31571.1 tok/s | 2.85x vs TG1-A(11,071) | VRAM=12.49 GiB
+=== T6_VERIFY_PASS ===

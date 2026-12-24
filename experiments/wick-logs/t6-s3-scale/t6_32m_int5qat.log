@@ -1,0 +1,26 @@
+=== T6 FAST ZERO-ATOMIC NATIVE S^3 TRAIN (B=16, S=512, steps=500, lr=1.50e-04->5.00e-05, s3_grow=0,0,0, act_qat=5@0, start_shard=70) ===
+
+--- EXACT SERVE BUDGET (LAW 0, TG1-A UORL-H v2 CANONICAL, ENGRAM OFF) ---
+  Emb V32 2P=33619968 B (32.06 MiB) | Readout PQ+2P=11154688 B (10.64 MiB)
+  5 phys 1P blk=9284800 B (8.85 MiB) | 4 Cl06 rtr=132096 B (0.13 MiB) | MTP-4=1600512 B (1.53 MiB)
+  5 x 2I x 2I (72,000 virtual exp, r_e=32, 1P+INT8 alpha)=22579520 B (21.53 MiB)
+  Total serve package=78387968 B (74.76 MiB, 0.073 GiB << 1.000 GiB)
+  DRAM/tok (worst-case): 2I2I_up_S16=16465 + 2I2I_lo=65860 + PQ_M128=33024 + emb=1026 = 116375 B (113.65 KiB/tok <= 128.00 KiB)
+[INIT] resumed from t6_32m_best.bin
+[MODEL] trainable_params=125907040 (125.91 M)
+[VAL] loaded 13 disjoint seqs (offset=654250223)
+[EVAL] t=   0s step=    0 tok=       0 L=1 | dense_2P=4.0158 pq_hyb=4.2736 top1=34.52% top5=53.75% mtp=23.8/18.3/15.6%
+[TRAIN] step=  50 t=  13.0s tok=  407040 tps=31207.8 L=8 aq=5 | loss=3.6007 ce=4.2464 mtp=0.8930 gnorm=1.91 lr=1.48e-04
+[TRAIN] step= 100 t=  26.1s tok=  814155 tps=31194.6 L=8 aq=5 | loss=3.5514 ce=4.1855 mtp=0.8777 gnorm=1.82 lr=1.40e-04
+[TRAIN] step= 150 t=  39.1s tok= 1221291 tps=31199.3 L=8 aq=5 | loss=3.5669 ce=4.1945 mtp=0.8739 gnorm=1.12 lr=1.29e-04
+[TRAIN] step= 200 t=  52.2s tok= 1628403 tps=31192.4 L=8 aq=5 | loss=3.6116 ce=4.2513 mtp=0.8893 gnorm=1.68 lr=1.15e-04
+[TRAIN] step= 250 t=  65.2s tok= 2035505 tps=31199.9 L=8 aq=5 | loss=3.6306 ce=4.2757 mtp=0.8937 gnorm=1.90 lr=1.00e-04
+[EVAL] t=   65s step= 250 tok= 2035505 tps=31199.9 L=8 | dense_2P=4.9552 pq_hyb=5.2967 top1=23.60% top5=43.33% mtp=17.8/12.1/10.9% cl=64/64 pk=(120,120)/120
+[TRAIN] step= 300 t=  81.5s tok= 2442605 tps=29961.9 L=8 aq=5 | loss=3.5983 ce=4.2384 mtp=0.8870 gnorm=1.37 lr=8.45e-05
+[TRAIN] step= 350 t=  94.6s tok= 2849564 tps=30118.5 L=8 aq=5 | loss=3.4949 ce=4.1531 mtp=0.8673 gnorm=1.39 lr=7.06e-05
+[TRAIN] step= 400 t= 107.7s tok= 3256639 tps=30243.8 L=8 aq=5 | loss=3.5329 ce=4.1721 mtp=0.8710 gnorm=2.32 lr=5.95e-05
+[TRAIN] step= 450 t= 120.8s tok= 3663742 tps=30340.3 L=8 aq=5 | loss=3.6275 ce=4.3146 mtp=0.9002 gnorm=1.38 lr=5.24e-05
+[TRAIN] step= 500 t= 133.8s tok= 4070985 tps=30427.9 L=8 aq=5 | loss=3.5706 ce=4.2136 mtp=0.8789 gnorm=28.53 lr=5.00e-05
+[EVAL] t=  133s step= 500 tok= 4070985 tps=30427.9 L=8 | dense_2P=5.1269 pq_hyb=5.4604 top1=21.23% top5=41.37% mtp=16.2/11.7/10.1% cl=64/64 pk=(120,120)/120
+[DONE] best_pq_hyb=4.2736 steps=500 total_tok=4070985
+=== T6_TRAIN_DONE ===

@@ -1,0 +1,98 @@
+=== T3-B: ONE-PASS 72,000-EXPERT + INT5 REFIT (ZERO BACKPROP, ZERO ADAMW) ===
+[T3] Building exact Readout Gauss-Newton operator (H_z^-1, P_ro^+, Omega)...
+  [SELF-CHECK] host Cholesky (512x512 H_z^-1): rel_res=2.232e-15 mu_z=2.6077e-05
+  [SELF-CHECK] GPU batched chol32: rel_res=1.458e-07
+[DATA] loaded 488 batches (B=16 S=512 -> 4.00M raw tok) from /mnt/nvme2tb/claude/uor-native/runs/p6b8a-250m-distill/uord_250m
+[DATA] loaded 1 batches (B=16 S=512 -> 0.01M raw tok) from /mnt/nvme2tb/claude/uor-native/runs/p6b8a-250m-distill/uord_250m
+[VRAM] used=5.84 GiB / 23.52 GiB
+[EVAL BASE FP32-ACT] dense_2P=3.9949 pq_hyb=4.2698 top1=34.81% top5=53.75%
+[EVAL BASE INT5-ACT] dense_2P=4.4016 pq_hyb=4.6949 top1=29.05% top5=49.16%
+
+--- T3-B ROUND 1/2 (ZERO BACKPROP, sm.T=8192) ---
+  [AFFINE-REFIT] ACCEPTED (cal 3.4207 -> 3.4129) across 521004 valid tok (eta=0.025)
+[EVAL R1+AFFINE] dense_2P=4.3958 pq_hyb=4.6878 top1=29.20% top5=49.48%
+  [TILE-MOE moe4_lower] N/batch=8192 batches=488 reinit_u=0 preserve=1 act_qat=5
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 1468/14400 active experts (mean|a|=0.7759)
+    [gate_sc] closed-form base=0.7199 (num=1.481e+13 den=2.057e+13)
+    [CAL-GUARD moe4_lower] ACCEPTED mult=1.00 (cal 3.4129 -> 3.3535, delta=-0.0593)
+    [done] moe4_lower tiled+guarded in 36.7s
+[EVAL R1+MOE4  ] dense_2P=4.3469 pq_hyb=4.6406 top1=30.29% top5=49.71%
+  [TILE-MOE moe0_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=5
+    [V] solved 48/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 257/14400 active experts (mean|a|=0.5781)
+    [CAL-GUARD moe0_upper] REJECTED (before=3.3535 best_try=3.3535), restored old bank
+    [done] moe0_upper tiled+guarded in 31.7s
+  [TILE-MOE moe1_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=5
+    [V] solved 118/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 1255/14400 active experts (mean|a|=1.7153)
+    [CAL-GUARD moe1_upper] ACCEPTED mult=0.50 (cal 3.3535 -> 3.3527, delta=-0.0008)
+    [done] moe1_upper tiled+guarded in 31.8s
+  [TILE-MOE moe2_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=5
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 5635/14400 active experts (mean|a|=1.1400)
+    [CAL-GUARD moe2_upper] ACCEPTED mult=0.75 (cal 3.3527 -> 3.3515, delta=-0.0012)
+    [done] moe2_upper tiled+guarded in 31.8s
+  [TILE-MOE moe3_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=5
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 3746/14400 active experts (mean|a|=1.9516)
+    [CAL-GUARD moe3_upper] ACCEPTED mult=0.50 (cal 3.3515 -> 3.3500, delta=-0.0015)
+    [done] moe3_upper tiled+guarded in 31.9s
+[EVAL R1+UPMOE ] dense_2P=4.3441 pq_hyb=4.6369 top1=30.00% top5=49.89%
+    [CAL-GUARD blk0_bot.wo] alpha=0.00 (cal 3.3500 -> 3.3500, delta=+0.0000)
+    [CAL-GUARD blk0_bot.wd] alpha=1.00 (cal 3.3508 -> 3.3492, delta=-0.0017)
+  [TILE-BLK blk0_bot] closed-form W_o + W_d solved -> 1P in 37.6s
+    [CAL-GUARD blk3_top0.wo] alpha=1.00 (cal 3.3492 -> 3.3427, delta=-0.0065)
+    [CAL-GUARD blk3_top0.wd] alpha=1.00 (cal 3.3427 -> 3.3366, delta=-0.0061)
+  [TILE-BLK blk3_top0] closed-form W_o + W_d solved -> 1P in 37.8s
+    [CAL-GUARD blk4_top1.wo] alpha=0.75 (cal 3.3366 -> 3.3349, delta=-0.0016)
+    [CAL-GUARD blk4_top1.wd] alpha=1.00 (cal 3.3353 -> 3.3285, delta=-0.0068)
+  [TILE-BLK blk4_top1] closed-form W_o + W_d solved -> 1P in 37.7s
+  [AFFINE-REFIT] ACCEPTED (cal 3.3285 -> 3.3279) across 521004 valid tok (eta=0.020)
+[EVAL R1+FINAL ] dense_2P=4.3120 pq_hyb=4.5940 top1=30.52% top5=50.57%
+
+--- T3-B ROUND 2/2 (ZERO BACKPROP, sm.T=8192) ---
+  [AFFINE-REFIT] ACCEPTED (cal 3.3279 -> 3.3266) across 521004 valid tok (eta=0.025)
+[EVAL R2+AFFINE] dense_2P=4.3118 pq_hyb=4.5982 top1=30.54% top5=50.34%
+  [TILE-MOE moe4_lower] N/batch=8192 batches=488 reinit_u=0 preserve=1 act_qat=5
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 1453/14400 active experts (mean|a|=0.7458)
+    [gate_sc] closed-form base=0.6486 (num=1.523e+13 den=2.349e+13)
+    [CAL-GUARD moe4_lower] ACCEPTED mult=1.00 (cal 3.3266 -> 3.3233, delta=-0.0034)
+    [done] moe4_lower tiled+guarded in 36.7s
+[EVAL R2+MOE4  ] dense_2P=4.3109 pq_hyb=4.5937 top1=30.76% top5=50.50%
+  [TILE-MOE moe0_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=5
+    [V] solved 48/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 252/14400 active experts (mean|a|=0.5511)
+    [CAL-GUARD moe0_upper] ACCEPTED mult=0.25 (cal 3.3233 -> 3.3210, delta=-0.0022)
+    [done] moe0_upper tiled+guarded in 31.8s
+  [TILE-MOE moe1_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=5
+    [V] solved 115/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 1045/14400 active experts (mean|a|=1.5885)
+    [CAL-GUARD moe1_upper] ACCEPTED mult=0.50 (cal 3.3210 -> 3.3200, delta=-0.0010)
+    [done] moe1_upper tiled+guarded in 31.9s
+  [TILE-MOE moe2_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=5
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 5129/14400 active experts (mean|a|=0.9960)
+    [CAL-GUARD moe2_upper] REJECTED (before=3.3200 best_try=3.3200), restored old bank
+    [done] moe2_upper tiled+guarded in 32.1s
+  [TILE-MOE moe3_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=5
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 3364/14400 active experts (mean|a|=1.9294)
+    [CAL-GUARD moe3_upper] REJECTED (before=3.3200 best_try=3.3200), restored old bank
+    [done] moe3_upper tiled+guarded in 32.0s
+[EVAL R2+UPMOE ] dense_2P=4.3145 pq_hyb=4.5983 top1=29.97% top5=50.66%
+    [CAL-GUARD blk0_bot.wo] alpha=0.00 (cal 3.3200 -> 3.3200, delta=+0.0000)
+    [CAL-GUARD blk0_bot.wd] alpha=0.75 (cal 3.3209 -> 3.3201, delta=-0.0008)
+  [TILE-BLK blk0_bot] closed-form W_o + W_d solved -> 1P in 37.9s
+    [CAL-GUARD blk3_top0.wo] alpha=0.50 (cal 3.3203 -> 3.3189, delta=-0.0014)
+    [CAL-GUARD blk3_top0.wd] alpha=0.00 (cal 3.3189 -> 3.3189, delta=+0.0000)
+  [TILE-BLK blk3_top0] closed-form W_o + W_d solved -> 1P in 37.4s
+    [CAL-GUARD blk4_top1.wo] alpha=0.50 (cal 3.3189 -> 3.3185, delta=-0.0004)
+    [CAL-GUARD blk4_top1.wd] alpha=0.75 (cal 3.3185 -> 3.3176, delta=-0.0009)
+  [TILE-BLK blk4_top1] closed-form W_o + W_d solved -> 1P in 38.2s
+  [AFFINE-REFIT] ACCEPTED (cal 3.3176 -> 3.3165) across 521004 valid tok (eta=0.020)
+[EVAL R2+FINAL ] dense_2P=4.3128 pq_hyb=4.5998 top1=30.24% top5=50.32%
+[NULL-CTRL SHUF-MOE4-ALPHA] dense_2P=4.3490 pq_hyb=4.6333 top1=29.86% top5=49.68%
+[SAVED] t6_32m_tiled_int5.bin | wall=589.3s | eff_stream_tps=13568.5 tok/s
+=== T3B_TILE_EXPERTS_DONE ===

@@ -1,0 +1,39 @@
+=== TG0-C LIVE EVAL label=t6_32m ckpt=/mnt/nvme2tb/claude/uor-native/runs/t6-s3-scale/t6_32m_best.bin ===
+[PROMPT] "The quick brown fox" -> " is a very important way to get the body of the body. The body is a very good, and that is the most common, the most common and most common " | tok=48 bi_uniq=0.660 rep=16 tps=204.9
+[PROMPT] "What is the capital of France?" -> "\n\nThe 199990s, the 19990s, and the country of the United States, the 1990s, the 19990s, and the" | tok=48 bi_uniq=0.404 rep=28 tps=261.0
+[PROMPT] "In mathematics, a prime number is" -> " a natural number of numbers in the numbers of numbers that are 1, and 1, and 1, 1, 1, 1, 1, 1, 1, 1, 1, " | tok=48 bi_uniq=0.340 rep=31 tps=245.3
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "    if s[n] < 3:\n        return s[s]\n    return s[s]\n\n# Test the function\nprint(is_pindrome(s))  # Output: 1\n``" | tok=48 bi_uniq=0.872 rep=6 tps=223.9
+[PROMPT] "function sumEven(arr) {\n" -> "    for a: 100, 100, 100, 100, 100, 100, 100, 100, 100" | tok=48 bi_uniq=0.191 rep=38 tps=233.9
+[PROSE-SUMMARY] label=t6_32m collapsed=3/5 avg_bi_uniq=0.494
+[TASK] py_ho_max2 (python) -> FAIL | tps=238.3 | gen="    The number of times a student is not a prime number.\n    \"\"\""
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=218.2 | gen="    If n % 2 == 1 or n == 1:\n        return 1\n    else:\n        "
+[TASK] py_ho_title_case (python) -> FAIL | tps=245.8 | gen="    \"\"\"\n    Generates a list of words in a list of words.\n    If"
+[TASK] py_ho_min_idx (python) -> FAIL | tps=233.3 | gen="    2\n    The number of students is a number of students in the "
+[TASK] py_ho_intersect (python) -> FAIL | tps=245.8 | gen="    \"\"\"\n    Finds the largest number of distinct integers in the"
+[TASK] py_ho_max_sub (python) -> FAIL | tps=244.8 | gen="    return a list of integers in descending order\n    return sor"
+[TASK] py_ho_is_even (python) -> FAIL | tps=247.4 | gen="    If a number is 2, return 1.\n\nInput:\nA 2\nA\nA\nB\nB = 1\nA\nB = 1\n"
+[TASK] py_ho_fib_list (python) -> FAIL | tps=237.9 | gen="    return a list of numbers in descending order\n    return list"
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=246.4 | gen="    If a list of integers are not present in a list of integers."
+[TASK] py_ho_zip_add (python) -> FAIL | tps=227.7 | gen="    print a list of numbers from the list.\n    \"\"\"\n    return [a"
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=234.0 | gen="    return (a + b) * b * b * b * b * b * b * b * b * b * b * b *"
+[TASK] rs_ho_square (rustc) -> FAIL | tps=233.5 | gen="    if (n > 1) and (2 <= n) is a prime number (n + 1) and is pri"
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=238.7 | gen="    return n * (n + 1) * (n + 1) * (n + 1) * (n + 1) * (n + 1) *"
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=231.0 | gen="    if (n > 1) and (1 <= n <= 1) and (2 <= n) <= 1:\n        retu"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=236.9 | gen="    if (n > 1) {\n        return (n - 1) // 2\n    }\n\n    // 2)\n}\n"
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=245.4 | gen="    // Your function to find the longest common subsequence of a"
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=224.6 | gen="    let a, b = b, b, c, c = c, c,\n    a, b, b = b, c, c, c,\n    "
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=218.0 | gen="    if (n > 1) and (n > 1) and (n > 1)\n    if (n > 1) and is not"
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=210.1 | gen="    let (n) = 1, 2, 3, 4, 4, 5, 6, 1, 1, 1, 1, 2, 3, 4, 4, 5, 6,"
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=209.4 | gen="    if (n > 1) {\n        return 2;\n    }\n}\n\n// Example usage\nfun"
+[TASK] js_ho_sub (node) -> FAIL | tps=220.2 | gen="\nA)\nA.\nA.\nA.\nA.\nA.\nA.\nA.\nA.\nA.\nA.\nA.B\nA.B\nA.B\nA.B\nA.B\nA. A\nA. B\n"
+[TASK] js_ho_square (node) -> FAIL | tps=224.9 | gen="\nA: 1\nA\nA: 1\nA\nA\nA\nA\nA\nB\nA\nB\nA\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB"
+[TASK] js_ho_sum (node) -> FAIL | tps=221.6 | gen="\nA: 30\n\nA: 1\nA\nA\nA\nA\nA\nA\nB\nA\nB\nB\nA\nA\nB\nA\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB\nB"
+[TASK] js_ho_max2 (node) -> FAIL | tps=231.5 | gen="\nI have a function that takes a list of numbers and returns the "
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=209.4 | gen="\nI'm not a good, but I'm not a good answer. I'm not a question. "
+[TASK] js_ho_count_pos (node) -> FAIL | tps=222.5 | gen="    if (x < 1) = 1\n    if (x < 1) and (x1 <= x1) and (1 <= x1 <="
+[TASK] js_ho_neg_all (node) -> FAIL | tps=215.3 | gen="\nI have a positive integer $n$ (1 ≤ n ≤ 10^5)\n\nAssistant:\nThe ne"
+[TASK] js_ho_double_all (node) -> FAIL | tps=217.5 | gen="\nI'm not a good, but I'm not a good answer. I'm not a good answe"
+[TASK] js_ho_is_zero (node) -> FAIL | tps=234.6 | gen="\nI have a function `fib(n` that takes a list of integers and a t"
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=210.2 | gen="\nI'm a good way to get a good answer.\n\nI'm a good way to get a g"
+[PASS1] label=t6_32m pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===
