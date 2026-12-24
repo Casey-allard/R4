@@ -1,0 +1,22 @@
+=== T4 CAPACITY AUDIT: PER-TIER TF vs CASCADED + TG0-B2 v2 (6.44B) ORACLE ===
+
+--- A. T4 .uorlh2 (74.77 MiB, INT5) PER-TIER AUDIT (val n=4,424) ---
+  bot (emb->H8) [cas]        | mse=0.19727 | cos=0.4942 | R2=0.2363 (n=4424)
+  top0 (H24->H32) [TF]       | mse=0.36681 | cos=0.4204 | R2=-0.0050 (n=4424)
+  top0 (inj->H32) [cas]      | mse=0.32711 | cos=0.4062 | R2=0.1037 (n=4424)
+  moe4 (H32->H40) [TF]       | mse=6.94774 | cos=0.6138 | R2=0.2685 (n=4424)
+  moe4 (top0->H40) [cas]     | mse=6.23027 | cos=0.5903 | R2=0.3440 (n=4424)
+  top1 (H32->H40) [TF]       | mse=6.35207 | cos=0.6083 | R2=0.3312 (n=4424)
+  top1 (m4->H40) [cas]       | mse=5.41839 | cos=0.6556 | R2=0.4295 (n=4424)
+  final affine->H40 [cas]    | mse=5.13583 | cos=0.6786 | R2=0.4593 (n=4424)
+
+--- B. TG0-B2 v2 VERBATIM 6.44B QWEN4 BANK DELTA ORACLE (NOTE: H^(b) is pre-HC-norm FWHT) ---
+  L08 (BW16, top1) H8->H16 delta | base_mse=0.29317 opt_a=0.0965 res_mse=0.29292 cos=0.0291 R2=0.0008
+  L08 (BW16, top8) H8->H16 delta | base_mse=0.29317 opt_a=0.2743 res_mse=0.29282 cos=0.0348 R2=0.0012
+  L18 (BW16, top1) H16->H24 delta | base_mse=0.22638 opt_a=0.0550 res_mse=0.22632 cos=0.0156 R2=0.0002
+  L18 (BW16, top8) H16->H24 delta | base_mse=0.22638 opt_a=0.2339 res_mse=0.22624 cos=0.0242 R2=0.0006
+  L28 (BW16, top1) H24->H32 delta | base_mse=0.33987 opt_a=0.1939 res_mse=0.33942 cos=0.0364 R2=0.0013
+  L28 (BW16, top8) H24->H32 delta | base_mse=0.33987 opt_a=0.8501 res_mse=0.33875 cos=0.0575 R2=0.0033
+  L38 (E8  , top1) H32->H40 delta | base_mse=9.00604 opt_a=0.1466 res_mse=9.00438 cos=0.0136 R2=0.0002
+  L38 (E8  , top8) H32->H40 delta | base_mse=9.00604 opt_a=0.7528 res_mse=9.00040 cos=0.0250 R2=0.0006
+=== T4_CAPACITY_AUDIT_DONE ===

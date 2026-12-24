@@ -1,0 +1,20 @@
+=== T4 DUMP-TRAJ: 6-BOUNDARY {0,8,16,24,32,40} FWHT_2048 TEACHER CAPTURE ===
+model_dir=/mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e5_polish512_step256
+data=/mnt/nvme2tb/claude/uor-native/data/corpus_p5_clean/train.tokens.u16
+out_dir=/mnt/nvme2tb/claude/uor-native/runs/t4-qwen-s3-proj
+n_train_seqs=256 n_guard_seqs=16
+[data] val_seqs=13 guard_seqs=16 train_seqs=256
+[qat] loaded PLE_HYBRID_SIGN1 n_rows=160003584 n_hot=10300000 has_vq1b=1
+[qat] loaded 40L model: trainable_params=259 total_moe_scales=62914560 (251.7 MB)
+  [val] seq 13/13 elapsed=11.9s (approx 372.8 tok/s, eta=0s)
+[SELF-CHECK] val H^(40) -> locked TG0-A3: dense_2P=3.2696 (ref 3.2641) pq_hyb=3.4836 (ref 3.4708) top1=38.79% (ref 39.20%) top1_rec=99.66%
+[SAVED] traj_val.bin (total_T=4496 n_valid=4424)
+  [guard] seq 16/16 elapsed=16.7s (approx 326.7 tok/s, eta=0s)
+[SAVED] traj_guard.bin (total_T=8192 n_valid=8176)
+  [train] seq 16/256 elapsed=16.7s (approx 489.2 tok/s, eta=251s)
+  [train] seq 64/256 elapsed=67.0s (approx 489.1 tok/s, eta=201s)
+  [train] seq 128/256 elapsed=134.8s (approx 486.0 tok/s, eta=135s)
+  [train] seq 192/256 elapsed=203.2s (approx 483.9 tok/s, eta=68s)
+  [train] seq 256/256 elapsed=271.3s (approx 483.1 tok/s, eta=0s)
+[SAVED] traj_train.bin (total_T=131072 n_valid=130816, bytes=3222800436)
+=== T4_DUMP_TRAJ_DONE ===

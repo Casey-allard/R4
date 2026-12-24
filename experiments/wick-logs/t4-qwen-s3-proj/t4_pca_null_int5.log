@@ -1,0 +1,71 @@
+=== T4 PROJECT-S3: ONE-PASS QWEN4-35B -> UORL-H v2 (.uorlh2, ZERO BACKPROP) ===
+variant=pca-null act_qat=INT5 out_ckpt=t4_pca_null_int5.bin
+
+--- EXACT SERVE BUDGET (LAW 0, TG1-A UORL-H v2 CANONICAL, ENGRAM OFF) ---
+  Emb V32 2P=33619968 B (32.06 MiB) | Readout PQ+2P=11154688 B (10.64 MiB)
+  5 phys 1P blk=9284800 B (8.85 MiB) | 4 Cl06 rtr=132096 B (0.13 MiB) | MTP-4=1600512 B (1.53 MiB)
+  5 x 2I x 2I (72,000 virtual exp, r_e=32, 1P+INT8 alpha)=22579520 B (21.53 MiB)
+  Total serve package=78387968 B (74.76 MiB, 0.073 GiB << 1.000 GiB)
+  DRAM/tok (worst-case): 2I2I_up_S16=16465 + 2I2I_lo=65860 + PQ_M128=33024 + emb=1026 = 116375 B (113.65 KiB/tok <= 128.00 KiB)
+[load] traj_train.bin, traj_guard.bin, traj_val.bin...
+[load] train=256 seqs (131072 T) guard=16 seqs (8192 T) val=13 seqs (4496 T)
+[T4] Building Readout Gauss-Newton operator (H_z^-1, P_ro^+, Omega)...
+  [SELF-CHECK] host double Cholesky (512x512 H_z^-1): rel_res=2.342e-15
+  [SELF-CHECK] GPU batched chol32: rel_res=1.458e-07
+
+  [BLOCK bot->H8] variant=pca-null T=8192 n_batches=16 is_chunk=0 preserve=0
+    [GUARD bot->H8.wo] alpha=1.00 guard_mse 0.38739 -> 0.25973 (delta=-0.12766)
+    [GUARD bot->H8.wd] alpha=1.00 guard_mse 9101.96068 -> 0.19281 (delta=-9101.76787)
+    [DONE bot->H8] guard_mse=0.19281 guard_cos=0.4939 (2.6s)
+
+  [BLOCK up_m0->H16] variant=pca-null T=512 n_batches=16 is_chunk=1 preserve=0
+    [GUARD up_m0->H16.wo] alpha=1.00 guard_mse 0.29962 -> 0.13687 (delta=-0.16275)
+    [GUARD up_m0->H16.wd] alpha=1.00 guard_mse 5951.82245 -> 0.06574 (delta=-5951.75671)
+    [DONE up_m0->H16] guard_mse=0.06574 guard_cos=0.6637 (2.6s)
+    [MOE up_m0->H16] V solved 120/120 exact 32x32 Cholesky
+    [MOE up_m0->H16] active_exp=2592/14400 gate_sc=0.5064 guard_mse 0.06574 -> 0.06182 (d=-0.00393, 0.6s)
+
+  [BLOCK up_m1->H24] variant=pca-null T=512 n_batches=16 is_chunk=1 preserve=0
+    [GUARD up_m1->H24.wo] alpha=0.75 guard_mse 0.48389 -> 0.30517 (delta=-0.17872)
+    [GUARD up_m1->H24.wd] alpha=1.00 guard_mse 201.57469 -> 0.23354 (delta=-201.34115)
+    [DONE up_m1->H24] guard_mse=0.23354 guard_cos=0.2824 (2.6s)
+    [MOE up_m1->H24] V solved 120/120 exact 32x32 Cholesky
+    [MOE up_m1->H24] active_exp=2122/14400 gate_sc=0.7042 guard_mse 0.23354 -> 0.21465 (d=-0.01890, 0.6s)
+
+  [BLOCK up_m2->H32] variant=pca-null T=512 n_batches=16 is_chunk=1 preserve=1
+    [GUARD up_m2->H32.wo] alpha=0.75 guard_mse 0.59152 -> 0.36826 (delta=-0.22326)
+    [GUARD up_m2->H32.wd] alpha=0.50 guard_mse 0.36826 -> 0.31979 (delta=-0.04847)
+    [DONE up_m2->H32] guard_mse=0.31979 guard_cos=0.3815 (2.3s)
+    [MOE up_m2->H32] V solved 120/120 exact 32x32 Cholesky
+    [MOE up_m2->H32] active_exp=2279/14400 gate_sc=0.5770 guard_mse 0.31979 -> 0.30690 (d=-0.01289, 0.6s)
+
+  [BLOCK up_m3->H40] variant=pca-null T=512 n_batches=16 is_chunk=1 preserve=1
+    [GUARD up_m3->H40.wo] alpha=1.00 guard_mse 6.62671 -> 3.23154 (delta=-3.39517)
+    [GUARD up_m3->H40.wd] alpha=0.75 guard_mse 3.23154 -> 2.80308 (delta=-0.42846)
+    [DONE up_m3->H40] guard_mse=2.80308 guard_cos=0.7455 (2.1s)
+    [MOE up_m3->H40] V solved 119/120 exact 32x32 Cholesky
+    [MOE up_m3->H40] active_exp=1797/14400 gate_sc=0.4836 guard_mse 2.80308 -> 2.75116 (d=-0.05192, 0.6s)
+
+  [INJ] mean|w|=0.0849 guard_mse 0.24677 -> 0.21273 (d=-0.03404, cos 0.1041 -> 0.1993)
+
+  [BLOCK top0->H32] variant=pca-null T=8192 n_batches=16 is_chunk=0 preserve=0
+    [GUARD top0->H32.wo] alpha=1.00 guard_mse 0.59497 -> 0.37653 (delta=-0.21845)
+    [GUARD top0->H32.wd] alpha=1.00 guard_mse 825.01015 -> 0.28701 (delta=-824.72314)
+    [DONE top0->H32] guard_mse=0.28701 guard_cos=0.4810 (2.8s)
+    [MOE moe4->H40] V solved 120/120 exact 32x32 Cholesky
+    [MOE moe4->H40] active_exp=9049/14400 gate_sc=0.5301 guard_mse 9.66223 -> 5.98727 (d=-3.67497, 3.5s)
+
+  [BLOCK top1->H40] variant=pca-null T=8192 n_batches=16 is_chunk=0 preserve=0
+    [GUARD top1->H40.wo] alpha=0.50 guard_mse 6.23283 -> 5.97811 (delta=-0.25472)
+    [GUARD top1->H40.wd] alpha=1.00 guard_mse 12341.18044 -> 5.85622 (delta=-12335.32422)
+    [DONE top1->H40] guard_mse=5.85622 guard_cos=0.6355 (2.7s)
+
+  [AFFINE->H40] guard_mse=5.67322 guard_cos=0.6441
+
+[VAL-BEFORE-GN-POLISH] dense_2P=8.3545 pq_hyb=8.2030 top1=3.30% top5=11.21% top1_rec=100.00% H40_mse=6.90075 H40_cos=0.5407
+  [GN-POLISH affine] alpha=0.75 guard_ce 8.2912 -> 8.1857 (d=-0.1054)
+
+=== T4_FINAL (pca-null, INT5, 0 backprop, 0 AdamW, 30.4s) ===
+  VAL:  dense_2P=8.3652 pq_hyb=8.2272 top1=3.14% top5=9.22% top1_rec=100.00% H40_mse=6.94304 H40_cos=0.5373
+  NULL(SHUF-MOE4-ALPHA): dense_2P=8.4867 (+0.1215) pq_hyb=8.3302 (+0.1031) top1=2.37%
+  [SAVED] t4_pca_null_int5.bin

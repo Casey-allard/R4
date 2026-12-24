@@ -1,0 +1,39 @@
+=== TG0-C LIVE EVAL label=t4_full_s3_int5 ckpt=/mnt/nvme2tb/claude/uor-native/runs/t4-qwen-s3-proj/t4_full_s3_int5.bin ===
+[PROMPT] "The quick brown fox" -> " and and the the and the the and the and the and and the and and the and the and the and the and and and the and and and and and and and the" | tok=48 bi_uniq=0.085 rep=43 tps=226.3
+[PROMPT] "What is the capital of France?" -> " the the the and the and and and and and and and and and and and and and and the and and the and and the the the the the and and the and the" | tok=48 bi_uniq=0.085 rep=43 tps=268.3
+[PROMPT] "In mathematics, a prime number is" -> " and and and and and the and and and and and and and and  and and and the and and and and   and  and  and the and and and the and and and th" | tok=48 bi_uniq=0.149 rep=40 tps=273.9
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> " and and and and and and and and and and and the and and and the and and the and and the and and the and and the and and the and and the and" | tok=48 bi_uniq=0.064 rep=44 tps=266.1
+[PROMPT] "function sumEven(arr) {\n" -> " and and and the and and and and the and and the and and the and the and and the and and the and and and the and and and the and and the and" | tok=48 bi_uniq=0.064 rep=44 tps=274.4
+[PROSE-SUMMARY] label=t4_full_s3_int5 collapsed=5/5 avg_bi_uniq=0.089
+[TASK] py_ho_max2 (python) -> FAIL | tps=260.3 | gen=" and and the and and the and and and the and and the and the and"
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=260.6 | gen=" and and and the and and the and the and the and and the and and"
+[TASK] py_ho_title_case (python) -> FAIL | tps=262.2 | gen=" and and the and and and and the the and and and and the and and"
+[TASK] py_ho_min_idx (python) -> FAIL | tps=260.0 | gen=" and and the and and and the and and the and and and the and and"
+[TASK] py_ho_intersect (python) -> FAIL | tps=263.1 | gen=" and        and and        and and and and and and and and and a"
+[TASK] py_ho_max_sub (python) -> FAIL | tps=261.7 | gen=" and and the and and and the and and the and and and  the and an"
+[TASK] py_ho_is_even (python) -> FAIL | tps=261.9 | gen="  and and and and and the and and and and and and and  and and a"
+[TASK] py_ho_fib_list (python) -> FAIL | tps=261.7 | gen=" the and and and and the and and the and the and and the and and"
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=260.7 | gen=" and and and the and and and the and and and and and and  and an"
+[TASK] py_ho_zip_add (python) -> FAIL | tps=260.7 | gen="   and   and and and and and and and and and and and and and and"
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=254.8 | gen=" and and and and and and and and and and and and and and and and"
+[TASK] rs_ho_square (rustc) -> FAIL | tps=255.9 | gen="  and and and and and and and and and and and and and and and th"
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=253.2 | gen=" and and and and and and and and and and and and and and and and"
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=254.8 | gen="  and and and and and and and and and and and and and the and an"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=256.4 | gen=" and and and and and and and and the and and the and and and the"
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=253.3 | gen=" and and and and and and and and and the and the and and and the"
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=252.9 | gen="  and and and and and and and and and and and and the and and an"
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=255.0 | gen="  and and and and and and and and and the and and and and and th"
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=255.4 | gen=" and and and and and and and and and and the and and the and and"
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=254.7 | gen="  and and and and and and and and and and the and and and and th"
+[TASK] js_ho_sub (node) -> FAIL | tps=259.9 | gen=" and the       and  and and and and and and and and and and and "
+[TASK] js_ho_square (node) -> FAIL | tps=260.2 | gen=" and and and and and the and and and and the and and the and and"
+[TASK] js_ho_sum (node) -> FAIL | tps=259.2 | gen=" and and and and and the and and and and and and and and  and an"
+[TASK] js_ho_max2 (node) -> FAIL | tps=258.4 | gen=" and the        and  and and and and and and and and and and and"
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=259.5 | gen=" and and and and and and and and the and and the and and the and"
+[TASK] js_ho_count_pos (node) -> FAIL | tps=257.2 | gen=" and and and and and and and and and and and  and and and and  a"
+[TASK] js_ho_neg_all (node) -> FAIL | tps=260.1 | gen=" and and and and and the and and and the and and the and and the"
+[TASK] js_ho_double_all (node) -> FAIL | tps=260.2 | gen=" and and and and and the and and and and and and the and and and"
+[TASK] js_ho_is_zero (node) -> FAIL | tps=261.4 | gen=" and and and and and the and and and and and the and and the and"
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=258.7 | gen=" and and and and and and the and and and the and and the and the"
+[PASS1] label=t4_full_s3_int5 pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===
