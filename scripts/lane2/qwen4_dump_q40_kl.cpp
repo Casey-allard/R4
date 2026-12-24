@@ -262,7 +262,7 @@ static std::vector<std::vector<int32_t>> pack_stream_seqs(
 }
 
 static std::vector<std::vector<int32_t>> load_magicoder_seqs(
-    const llama_vocab* vocab, int n_vocab, const std::string& path, int n_seqs, int seq_len
+    const llama_vocab* vocab, int n_vocab, const std::string& path, int n_seqs, int seq_len, int chat_pct = 50
 ) {
     std::ifstream ifs(path);
     if (!ifs) { std::fprintf(stderr, "Failed to open magicoder %s\n", path.c_str()); exit(1); }
@@ -287,7 +287,7 @@ static std::vector<std::vector<int32_t>> load_magicoder_seqs(
         by_lang[ll].push_back({std::move(prob), std::move(sol)});
         total_docs++;
     }
-    std::mt19937_64 rng(0x4D41474943304445ULL);
+    std::mt19937_64 rng(0x4D41474943304445ULL ^ ((chat_pct != 50) ? uint64_t(chat_pct) : 0ULL));
     for (const auto& b : buckets) {
         auto& v = by_lang[b];
         std::shuffle(v.begin(), v.end(), rng);
@@ -295,7 +295,7 @@ static std::vector<std::vector<int32_t>> load_magicoder_seqs(
     }
     // Log special token check once
     std::vector<llama_token> tbuf(8192);
-    const std::string probe = "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n";
+    const std::string probe = "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
     int32_t pn = llama_tokenize(vocab, probe.c_str(), int32_t(probe.size()), tbuf.data(), int32_t(tbuf.size()), false, true);
     std::printf("[kl-dump] chat-template probe (%d toks):", pn);
     for (int32_t i = 0; i < std::min<int32_t>(pn, 12); ++i) std::printf(" %d", int(tbuf[i]));
@@ -317,8 +317,8 @@ static std::vector<std::vector<int32_t>> load_magicoder_seqs(
             if (c >= v.size()) c = 0;
             const auto& d = v[c++];
             progressed = true;
-            if ((doc_idx & 1) == 0) {
-                std::string txt = "<|im_start|>user\n" + d.problem + "<|im_end|>\n<|im_start|>assistant\n" + d.solution + "<|im_end|>\n";
+            if ((doc_idx % 100) < chat_pct) {
+                std::string txt = "<|im_start|>user\n" + d.problem + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n" + d.solution + "<|im_end|>\n";
                 append_tokenized_stream(vocab, txt, true, n_vocab, tbuf, stream);
                 n_chat++;
             } else {
@@ -341,11 +341,11 @@ static std::vector<std::vector<int32_t>> load_stack_smol_seqs(
 ) {
     struct Spec { const char* lang; double frac; };
     const std::array<Spec, 5> specs = {{
-        {"javascript", 0.40},
-        {"python",     0.20},
-        {"rust",       0.20},
-        {"typescript", 0.15},
-        {"c",          0.05},
+        {"javascript", 0.5208},
+        {"typescript", 0.2083},
+        {"python",     0.1354},
+        {"rust",       0.1355},
+        {"c",          0.0000},
     }};
     std::vector<int> counts(5, 0);
     int used = 0;
@@ -389,29 +389,103 @@ static std::vector<std::vector<int32_t>> load_stack_smol_seqs(
     return out;
 }
 
+static std::vector<std::vector<int32_t>> load_opencode_seqs(
+    const llama_vocab* vocab, int n_vocab, const std::string& path, int n_seqs, int seq_len, int chat_pct = 50
+) {
+    std::ifstream ifs(path);
+    if (!ifs) { std::fprintf(stderr, "Failed to open opencode %s\n", path.c_str()); exit(1); }
+    struct Doc { std::string problem; std::string solution; };
+    std::vector<Doc> docs;
+    std::string line, prob, sol;
+    while (std::getline(ifs, line)) {
+        if (!json_extract_string(line, "problem", prob)) continue;
+        if (!json_extract_string(line, "solution", sol)) continue;
+        docs.push_back({std::move(prob), std::move(sol)});
+    }
+    std::mt19937_64 rng(0x4F50454E434F4445ULL ^ ((chat_pct != 50) ? uint64_t(chat_pct) : 0ULL));
+    std::shuffle(docs.begin(), docs.end(), rng);
+    std::vector<llama_token> tbuf(8192);
+    std::vector<int32_t> stream;
+    size_t target_toks = size_t(n_seqs) * size_t(seq_len) + 4096;
+    stream.reserve(target_toks + 16384);
+    int n_chat = 0, n_raw = 0;
+    size_t di = 0;
+    while (stream.size() < target_toks && !docs.empty()) {
+        if (di >= docs.size()) di = 0;
+        const auto& d = docs[di++];
+        if (((n_chat + n_raw) % 100) < chat_pct) {
+            std::string txt = "<|im_start|>user\n" + d.problem + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n" + d.solution + "<|im_end|>\n";
+            append_tokenized_stream(vocab, txt, true, n_vocab, tbuf, stream);
+            n_chat++;
+        } else {
+            std::string txt = d.problem + "\n" + d.solution;
+            append_tokenized_stream(vocab, txt, false, n_vocab, tbuf, stream);
+            n_raw++;
+        }
+    }
+    std::printf("[kl-dump] opencode total_docs=%zu sampled_docs=%d (chat=%d raw=%d) stream_toks=%zu -> %d seqs\n",
+                docs.size(), n_chat + n_raw, n_chat, n_raw, stream.size(), n_seqs);
+    return pack_stream_seqs(stream, n_seqs, seq_len);
+}
+
+static std::vector<std::vector<int32_t>> load_cosmopedia_seqs(
+    const llama_vocab* vocab, int n_vocab, const std::string& path, int n_seqs, int seq_len
+) {
+    std::ifstream ifs(path);
+    if (!ifs) { std::fprintf(stderr, "Failed to open cosmopedia %s\n", path.c_str()); exit(1); }
+    std::vector<std::string> docs;
+    std::string line, text;
+    while (std::getline(ifs, line)) {
+        if (!json_extract_string(line, "text", text)) continue;
+        if (text.size() >= 64) docs.push_back(std::move(text));
+    }
+    std::mt19937_64 rng(0x434F534D4F504544ULL);
+    std::shuffle(docs.begin(), docs.end(), rng);
+    std::vector<llama_token> tbuf(8192);
+    std::vector<int32_t> stream;
+    size_t target_toks = size_t(n_seqs) * size_t(seq_len) + 4096;
+    stream.reserve(target_toks + 16384);
+    size_t di = 0;
+    while (stream.size() < target_toks && !docs.empty()) {
+        if (di >= docs.size()) di = 0;
+        append_tokenized_stream(vocab, docs[di++], false, n_vocab, tbuf, stream);
+    }
+    std::printf("[kl-dump] cosmopedia total_docs=%zu sampled_docs=%zu stream_toks=%zu -> %d seqs\n",
+                docs.size(), di, stream.size(), n_seqs);
+    return pack_stream_seqs(stream, n_seqs, seq_len);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc < 5) {
-        std::fprintf(stderr, "Usage: %s <model_part1.gguf> <corpus.u16> <rlvr.jsonl> <out_uork.bin> [n_corpus=820] [n_rlvr=204] [seq_len=256] [topk=32] [--magicoder <path> <n_seqs>] [--stack-smol <dir> <n_seqs>]\n", argv[0]);
+        std::fprintf(stderr, "Usage: %s <model_part1.gguf> <corpus.u16> <rlvr.jsonl> <out_uork.bin> [n_corpus=820] [n_rlvr=204] [seq_len=256] [topk=32] [--chat-frac <0..100>] [--magicoder <path> <n_seqs>] [--stack-smol <dir> <n_seqs>] [--opencode <path> <n_seqs>] [--cosmopedia <path> <n_seqs>]\n", argv[0]);
         return 1;
     }
     const std::string model_path = argv[1];
     const std::string corpus_path = argv[2];
     const std::string rlvr_path = argv[3];
     const std::string out_path = argv[4];
-    int n_corpus = 820, n_rlvr = 204, seq_len = 256, topk = 32;
-    std::string magic_path, stack_dir;
-    int n_magic = 0, n_stack = 0;
+    int n_corpus = 820, n_rlvr = 204, seq_len = 256, topk = 32, chat_pct = 50;
+    std::string magic_path, stack_dir, opencode_path, cosmo_path;
+    int n_magic = 0, n_stack = 0, n_opencode = 0, n_cosmo = 0;
     int pos_idx = 0;
     for (int i = 5; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--magicoder" && i + 2 < argc) {
+        if (a == "--chat-frac" && i + 1 < argc) {
+            chat_pct = std::max(0, std::min(100, std::atoi(argv[++i])));
+        } else if (a == "--magicoder" && i + 2 < argc) {
             magic_path = argv[++i];
             n_magic = std::atoi(argv[++i]);
         } else if (a == "--stack-smol" && i + 2 < argc) {
             stack_dir = argv[++i];
             n_stack = std::atoi(argv[++i]);
+        } else if (a == "--opencode" && i + 2 < argc) {
+            opencode_path = argv[++i];
+            n_opencode = std::atoi(argv[++i]);
+        } else if (a == "--cosmopedia" && i + 2 < argc) {
+            cosmo_path = argv[++i];
+            n_cosmo = std::atoi(argv[++i]);
         } else {
             if (pos_idx == 0) n_corpus = std::atoi(a.c_str());
             else if (pos_idx == 1) n_rlvr = std::atoi(a.c_str());
@@ -440,20 +514,24 @@ int main(int argc, char** argv) {
     auto c_seqs = (n_corpus > 0) ? load_corpus_seqs(corpus_path, n_corpus, seq_len) : std::vector<std::vector<int32_t>>{};
     int n_unique_rlvr = 0;
     auto r_seqs = (n_rlvr > 0) ? load_rlvr_seqs(rlvr_path, n_rlvr, seq_len, n_unique_rlvr) : std::vector<std::vector<int32_t>>{};
-    auto m_seqs = (n_magic > 0 && !magic_path.empty()) ? load_magicoder_seqs(vocab, n_vocab, magic_path, n_magic, seq_len) : std::vector<std::vector<int32_t>>{};
+    auto m_seqs = (n_magic > 0 && !magic_path.empty()) ? load_magicoder_seqs(vocab, n_vocab, magic_path, n_magic, seq_len, chat_pct) : std::vector<std::vector<int32_t>>{};
     auto s_seqs = (n_stack > 0 && !stack_dir.empty()) ? load_stack_smol_seqs(vocab, n_vocab, stack_dir, n_stack, seq_len) : std::vector<std::vector<int32_t>>{};
+    auto o_seqs = (n_opencode > 0 && !opencode_path.empty()) ? load_opencode_seqs(vocab, n_vocab, opencode_path, n_opencode, seq_len, chat_pct) : std::vector<std::vector<int32_t>>{};
+    auto p_seqs = (n_cosmo > 0 && !cosmo_path.empty()) ? load_cosmopedia_seqs(vocab, n_vocab, cosmo_path, n_cosmo, seq_len) : std::vector<std::vector<int32_t>>{};
 
     std::vector<std::vector<int32_t>> seqs;
-    seqs.reserve(c_seqs.size() + r_seqs.size() + m_seqs.size() + s_seqs.size());
+    seqs.reserve(c_seqs.size() + r_seqs.size() + m_seqs.size() + s_seqs.size() + o_seqs.size() + p_seqs.size());
     for (auto& s : c_seqs) seqs.push_back(std::move(s));
     for (auto& s : r_seqs) seqs.push_back(std::move(s));
     for (auto& s : m_seqs) seqs.push_back(std::move(s));
     for (auto& s : s_seqs) seqs.push_back(std::move(s));
+    for (auto& s : o_seqs) seqs.push_back(std::move(s));
+    for (auto& s : p_seqs) seqs.push_back(std::move(s));
     std::mt19937_64 rng_qat(0x5157454E34514154ULL);
     std::shuffle(seqs.begin(), seqs.end(), rng_qat);
     const int n_seqs = static_cast<int>(seqs.size());
-    std::printf("[kl-dump] loaded n_corpus=%zu n_rlvr=%zu (unique_rollouts=%d) n_magic=%zu n_stack=%zu total_seqs=%d seq_len=%d topk=%d shuffled=1\n",
-                c_seqs.size(), r_seqs.size(), n_unique_rlvr, m_seqs.size(), s_seqs.size(), n_seqs, seq_len, topk);
+    std::printf("[kl-dump] loaded n_corpus=%zu n_rlvr=%zu (unique_rollouts=%d) n_magic=%zu n_stack=%zu n_opencode=%zu n_cosmo=%zu total_seqs=%d seq_len=%d topk=%d shuffled=1\n",
+                c_seqs.size(), r_seqs.size(), n_unique_rlvr, m_seqs.size(), s_seqs.size(), o_seqs.size(), p_seqs.size(), n_seqs, seq_len, topk);
     std::fflush(stdout);
 
     llama_context_params cparams = llama_context_default_params();

@@ -1,0 +1,8 @@
+[package]
+name = "uor_parquet_extract"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+parquet = { version = "53", default-features = false, features = ["snap", "zstd", "flate2", "brotli"] }
+serde_json = "1"

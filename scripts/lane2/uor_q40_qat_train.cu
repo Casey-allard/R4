@@ -408,7 +408,7 @@ __global__ void k_clamp(float* x, int n, float lo, float hi) {
 
 __global__ void k_adamw(float* w, float* m, float* v, const float* g, int n,
                         float lr, float wd, float bc1, float bc2, float gscale, float lo, float hi, int do_clamp,
-                        const float* w0, float w0_const, float anchor_wd) {
+                        const __half* w0, float w0_const, float anchor_wd) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     float gi = g[i] * gscale;
@@ -418,7 +418,7 @@ __global__ void k_adamw(float* w, float* m, float* v, const float* g, int n,
     m[i] = mi; v[i] = vi;
     float nw = w[i] * (1.0f - lr * wd) - lr * (mi / bc1) / (sqrtf(vi / bc2) + 1e-8f);
     if (anchor_wd > 0.0f) {
-        float ref = w0 ? w0[i] : w0_const;
+        float ref = w0 ? __half2float(w0[i]) : w0_const;
         nw -= lr * anchor_wd * (w[i] - ref);
     }
     if (do_clamp) nw = fmaxf(lo, fminf(hi, nw));
@@ -2004,6 +2004,46 @@ static int run_gradcheck() {
         cudaFree(dsh); cudaFree(dao); cudaFree(dri); cudaFree(ddao); cudaFree(ddqn); cudaFree(ddkn); cudaFree(ddv); cudaFree(ddba); cudaFree(ddz); cudaFree(ddsn);
     }
 
+    // 7) DeltaNet ssm_out + hc_combine gradient
+    {
+        cublasHandle_t cub_s; CB(cublasCreate(&cub_s));
+        int T = 4, D = 8, HC = 4, K = 16;
+        std::vector<float> z(T*K), w(D*K), inj(T*HC), res0(T*HC*D), tgt(T*HC*D);
+        for (auto& x : z) x = rf(0.4f); for (auto& x : w) x = rf(0.4f);
+        for (auto& x : inj) x = rf(0.5f); for (auto& x : res0) x = rf(0.3f); for (auto& x : tgt) x = rf(0.3f);
+        float *dz, *dw, *dinj, *dres, *dbo, *ddres, *ddbo, *ddinj, *dgw;
+        CK(cudaMalloc(&dz, z.size()*4)); CK(cudaMemcpy(dz, z.data(), z.size()*4, cudaMemcpyHostToDevice));
+        CK(cudaMalloc(&dw, w.size()*4)); CK(cudaMemcpy(dw, w.data(), w.size()*4, cudaMemcpyHostToDevice));
+        CK(cudaMalloc(&dinj, inj.size()*4)); CK(cudaMemcpy(dinj, inj.data(), inj.size()*4, cudaMemcpyHostToDevice));
+        CK(cudaMalloc(&dres, res0.size()*4)); CK(cudaMalloc(&dbo, T*D*4));
+        CK(cudaMalloc(&ddres, res0.size()*4)); CK(cudaMalloc(&ddbo, T*D*4)); CK(cudaMalloc(&ddinj, inj.size()*4));
+        CK(cudaMalloc(&dgw, w.size()*4));
+        const float one = 1.0f, zero = 0.0f;
+        auto eval = [&]() -> double {
+            CK(cudaMemcpy(dres, res0.data(), res0.size()*4, cudaMemcpyHostToDevice));
+            CB(cublasSgemm(cub_s, CUBLAS_OP_T, CUBLAS_OP_N, D, T, K, &one, dw, K, dz, K, &zero, dbo, D));
+            k_hc_combine_fwd<<<(T*HC*D+255)/256, 256>>>(dres, dbo, dinj, T, D, HC);
+            std::vector<float> oh(res0.size()); CK(cudaMemcpy(oh.data(), dres, res0.size()*4, cudaMemcpyDeviceToHost));
+            double L = 0.0; for (size_t i = 0; i < res0.size(); ++i) L += 0.5 * double(oh[i] - tgt[i]) * double(oh[i] - tgt[i]);
+            return L;
+        };
+        eval();
+        std::vector<float> oh(res0.size()), doh(res0.size()); CK(cudaMemcpy(oh.data(), dres, res0.size()*4, cudaMemcpyDeviceToHost));
+        for (size_t i = 0; i < res0.size(); ++i) doh[i] = oh[i] - tgt[i];
+        CK(cudaMemcpy(ddres, doh.data(), res0.size()*4, cudaMemcpyHostToDevice));
+        CK(cudaMemset(ddbo, 0, T*D*4)); CK(cudaMemset(dgw, 0, w.size()*4));
+        k_hc_combine_bwd<<<T*HC, 256>>>(ddres, dbo, dinj, ddbo, ddinj, T, D, HC);
+        CB(cublasSgemm(cub_s, CUBLAS_OP_N, CUBLAS_OP_T, K, D, T, &one, dz, K, ddbo, D, &one, dgw, K));
+        std::vector<float> gwh(w.size()); CK(cudaMemcpy(gwh.data(), dgw, w.size()*4, cudaMemcpyDeviceToHost));
+        int wi = 2 * K + 3;
+        w[wi] += float(eps); CK(cudaMemcpy(dw, w.data(), w.size()*4, cudaMemcpyHostToDevice)); double lp = eval();
+        w[wi] -= float(2.0 * eps); CK(cudaMemcpy(dw, w.data(), w.size()*4, cudaMemcpyHostToDevice)); double lm = eval();
+        check_scalar("ssm_out_dw[3]", gwh[wi], (lp - lm) / (2.0 * eps), 1e-2);
+        cudaFree(dz); cudaFree(dw); cudaFree(dinj); cudaFree(dres); cudaFree(dbo);
+        cudaFree(ddres); cudaFree(ddbo); cudaFree(ddinj); cudaFree(dgw);
+        cublasDestroy(cub_s);
+    }
+
     printf("[gradcheck] RESULT %d/%d passed\n", passed, total);
     return (passed == total) ? 0 : 1;
 }
@@ -2055,10 +2095,12 @@ struct QatModel {
     // Frozen trunk weights (FP16 matrices + FP32 1D/conv/SSM vectors)
     std::map<std::string, __half*> frozen_w;
     std::map<std::string, float*> frozen_f32;
-    // Trainable FP32 weights + AdamW buffers
-    struct Param { std::string nm; int n_out, k; int is_mat; float *w, *w0, *m, *v, *g; float *w_qat; };
+    // Trainable FP32 weights + FP16 anchor w0 + AdamW buffers + single shared STE scratch
+    struct Param { std::string nm; int n_out, k; int is_mat; float *w; __half *w0; float *m, *v, *g; };
     std::vector<Param> params;
     std::map<std::string, size_t> pidx;
+    float* d_w_qat_scratch = nullptr;
+    size_t w_qat_scratch_elems = 0;
 
     cublasHandle_t cub = nullptr;
 
@@ -2070,34 +2112,31 @@ struct QatModel {
     }
 
     void add_param(const std::string& nm, const std::vector<float>& h_w, int n_out, int k, int is_mat) {
-        Param p{nm, n_out, k, is_mat, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+        Param p{nm, n_out, k, is_mat, nullptr, nullptr, nullptr, nullptr, nullptr};
         size_t n = h_w.size();
         CK(cudaMalloc(&p.w, n * 4)); CK(cudaMemcpy(p.w, h_w.data(), n * 4, cudaMemcpyHostToDevice));
-        CK(cudaMalloc(&p.w0, n * 4)); CK(cudaMemcpy(p.w0, h_w.data(), n * 4, cudaMemcpyHostToDevice));
+        CK(cudaMalloc(&p.w0, n * 2));
+        k_f32_to_f16<<<(n + 255) / 256, 256>>>(p.w, p.w0, n);
         CK(cudaMalloc(&p.m, n * 4)); CK(cudaMemset(p.m, 0, n * 4));
         CK(cudaMalloc(&p.v, n * 4)); CK(cudaMemset(p.v, 0, n * 4));
         CK(cudaMalloc(&p.g, n * 4)); CK(cudaMemset(p.g, 0, n * 4));
-        if (is_mat) { CK(cudaMalloc(&p.w_qat, n * 4)); }
+        if (is_mat && n > w_qat_scratch_elems) {
+            if (d_w_qat_scratch) cudaFree(d_w_qat_scratch);
+            CK(cudaMalloc(&d_w_qat_scratch, n * 4));
+            w_qat_scratch_elems = n;
+        }
         pidx[nm] = params.size();
         params.push_back(p);
-    }
-
-    void refresh_ste_weights(bool use_ste) {
-        if (!use_ste) return;
-        for (auto& p : params) {
-            if (p.is_mat) {
-                k_ste_int4_g256<<<p.n_out, 256, size_t(p.k) * 4>>>(p.w, sign_for(p.k), p.w_qat, p.n_out, p.k);
-            }
-        }
     }
 
     Param& P(const std::string& nm) { return params[pidx.at(nm)]; }
     __half* F(const std::string& nm) { return frozen_w.at(nm); }
     float* F32(const std::string& nm) { return frozen_f32.at(nm); }
 
-    void load(const std::string& model_dir, bool unfreeze_qsa_o = false) {
+    void load(const std::string& model_dir, bool unfreeze_qsa_o = false, bool unfreeze_ssm_o = false) {
         src_model_dir = model_dir;
         CB(cublasCreate(&cub));
+        CB(cublasSetMathMode(cub, CUBLAS_TF32_TENSOR_OP_MATH));
         // Upload constants
         int8_t e8[256][8]; build_e8_i8(e8);
         uint8_t rm8[30][8]; int8_t t1[256][4]; build_bw16_tables(rm8, t1);
@@ -2240,7 +2279,8 @@ struct QatModel {
                 || nm.find("ffn_gate_inp.weight") != std::string::npos
                 || nm == "output_hc_down.weight"
                 || nm == "output_hc_up.weight"
-                || (unfreeze_qsa_o && nm.find("attn_output.weight") != std::string::npos);
+                || (unfreeze_qsa_o && nm.find("attn_output.weight") != std::string::npos)
+                || (unfreeze_ssm_o && nm.find("ssm_out.weight") != std::string::npos);
         };
         auto is_trainable_1d = [&](const std::string& nm) {
             return nm.find("hc_ffn_norm.weight") != std::string::npos
@@ -2503,6 +2543,8 @@ static double run_seq_step(
     static double *d_ce = nullptr, *d_kl = nullptr;
     static __half* d_res_ckpt[N_LAYER + 1];
     static __half* d_res_mid_ckpt[N_LAYER];
+    static __half* d_ssm_in_ckpt[N_LAYER];
+    static float* d_attn_inj_ckpt[N_LAYER];
     static float *d_dres = nullptr, *d_dxn = nullptr, *d_dcur = nullptr, *d_dcur_pred = nullptr, *d_dbo = nullptr, *d_dlo = nullptr, *d_dinj = nullptr, *d_dli = nullptr, *d_dgate = nullptr;
     static float *d_dmoe = nullptr, *d_ded = nullptr, *d_deh = nullptr, *d_dehf = nullptr, *d_deg = nullptr, *d_deu = nullptr, *d_drl = nullptr;
     static float *d_dsd = nullptr, *d_dsh = nullptr, *d_dsg = nullptr, *d_dsu = nullptr, *d_dsdot = nullptr, *d_dcur_f = nullptr;
@@ -2572,6 +2614,15 @@ static double run_seq_step(
         CK(cudaMalloc(&d_ce, sizeof(double))); CK(cudaMalloc(&d_kl, sizeof(double)));
         for (int il = 0; il <= N_LAYER; ++il) CK(cudaMalloc(&d_res_ckpt[il], size_t(T) * HC_DIM * 2));
         for (int il = 0; il < N_LAYER; ++il) CK(cudaMalloc(&d_res_mid_ckpt[il], size_t(T) * HC_DIM * 2));
+        for (int il = 0; il < N_LAYER; ++il) {
+            if (((il + 1) % 4) != 0) {
+                CK(cudaMalloc(&d_ssm_in_ckpt[il], size_t(T) * SSM_INNER * 2));
+                CK(cudaMalloc(&d_attn_inj_ckpt[il], size_t(T) * HC_MULT * 4));
+            } else {
+                d_ssm_in_ckpt[il] = nullptr;
+                d_attn_inj_ckpt[il] = nullptr;
+            }
+        }
         // Backward buffers
         CK(cudaMalloc(&d_dres, size_t(T) * HC_DIM * 4)); CK(cudaMalloc(&d_dxn, size_t(T) * HC_DIM * 4));
         CK(cudaMalloc(&d_dcur, size_t(T) * D_MODEL * 4)); CK(cudaMalloc(&d_dcur_pred, size_t(T) * D_MODEL * 4));
@@ -2595,11 +2646,12 @@ static double run_seq_step(
         CK(cudaMalloc(&d_d_z, size_t(T) * SSM_INNER * 4));
     }
 
-    // Speedup 4: precompute STE INT4 weights ONCE per step!
-    M.refresh_ste_weights(use_ste);
+    // Shared-scratch on-the-fly STE INT4 quantization (saves ~1.9 GiB VRAM vs per-param w_qat!)
     auto get_w = [&](const std::string& nm) -> const float* {
         auto& p = M.P(nm);
-        return (use_ste && p.is_mat) ? p.w_qat : p.w;
+        if (!use_ste || !p.is_mat) return p.w;
+        k_ste_int4_g256<<<p.n_out, 256, size_t(p.k) * 4>>>(p.w, M.sign_for(p.k), M.d_w_qat_scratch, p.n_out, p.k);
+        return M.d_w_qat_scratch;
     };
 
     auto t_s0 = std::chrono::steady_clock::now();
@@ -2676,7 +2728,15 @@ static double run_seq_step(
             k_deltanet_fwd<<<dim3(SSM_DT, B), SSM_STATE, SSM_STATE*3*4>>>(
                 d_qn, d_kn, d_qkvs, d_ba, d_ao, M.F32(p + "ssm_a"), M.F32(p + "ssm_dt.bias"), M.F32(p + "ssm_norm.weight"),
                 nullptr, d_d_z, d_ri, S, SSM_GRP, SSM_DT, SSM_STATE, QKV_C, RMS_EPS);
-            gemm_f32_xf16(M.cub, d_d_z, M.F(p + "ssm_out.weight"), d_x16, d_bo, T, D_MODEL, SSM_INNER);
+            if (M.pidx.count(p + "ssm_out.weight")) {
+                if (do_bwd) {
+                    k_f32_to_f16<<<(size_t(T)*SSM_INNER+255)/256, 256>>>(d_d_z, d_ssm_in_ckpt[il], size_t(T) * SSM_INNER);
+                    CK(cudaMemcpy(d_attn_inj_ckpt[il], d_inj, size_t(T) * HC_MULT * 4, cudaMemcpyDeviceToDevice));
+                }
+                gemm_f32(M.cub, d_d_z, get_w(p + "ssm_out.weight"), d_bo, T, D_MODEL, SSM_INNER);
+            } else {
+                gemm_f32_xf16(M.cub, d_d_z, M.F(p + "ssm_out.weight"), d_x16, d_bo, T, D_MODEL, SSM_INNER);
+            }
         } else {
             gemm_f32_xf16(M.cub, d_cur, M.F(p + "attn_q.weight"), d_x16, d_qfull, T, N_HEAD*HEAD_DIM*2, D_MODEL);
             gemm_f32_xf16(M.cub, d_cur, M.F(p + "attn_k.weight"), d_x16, d_kcur, T, N_HEAD_KV*HEAD_DIM, D_MODEL);
@@ -2906,7 +2966,15 @@ static double run_seq_step(
         k_add_inplace<<<(size_t(T)*HC_DIM+255)/256, 256>>>(d_dres, d_dple_k, size_t(T) * HC_DIM);
         // Backprop attention-side Pillar 3 S^3 9-class QSA or PLE (highway residual stays in d_dres)
         bool is_recr = ((il + 1) % 4) != 0;
-        if (!is_recr) {
+        if (is_recr && M.pidx.count(p + "ssm_out.weight")) {
+            k_f16_to_f32<<<(size_t(T)*SSM_INNER+255)/256, 256>>>(d_ssm_in_ckpt[il], d_d_z, size_t(T) * SSM_INNER);
+            gemm_f32(M.cub, d_d_z, get_w(p + "ssm_out.weight"), d_bo, T, D_MODEL, SSM_INNER);
+            CK(cudaMemset(d_dbo, 0, size_t(T) * D_MODEL * 4));
+            k_hc_combine_bwd<<<T*HC_MULT, 256>>>(d_dres, d_bo, d_attn_inj_ckpt[il], d_dbo, d_dinj, T, D_MODEL, HC_MULT);
+            auto& p_so = M.P(p + "ssm_out.weight");
+            CB(cublasSgemm(M.cub, CUBLAS_OP_N, CUBLAS_OP_T, SSM_INNER, D_MODEL, T,
+                           &one, d_d_z, SSM_INNER, d_dbo, D_MODEL, &one, p_so.g, SSM_INNER));
+        } else if (!is_recr) {
             // Recompute QSA layer input d_cur from d_res_ckpt[il] for exact S^3 gradient
             k_f16_to_f32<<<(size_t(T)*HC_DIM+255)/256, 256>>>(d_res_ckpt[il], d_res, size_t(T) * HC_DIM);
             k_rmsnorm_fwd<<<T*HC_MULT, 256>>>(d_res, M.F32(p + "hc_attn_norm.weight"), d_xn, d_ir, T, HC_MULT, D_MODEL, RMS_EPS);
@@ -3028,9 +3096,9 @@ int main(int argc, char** argv) {
     if (mode == "--train" && argc >= 6) {
         std::string model_dir = argv[2], kl_path = argv[3], s3_path = argv[4], out_dir = argv[5];
         int max_steps = -1, batch_sz = 4, save_every = 0;
-        float lr_scale = 5e-4f, lr_shexp = 1.5e-4f, lr_ple = 1.5e-4f, lr_router = 1.5e-4f, lr_norm = 3e-4f, lr_s3 = 3e-4f, lr_qsa = 5e-5f;
+        float lr_scale = 5e-4f, lr_shexp = 1.5e-4f, lr_ple = 1.5e-4f, lr_router = 1.5e-4f, lr_norm = 3e-4f, lr_s3 = 3e-4f, lr_qsa = 5e-5f, lr_ssm = 5e-5f;
         float w_kl = 1.0f, w_ce = 0.0f, anchor_wd = 0.0f;
-        bool use_ste = true, save_mid = false, unfreeze_qsa_o = false;
+        bool use_ste = true, save_mid = false, unfreeze_qsa_o = false, unfreeze_ssm_o = false;
         for (int i = 6; i < argc; ++i) {
             std::string a = argv[i];
             if (a == "--steps" && i + 1 < argc) max_steps = std::atoi(argv[++i]);
@@ -3042,17 +3110,19 @@ int main(int argc, char** argv) {
             else if (a == "--lr-norm" && i + 1 < argc) lr_norm = std::strtof(argv[++i], nullptr);
             else if (a == "--lr-s3" && i + 1 < argc) lr_s3 = std::strtof(argv[++i], nullptr);
             else if (a == "--lr-qsa" && i + 1 < argc) lr_qsa = std::strtof(argv[++i], nullptr);
+            else if (a == "--lr-ssm" && i + 1 < argc) lr_ssm = std::strtof(argv[++i], nullptr);
             else if (a == "--w-kl" && i + 1 < argc) w_kl = std::strtof(argv[++i], nullptr);
             else if (a == "--w-ce" && i + 1 < argc) w_ce = std::strtof(argv[++i], nullptr);
             else if (a == "--anchor-wd" && i + 1 < argc) anchor_wd = std::strtof(argv[++i], nullptr);
             else if (a == "--save-every" && i + 1 < argc) save_every = std::max(0, std::atoi(argv[++i]));
             else if (a == "--unfreeze-qsa-o") unfreeze_qsa_o = true;
+            else if (a == "--unfreeze-ssm-o") unfreeze_ssm_o = true;
             else if (a == "--no-ste") use_ste = false;
             else if (a == "--save-mid") save_mid = true;
         }
 
         load_2i_tables_from_bin(s3_path);
-        QatModel M; M.load(model_dir, unfreeze_qsa_o);
+        QatModel M; M.load(model_dir, unfreeze_qsa_o, unfreeze_ssm_o);
 
         // Open UORK v1 teacher cache
         std::ifstream kfs(kl_path, std::ios::binary);
@@ -3065,8 +3135,8 @@ int main(int argc, char** argv) {
         std::memcpy(&topk, hdr + 16, 4);
         int max_batches = int(n_seqs) / batch_sz;
         int total_steps = (max_steps > 0) ? std::min(max_steps, max_batches) : max_batches;
-        printf("[qat-train] n_seqs=%u seq_len=%u topk=%u batch=%d total_steps=%d ste=%d w_kl=%.3f w_ce=%.3f anchor_wd=%.2e unfreeze_qsa_o=%d save_every=%d\n",
-               n_seqs, seq_len, topk, batch_sz, total_steps, use_ste ? 1 : 0, w_kl, w_ce, anchor_wd, unfreeze_qsa_o ? 1 : 0, save_every);
+        printf("[qat-train] n_seqs=%u seq_len=%u topk=%u batch=%d total_steps=%d ste=%d w_kl=%.3f w_ce=%.3f anchor_wd=%.2e unfreeze_qsa_o=%d unfreeze_ssm_o=%d tf32=1 save_every=%d\n",
+               n_seqs, seq_len, topk, batch_sz, total_steps, use_ste ? 1 : 0, w_kl, w_ce, anchor_wd, unfreeze_qsa_o ? 1 : 0, unfreeze_ssm_o ? 1 : 0, save_every);
 
         int n_pred_seq = int(seq_len) - 1;
         std::vector<int> toks(size_t(batch_sz) * seq_len);
@@ -3106,7 +3176,7 @@ int main(int argc, char** argv) {
             k_sum_sq<<<128, 256>>>(M.d_smul_g, int(M.total_scales), d_gn);
             double gn_moe = 0.0;
             if (st == 1) { CK(cudaMemcpy(&gn_moe, d_gn, sizeof(double), cudaMemcpyDeviceToHost)); }
-            double g_shexp = 0.0, g_router = 0.0, g_ple = 0.0, g_hcfn = 0.0, g_ohcn = 0.0, g_ohcm = 0.0, g_s3 = 0.0, g_qsao = 0.0;
+            double g_shexp = 0.0, g_router = 0.0, g_ple = 0.0, g_hcfn = 0.0, g_ohcn = 0.0, g_ohcm = 0.0, g_s3 = 0.0, g_qsao = 0.0, g_ssmo = 0.0;
             for (auto& p : M.params) {
                 if (st == 1) {
                     double* d_tmp = nullptr; CK(cudaMalloc(&d_tmp, 8)); CK(cudaMemset(d_tmp, 0, 8));
@@ -3121,13 +3191,14 @@ int main(int argc, char** argv) {
                     else if (p.nm == "output_hc_down.weight" || p.nm == "output_hc_up.weight") g_ohcm += sq;
                     else if (p.nm.find("attn_s3_class.weight") != std::string::npos) g_s3 += sq;
                     else if (p.nm.find("attn_output.weight") != std::string::npos) g_qsao += sq;
+                    else if (p.nm.find("ssm_out.weight") != std::string::npos) g_ssmo += sq;
                 }
                 k_sum_sq<<<32, 256>>>(p.g, p.n_out * p.k, d_gn);
             }
             if (st == 1) {
-                printf("[grad-groups step=1] moe_scale=%.4e shexp=%.4e router=%.4e ple=%.4e hc_ffn_norm=%.4e out_hc_norm=%.4e out_hc_mat=%.4e s3_class=%.4e qsa_o=%.4e\n",
+                printf("[grad-groups step=1] moe_scale=%.4e shexp=%.4e router=%.4e ple=%.4e hc_ffn_norm=%.4e out_hc_norm=%.4e out_hc_mat=%.4e s3_class=%.4e qsa_o=%.4e ssm_o=%.4e\n",
                        std::sqrt(gn_moe), std::sqrt(g_shexp), std::sqrt(g_router), std::sqrt(g_ple),
-                       std::sqrt(g_hcfn), std::sqrt(g_ohcn), std::sqrt(g_ohcm), std::sqrt(g_s3), std::sqrt(g_qsao));
+                       std::sqrt(g_hcfn), std::sqrt(g_ohcn), std::sqrt(g_ohcm), std::sqrt(g_s3), std::sqrt(g_qsao), std::sqrt(g_ssmo));
                 fflush(stdout);
             }
             double gn2 = 0.0; CK(cudaMemcpy(&gn2, d_gn, sizeof(double), cudaMemcpyDeviceToHost));
@@ -3152,6 +3223,7 @@ int main(int argc, char** argv) {
                 else if (p.nm.find("ple_") != std::string::npos) lr = lr_ple;
                 else if (p.nm.find("ffn_gate_inp.weight") != std::string::npos) lr = lr_router;
                 else if (p.nm.find("attn_output.weight") != std::string::npos) lr = lr_qsa;
+                else if (p.nm.find("ssm_out.weight") != std::string::npos) lr = lr_ssm;
                 else if (p.nm.find("attn_s3_class.weight") != std::string::npos) { lr = lr_s3; awd = 0.0f; do_clamp = 1; lo = -0.25f; hi = 0.25f; }
                 int n = p.n_out * p.k;
                 k_adamw<<<(n + 255) / 256, 256>>>(p.w, p.m, p.v, p.g, n, lr * mult, 0.0f, bc1, bc2, gscale, lo, hi, do_clamp,
