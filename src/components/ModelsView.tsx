@@ -27,6 +27,12 @@ import {
 import { TernaryPlaneMode } from '../engine/ternaryBitPlaneKernel';
 import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
 import {
+  PREBUILT_UORQ40_MODELS,
+  type UorQ40CacheInfo,
+  type UorQ40DownloadProgress,
+  type UorQ40LoadedInfo,
+} from '../engine/uorQ40Client';
+import {
   Gate0MultiCoreBenchmarkReport,
   runNativeHopfGate0MultiCoreBenchmark,
 } from '../engine/nativeHopfGate0';
@@ -120,6 +126,15 @@ interface ModelsViewProps {
   onRunBenchmark: (tokenCount: number) => void;
   activeNativeUorl?: NativeUorlLoadedSession | null;
   onNativeUorlLoaded?: (session: NativeUorlLoadedSession, openInChat?: boolean) => void;
+  uorq40Loaded?: UorQ40LoadedInfo | null;
+  uorq40Cache?: UorQ40CacheInfo | null;
+  uorq40Progress?: UorQ40DownloadProgress | null;
+  uorq40Loading?: boolean;
+  uorq40Error?: string | null;
+  onDownloadLoadUorQ40?: (manifestUrl: string) => void;
+  onAbortUorQ40?: () => void;
+  onUnloadUorQ40?: () => void;
+  onClearUorQ40Cache?: (modelId: string) => void;
 }
 
 type ModelsSectionTab = 'native' | 'bridge' | 'generation';
@@ -152,7 +167,17 @@ export function ModelsView({
   onRunBenchmark,
   activeNativeUorl,
   onNativeUorlLoaded,
+  uorq40Loaded,
+  uorq40Cache,
+  uorq40Progress,
+  uorq40Loading,
+  uorq40Error,
+  onDownloadLoadUorQ40,
+  onAbortUorQ40,
+  onUnloadUorQ40,
+  onClearUorQ40Cache,
 }: ModelsViewProps) {
+  const [customUorQ40Url, setCustomUorQ40Url] = useState('');
   const [sectionTab, setSectionTab] = useState<ModelsSectionTab>('native');
   const [numPlanes, setNumPlanes] = useState<TernaryPlaneMode>(3);
   const [isDragging, setIsDragging] = useState(false);
@@ -820,6 +845,171 @@ export function ModelsView({
         {/* TAB 1: NATIVE .uor-lut */}
         {sectionTab === 'native' && (
           <div className="space-y-5">
+            {/* Flagship 40-Layer Pure-Integer UORQ40 (OPFS + WASM SIMD128) */}
+            <section
+              data-testid="uorq40-frontier-section"
+              className="space-y-3 rounded-2xl border border-[var(--studio-accent-border)] bg-[var(--studio-bg-card)] p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Cpu className="h-4 w-4 text-[var(--studio-accent-text)]" />
+                  <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
+                    UORQ40 Flagship (40L Pure-Integer · OPFS + WASM SIMD128)
+                  </h3>
+                  <span className="rounded-full bg-[var(--studio-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--studio-accent-text)]">
+                    P7-L1E · 21/30 Coding
+                  </span>
+                </div>
+                {uorq40Loaded && (
+                  <span className="flex items-center gap-1 font-mono text-[11px] text-[var(--studio-success-text)]">
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Loaded ({uorq40Loaded.qsaMode})</span>
+                  </span>
+                )}
+              </div>
+
+              {PREBUILT_UORQ40_MODELS.map((m) => {
+                const isActive = uorq40Loaded?.modelId === m.id;
+                const cacheMatches = uorq40Cache?.modelId === m.id;
+                const pct =
+                  uorq40Progress && uorq40Progress.totalBytes > 0
+                    ? Math.min(100, Math.round((uorq40Progress.totalLoadedBytes / uorq40Progress.totalBytes) * 100))
+                    : 0;
+                return (
+                  <div
+                    key={m.id}
+                    data-testid={`uorq40-preset-${m.id}`}
+                    className="space-y-3 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-4"
+                  >
+                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-semibold text-[var(--studio-text-primary)]">
+                            {m.label}
+                          </span>
+                          <span className="font-mono text-[11px] tabular-nums text-[var(--studio-accent-text)]">
+                            {m.totalSizeLabel} total · {m.hotBootLabel} hot boot
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--studio-text-muted)]">{m.description}</p>
+                        <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] text-[var(--studio-text-muted)]">
+                          <a
+                            href={m.repoUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[var(--studio-accent-text)] underline-offset-2 hover:underline"
+                          >
+                            {m.repoId}
+                          </a>
+                          {cacheMatches && uorq40Cache && uorq40Cache.supported && (
+                            <span>
+                              OPFS: {uorq40Cache.cachedFiles}/{uorq40Cache.totalFiles} shards (
+                              {(uorq40Cache.cachedBytes / 1e9).toFixed(2)} GB)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        {uorq40Loading ? (
+                          <button
+                            type="button"
+                            onClick={() => onAbortUorQ40?.()}
+                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-3 py-1.5 text-xs font-medium text-[var(--studio-danger-text)] whitespace-nowrap"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            <span>Cancel</span>
+                          </button>
+                        ) : isActive ? (
+                          <button
+                            type="button"
+                            onClick={() => onUnloadUorQ40?.()}
+                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] hover:border-[var(--studio-border-strong)] whitespace-nowrap"
+                          >
+                            <span>Unload</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid="uorq40-download-load-btn"
+                            onClick={() => onDownloadLoadUorQ40?.(m.manifestUrl)}
+                            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-cta-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 whitespace-nowrap"
+                          >
+                            <CloudDownload className="h-3.5 w-3.5" />
+                            <span>{cacheMatches && uorq40Cache?.complete ? 'Boot from OPFS' : 'Download & Load'}</span>
+                          </button>
+                        )}
+                        {cacheMatches && uorq40Cache && uorq40Cache.cachedFiles > 0 && !uorq40Loading && (
+                          <button
+                            type="button"
+                            onClick={() => onClearUorQ40Cache?.(m.id)}
+                            title="Delete OPFS shards"
+                            className="flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--studio-border)] px-2.5 py-1.5 text-xs text-[var(--studio-text-muted)] hover:border-[var(--studio-danger-border)] hover:text-[var(--studio-danger-text)]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {uorq40Loading && uorq40Progress && (
+                      <div className="space-y-1.5">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--studio-bg-card)]">
+                          <div
+                            className="h-full bg-[var(--studio-accent)] transition-all duration-150"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums text-[var(--studio-text-secondary)]">
+                          <span>
+                            {uorq40Progress.phase === 'init'
+                              ? 'Initializing 40L WASM SIMD128 runtime…'
+                              : uorq40Progress.phase === 'manifest'
+                                ? 'Fetching manifest.uorq40.json…'
+                                : `${uorq40Progress.fromCache ? 'Cached' : 'Streaming'} ${uorq40Progress.currentFile} (${uorq40Progress.fileIndex}/${uorq40Progress.totalFiles})`}
+                          </span>
+                          <span>
+                            {(uorq40Progress.totalLoadedBytes / 1e9).toFixed(2)} /{' '}
+                            {(uorq40Progress.totalBytes / 1e9).toFixed(2)} GB ({pct}%)
+                            {uorq40Progress.mbPerSec > 0 ? ` · ${uorq40Progress.mbPerSec} MB/s` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {uorq40Error && (
+                      <div className="rounded-lg border border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-3 py-2 font-mono text-xs text-[var(--studio-danger-text)]">
+                        {uorq40Error}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!customUorQ40Url.trim() || uorq40Loading) return;
+                  onDownloadLoadUorQ40?.(customUorQ40Url.trim());
+                }}
+                className="flex flex-col gap-2 sm:flex-row sm:items-center"
+              >
+                <input
+                  type="text"
+                  value={customUorQ40Url}
+                  onChange={(e) => setCustomUorQ40Url(e.target.value)}
+                  placeholder="Custom UORQ40 repo (owner/repo) or manifest.uorq40.json URL"
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 font-mono text-[11px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={Boolean(uorq40Loading) || !customUorQ40Url.trim()}
+                  className="shrink-0 cursor-pointer rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] hover:border-[var(--studio-border-strong)] disabled:opacity-45 whitespace-nowrap"
+                >
+                  Load Manifest
+                </button>
+              </form>
+            </section>
+
             {/* Drop / Pick + HuggingFace Stream */}
             <section className="space-y-4 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-5">
               <div

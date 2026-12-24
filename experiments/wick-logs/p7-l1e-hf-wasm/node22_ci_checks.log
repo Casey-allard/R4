@@ -1,0 +1,116 @@
+node=v22.23.4
+
+> react-example@0.0.0 lint
+> tsc --noEmit
+
+TAP version 13
+# Subtest: PREBUILT_UORQ40_MODELS includes P7-L1E 4.999 GB Qwen4 UORQ40 package
+ok 1 - PREBUILT_UORQ40_MODELS includes P7-L1E 4.999 GB Qwen4 UORQ40 package
+  ---
+  duration_ms: 0.389711
+  type: 'test'
+  ...
+# Subtest: normalizeUorQ40ManifestUrl accepts shorthand, blob, and resolve HF URLs
+ok 2 - normalizeUorQ40ManifestUrl accepts shorthand, blob, and resolve HF URLs
+  ---
+  duration_ms: 0.370284
+  type: 'test'
+  ...
+# Subtest: normalizeUorQ40ManifestUrl rejects insecure, non-HF, credentialed, and traversal URLs
+ok 3 - normalizeUorQ40ManifestUrl rejects insecure, non-HF, credentialed, and traversal URLs
+  ---
+  duration_ms: 0.181515
+  type: 'test'
+  ...
+# Subtest: formatQwen4NoThinkChatPrompt matches exact P7-L1E non-think template
+ok 4 - formatQwen4NoThinkChatPrompt matches exact P7-L1E non-think template
+  ---
+  duration_ms: 0.11554
+  type: 'test'
+  ...
+# Subtest: uorQ40Wasm passes static zero-float bytecode audit and catches planted f32.add
+ok 5 - uorQ40Wasm passes static zero-float bytecode audit and catches planted f32.add
+  ---
+  duration_ms: 1.049785
+  type: 'test'
+  ...
+# Subtest: uorQ40Wasm matches exact BigInt popcnt across 7 signed bit-planes
+ok 6 - uorQ40Wasm matches exact BigInt popcnt across 7 signed bit-planes
+  ---
+  duration_ms: 0.393829
+  type: 'test'
+  ...
+# Subtest: uorQ40Wasm matches exact Q16 LUTs, isqrt128, and cubic-rational sum==Q16_ONE
+ok 7 - uorQ40Wasm matches exact Q16 LUTs, isqrt128, and cubic-rational sum==Q16_ONE
+  ---
+  duration_ms: 0.137661
+  type: 'test'
+  ...
+# Subtest: uorQ40Wasm RatPoly16 is shift-invariant, non-negative, and sums near Q16_ONE
+ok 8 - uorQ40Wasm RatPoly16 is shift-invariant, non-negative, and sums near Q16_ONE
+  ---
+  duration_ms: 0.103607
+  type: 'test'
+  ...
+# Subtest: uorQ40Wasm Pillar 3 2I quantizer and S^3 9-class score are exact and sign-symmetric
+ok 9 - uorQ40Wasm Pillar 3 2I quantizer and S^3 9-class score are exact and sign-symmetric
+  ---
+  duration_ms: 0.373701
+  type: 'test'
+  ...
+# Subtest: uorQ40Wasm supports E8_240_G512, BW16_4096_G512, and PLE_VQ1B exact integer math
+ok 10 - uorQ40Wasm supports E8_240_G512, BW16_4096_G512, and PLE_VQ1B exact integer math
+  ---
+  duration_ms: 0.579452
+  type: 'test'
+  ...
+# Subtest: uorQ40Wasm KIND_PLE_HYBRID_SIGN1 matches exact popcnt-rank sign1, vq1b, and zero cold fallback
+ok 11 - uorQ40Wasm KIND_PLE_HYBRID_SIGN1 matches exact popcnt-rank sign1, vq1b, and zero cold fallback
+  ---
+  duration_ms: 0.638444
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 58.695008
+  duration_ms: 0.233714
+  type: 'test'
+  ...
+1..30
+# tests 30
+# suites 0
+# pass 30
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 189.654371
+dist/assets/WorkspaceTerminalDrawer-DfKP8JVi.js              19.51 kB │ gzip:   6.15 kB
+dist/assets/CursorExplorer-C_r1EzRH.js                       29.27 kB │ gzip:   6.13 kB
+dist/assets/TracesView-SJzhAdyZ.js                           30.60 kB │ gzip:   7.47 kB
+dist/assets/OtelObservabilityView-9f2N1ibB.js                41.56 kB │ gzip:  11.47 kB
+dist/assets/ScoreboardView-BVQbUTyX.js                       46.37 kB │ gzip:  11.04 kB
+dist/assets/CursorEditor-DeRYIkVo.js                         62.02 kB │ gzip:  13.91 kB
+dist/assets/ui-inspector-pr-hSNw4XN2.js                      84.80 kB │ gzip:  17.78 kB
+dist/assets/vendor-react-euI2MDAZ.js                        209.65 kB │ gzip:  65.30 kB
+dist/assets/engine-uor-wasm-DPiA3okk.js                     276.68 kB │ gzip:  77.38 kB
+dist/assets/SettingsModal-DkgLPEeA.js                       328.97 kB │ gzip:  72.50 kB
+dist/assets/vendor-xterm-CvbMfWQL.js                        331.54 kB │ gzip:  82.96 kB
+dist/assets/engine-sandbox-tools-LBBg0pQF.js                370.30 kB │ gzip: 117.38 kB
+dist/assets/index-zw_LkeW2.js                               375.66 kB │ gzip: 115.92 kB
+dist/assets/ui-chat-panel-BdxT1q2W.js                       474.59 kB │ gzip: 132.20 kB
+dist/assets/emscripten-module.browser-XIKQQPVU-DAFr5xSD.js  685.71 kB │ gzip: 264.07 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 2.61s
+-rwxr-xr-x 1 callard callard 331053 Dec 23 20:05 dist/wasm/uor_r4_q40_wasm.wasm

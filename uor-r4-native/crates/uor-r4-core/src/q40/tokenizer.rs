@@ -45,6 +45,10 @@ fn build_gpt2_byte_maps() -> ([char; 256], HashMap<char, u8>) {
 impl Q40Tokenizer {
     pub fn load(path: &Path) -> io::Result<Self> {
         let bytes = std::fs::read(path)?;
+        Self::from_bytes(&bytes)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
         if bytes.len() < 28 || &bytes[0..4] != b"UORT" {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "bad UORT magic"));
         }

@@ -184,22 +184,16 @@ impl Q40Model {
         Self::load_dir_with(dir, max_ctx, out_name, ple_name)
     }
 
-    pub fn load_dir_with(
-        dir: &Path,
+    pub fn from_parts(
+        cfg: Q40Config,
+        hot: UorqFile,
+        output_hot: Option<UorqFile>,
+        moe_readers: Vec<MoeShardReader>,
+        ple_reader: PleShardReader,
         max_ctx: usize,
-        output_file: Option<&str>,
-        ple_file: &str,
     ) -> io::Result<Self> {
-        let cfg = Q40Config::qwen4_35b_a3b();
-        let hot = UorqFile::load(&dir.join("uorq40_hot_core.bin"))?;
-        let output_hot = match output_file {
-            Some(nm) => Some(UorqFile::load(&dir.join(nm))?),
-            None => None,
-        };
-        let mut moe_readers = Vec::with_capacity(cfg.n_layer);
         let mut moe_sym_cb = Vec::with_capacity(cfg.n_layer);
-        for il in 0..cfg.n_layer {
-            let rd = MoeShardReader::open(&moe_shard_path(dir, il))?;
+        for rd in &moe_readers {
             if rd.kind == KIND_UOR_ADDR_16D_K64_SYM16 {
                 moe_sym_cb.push([
                     build_sym16_cb_16d(&rd.codebooks[0..1024]),
@@ -207,9 +201,7 @@ impl Q40Model {
                     build_sym16_cb_16d(&rd.codebooks[2048..3072]),
                 ]);
             }
-            moe_readers.push(rd);
         }
-        let ple_reader = PleShardReader::open(&dir.join(ple_file))?;
         let exp_bytes = moe_readers.iter().map(|r| r.exp_bytes as usize).max().unwrap_or(0);
         let rope = RopeTableQ15::build(max_ctx, cfg.rope_dim, cfg.rope_freq_base);
         let hopf_cb = Hopf2ICodebook::build();
@@ -234,6 +226,26 @@ impl Q40Model {
             rope,
             exp_buf: vec![0u8; exp_bytes],
         })
+    }
+
+    pub fn load_dir_with(
+        dir: &Path,
+        max_ctx: usize,
+        output_file: Option<&str>,
+        ple_file: &str,
+    ) -> io::Result<Self> {
+        let cfg = Q40Config::qwen4_35b_a3b();
+        let hot = UorqFile::load(&dir.join("uorq40_hot_core.bin"))?;
+        let output_hot = match output_file {
+            Some(nm) => Some(UorqFile::load(&dir.join(nm))?),
+            None => None,
+        };
+        let mut moe_readers = Vec::with_capacity(cfg.n_layer);
+        for il in 0..cfg.n_layer {
+            moe_readers.push(MoeShardReader::open(&moe_shard_path(dir, il))?);
+        }
+        let ple_reader = PleShardReader::open(&dir.join(ple_file))?;
+        Self::from_parts(cfg, hot, output_hot, moe_readers, ple_reader, max_ctx)
     }
 
     pub fn load_micro(path: &Path, max_ctx: usize) -> io::Result<Self> {
@@ -1104,6 +1116,30 @@ impl Q40Model {
         }
         st.pos += 1;
         Ok(logits)
+    }
+
+    /// Run one forward step; when `compute_logits == false` skips the 248k-vocab head and returns 0.
+    /// When `compute_logits == true` returns the exact argmax token ID.
+    pub fn forward_token_argmax(
+        &mut self,
+        tok: i32,
+        st: &mut Q40State,
+        qsa_mode: QsaMode,
+        compute_logits: bool,
+    ) -> io::Result<i32> {
+        let logits = self.forward_token_opt(tok, st, qsa_mode, None, compute_logits)?;
+        if !compute_logits {
+            return Ok(0);
+        }
+        let mut best_id = 0i32;
+        let mut best_v = i32::MIN;
+        for (i, &v) in logits.iter().enumerate() {
+            if v > best_v {
+                best_v = v;
+                best_id = i as i32;
+            }
+        }
+        Ok(best_id)
     }
 
     pub fn verify_against_oracle(&mut self, oracle: &OracleRef, qsa_mode: QsaMode) -> io::Result<()> {

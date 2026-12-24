@@ -42,6 +42,11 @@ import {
   PluginCategory,
   SkillAddon,
 } from '../engine/pluginMarketplace';
+import type {
+  UorQ40CacheInfo,
+  UorQ40DownloadProgress,
+  UorQ40LoadedInfo,
+} from '../engine/uorQ40Client';
 import { ModelsView } from './ModelsView';
 import { NativeUorlLoadedSession } from '../engine/nativeUorlChat';
 import type { PlannerExecutorPairing } from '../engine/antigravityStudioUpgrades';
@@ -178,6 +183,15 @@ interface SettingsModalProps {
   onRunBenchmark: (tokenCount: number) => void;
   activeNativeUorl?: NativeUorlLoadedSession | null;
   onNativeUorlLoaded?: (session: NativeUorlLoadedSession, openInChat?: boolean) => void;
+  uorq40Loaded?: UorQ40LoadedInfo | null;
+  uorq40Cache?: UorQ40CacheInfo | null;
+  uorq40Progress?: UorQ40DownloadProgress | null;
+  uorq40Loading?: boolean;
+  uorq40Error?: string | null;
+  onDownloadLoadUorQ40?: (manifestUrl: string) => void;
+  onAbortUorQ40?: () => void;
+  onUnloadUorQ40?: () => void;
+  onClearUorQ40Cache?: (modelId: string) => void;
   // API Harness tab
   endpointProfiles: readonly EndpointProfile[];
   onAddEndpointProfile: (name: string, baseUrl: string, apiKey?: string) => Promise<void>;
@@ -326,6 +340,15 @@ export function SettingsModal({
   onRunBenchmark,
   activeNativeUorl,
   onNativeUorlLoaded,
+  uorq40Loaded,
+  uorq40Cache,
+  uorq40Progress,
+  uorq40Loading,
+  uorq40Error,
+  onDownloadLoadUorQ40,
+  onAbortUorQ40,
+  onUnloadUorQ40,
+  onClearUorQ40Cache,
   endpointProfiles,
   onAddEndpointProfile,
   onRemoveEndpointProfile,
@@ -1688,6 +1711,15 @@ export function SettingsModal({
                   onRunBenchmark={onRunBenchmark}
                   activeNativeUorl={activeNativeUorl}
                   onNativeUorlLoaded={onNativeUorlLoaded}
+                  uorq40Loaded={uorq40Loaded}
+                  uorq40Cache={uorq40Cache}
+                  uorq40Progress={uorq40Progress}
+                  uorq40Loading={uorq40Loading}
+                  uorq40Error={uorq40Error}
+                  onDownloadLoadUorQ40={onDownloadLoadUorQ40}
+                  onAbortUorQ40={onAbortUorQ40}
+                  onUnloadUorQ40={onUnloadUorQ40}
+                  onClearUorQ40Cache={onClearUorQ40Cache}
                 />
                 ) : (
                   <ApiHarnessView

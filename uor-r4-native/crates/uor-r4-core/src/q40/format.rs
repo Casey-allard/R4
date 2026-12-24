@@ -227,9 +227,21 @@ impl UorqFile {
     }
 }
 
+/// Random-access byte reader abstraction supporting OS `File` (`pread`) and WASM OPFS sync handles.
+pub trait RandomAccessRead: Send + Sync {
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()>;
+}
+
+impl RandomAccessRead for File {
+    #[inline]
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
+        read_exact_at(self, buf, offset)
+    }
+}
+
 /// Streaming reader for `uorq40_moe_L{il}.bin` (`UORM` v1 ternary or v2 `UOR-ADDR` 16d K=64 sym16).
 pub struct MoeShardReader {
-    file: File,
+    reader: Box<dyn RandomAccessRead>,
     pub version: u32,
     pub kind: u32,
     pub layer: u32,
@@ -247,9 +259,12 @@ pub struct MoeShardReader {
 
 impl MoeShardReader {
     pub fn open(path: &Path) -> io::Result<Self> {
-        let file = File::open(path)?;
+        Self::open_reader(Box::new(File::open(path)?))
+    }
+
+    pub fn open_reader(reader: Box<dyn RandomAccessRead>) -> io::Result<Self> {
         let mut hdr = [0u8; 64];
-        read_exact_at(&file, &mut hdr, 0)?;
+        reader.read_exact_at(&mut hdr, 0)?;
         if &hdr[0..4] != b"UORM" {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "bad UORM magic"));
         }
@@ -266,7 +281,7 @@ impl MoeShardReader {
         };
         let (g_bytes_per_grp, w_per_grp, data_offset, codebooks) = if kind == KIND_UOR_ADDR_16D_K64_SYM16 {
             let mut cb_u8 = vec![0u8; 3 * 1024];
-            read_exact_at(&file, &mut cb_u8, 64)?;
+            reader.read_exact_at(&mut cb_u8, 64)?;
             let cb_i8: Vec<i8> = cb_u8.into_iter().map(|b| b as i8).collect();
             (22usize, 256usize, 64u64 + 3072u64, cb_i8)
         } else if kind == KIND_BW16_4096_G512 {
@@ -286,7 +301,7 @@ impl MoeShardReader {
             ));
         }
         Ok(Self {
-            file,
+            reader,
             version,
             kind,
             layer,
@@ -305,13 +320,13 @@ impl MoeShardReader {
     pub fn read_expert(&self, expert_id: usize, buf: &mut [u8]) -> io::Result<()> {
         debug_assert_eq!(buf.len(), self.exp_bytes as usize);
         let off = self.data_offset + (expert_id as u64) * self.exp_bytes;
-        read_exact_at(&self.file, buf, off)
+        self.reader.read_exact_at(buf, off)
     }
 }
 
 /// Streaming `pread` reader for `UORP` v1 (`18 B/row` sign1), v2 (`VQ1B/4B/6B/8B`), or v3 (`PLE_HYBRID_SIGN1`).
 pub struct PleShardReader {
-    file: File,
+    reader: Box<dyn RandomAccessRead>,
     pub version: u32,
     pub kind: u32,
     pub dim: u32,
@@ -330,9 +345,12 @@ pub struct PleShardReader {
 
 impl PleShardReader {
     pub fn open(path: &Path) -> io::Result<Self> {
-        let file = File::open(path)?;
+        Self::open_reader(Box::new(File::open(path)?))
+    }
+
+    pub fn open_reader(reader: Box<dyn RandomAccessRead>) -> io::Result<Self> {
         let mut hdr = [0u8; 64];
-        read_exact_at(&file, &mut hdr, 0)?;
+        reader.read_exact_at(&mut hdr, 0)?;
         if &hdr[0..4] != b"UORP" {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "bad UORP magic"));
         }
@@ -346,7 +364,7 @@ impl PleShardReader {
             let cb_len = u32::from_le_bytes(hdr[32..36].try_into().unwrap()) as usize;
             let mut cb_u8 = vec![0u8; cb_len];
             if cb_len > 0 {
-                read_exact_at(&file, &mut cb_u8, 64)?;
+                reader.read_exact_at(&mut cb_u8, 64)?;
             }
             let codebook: Vec<i8> = cb_u8.into_iter().map(|b| b as i8).collect();
             if kind == KIND_PLE_HYBRID_SIGN1 {
@@ -356,14 +374,14 @@ impl PleShardReader {
                 let n_blocks = (n_words + 7) / 8;
                 let mut bm_bytes = vec![0u8; n_words * 8];
                 let bm_off = 64u64 + cb_len as u64;
-                read_exact_at(&file, &mut bm_bytes, bm_off)?;
+                reader.read_exact_at(&mut bm_bytes, bm_off)?;
                 let mut bitmap = Vec::with_capacity(n_words);
                 for c in bm_bytes.chunks_exact(8) {
                     bitmap.push(u64::from_le_bytes(c.try_into().unwrap()));
                 }
                 let mut rp_bytes = vec![0u8; n_blocks * 4];
                 let rp_off = bm_off + (n_words as u64) * 8;
-                read_exact_at(&file, &mut rp_bytes, rp_off)?;
+                reader.read_exact_at(&mut rp_bytes, rp_off)?;
                 let mut rank_prefix = Vec::with_capacity(n_blocks);
                 for c in rp_bytes.chunks_exact(4) {
                     rank_prefix.push(u32::from_le_bytes(c.try_into().unwrap()));
@@ -371,7 +389,7 @@ impl PleShardReader {
                 let hot_offset = rp_off + (n_blocks as u64) * 4;
                 let vq1b_offset = hot_offset + n_hot * 18u64;
                 return Ok(Self {
-                    file,
+                    reader,
                     version,
                     kind,
                     dim,
@@ -389,7 +407,7 @@ impl PleShardReader {
                 });
             }
             return Ok(Self {
-                file,
+                reader,
                 version,
                 kind,
                 dim,
@@ -413,7 +431,7 @@ impl PleShardReader {
             ));
         }
         Ok(Self {
-            file,
+            reader,
             version,
             kind: KIND_PLE_SIGN1,
             dim,
@@ -454,11 +472,11 @@ impl PleShardReader {
             KIND_PLE_HYBRID_SIGN1 => {
                 if let Some(rank) = self.lookup_hot_rank(row_idx) {
                     let mut raw = [0u8; 18];
-                    read_exact_at(&self.file, &mut raw, self.hot_offset + rank * 18u64)?;
+                    self.reader.read_exact_at(&mut raw, self.hot_offset + rank * 18u64)?;
                     decode_ple_row_18b_q16(&raw, out_q16);
                 } else if self.has_vq1b {
                     let mut raw = [0u8; 1];
-                    read_exact_at(&self.file, &mut raw, self.vq1b_offset + row_idx)?;
+                    self.reader.read_exact_at(&mut raw, self.vq1b_offset + row_idx)?;
                     decode_ple_vq1b_row_q16(&raw, &self.codebook, self.scale_f16, out_q16);
                 } else {
                     out_q16.fill(0);
@@ -466,27 +484,27 @@ impl PleShardReader {
             }
             KIND_PLE_VQ1B => {
                 let mut raw = [0u8; 1];
-                read_exact_at(&self.file, &mut raw, self.data_offset + row_idx)?;
+                self.reader.read_exact_at(&mut raw, self.data_offset + row_idx)?;
                 decode_ple_vq1b_row_q16(&raw, &self.codebook, self.scale_f16, out_q16);
             }
             KIND_PLE_VQ4B => {
                 let mut raw = [0u8; 4];
-                read_exact_at(&self.file, &mut raw, self.data_offset + row_idx * 4u64)?;
+                self.reader.read_exact_at(&mut raw, self.data_offset + row_idx * 4u64)?;
                 decode_ple_vq4b_row_q16(&raw, &self.codebook, self.scale_f16, out_q16);
             }
             KIND_PLE_VQ6B => {
                 let mut raw = [0u8; 6];
-                read_exact_at(&self.file, &mut raw, self.data_offset + row_idx * 6u64)?;
+                self.reader.read_exact_at(&mut raw, self.data_offset + row_idx * 6u64)?;
                 decode_ple_vq6b_row_q16(&raw, &self.codebook, self.scale_f16, out_q16);
             }
             KIND_PLE_VQ8B => {
                 let mut raw = [0u8; 8];
-                read_exact_at(&self.file, &mut raw, self.data_offset + row_idx * 8u64)?;
+                self.reader.read_exact_at(&mut raw, self.data_offset + row_idx * 8u64)?;
                 decode_ple_vq8b_row_q16(&raw, &self.codebook, self.scale_f16, out_q16);
             }
             _ => {
                 let mut raw = [0u8; 18];
-                read_exact_at(&self.file, &mut raw, self.data_offset + row_idx * 18u64)?;
+                self.reader.read_exact_at(&mut raw, self.data_offset + row_idx * 18u64)?;
                 decode_ple_row_18b_q16(&raw, out_q16);
             }
         }
@@ -601,7 +619,7 @@ pub fn decode_ple_row_18b_q16(raw: &[u8], out_q16: &mut [i32]) {
 #[cfg(unix)]
 #[inline]
 fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
-    file.read_exact_at(buf, offset)
+    FileExt::read_exact_at(file, buf, offset)
 }
 
 #[cfg(not(unix))]

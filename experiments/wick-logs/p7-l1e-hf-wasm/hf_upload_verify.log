@@ -1,0 +1,127 @@
+HTTP/2 307 
+content-type: text/plain; charset=utf-8
+content-length: 308
+date: Thu, 24 Dec 2026 01:03:49 GMT
+location: /api/resolve-cache/models/caseyallard/uor-r4-qwen4-35b-a3b-uorq40-5gb/bedbdf7e8d193a96b1cf886a4d5c787f6fed6bb9/manifest.uorq40.json?%2Fcaseyallard%2Fuor-r4-qwen4-35b-a3b-uorq40-5gb%2Fresolve%2Fmain%2Fmanifest.uorq40.json=&etag=%223b60d8366f076b641c9935afa1b6ee43b9bab966%22
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b2c6f75-5ea84e7463f36c9655fe961d
+ratelimit: "resolvers";r=2999;t=233
+ratelimit-policy: "fixed window";"resolvers";q=3000;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin, Accept
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+x-repo-commit: bedbdf7e8d193a96b1cf886a4d5c787f6fed6bb9
+accept-ranges: bytes
+x-hf-warning: unauthenticated; Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+x-hub-cache: MISS
+content-disposition: inline; filename*=UTF-8''manifest.uorq40.json; filename="manifest.uorq40.json";
+content-security-policy: default-src 'none'; sandbox
+x-linked-size: 9347
+x-linked-etag: "3b60d8366f076b641c9935afa1b6ee43b9bab966"
+x-cache: Miss from cloudfront
+via: 1.1 b2a172bf3459b9e2485ef6629bfc25d2.cloudfront.net (CloudFront)
+x-amz-cf-pop: PHL51-P3
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: abI0MuRjxppPW9j9M1mgUzLg1pM3l12BycbeESmadnoZuFQYIwZ4Pg==
+strict-transport-security: max-age=31536000
+
+---
+HTTP/2 307 
+content-length: 308
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+HTTP/2 200 
+content-length: 9347
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+---
+HTTP/2 302 
+content-type: text/plain; charset=utf-8
+content-length: 1167
+location: https://us.aws.cdn.hf.co/xet-bridge-us/6b2c6e36ec3b2373fd39f59d/31e3bffc914fd67fe7ef0914835fc1e9c5704ed76d301ed44dff61aa8119b4c2?response-content-disposition=inline%3B+filename*%3DUTF-8%27%27uorq40_hot_core.bin%3B+filename%3D%22uorq40_hot_core.bin%22%3B&response-content-type=application%2Foctet-stream&X-Xet-Cas-Uid=public&user_id=public&xip=brYirrzUBwo&Expires=1798077829&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly91cy5hd3MuY2RuLmhmLmNvL3hldC1icmlkZ2UtdXMvNmIyYzZlMzZlYzNiMjM3M2ZkMzlmNTlkLzMxZTNiZmZjOTE0ZmQ2N2ZlN2VmMDkxNDgzNWZjMWU5YzU3MDRlZDc2ZDMwMWVkNDRkZmY2MWFhODExOWI0YzJcXD9yZXNwb25zZS1jb250ZW50LWRpc3Bvc2l0aW9uPWlubGluZSUzQitmaWxlbmFtZSUyQSUzRFVURi04JTI3JTI3dW9ycTQwX2hvdF9jb3JlLmJpbiUzQitmaWxlbmFtZSUzRCUyMnVvcnE0MF9ob3RfY29yZS5iaW4lMjIlM0ImcmVzcG9uc2UtY29udGVudC10eXBlPWFwcGxpY2F0aW9uJTJGb2N0ZXQtc3RyZWFtJlgtWGV0LUNhcy1VaWQ9cHVibGljJnVzZXJfaWQ9cHVibGljJnhpcD1icllpcnJ6VUJ3byIsIkNvbmRpdGlvbiI6eyJEYXRlTGVzc1RoYW4iOnsiRXBvY2hUaW1lIjoxNzk4MDc3ODI5fX19XX0_&Signature=MEUCIQCsN9cKV1SGr1tbcTD0kGiL2G3fiUxSnTWAgSQ2WPnoXgIgEYPfvOPtHDJnWO%7EE%7E4zLtlhtPz0gunF2oddkWXQ0EGA_&Key-Pair-Id=01KXEF4KZ1B6FV465MAWR4M21F&Hash-Algorithm=SHA256
+date: Thu, 24 Dec 2026 01:03:49 GMT
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b2c6f75-0481db165fdfb28e2b5dcaff
+ratelimit: "resolvers";r=2996;t=233
+ratelimit-policy: "fixed window";"resolvers";q=3000;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin, Accept
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+x-repo-commit: bedbdf7e8d193a96b1cf886a4d5c787f6fed6bb9
+accept-ranges: bytes
+x-hf-warning: unauthenticated; Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+x-hub-cache: MISS
+x-linked-size: 938714368
+x-linked-etag: "70174255d96bd26acc1097665b521672f185508898c70b96f33a1c9678aab288"
+cache-control: no-store
+x-xet-hash: 31e3bffc914fd67fe7ef0914835fc1e9c5704ed76d301ed44dff61aa8119b4c2
+link: <https://huggingface.co/api/models/caseyallard/uor-r4-qwen4-35b-a3b-uorq40-5gb/xet-read-token/bedbdf7e8d193a96b1cf886a4d5c787f6fed6bb9>; rel="xet-auth", <https://cas-server.xethub.hf.co/v1/reconstructions/31e3bffc914fd67fe7ef0914835fc1e9c5704ed76d301ed44dff61aa8119b4c2>; rel="xet-reconstruction-info"
+x-cache: Miss from cloudfront
+via: 1.1 861623a931d61290db062b16ed65d79e.cloudfront.net (CloudFront)
+x-amz-cf-pop: PHL51-P3
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: WMPNpBxTrR15KEch35XOtSHUwLHfVLoHdBTpF5xLO4IyzCHQKxoNSA==
+strict-transport-security: max-age=31536000
+
+---
+{
+  "schema": "uorq40-package/1",
+  "id": "caseyallard-qwen4-35b-a3b-uorq40-5gb",
+  "name": "UOR-R4 Qwen4-35B-A3B (UORQ40 · P7-L1E)",
+  "repoId": "caseyallard/uor-r4-qwen4-35b-a3b-uorq40-5gb",
+  "checkpoint": "e5_polish512_step256",
+  "baseTeacher": "Qwen4-35B-A3B (UD-IQ4_XS)",
+  "qsaMode": "ratpoly16",
+  "nLayer": 40,
+  "dModel": 2048,
+  "vocabSize": 248320,
+  "eosTokenIds": [
+    248046,
+    248044
+  ],
+  "totalBytes": 4998838666,
+  "hotBootBytes": 947663774,
+  "files": [
+    {
+      "path": "uorq40_hot_core.bin",
+=== CORS CHECK (Origin: https://casey-allard.github.io) ===
+HTTP/2 307 
+content-length: 308
+access-control-max-age: 86400
+access-control-allow-origin: https://casey-allard.github.io
+vary: Origin, Accept
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+HTTP/2 200 
+content-length: 9347
+access-control-max-age: 86400
+access-control-allow-origin: https://casey-allard.github.io
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+vary: Origin
+=== HOT CORE CORS ===
+HTTP/2 302 
+content-length: 1171
+access-control-max-age: 86400
+access-control-allow-origin: https://casey-allard.github.io
+vary: Origin, Accept
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+HTTP/2 200 
+access-control-allow-headers: Content-Range, Content-Type, Content-Disposition, ETag
+access-control-expose-headers: *
+content-length: 938714368
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-allow-origin: *
+=== HF REPO FILE COUNT & README/SHA256 HEADERS ===
+HF_SIBLINGS=48 BIN_FILES=44 HAS_MANIFEST=true HAS_SHA256=true HAS_README=true
+HTTP/2 200 
+content-length: 3095
+HTTP/2 200 
+content-length: 3744
+MANIFEST_FILES=44 TOTAL_BYTES=4998838666 HOT_BOOT_BYTES=947663774

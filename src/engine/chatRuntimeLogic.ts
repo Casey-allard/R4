@@ -1468,6 +1468,7 @@ export function detectUnfinishedMultiStepReply(params: {
 
 export type ChatModelTarget =
   | { kind: 'hopf-local' }
+  | { kind: 'uorq40-local'; modelId: string; label: string }
   | { kind: 'native-uorl'; modelName: string; version: number }
   | { kind: 'converted-local' }
   | { kind: 'browser-endpoint'; model: string; endpointId?: string; baseUrl?: string };
@@ -1488,6 +1489,11 @@ export function buildAvailableChatModels(params: {
   readonly convertedLoaded: boolean;
   readonly convertedModelId: string | null;
   readonly convertedBackend: string | null;
+  readonly uorq40Model?: {
+    readonly modelId: string;
+    readonly label: string;
+    readonly subtitle?: string;
+  } | null;
   readonly nativeUorlModel?: {
     readonly filename: string;
     readonly version: number;
@@ -1498,6 +1504,20 @@ export function buildAvailableChatModels(params: {
   readonly endpointModels?: readonly string[];
 }): AvailableChatModelOption[] {
   const list: AvailableChatModelOption[] = [];
+
+  if (params.uorq40Model) {
+    list.push({
+      id: `uorq40:${params.uorq40Model.modelId}`,
+      label: params.uorq40Model.label,
+      subtitle: params.uorq40Model.subtitle ?? '40L Pure-Integer · WASM SIMD128 + OPFS',
+      group: 'local',
+      target: {
+        kind: 'uorq40-local',
+        modelId: params.uorq40Model.modelId,
+        label: params.uorq40Model.label,
+      },
+    });
+  }
 
   if (params.nativeUorlModel) {
     list.push({

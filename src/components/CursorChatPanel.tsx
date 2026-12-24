@@ -91,6 +91,7 @@ import {
 } from '../engine/projectRulesAndWorkflows';
 import { cleanReasoningPreviewLine, extractMermaidCodeFromMarkdown, parseMarkdownBlocks } from '../engine/markdownBlocks';
 import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
+import { PREBUILT_UORQ40_MODELS } from '../engine/uorQ40Client';
 import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
 import { HtmlSandboxPreviewCard, MermaidDiagramCard } from './ArtifactVisualRenderer';
 import { VisualLightboxModal } from './VisualLightboxModal';
@@ -239,6 +240,12 @@ interface CursorChatPanelProps {
     readonly version: number;
     readonly backend: string;
   } | null;
+  uorq40Model?: {
+    readonly modelId: string;
+    readonly label: string;
+    readonly subtitle?: string;
+  } | null;
+  onQuickLoadUorQ40?: (manifestUrl: string) => void;
   endpointProfiles: readonly EndpointProfile[];
   pendingApproval: PendingToolApproval | null;
   onResolveApproval: (decision: ToolApprovalDecision) => void;
@@ -901,6 +908,8 @@ export function CursorChatPanel({
   harnessTarget,
   onChangeHarnessTarget,
   nativeUorlModel,
+  uorq40Model,
+  onQuickLoadUorQ40,
   endpointProfiles,
   pendingApproval,
   onResolveApproval,
@@ -1676,10 +1685,11 @@ export function CursorChatPanel({
         convertedLoaded: Boolean(convertedStatus.loaded && convertedStatus.config),
         convertedModelId: convertedStatus.config?.modelId ?? null,
         convertedBackend: convertedStatus.backend ?? null,
+        uorq40Model: uorq40Model ?? null,
         nativeUorlModel: nativeUorlModel ?? null,
         endpointProfiles,
       }),
-    [convertedStatus, nativeUorlModel, endpointProfiles]
+    [convertedStatus, uorq40Model, nativeUorlModel, endpointProfiles]
   );
 
   const localModels = availableModels.filter((m) => m.group === 'local');
@@ -1687,6 +1697,7 @@ export function CursorChatPanel({
 
   const activeTargetLabel = useMemo(() => {
     if (harnessTarget.kind === 'browser-endpoint') return harnessTarget.model;
+    if (harnessTarget.kind === 'uorq40-local') return harnessTarget.label;
     if (harnessTarget.kind === 'native-uorl') return harnessTarget.modelName;
     if (harnessTarget.kind === 'converted-local' && convertedStatus.loaded && convertedStatus.config) {
       return convertedStatus.config.modelId.split('/').pop() ?? convertedStatus.config.modelId;
@@ -2950,6 +2961,32 @@ export function CursorChatPanel({
                       </button>
                     );
                   })}
+
+                  {!uorq40Model && onQuickLoadUorQ40 && (() => {
+                    const p40 = PREBUILT_UORQ40_MODELS[0];
+                    if (!p40) return null;
+                    return (
+                      <button
+                        type="button"
+                        data-testid="chat-quick-load-uorq40"
+                        onClick={() => {
+                          setShowModelPopover(false);
+                          onQuickLoadUorQ40(p40.manifestUrl);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg bg-[var(--studio-accent-soft)] px-2.5 py-1.5 text-left text-[var(--studio-text-primary)] transition-colors hover:brightness-110 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-[var(--studio-accent-text)]">
+                            {p40.label}
+                          </div>
+                          <div className="text-[11px] text-[var(--studio-text-muted)]">
+                            21/30 Coding · WASM SIMD128 + OPFS
+                          </div>
+                        </div>
+                        <Download className="h-3.5 w-3.5 shrink-0 text-[var(--studio-accent)]" />
+                      </button>
+                    );
+                  })()}
 
                   {!convertedStatus.loaded &&
                     (() => {

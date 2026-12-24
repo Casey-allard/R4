@@ -1,0 +1,11 @@
+[package]
+name = "uor-r4-q40-wasm"
+version = "0.1.0"
+edition = "2021"
+description = "40-layer pure-integer zero-FP zero-softmax UORQ40 browser WASM SIMD128 runtime with OPFS random-access host reads"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+uor-r4-core = { path = "../uor-r4-core" }

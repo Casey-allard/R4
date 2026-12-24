@@ -5,6 +5,7 @@ members = [
     "crates/uor-r4-cpu-serve",
     "crates/uor-r4-cuda-train",
     "crates/uor-r4-q40-serve",
+    "crates/uor-r4-q40-wasm",
 ]
 
 [profile.release]

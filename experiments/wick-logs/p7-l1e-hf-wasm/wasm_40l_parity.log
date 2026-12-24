@@ -1,0 +1,35 @@
+Duration: 2m50s
+Command exited with code 0.
+
+Command output:
+=== 1. cargo test uor-r4-core ===
+test p3_csr_distill::tests::p3_csr_build_validate_serialize_tiebreaks_v4096_and_v32768 ... ok
+test v10::tests::mem_mode_round_trips_in_the_flags ... ok
+
+test result: ok. 158 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.84s
+
+=== 2. cargo build uor-r4-q40-serve (release, cuda) ===
+   Compiling uor-r4-core v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/crates/uor-r4-core)
+   Compiling uor-r4-q40-serve v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/crates/uor-r4-q40-serve)
+    Finished `release` profile [optimized] target(s) in 8.29s
+=== 3. cargo build uor-r4-q40-wasm (wasm32 +simd128) ===
+   Compiling uor-r4-core v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/crates/uor-r4-core)
+   Compiling uor-r4-q40-wasm v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/r4-main/uor-r4-native/crates/uor-r4-q40-wasm)
+    Finished `release` profile [optimized] target(s) in 5.74s
+-rwxrwxr-x 2 callard callard 324K Dec 23 20:01 uor-r4-native/target/wasm32-unknown-unknown/release/uor_r4_q40_wasm.wasm
+=== 4. 40L WASM32 SIMD128 Bit-Exact Parity + Live Chat Smoke ===
+[q40-wasm] init rc=0 elapsed=488.4ms wasm_bytes=331053
+[40L-wasm-parity] mode=RatPoly16 n_tok=9 wasm_fnv1a64=0x697710cac50e9e63 expect=0x697710cac50e9e63 elapsed=11.333s (0.79 tok/s)
+[40L-wasm-parity] EXACT_MATCH 40-LAYER Rust_CPU == CUDA_SM89 == Browser_WASM32_SIMD128
+[q40-wasm-chat] n_prompt=33 n_gen=62 stopped_eos=true last_tok=248046 elapsed=130.03s (0.48 tok/s)
+```javascript
+function sumEven(arr) {
+  let sum = 0;
+  for (let num of arr) {
+    if (num % 2 === 0) {
+      sum += num;
+    }
+  }
+  return sum;
+}
+```

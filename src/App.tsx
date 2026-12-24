@@ -91,6 +91,14 @@ import {
 } from './engine/browserVmRouter';
 import { parsePythonCommand } from './engine/unifiedShellRouting';
 import { PREBUILT_UOR_R4_MODELS, validateUor4HeaderBytes } from './engine/uorBinaryExport';
+import {
+  PREBUILT_UORQ40_MODELS,
+  UorQ40WorkerClient,
+  type Qwen4ChatMessage,
+  type UorQ40CacheInfo,
+  type UorQ40DownloadProgress,
+  type UorQ40LoadedInfo,
+} from './engine/uorQ40Client';
 import { GitHubPrDrawer, type ActiveGitHubPrState } from './components/GitHubPrDrawer';
 import {
   ConvertedModelStatus,
@@ -1003,6 +1011,87 @@ export default function App() {
   } | null>(null);
   const nativeUorlAbortRef = useRef<AbortController | null>(null);
   const endpointAbortRef = useRef<AbortController | null>(null);
+  const uorQ40ClientRef = useRef<UorQ40WorkerClient | null>(null);
+  const [uorq40Loaded, setUorq40Loaded] = useState<UorQ40LoadedInfo | null>(null);
+  const [uorq40Cache, setUorq40Cache] = useState<UorQ40CacheInfo | null>(null);
+  const [uorq40Progress, setUorq40Progress] = useState<UorQ40DownloadProgress | null>(null);
+  const [uorq40Loading, setUorq40Loading] = useState<boolean>(false);
+  const [uorq40Error, setUorq40Error] = useState<string | null>(null);
+
+  useEffect(() => {
+    const preset = PREBUILT_UORQ40_MODELS[0];
+    if (!preset) return;
+    let cancelled = false;
+    const client = new UorQ40WorkerClient();
+    uorQ40ClientRef.current = client;
+    void client
+      .checkCached(preset.manifestUrl)
+      .then((info) => {
+        if (!cancelled) setUorq40Cache(info);
+      })
+      .catch(() => {
+        // non-fatal when offline or OPFS unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleDownloadLoadUorQ40 = useCallback(async (manifestUrl: string) => {
+    setUorq40Loading(true);
+    setUorq40Error(null);
+    setUorq40Progress(null);
+    try {
+      if (!uorQ40ClientRef.current) {
+        uorQ40ClientRef.current = new UorQ40WorkerClient();
+      }
+      const info = await uorQ40ClientRef.current.downloadAndLoad(manifestUrl, (p) => {
+        setUorq40Progress(p);
+      });
+      setUorq40Loaded(info);
+      setUorq40Cache({
+        modelId: info.modelId,
+        supported: true,
+        cachedFiles: 44,
+        totalFiles: 44,
+        cachedBytes: info.totalBytes,
+        totalBytes: info.totalBytes,
+        complete: true,
+      });
+      setHarnessTarget({ kind: 'uorq40-local', modelId: info.modelId, label: info.name });
+      setSettingsOpen(false);
+      setCenterView('agent');
+      setMobilePane('main');
+    } catch (err) {
+      setUorq40Error(err instanceof Error ? err.message : 'Failed loading UORQ40 model.');
+    } finally {
+      setUorq40Loading(false);
+    }
+  }, []);
+
+  const handleAbortUorQ40 = useCallback(() => {
+    uorQ40ClientRef.current?.abort();
+  }, []);
+
+  const handleUnloadUorQ40 = useCallback(async () => {
+    await uorQ40ClientRef.current?.unload();
+    setUorq40Loaded(null);
+    setHarnessTarget((prev) => (prev.kind === 'uorq40-local' ? { kind: 'hopf-local' } : prev));
+  }, []);
+
+  const handleClearUorQ40Cache = useCallback(async (modelId: string) => {
+    if (!uorQ40ClientRef.current) {
+      uorQ40ClientRef.current = new UorQ40WorkerClient();
+    }
+    await uorQ40ClientRef.current.clearCache(modelId);
+    setUorq40Loaded((prev) => (prev?.modelId === modelId ? null : prev));
+    setUorq40Cache((prev) =>
+      prev && prev.modelId === modelId
+        ? { ...prev, cachedFiles: 0, cachedBytes: 0, complete: false }
+        : prev
+    );
+    setHarnessTarget((prev) => (prev.kind === 'uorq40-local' ? { kind: 'hopf-local' } : prev));
+  }, []);
   const [storageQuotaWarning, setStorageQuotaWarning] = useState<string | null>(null);
   const [convertProgress, setConvertProgress] = useState<ConversionProgressEvent | null>(null);
   const [isConvertingModel, setIsConvertingModel] = useState<boolean>(false);
@@ -1913,6 +2002,7 @@ export default function App() {
 
   const activeModelLabel = useMemo(() => {
     if (harnessTarget.kind === 'browser-endpoint') return harnessTarget.model;
+    if (harnessTarget.kind === 'uorq40-local') return uorq40Loaded?.name ?? harnessTarget.label;
     if (harnessTarget.kind === 'native-uorl') {
       return activeNativeUorl?.filename ?? harnessTarget.modelName;
     }
@@ -1920,7 +2010,7 @@ export default function App() {
       return convertedStatus.config.modelId.split('/').pop() ?? convertedStatus.config.modelId;
     }
     return '4D Hopf Local';
-  }, [harnessTarget, convertedStatus, activeNativeUorl]);
+  }, [harnessTarget, convertedStatus, activeNativeUorl, uorq40Loaded]);
 
   const handleNativeUorlLoaded = useCallback(
     (session: NativeUorlLoadedSession, openInChat?: boolean) => {
@@ -3534,6 +3624,7 @@ export default function App() {
 
   const handleStopGenerating = useCallback(() => {
     GLOBAL_CONVERTED_MODEL_CLIENT.abort();
+    uorQ40ClientRef.current?.abort();
     if (nativeUorlAbortRef.current) {
       nativeUorlAbortRef.current.abort();
       nativeUorlAbortRef.current = null;
@@ -5197,6 +5288,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       const userMsgId = `u-${Date.now()}`;
       const assistantMsgId = `a-${Date.now() + 1}`;
       const isBrowserEndpoint = harnessTarget.kind === 'browser-endpoint';
+      const isUorQ40 = harnessTarget.kind === 'uorq40-local';
       const isNativeUorl = harnessTarget.kind === 'native-uorl';
       const useConverted =
         harnessTarget.kind === 'converted-local' &&
@@ -5223,11 +5315,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         mode: effectiveMode,
         engineLabel: isBrowserEndpoint
           ? harnessTarget.model
-          : isNativeUorl
-            ? `uorl-v${activeNativeUorl?.version ?? harnessTarget.version}`
-            : useConverted
-              ? 'converted-uor-r4'
-              : '4d-hopf-local',
+          : isUorQ40
+            ? 'uorq40-wasm-simd128'
+            : isNativeUorl
+              ? `uorl-v${activeNativeUorl?.version ?? harnessTarget.version}`
+              : useConverted
+                ? 'converted-uor-r4'
+                : '4d-hopf-local',
         thoughtText: '',
         liveTokens: [],
         toolCalls: [],
@@ -5364,6 +5458,84 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           pushToast('Agent finished', 'success', summaryText.slice(0, 72));
         }
       };
+
+      // Path 0b: Native 40-Layer Pure-Integer UORQ40 (WASM SIMD128 + OPFS SyncAccessHandle)
+      if (isUorQ40) {
+        try {
+          if (!uorQ40ClientRef.current || !uorq40Loaded) {
+            throw new Error(
+              'No UORQ40 model is loaded. Open Settings → Models to download or boot from OPFS.'
+            );
+          }
+          const maxTokensNum =
+            maxOutputTokens === 'auto'
+              ? 192
+              : Math.min(1024, Math.max(16, Number(maxOutputTokens) || 160));
+          const history: Qwen4ChatMessage[] = priorHistory
+            .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0)
+            .slice(-8)
+            .map((m) => ({ role: m.role, content: m.content }));
+          history.push({ role: 'user', content: text });
+
+          let streamedText = '';
+          const res = await uorQ40ClientRef.current.generate(
+            history,
+            { maxNewTokens: maxTokensNum },
+            (piece, stats) => {
+              streamedText += piece;
+              updateAssistant((msg) => ({
+                ...msg,
+                content: streamedText,
+                streamPhase: 'streaming',
+                streamStats: {
+                  elapsedMs: Math.max(1, Math.round(stats.elapsedMs)),
+                  streamedTokens: stats.tokensGenerated,
+                  streamTokPerSec: stats.tokensPerSec,
+                  d11IngestTokPerSec: stats.tokensPerSec,
+                  d11ComputeUs: Math.round(stats.elapsedMs * 1000),
+                  modelName: uorq40Loaded.name,
+                },
+              }));
+            },
+            (pf) => {
+              updateAssistant((msg) => ({
+                ...msg,
+                streamPhase: 'thinking',
+                thoughtText: `Prefilling prompt in 40L WASM SIMD128: ${pf.done}/${pf.total} tokens…`,
+              }));
+            }
+          );
+          updateAssistant((msg) => ({
+            ...msg,
+            content: res.text || streamedText || '(empty response)',
+            thoughtText: `UORQ40 ${uorq40Loaded.qsaMode} · ${res.promptTokens} prompt + ${res.tokensGenerated} gen tok (${res.stoppedReason})`,
+            isStreaming: false,
+            streamPhase: 'done',
+            streamStats: {
+              elapsedMs: Math.max(1, Math.round(res.elapsedMs)),
+              streamedTokens: res.tokensGenerated,
+              streamTokPerSec: res.tokensPerSec,
+              d11IngestTokPerSec: res.tokensPerSec,
+              d11ComputeUs: Math.round(res.elapsedMs * 1000),
+              modelName: uorq40Loaded.name,
+            },
+          }));
+          setActiveStreamPhase('done');
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : 'UORQ40 inference error.';
+          updateAssistant((msg) => ({
+            ...msg,
+            content: message,
+            isError: true,
+            isStreaming: false,
+            streamPhase: 'done',
+          }));
+          setActiveStreamPhase('done');
+        } finally {
+          setIsGenerating(false);
+        }
+        return;
+      }
 
       // Path 0a: Native UOR-R4 `.uor-lut` (v2–v10) off-thread Worker execution + unified multi-round tool loop
       if (isNativeUorl) {
@@ -9190,6 +9362,19 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             }
           : null
       }
+      uorq40Model={
+        uorq40Loaded
+          ? {
+              modelId: uorq40Loaded.modelId,
+              label: uorq40Loaded.name,
+              subtitle: `40L Pure-Integer · ${uorq40Loaded.qsaMode} · WASM SIMD128 + OPFS`,
+            }
+          : null
+      }
+      onQuickLoadUorQ40={(url) => {
+        openSettings('models');
+        void handleDownloadLoadUorQ40(url);
+      }}
       endpointProfiles={endpointProfiles}
       pendingApproval={pendingApproval}
       onResolveApproval={handleResolveApproval}
@@ -10705,6 +10890,15 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         onRunBenchmark={handleRunBenchmark}
         activeNativeUorl={activeNativeUorl}
         onNativeUorlLoaded={handleNativeUorlLoaded}
+        uorq40Loaded={uorq40Loaded}
+        uorq40Cache={uorq40Cache}
+        uorq40Progress={uorq40Progress}
+        uorq40Loading={uorq40Loading}
+        uorq40Error={uorq40Error}
+        onDownloadLoadUorQ40={(url) => void handleDownloadLoadUorQ40(url)}
+        onAbortUorQ40={handleAbortUorQ40}
+        onUnloadUorQ40={() => void handleUnloadUorQ40()}
+        onClearUorQ40Cache={(id) => void handleClearUorQ40Cache(id)}
         endpointProfiles={endpointProfiles}
         onAddEndpointProfile={handleAddEndpointProfile}
         onRemoveEndpointProfile={handleRemoveEndpointProfile}
@@ -10729,7 +10923,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         onMergeGitHubPr={handleMergeGitHubPr}
         onExecuteBrowserApiRequest={executeStudioOpenAiRequest}
         recordedTraceCount={traces.length}
-        localLoadedModelCount={convertedStatus.loaded || activeNativeUorl ? 1 : 0}
+        localLoadedModelCount={convertedStatus.loaded || activeNativeUorl || uorq40Loaded ? 1 : 0}
         bridgeState={bridgeState}
         onConnectBridge={() => GLOBAL_LOOPBACK_BRIDGE.connect()}
         onDisconnectBridge={() => GLOBAL_LOOPBACK_BRIDGE.disconnect()}
