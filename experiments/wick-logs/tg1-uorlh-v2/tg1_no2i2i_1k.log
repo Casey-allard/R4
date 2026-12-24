@@ -1,0 +1,61 @@
+=== TG1-A UORL-H v2 CANONICAL (2i2i=0, rotor=1, cl06_dyn=1, mtp4=1, s3_grow=200,450,700, steps=1000) ===
+
+--- EXACT SERVE BUDGET (LAW 0, TG1-A UORL-H v2 CANONICAL, ENGRAM OFF) ---
+  Emb V32 2P=33619968 B (32.06 MiB) | Readout PQ+2P=11154688 B (10.64 MiB)
+  5 phys 1P blk=9284800 B (8.85 MiB) | 4 Cl06 rtr=132096 B (0.13 MiB) | MTP-4=1600512 B (1.53 MiB)
+  5 x 2I x 2I (72,000 virtual exp, r_e=32, 1P+INT8 alpha)=22579520 B (21.53 MiB)
+  Total serve package=78387968 B (74.76 MiB, 0.073 GiB << 1.000 GiB)
+  DRAM/tok (worst-case): 2I2I_up_S16=16465 + 2I2I_lo=65860 + PQ_M128=33024 + emb=1026 = 116375 B (113.65 KiB/tok <= 128.00 KiB)
+[MODEL] trainable_params=125907040 (125.91 M)
+[VAL] loaded 13 disjoint seqs (offset=654250223)
+[EVAL] t=   0s step=    0 tok=       0 L=1 | dense_2P=10.0469 pq_hyb=9.6896 top1= 1.02% top5= 4.45% mtp=1.1/0.9/1.0%
+[TRAIN] step=  25 t=   4.5s tok=   50867 tps=11311.5 L=1 | loss=7.4053 ce=7.9743 mtp=1.2080 gnorm=4.62 lr=5.00e-04
+[TRAIN] step=  50 t=   9.0s tok=  101757 tps=11329.6 L=1 | loss=6.6435 ce=7.2428 mtp=1.1588 gnorm=2.45 lr=9.94e-04
+[TRAIN] step=  75 t=  13.5s tok=  152620 tps=11320.8 L=1 | loss=6.0620 ce=6.6822 mtp=1.1303 gnorm=3.16 lr=9.88e-04
+[TRAIN] step= 100 t=  18.0s tok=  203507 tps=11317.2 L=1 | loss=5.8804 ce=6.5283 mtp=1.1241 gnorm=1.29 lr=9.78e-04
+[TRAIN] step= 125 t=  22.5s tok=  254376 tps=11311.8 L=1 | loss=5.6401 ce=6.2495 mtp=1.1005 gnorm=2.12 lr=9.66e-04
+[TRAIN] step= 150 t=  27.0s tok=  305261 tps=11309.0 L=1 | loss=5.5664 ce=6.1747 mtp=1.0984 gnorm=1.20 lr=9.51e-04
+[TRAIN] step= 175 t=  31.5s tok=  356123 tps=11307.9 L=1 | loss=5.3101 ce=5.9597 mtp=1.0754 gnorm=1.91 lr=9.34e-04
+[TRAIN] step= 200 t=  36.0s tok=  407036 tps=11308.9 L=1 | loss=5.3248 ce=5.8975 mtp=1.0629 gnorm=1.21 lr=9.14e-04
+[TRAIN] step= 225 t=  40.5s tok=  457924 tps=11308.3 L=2 | loss=5.0724 ce=5.6766 mtp=1.0485 gnorm=1.63 lr=8.92e-04
+[TRAIN] step= 250 t=  45.0s tok=  508788 tps=11310.2 L=2 | loss=5.0735 ce=5.7580 mtp=1.0597 gnorm=0.88 lr=8.68e-04
+[EVAL] t=   44s step= 250 tok=  508788 tps=11310.2 L=2 | dense_2P=5.6233 pq_hyb=5.8704 top1=19.06% top5=35.01% mtp=10.8/7.9/6.0% cl=64/64 pk=(0,0)/120
+[CKPT] saved best pq_hyb=5.8704 -> /mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1_no2i2i_1k_best.bin
+[TRAIN] step= 275 t=  52.0s tok=  559677 tps=10755.6 L=2 | loss=5.0201 ce=5.6905 mtp=1.0524 gnorm=0.88 lr=8.42e-04
+[TRAIN] step= 300 t=  56.5s tok=  610540 tps=10803.7 L=2 | loss=4.9643 ce=5.5219 mtp=1.0260 gnorm=0.86 lr=8.15e-04
+[TRAIN] step= 325 t=  61.0s tok=  661376 tps=10844.8 L=2 | loss=4.8556 ce=5.4324 mtp=1.0217 gnorm=1.41 lr=7.85e-04
+[TRAIN] step= 350 t=  65.5s tok=  712272 tps=10882.2 L=2 | loss=5.0162 ce=5.6560 mtp=1.0465 gnorm=0.96 lr=7.54e-04
+[TRAIN] step= 375 t=  69.9s tok=  763141 tps=10913.9 L=2 | loss=4.7039 ce=5.2906 mtp=1.0062 gnorm=1.06 lr=7.22e-04
+[TRAIN] step= 400 t=  74.4s tok=  814025 tps=10943.2 L=2 | loss=4.8922 ce=5.5963 mtp=1.0462 gnorm=0.75 lr=6.89e-04
+[TRAIN] step= 425 t=  78.8s tok=  864915 tps=10972.2 L=2 | loss=4.8632 ce=5.4819 mtp=1.0294 gnorm=0.95 lr=6.55e-04
+[TRAIN] step= 450 t=  83.3s tok=  915802 tps=10996.5 L=2 | loss=4.7799 ce=5.3245 mtp=1.0063 gnorm=1.12 lr=6.20e-04
+[TRAIN] step= 475 t=  87.7s tok=  966704 tps=11017.8 L=4 | loss=4.6060 ce=5.1574 mtp=0.9908 gnorm=0.93 lr=5.85e-04
+[TRAIN] step= 500 t=  92.2s tok= 1017622 tps=11037.7 L=4 | loss=4.6935 ce=5.3691 mtp=1.0157 gnorm=1.51 lr=5.50e-04
+[EVAL] t=   92s step= 500 tok= 1017622 tps=11037.7 L=4 | dense_2P=5.2912 pq_hyb=5.5522 top1=21.86% top5=39.51% mtp=13.6/8.8/7.0% cl=64/64 pk=(0,0)/120
+[CKPT] saved best pq_hyb=5.5522 -> /mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1_no2i2i_1k_best.bin
+[TRAIN] step= 525 t=  99.4s tok= 1068471 tps=10752.2 L=4 | loss=4.5426 ce=5.1467 mtp=0.9952 gnorm=0.88 lr=5.15e-04
+[TRAIN] step= 550 t= 103.8s tok= 1119356 tps=10781.6 L=4 | loss=4.5117 ce=5.0626 mtp=0.9872 gnorm=0.91 lr=4.80e-04
+[TRAIN] step= 575 t= 108.3s tok= 1170214 tps=10808.4 L=4 | loss=4.7099 ce=5.3897 mtp=1.0206 gnorm=0.79 lr=4.45e-04
+[TRAIN] step= 600 t= 112.7s tok= 1221101 tps=10834.1 L=4 | loss=4.5128 ce=5.0765 mtp=0.9791 gnorm=0.72 lr=4.11e-04
+[TRAIN] step= 625 t= 117.1s tok= 1271945 tps=10858.2 L=4 | loss=4.4892 ce=5.0925 mtp=0.9809 gnorm=0.87 lr=3.78e-04
+[TRAIN] step= 650 t= 121.6s tok= 1322808 tps=10880.8 L=4 | loss=4.4333 ce=5.0505 mtp=0.9800 gnorm=1.55 lr=3.46e-04
+[TRAIN] step= 675 t= 126.0s tok= 1373695 tps=10902.1 L=4 | loss=4.3601 ce=4.9508 mtp=0.9602 gnorm=1.18 lr=3.15e-04
+[TRAIN] step= 700 t= 130.4s tok= 1424591 tps=10921.8 L=4 | loss=4.4097 ce=4.9589 mtp=0.9613 gnorm=0.96 lr=2.85e-04
+[TRAIN] step= 725 t= 134.9s tok= 1475456 tps=10940.3 L=8 | loss=4.3431 ce=4.9224 mtp=0.9554 gnorm=0.87 lr=2.58e-04
+[TRAIN] step= 750 t= 139.3s tok= 1526364 tps=10958.4 L=8 | loss=4.4204 ce=5.0426 mtp=0.9731 gnorm=0.89 lr=2.32e-04
+[EVAL] t=  139s step= 750 tok= 1526364 tps=10958.4 L=8 | dense_2P=5.0224 pq_hyb=5.2729 top1=24.80% top5=41.84% mtp=16.3/11.9/9.4% cl=64/64 pk=(0,0)/120
+[CKPT] saved best pq_hyb=5.2729 -> /mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1_no2i2i_1k_best.bin
+[TRAIN] step= 775 t= 146.8s tok= 1577215 tps=10746.8 L=8 | loss=4.2752 ce=4.8581 mtp=0.9447 gnorm=0.92 lr=2.08e-04
+[TRAIN] step= 800 t= 151.2s tok= 1628079 tps=10768.2 L=8 | loss=4.4442 ce=5.1062 mtp=0.9814 gnorm=0.73 lr=1.86e-04
+[TRAIN] step= 825 t= 155.6s tok= 1678936 tps=10789.3 L=8 | loss=4.2742 ce=4.7884 mtp=0.9414 gnorm=0.87 lr=1.66e-04
+[TRAIN] step= 850 t= 160.0s tok= 1729805 tps=10808.4 L=8 | loss=4.4142 ce=5.0570 mtp=0.9720 gnorm=0.70 lr=1.49e-04
+[TRAIN] step= 875 t= 164.5s tok= 1780668 tps=10826.0 L=8 | loss=4.5010 ce=5.1075 mtp=0.9797 gnorm=0.75 lr=1.34e-04
+[TRAIN] step= 900 t= 168.9s tok= 1831539 tps=10842.9 L=8 | loss=4.4001 ce=5.0524 mtp=0.9703 gnorm=1.05 lr=1.22e-04
+[TRAIN] step= 925 t= 173.3s tok= 1882466 tps=10859.8 L=8 | loss=4.2937 ce=4.9109 mtp=0.9579 gnorm=0.72 lr=1.12e-04
+[TRAIN] step= 950 t= 177.8s tok= 1933355 tps=10875.1 L=8 | loss=4.4042 ce=5.0202 mtp=0.9688 gnorm=1.37 lr=1.06e-04
+[TRAIN] step= 975 t= 182.2s tok= 1984200 tps=10889.7 L=8 | loss=4.3299 ce=4.9838 mtp=0.9663 gnorm=0.82 lr=1.01e-04
+[TRAIN] step=1000 t= 186.6s tok= 2035093 tps=10903.7 L=8 | loss=4.3326 ce=5.0182 mtp=0.9647 gnorm=0.73 lr=1.00e-04
+[EVAL] t=  186s step=1000 tok= 2035093 tps=10903.6 L=8 | dense_2P=4.9187 pq_hyb=5.1680 top1=25.86% top5=42.95% mtp=17.2/13.0/10.1% cl=64/64 pk=(0,0)/120
+[CKPT] saved best pq_hyb=5.1680 -> /mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1_no2i2i_1k_best.bin
+[DONE] best_pq_hyb=5.1680 steps=1000 total_tok=2035093
+=== TG1_TRAIN_DONE ===

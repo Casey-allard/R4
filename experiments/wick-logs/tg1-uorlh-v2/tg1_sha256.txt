@@ -1,0 +1,5 @@
+ff38a704916577f5b9f82616950d6d4e3a9f63b8836441bb725fb0347000d879  /mnt/nvme2tb/claude/uor-native/runs/r4-main/scripts/lane2/uor_tg1_uorlh_v2.cu
+7d863adec6d54e45a9cafbde23ce55b25eb8c622844045e5cc6e573b1670d833  /mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/uor_tg1_uorlh_v2
+13c2fe4d0a6784fcab2e492eb1cc481a39cc19b227ff91f29e04be9336cd81ea  /mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1_no2i2i_1k_best.bin
+8365dc113f5a696e4d4b03d827364dd2bd5d35e4de0ca9690e8451391c9c03bd  /mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1_canonical_1k_best.bin
+33d6169a9152ce92f6975a3986d948925eb49cef63fc368d92c896c096197bb8  /mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1_canonical_4k_best.bin

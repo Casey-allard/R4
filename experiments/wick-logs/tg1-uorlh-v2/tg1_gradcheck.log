@@ -1,0 +1,31 @@
+=== TG1-A CENTRAL-FD GRADCHECK (L_max=8, smooth FP32 mode, ALL modules) ===
+  [DBG] initial loss=10.6633
+  [PASS] b0.g_s3[max]             ana=-1.43238e+00 fd=-1.43081e+00 rel=1.091e-03
+  [PASS] b0.omega[max]            ana=-1.41544e-01 fd=-1.41401e-01 rel=1.010e-03
+  [PASS] b0.kura_k[max]           ana=-4.13760e-02 fd=-4.13466e-02 rel=7.098e-04
+  [PASS] b0.g_v11f[max]           ana=-3.64232e-03 fd=-3.64573e-03 rel=9.340e-04
+  [PASS] b0.wo[max]               ana=+1.01466e-01 fd=+1.01389e-01 rel=7.587e-04
+  [PASS] b0.wd[max]               ana=-7.20363e-02 fd=-7.20355e-02 rel=1.232e-05
+  [PASS] b1.g_s3[max]             ana=+2.78079e+00 fd=+2.75406e+00 rel=9.614e-03
+  [PASS] b1.omega[max]            ana=+4.80456e-03 fd=+4.80533e-03 rel=1.610e-04
+  [PASS] b1.kura_k[max]           ana=-8.72397e-05 fd=-8.64687e-05 rel=8.837e-03
+  [PASS] b1.g_v11f[max]           ana=-1.23378e-04 fd=-1.24535e-04 rel=9.291e-03
+  [PASS] b2.wg[max]               ana=+7.15181e-02 fd=+7.13223e-02 rel=2.738e-03
+  [PASS] b3.wq[max]               ana=+2.86881e-02 fd=+2.87122e-02 rel=8.409e-04
+  [PASS] b4.wv[max]               ana=-1.17268e-02 fd=-1.17056e-02 rel=1.807e-03
+  [PASS] cl0.W[max]               ana=-7.43130e-03 fd=-7.44613e-03 rel=1.992e-03
+  [PASS] cl3.W[max]               ana=-4.43446e-03 fd=-4.42508e-03 rel=2.116e-03
+  [PASS] m0.U[max](up)            ana=-2.80476e-02 fd=-2.80356e-02 rel=4.272e-04
+  [PASS] m0.V[max](up)            ana=+3.98919e-03 fd=+3.97238e-03 rel=4.214e-03
+  [PASS] m0.alpha[max](up)        ana=-2.71565e-02 fd=-2.71448e-02 rel=4.294e-04
+  [PASS] m0.K1[max](up)           ana=-1.58354e-04 fd=-1.60349e-04 rel=1.244e-02
+  [PASS] m0.P[max](up)            ana=-1.69032e-04 fd=-1.67069e-04 rel=1.161e-02
+  [PASS] m4.U[max](lo)            ana=-2.44316e-03 fd=-2.43921e-03 rel=1.621e-03
+  [PASS] m4.V[max](lo)            ana=-6.98134e-04 fd=-7.04874e-04 rel=9.562e-03
+  [PASS] m4.gate_sc[max](lo)      ana=-1.07079e-03 fd=-1.06759e-03 rel=2.987e-03
+  [PASS] mtp0.A[max]              ana=+3.89106e-04 fd=+3.91552e-04 rel=6.247e-03
+  [PASS] mtp2.B[max]              ana=-4.15554e-04 fd=-4.18198e-04 rel=6.324e-03
+  [PASS] w_up_inj[max]            ana=-8.61540e-03 fd=-8.64597e-03 rel=3.537e-03
+  [PASS] sc_out[max]              ana=-7.27162e-03 fd=-7.28193e-03 rel=1.417e-03
+[GRADCHECK-SUMMARY] passed=27/27
+=== TG1_GRADCHECK_PASS ===

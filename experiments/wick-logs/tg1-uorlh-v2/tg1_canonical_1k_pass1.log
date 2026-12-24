@@ -1,0 +1,39 @@
+=== TG0-C LIVE EVAL label=tg1_canonical_1k ckpt=/mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1_canonical_1k_best.bin ===
+[PROMPT] "The quick brown fox" -> ", and the world of the world.\n\nThe 100, 1000, 10000000000.\nThe 100000000," | tok=48 bi_uniq=0.340 rep=31 tps=217.4
+[PROMPT] "What is the capital of France?" -> "\n\nThe 1000, 10000000.\nThe 1110000000000000000.\nThe 110" | tok=48 bi_uniq=0.234 rep=36 tps=272.6
+[PROMPT] "In mathematics, a prime number is" -> " a significant role of the process of the process, we will have to be the most important of the world of the world.\nThe first of the 111120," | tok=48 bi_uniq=0.681 rep=15 tps=271.8
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "    \"\"\"\n    Calculate the first number of the first number of integers.\n    :param n: A single integer representing the number of the number" | tok=48 bi_uniq=0.574 rep=20 tps=265.6
+[PROMPT] "function sumEven(arr) {\n" -> "    \"\"\"\n    return 0\n\n```\n\nAssistant:\nTo get the following:\n```python\ndef is_palindrome(s):\n    \"\"\"\n    Calculate the number of the first nu" | tok=48 bi_uniq=0.830 rep=8 tps=277.8
+[PROSE-SUMMARY] label=tg1_canonical_1k collapsed=2/5 avg_bi_uniq=0.532
+[TASK] py_ho_max2 (python) -> FAIL | tps=219.1 | gen="    \"\"\"\n    # Return the number of the given number of integers."
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=217.4 | gen="    \"\"\"\n    # Return the first number of the first number of int"
+[TASK] py_ho_title_case (python) -> FAIL | tps=256.1 | gen="    \"\"\"\n    Returns the current number of the given value.\n    :"
+[TASK] py_ho_min_idx (python) -> FAIL | tps=255.8 | gen="    \"\"\"\n    # Initialize the number of the first\n    if not self"
+[TASK] py_ho_intersect (python) -> FAIL | tps=257.4 | gen="    \"\"\"\n    Calculate the number of the number of integers.\n    "
+[TASK] py_ho_max_sub (python) -> FAIL | tps=242.2 | gen="    \"\"\"\n    # Calculate the first number of the first number of "
+[TASK] py_ho_is_even (python) -> FAIL | tps=213.5 | gen="    \"\"\"\n    Calculate the number of the number of the number of "
+[TASK] py_ho_fib_list (python) -> FAIL | tps=249.8 | gen="    \"\"\"\n    # Return the number of the given number of integers."
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=256.8 | gen="    \"\"\"\n    # Initialize the function to check if the function i"
+[TASK] py_ho_zip_add (python) -> FAIL | tps=255.3 | gen="        \"\"\"\n    Returns the first string.\n    :return: The first"
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=244.8 | gen="    }\n    }\n}\n\n### 4\n\n### 2.0\n\n#### 2.2.2\n###### 2.2.2.2.2.2.2.2"
+[TASK] rs_ho_square (rustc) -> FAIL | tps=213.4 | gen="    }\n    }\n    }\n\nFor the first line of the first line is 1, th"
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=230.6 | gen="    }\n    }\n    }\n\n## 1.0\n\n## 2.2\n\n### 2.2.2\n### 2.2.2\n### 2.2.2"
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=251.9 | gen="    return (1) + 1\nprint(f\"\nprint(f\"print(f\"False.get(1)\nprint(f"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=253.3 | gen="    return (1)\nprint(f\"\nprint(f\"1 = 10\nprint(is_palindrome(1))  "
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=259.3 | gen="    return (1)\n\n# Example usage:\n1 = [1, 2, 2, 2, 2, 2, 1, 1, 1,"
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=250.6 | gen="    return (1) + 1\nprint(f\"\nprint(f\"True:\n```\n\nAssistant:\nTo fin"
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=251.0 | gen="    return (1) + 1)\nprint(f\"\nprint(f\"False if the string is empt"
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=250.6 | gen="    }\n}\n```\n\nAssistant:\nTo get the `add_id` function to find the"
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=257.4 | gen="    }\n    }\n    }\n}\n\n### 2.0\n\n### 2.2.2.2\n##### 2.2.2.2.2\n### 2."
+[TASK] js_ho_sub (node) -> FAIL | tps=264.3 | gen="    \"1 = 00.0\n\n## 1.2\n\n### 2.2\n\n**Sample Output:**\n```\n1\n1 = 1\n`"
+[TASK] js_ho_square (node) -> FAIL | tps=265.4 | gen="    \"1 = 10.0.0\n  - 10\n  10\n\n## 1\n\n## 1\n\n\n**Explement:\n\n```\n\n**S"
+[TASK] js_ho_sum (node) -> FAIL | tps=266.3 | gen="    if not self.left == 0:\n        return 0\n```\n\nAssistant:\nTo f"
+[TASK] js_ho_max2 (node) -> FAIL | tps=265.3 | gen="\\text{\n\n\\]\nThe number of two integers, and the number of integer"
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=266.3 | gen="\nThe first number of $1$ is 10, and $10$ is 100, and $000000.\n\nT"
+[TASK] js_ho_count_pos (node) -> FAIL | tps=265.4 | gen="    \"1.get(self)\n    return  # Output: 1\n```\n\nAssistant:\nTo find"
+[TASK] js_ho_neg_all (node) -> FAIL | tps=267.8 | gen="\nThe first number of the 1,00, and 10 is 10, 100000.\n\nThe first "
+[TASK] js_ho_double_all (node) -> FAIL | tps=268.1 | gen="    \"The first is a number of 1, and 1000.\n- 10.0\n\nThe first of "
+[TASK] js_ho_is_zero (node) -> FAIL | tps=267.6 | gen="    \"1.2.2.0:\n    \"1: {\n        \"title\": \"1666666666666666666666"
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=266.8 | gen="\nThe first line of the first line is the following\n\nThe first li"
+[PASS1] label=tg1_canonical_1k pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===
