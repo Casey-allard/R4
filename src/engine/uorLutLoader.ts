@@ -11,6 +11,7 @@
 
 import {
   type S3PrimaryBlockState,
+  STAGE3B_CL06_BYTES,
   UORL_V10_FLAG_CSR_READOUT,
   UORL_V10_FLAG_DIRECT_READOUT,
   UORL_V10_FLAG_ENGRAM,
@@ -19,6 +20,8 @@ import {
   UORL_V10_FLAG_S3_PRIMARY,
   UORL_V10_FLAG_STAGE3A,
   UORL_V10_FLAG_STAGE3B,
+  UORL_V10_FLAG_STAGE3B_CL06,
+  UORL_V10_FLAG_WIGNER_D,
   UORL_V10_PARITY_SEED,
   UORL_V10_VERSION,
   UORL_V10_WEIGHT_CODE_E8,
@@ -29,13 +32,18 @@ import {
   type UorlMoE2I2IConfig,
   type UorlMtpConfig,
   type UorlS3PrimaryConfig,
+  type UorlStage3BCl06Config,
   type UorlStage3BConfig,
   type UorlTile4CodebooksConfig,
   type UorlV10ExpertSection,
   type UorlV10ExtHeader,
   type UorlV10Manifest,
+  type UorlWignerDConfig,
   WasmSimd128E8Engine,
+  applyCl06VecFwdI32,
+  applyCl06VecInvI32,
   assembleUorlV10Bytes,
+  contractBlockGroupTablesQ10,
   createS3PrimaryBlockState,
   csrArgmaxVocabRowsInt4Ref,
   csrTrailerBytes,
@@ -47,6 +55,7 @@ import {
   e8MatvecUpScalarI64,
   getS3PrimaryTables,
   getV10MatrixGroupOffset,
+  getWignerDTables,
   ham2MatvecDownAccumScalarI64,
   ham2MatvecUpScalarI64,
   moe2i2iStepRef,
@@ -57,22 +66,30 @@ import {
   parseMoE2I2ITrailer,
   parseMtpTrailer,
   parseS3PrimaryTrailer,
+  parseStage3BCl06Trailer,
   parseTile4CodebooksTrailer,
   parseUorlV10Sections,
+  parseWignerDTrailer,
   readRecordedMemMode,
   resetS3PrimaryBlockState,
   s3PrimaryStepExact,
   s3PrimaryTrailerBytes,
+  selectCl06FrameExact,
   speculativeVerifyStepRef,
   tile4CodebooksTrailerBytes,
   tile4MatvecDownAccumScalarI64,
   tile4MatvecUpScalarI64,
+  validateStage3BCl06Config,
+  validateWignerDConfig,
+  wignerDTrailerBytes,
   writeCsrReadoutTrailer,
   writeMtpTrailer,
   validateCanonicalTile4Planes,
   writeMoE2I2ITrailer,
   writeS3PrimaryTrailer,
+  writeStage3BCl06Trailer,
   writeTile4CodebooksTrailer,
+  writeWignerDTrailer,
 } from './uorlV10E8.ts';
 import { WasmSimd128FullUorlEngine } from './uorlWasmSimd128Full.ts';
 
@@ -229,7 +246,9 @@ export interface UorlV2Model {
   v10Experts?: UorlV10ExpertSection;
   stage3a?: UorlStage3AConfig;
   stage3b?: UorlStage3BConfig;
+  stage3bCl06?: UorlStage3BCl06Config;
   s3Primary?: UorlS3PrimaryConfig;
+  wignerD?: UorlWignerDConfig;
   tile4Codebooks?: UorlTile4CodebooksConfig;
   moe2i2i?: UorlMoE2I2IConfig;
   csrReadout?: UorlCsrReadoutConfig;
@@ -571,7 +590,18 @@ export function parseUorlV2Model(
   const hasMtp = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_MTP) !== 0);
   const hasEngram = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_ENGRAM) !== 0);
   const hasStage3a = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_STAGE3A) !== 0);
+  const hasWignerD = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_WIGNER_D) !== 0);
+  const hasStage3bCl06 = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_STAGE3B_CL06) !== 0);
+  if (hasWignerD && !(v10 && v10.ext.s3Primary)) {
+    throw new Error('UORL v10 V10_FLAG_WIGNER_D requires V10_FLAG_S3_PRIMARY');
+  }
+  if (hasStage3bCl06 && !(v10 && v10.ext.stage3b)) {
+    throw new Error('UORL v10 V10_FLAG_STAGE3B_CL06 requires V10_FLAG_STAGE3B');
+  }
   const s3aTrailerBytes = hasStage3a ? 8 + 2 * dModel : 0;
+  const wdTrailerLen = hasWignerD ? wignerDTrailerBytes(numBlocks, numHeads) : 0;
+  const cl06TrailerLen = hasStage3bCl06 ? STAGE3B_CL06_BYTES : 0;
+  const tailTrailerBytes = s3aTrailerBytes + wdTrailerLen + cl06TrailerLen;
   const hasDirectReadout = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_DIRECT_READOUT) !== 0);
   if (hasDirectReadout && roDim !== dModel) {
     throw new Error(`direct_readout requires ro_dim == d_model, got ${roDim} != ${dModel}`);
@@ -583,9 +613,9 @@ export function parseUorlV2Model(
     throw new Error(`mtp requires ro_dim and d_model positive multiples of 64, got ${roDim}x${dModel}`);
   }
   const csrTrailerLen = hasCsr ? csrTrailerBytes(vocabSize, roDim) : 0;
-  if (v10 && v10.ext.bodyBytes < fixedTrailerBytes + csrTrailerLen + s3aTrailerBytes) {
+  if (v10 && v10.ext.bodyBytes < fixedTrailerBytes + csrTrailerLen + tailTrailerBytes) {
     throw new Error(
-      `UORL v10 trailer body_bytes too small: ${v10.ext.bodyBytes} < ${fixedTrailerBytes + csrTrailerLen + s3aTrailerBytes}`
+      `UORL v10 trailer body_bytes too small: ${v10.ext.bodyBytes} < ${fixedTrailerBytes + csrTrailerLen + tailTrailerBytes}`
     );
   }
   if (v10 && v10.ext.s3Primary) {
@@ -603,12 +633,14 @@ export function parseUorlV2Model(
 
   let parsedBody: ReturnType<typeof readBodyWithQRows> | null = null;
   const bodyEndFull = v10 ? v10.ext.bodyOffset + v10.ext.bodyBytes : 0;
-  const bodyEndNoS3a = bodyEndFull - s3aTrailerBytes;
+  const cl06Start = bodyEndFull - cl06TrailerLen;
+  const wdStart = cl06Start - wdTrailerLen;
+  const bodyEndNoS3a = wdStart - s3aTrailerBytes;
   let bodyBeforeCsrEnd = v10 ? bodyEndNoS3a - csrTrailerLen : 0;
   let csrParsedInBranch: UorlCsrReadoutConfig | undefined;
   let mtpParsed: UorlMtpConfig | undefined;
   let engramParsed: UorlEngramConfig | undefined;
-  let coreBodyBytes = v10 ? v10.ext.bodyBytes - fixedTrailerBytes - csrTrailerLen - s3aTrailerBytes : 0;
+  let coreBodyBytes = v10 ? v10.ext.bodyBytes - fixedTrailerBytes - csrTrailerLen - tailTrailerBytes : 0;
   let tile4Codebooks: UorlTile4CodebooksConfig | undefined;
   let moe2i2i: UorlMoE2I2IConfig | undefined;
 
@@ -777,6 +809,16 @@ export function parseUorlV2Model(
     stage3a = { splitBlock, bS3aQ8, wS3aQ8 };
   }
 
+  let wignerD: UorlWignerDConfig | undefined;
+  if (v10 && hasWignerD) {
+    wignerD = parseWignerDTrailer(dv, wdStart, wdTrailerLen, numBlocks, numHeads);
+  }
+
+  let stage3bCl06: UorlStage3BCl06Config | undefined;
+  if (v10 && hasStage3bCl06) {
+    stage3bCl06 = parseStage3BCl06Trailer(bytes, cl06Start, cl06TrailerLen);
+  }
+
   let s3Primary: UorlS3PrimaryConfig | undefined;
   if (v10 && v10.ext.s3Primary) {
     const tPos = v10.ext.bodyOffset + coreBodyBytes + s3bTrailerBytes;
@@ -865,7 +907,9 @@ export function parseUorlV2Model(
       : {}),
     ...(stage3a ? { stage3a } : {}),
     ...(stage3b ? { stage3b } : {}),
+    ...(stage3bCl06 ? { stage3bCl06 } : {}),
     ...(s3Primary ? { s3Primary } : {}),
+    ...(wignerD ? { wignerD } : {}),
     ...(tile4Codebooks ? { tile4Codebooks } : {}),
     ...(moe2i2i ? { moe2i2i } : {}),
     ...(csrReadout ? { csrReadout } : {}),
@@ -1068,6 +1112,20 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
     }
     bodyLen += 8 + 2 * h.dModel;
   }
+  if (model.wignerD) {
+    if (!model.s3Primary) {
+      throw new Error('UORL v10 V10_FLAG_WIGNER_D requires V10_FLAG_S3_PRIMARY');
+    }
+    validateWignerDConfig(model.wignerD, h.numBlocks, h.numHeads);
+    bodyLen += wignerDTrailerBytes(h.numBlocks, h.numHeads);
+  }
+  if (model.stage3bCl06) {
+    if (!model.stage3b) {
+      throw new Error('UORL v10 V10_FLAG_STAGE3B_CL06 requires V10_FLAG_STAGE3B');
+    }
+    validateStage3BCl06Config(model.stage3bCl06);
+    bodyLen += STAGE3B_CL06_BYTES;
+  }
 
   const bodyBytes = new Uint8Array(bodyLen);
   const bdv = new DataView(bodyBytes.buffer);
@@ -1164,6 +1222,14 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
     cursor.pos += 8;
     writeI16Array(bodyBytes, bdv, cursor, model.stage3a.wS3aQ8);
     extFlags = (extFlags | UORL_V10_FLAG_STAGE3A) >>> 0;
+  }
+  if (model.wignerD) {
+    cursor.pos += writeWignerDTrailer(bdv, cursor.pos, model.wignerD, h.numBlocks, h.numHeads);
+    extFlags = (extFlags | UORL_V10_FLAG_WIGNER_D) >>> 0;
+  }
+  if (model.stage3bCl06) {
+    cursor.pos += writeStage3BCl06Trailer(bodyBytes, cursor.pos, model.stage3bCl06);
+    extFlags = (extFlags | UORL_V10_FLAG_STAGE3B_CL06) >>> 0;
   }
 
   return assembleUorlV10Bytes({
@@ -1882,15 +1948,29 @@ export function forwardStepExactUorlV2(
           createS3PrimaryBlockState(nh, dHead)
         );
       }
+      const s3Tbl = getS3PrimaryTables();
+      let wignerArg: { readonly relIdxLut: Uint8Array; readonly groupTablesQ10: Int16Array } | undefined;
+      if (model.wignerD) {
+        const wdTbl = getWignerDTables();
+        const grpTbls = contractBlockGroupTablesQ10(
+          model.wignerD,
+          b,
+          model.s3Primary.blocks[b].classTableQ10,
+          wdTbl,
+          s3Tbl.classOf
+        );
+        wignerArg = { relIdxLut: wdTbl.relIdxLut, groupTablesQ10: grpTbls };
+      }
       s3PrimaryStepExact(
         model.s3Primary,
         b,
-        getS3PrimaryTables(),
+        s3Tbl,
         state.s3PrimaryStates[b],
         state.normed,
         state.qProj,
         state.vProj,
-        state.carrier
+        state.carrier,
+        wignerArg
       );
     }
 
@@ -2191,8 +2271,20 @@ export function forwardStepExactUorlV2(
         state.carrier[i] = clampI32(q, -32767, 32767);
         state.s3bChunkAccum[i] = 0n;
       }
+      let cl06Frame = -1;
+      if (model.stage3bCl06) {
+        cl06Frame = selectCl06FrameExact(model.stage3bCl06.wFrameQ8, state.carrier);
+        const rot = new Int32Array(d);
+        applyCl06VecFwdI32(state.carrier, cl06Frame, rot);
+        state.carrier.set(rot);
+      }
       for (let b = s3b.nLow; b < s3b.nLow + s3b.nUp; b++) {
         runBlock(b);
+      }
+      if (cl06Frame >= 0) {
+        const unrot = new Int32Array(d);
+        applyCl06VecInvI32(state.carrier, cl06Frame, unrot);
+        state.carrier.set(unrot);
       }
       state.s3bPrevUp.set(state.carrier);
       state.carrier.set(state.s3bScratch);

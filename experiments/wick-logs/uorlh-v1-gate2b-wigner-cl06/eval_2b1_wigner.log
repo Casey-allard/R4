@@ -1,0 +1,8 @@
+=== UORL-H GATE 1 EVAL label=2b1_wigner bytes=56270848 ===
+[PROMPT] "The quick brown fox" -> "\n    return a list of the `n` class should be `n` is to the `n` class should be `n` class should be `n` class should be `n` class should be " | tok=48 bi_uniq=0.340 rep=31 tps=1868.5
+[PROMPT] "What is the capital of France?" -> "\n- A list of the `n` and `n` is a list of the `n` class should be a list of the `n` and `n` class should be `n` and `n` class.\n\n" | tok=48 bi_uniq=0.426 rep=27 tps=1989.9
+[PROMPT] "In mathematics, a prime number is" -> " to the `n` and the `n` and `n` class should be a list of the `n` and `n` and `n` class should be `n` and `n` class should be `n`" | tok=48 bi_uniq=0.319 rep=32 tps=2088.9
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "    \"\"\"\n    \"\"\"\n    \"\"\"\n    return a list of the `n` is a list of the `n` is to the `n` class.\n\n    \"\"\"\n    \"\"\"\n    \"\"\"\n    \"\"\"\n   " | tok=48 bi_uniq=0.404 rep=28 tps=2085.6
+[PROMPT] "function sumEven(arr) {\n" -> "    return 1\n    }\n    }\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return" | tok=48 bi_uniq=0.149 rep=40 tps=2095.2
+[PROSE-SUMMARY] label=2b1_wigner collapsed=5/5 avg_bi_uniq=0.328
+[PASS1] label=2b1_wigner pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}

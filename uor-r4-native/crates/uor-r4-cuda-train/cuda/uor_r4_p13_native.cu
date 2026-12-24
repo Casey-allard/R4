@@ -4036,6 +4036,686 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_primary_attn_fwd_i32_ker
 }
 
 // ============================================================================
+// PILLAR 3 NON-ABELIAN WIGNER-D (D^1 + D^2 on 2I) SIBLING KERNELS
+// ============================================================================
+
+/// Symmetric round-to-nearest right shift matching `wigner_d.rs::round_shift_sym_i64`.
+__device__ __forceinline__ int64_t wd_round_shift_sym_i64(int64_t val, int shift) {
+    const int64_t half = 1LL << (shift - 1);
+    return (val >= 0) ? ((val + half) >> shift) : -((-val + half) >> shift);
+}
+
+/// Pre-contracts scalar character gains/class_table_q10 + Spin-1 W^1 (3x3) + Spin-2 W^2 (5x5)
+/// into the single 120-entry per-head group lookup table T_h[0..120] (both f32 and exact Q10).
+/// Exact 0-bit-diff match with `wigner_d.rs::contract_head_table_from_class_q10`.
+/// Grid: (H, 1, 1), Block: (128, 1, 1) (threads 0..119 compute g = threadIdx.x).
+extern "C" __global__ __launch_bounds__(128, 4) void s3_wigner_contract_tables_kernel(
+    const float* __restrict__ gains,            // [H, 9]
+    const float* __restrict__ chi_f32,          // [9, 9]
+    const uint8_t* __restrict__ class_of,       // [120]
+    const int16_t* __restrict__ class_table_q10,// [H, 9]
+    const float* __restrict__ w1_f32,           // [H, 9]  (dequantized W^1_q12 / 4096)
+    const float* __restrict__ w2_f32,           // [H, 25] (dequantized W^2_q12 / 4096)
+    const int16_t* __restrict__ w1_q12,         // [H, 9]
+    const int16_t* __restrict__ w2_q12,         // [H, 25]
+    const float* __restrict__ d1_f32,           // [120, 9]
+    const float* __restrict__ d2_f32,           // [120, 25]
+    const int32_t* __restrict__ d1_q15,         // [120, 9]
+    const int32_t* __restrict__ d2_q15,         // [120, 25]
+    const uint8_t* __restrict__ null_perm,      // [120]
+    int32_t null_mode,                          // 0 = None, 1 = PermutedGroup
+    int32_t l_max,
+    int32_t H,
+    float* __restrict__ t_f32_out,              // [H, 120]
+    int16_t* __restrict__ t_q10_out             // [H, 120]
+) {
+    const int h = static_cast<int>(blockIdx.x);
+    const int g = static_cast<int>(threadIdx.x);
+    if (h >= H || g >= 120) return;
+
+    const int cls = static_cast<int>(class_of[g]);
+    const int g_eff = (null_mode != 0) ? static_cast<int>(null_perm[g]) : g;
+    const int limit = (l_max < 8) ? l_max : 8;
+
+    float base_f32 = 0.0f;
+    for (int ell = 0; ell <= limit; ++ell) {
+        base_f32 += gains[h * 9 + ell] * chi_f32[ell * 9 + cls];
+    }
+    const float* w1_h = w1_f32 + h * 9;
+    const float* w2_h = w2_f32 + h * 25;
+    const float* d1_g = d1_f32 + g_eff * 9;
+    const float* d2_g = d2_f32 + g_eff * 25;
+    float delta_f32 = 0.0f;
+    #pragma unroll
+    for (int k = 0; k < 9; ++k) delta_f32 += w1_h[k] * d1_g[k];
+    for (int k = 0; k < 25; ++k) delta_f32 += w2_h[k] * d2_g[k];
+    t_f32_out[h * 120 + g] = base_f32 + delta_f32;
+
+    const int64_t base_q10 = static_cast<int64_t>(class_table_q10[h * 9 + cls]);
+    const int16_t* w1q_h = w1_q12 + h * 9;
+    const int16_t* w2q_h = w2_q12 + h * 25;
+    const int32_t* d1q_g = d1_q15 + g_eff * 9;
+    const int32_t* d2q_g = d2_q15 + g_eff * 25;
+    int64_t delta_q27 = 0;
+    #pragma unroll
+    for (int k = 0; k < 9; ++k) {
+        delta_q27 += static_cast<int64_t>(w1q_h[k]) * static_cast<int64_t>(d1q_g[k]);
+    }
+    for (int k = 0; k < 25; ++k) {
+        delta_q27 += static_cast<int64_t>(w2q_h[k]) * static_cast<int64_t>(d2q_g[k]);
+    }
+    const int64_t delta_q10 = wd_round_shift_sym_i64(delta_q27, 17);
+    int64_t tot = base_q10 + delta_q10;
+    if (tot < -32767LL) tot = -32767LL;
+    if (tot > 32767LL) tot = 32767LL;
+    t_q10_out[h * 120 + g] = static_cast<int16_t>(tot);
+}
+
+/// Wigner-D sibling of `s3_primary_attn_fwd_kernel`.
+/// Uses pre-contracted `t_f32[H, 120]` via `__shared__ float s_t[120]` and `rel_idx_lut[120][120]`.
+/// Grid: (B * H, ceil(T / 8), 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void s3_primary_wigner_attn_fwd_kernel(
+    const int32_t* __restrict__ v_proj,       // [B*T, d_model]
+    const uint8_t* __restrict__ rel_idx_lut,  // [120, 120]
+    const float* __restrict__ t_f32,          // [H, 120]
+    const float* __restrict__ gate_s3,        // [H]
+    const uint8_t* __restrict__ saved_q_idx,  // [B*T*H]
+    const uint8_t* __restrict__ saved_k_idx,  // [B*T*H]
+    const float* __restrict__ saved_q_gain,   // [B*T*H]
+    const float* __restrict__ saved_k_gain,   // [B*T*H]
+    int32_t* __restrict__ carriers,           // [B*T, d_model] (in/out)
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t H
+) {
+    __shared__ uint8_t s_rel_lut[120][120];
+    __shared__ float s_t[120];
+    __shared__ float s_w[8][S3_PRI_WIN];
+
+    const int32_t bh = static_cast<int32_t>(blockIdx.x);
+    const int32_t b = bh / H;
+    const int32_t h = bh - b * H;
+    if (b >= B || h >= H) return;
+
+    for (int i = threadIdx.x; i < 14400; i += blockDim.x) s_rel_lut[0][i] = rel_idx_lut[i];
+    if (threadIdx.x < 120) s_t[threadIdx.x] = t_f32[h * 120 + threadIdx.x];
+    __syncthreads();
+
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int32_t t = static_cast<int32_t>(blockIdx.y) * 8 + warp_id;
+    if (t >= T || t <= 0) return;
+
+    const int32_t d_head = d_model / H;
+    const float g_h = gate_s3[h];
+    const size_t tok_q = static_cast<size_t>(b) * T + t;
+    const size_t ht_q = tok_q * H + h;
+    const uint8_t iq = saved_q_idx[ht_q];
+    const float rq = saved_q_gain[ht_q];
+
+    const int dt0 = lane + 1;
+    float a0 = 0.0f;
+    if (dt0 <= t) {
+        const size_t ht_k = (tok_q - dt0) * H + h;
+        const uint8_t g = s_rel_lut[iq][saved_k_idx[ht_k]];
+        const float s = rq * saved_k_gain[ht_k] * s_t[g];
+        const float p = fminf(fmaxf(s, 0.0f), 4.0f);
+        a0 = p * p * p;
+    }
+
+    const int dt1 = lane + 33;
+    float a1 = 0.0f;
+    if (dt1 <= t) {
+        const size_t ht_k = (tok_q - dt1) * H + h;
+        const uint8_t g = s_rel_lut[iq][saved_k_idx[ht_k]];
+        const float s = rq * saved_k_gain[ht_k] * s_t[g];
+        const float p = fminf(fmaxf(s, 0.0f), 4.0f);
+        a1 = p * p * p;
+    }
+
+    float denom = a0 + a1;
+    denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 16);
+    denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 8);
+    denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 4);
+    denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 2);
+    denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 1);
+    const float inv_den = 1.0f / (denom + 0.25f);
+
+    s_w[warp_id][lane] = a0 * inv_den;
+    s_w[warp_id][lane + 32] = a1 * inv_den;
+    __syncwarp();
+
+    const int win_lim = (t < S3_PRI_WIN) ? t : S3_PRI_WIN;
+    for (int c = lane; c < d_head; c += 32) {
+        float vacc = 0.0f;
+        for (int d_off = 0; d_off < win_lim; ++d_off) {
+            const size_t tok_k = tok_q - (d_off + 1);
+            const int32_t v_raw = v_proj[tok_k * d_model + h * d_head + c];
+            const float vf = static_cast<float>(p13_clamp_i32(v_raw, -2048, 2048));
+            vacc += s_w[warp_id][d_off] * vf;
+        }
+        const int32_t delta = p13_clamp_i32(static_cast<int64_t>(rintf(vacc * g_h)), -512, 512);
+        const size_t cidx = tok_q * d_model + h * d_head + c;
+        carriers[cidx] = p13_clamp_i32(static_cast<int64_t>(carriers[cidx]) + delta, -32767, 32767);
+    }
+}
+
+/// Wigner-D sibling of `s3_primary_attn_fwd_i32_kernel` (pure integer, zero float).
+/// Uses `__shared__ int16_t s_c_q10[120]` and `rel_idx_lut[120][120]`.
+/// Bit-for-bit match with `s3_harmonics::s3_primary_step_exact_with_wigner`.
+/// Grid: (B * H, ceil(T / 8), 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void s3_primary_wigner_attn_fwd_i32_kernel(
+    const int32_t* __restrict__ v_proj,         // [B*T, d_model]
+    const uint8_t* __restrict__ rel_idx_lut,    // [120, 120]
+    const int16_t* __restrict__ t_q10,          // [H, 120]
+    const int16_t* __restrict__ gate_s3_q10,    // [H]
+    const uint8_t* __restrict__ saved_q_idx,    // [B*T*H]
+    const uint8_t* __restrict__ saved_k_idx,    // [B*T*H]
+    const int32_t* __restrict__ saved_q_gain_i32,// [B*T*H]
+    const int32_t* __restrict__ saved_k_gain_i32,// [B*T*H]
+    int32_t* __restrict__ carriers,             // [B*T, d_model] (in/out)
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t H
+) {
+    __shared__ uint8_t s_rel_lut[120][120];
+    __shared__ int16_t s_c_q10[120];
+    __shared__ int32_t s_w_q14[8][S3_PRI_WIN];
+
+    const int32_t bh = static_cast<int32_t>(blockIdx.x);
+    const int32_t b = bh / H;
+    const int32_t h = bh - b * H;
+    if (b >= B || h >= H) return;
+
+    for (int i = threadIdx.x; i < 14400; i += blockDim.x) s_rel_lut[0][i] = rel_idx_lut[i];
+    if (threadIdx.x < 120) s_c_q10[threadIdx.x] = t_q10[h * 120 + threadIdx.x];
+    __syncthreads();
+
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int32_t t = static_cast<int32_t>(blockIdx.y) * 8 + warp_id;
+    if (t >= T || t <= 0) return;
+
+    const int32_t d_head = d_model / H;
+    const int64_t gate_q10 = static_cast<int64_t>(gate_s3_q10[h]);
+    const size_t tok_q = static_cast<size_t>(b) * T + t;
+    const size_t ht_q = tok_q * H + h;
+    const uint8_t iq = saved_q_idx[ht_q];
+    const int64_t rq_q8 = static_cast<int64_t>(saved_q_gain_i32[ht_q]);
+
+    const int dt0 = lane + 1;
+    uint64_t a0 = 0ULL;
+    if (dt0 <= t) {
+        const size_t ht_k = (tok_q - dt0) * H + h;
+        const uint8_t g = s_rel_lut[iq][saved_k_idx[ht_k]];
+        const int64_t c_q10 = static_cast<int64_t>(s_c_q10[g]);
+        const int32_t s_q8 = static_cast<int32_t>((rq_q8 * static_cast<int64_t>(saved_k_gain_i32[ht_k]) * c_q10) >> 18);
+        const uint64_t p_q8 = static_cast<uint64_t>(p13_clamp_i32(s_q8, 0, 1024));
+        a0 = p_q8 * p_q8 * p_q8;
+    }
+
+    const int dt1 = lane + 33;
+    uint64_t a1 = 0ULL;
+    if (dt1 <= t) {
+        const size_t ht_k = (tok_q - dt1) * H + h;
+        const uint8_t g = s_rel_lut[iq][saved_k_idx[ht_k]];
+        const int64_t c_q10 = static_cast<int64_t>(s_c_q10[g]);
+        const int32_t s_q8 = static_cast<int32_t>((rq_q8 * static_cast<int64_t>(saved_k_gain_i32[ht_k]) * c_q10) >> 18);
+        const uint64_t p_q8 = static_cast<uint64_t>(p13_clamp_i32(s_q8, 0, 1024));
+        a1 = p_q8 * p_q8 * p_q8;
+    }
+
+    unsigned long long denom_ull = static_cast<unsigned long long>(a0 + a1);
+    denom_ull += __shfl_xor_sync(0xFFFFFFFFU, denom_ull, 16);
+    denom_ull += __shfl_xor_sync(0xFFFFFFFFU, denom_ull, 8);
+    denom_ull += __shfl_xor_sync(0xFFFFFFFFU, denom_ull, 4);
+    denom_ull += __shfl_xor_sync(0xFFFFFFFFU, denom_ull, 2);
+    denom_ull += __shfl_xor_sync(0xFFFFFFFFU, denom_ull, 1);
+    const uint64_t denom_u64 = static_cast<uint64_t>(denom_ull) + (1ULL << 22);
+
+    s_w_q14[warp_id][lane] = (dt0 <= t) ? static_cast<int32_t>((a0 << 14) / denom_u64) : 0;
+    s_w_q14[warp_id][lane + 32] = (dt1 <= t) ? static_cast<int32_t>((a1 << 14) / denom_u64) : 0;
+    __syncwarp();
+
+    const int win_lim = (t < S3_PRI_WIN) ? t : S3_PRI_WIN;
+    for (int c = lane; c < d_head; c += 32) {
+        int64_t vacc = 0;
+        for (int d_off = 0; d_off < win_lim; ++d_off) {
+            const size_t tok_k = tok_q - (d_off + 1);
+            const int32_t v_raw = v_proj[tok_k * d_model + h * d_head + c];
+            const int64_t v_q8 = static_cast<int64_t>(p13_clamp_i32(v_raw, -2048, 2048));
+            vacc += static_cast<int64_t>(s_w_q14[warp_id][d_off]) * v_q8;
+        }
+        const int32_t delta = p13_clamp_i32((vacc * gate_q10) >> 24, -512, 512);
+        const size_t cidx = tok_q * d_model + h * d_head + c;
+        carriers[cidx] = p13_clamp_i32(static_cast<int64_t>(carriers[cidx]) + delta, -32767, 32767);
+    }
+}
+
+/// Wigner-D sibling of `s3_primary_attn_bwd_kernel`.
+/// Accumulates `grad_t[H, 120]` via `__shared__ float s_gt[120]`, leaving legacy kernel untouched.
+/// Grid: (B * H, ceil(T / 8), 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void s3_primary_wigner_attn_bwd_kernel(
+    const int32_t* __restrict__ q_proj,       // [B*T, qk_dim]
+    const int32_t* __restrict__ v_proj,       // [B*T, d_model]
+    const float* __restrict__ q_rotor_f32,    // [B*T*H, 4]
+    const uint8_t* __restrict__ rel_idx_lut,  // [120, 120]
+    const float* __restrict__ t_f32,          // [H, 120]
+    const float* __restrict__ gains,          // [H, 9]
+    const float* __restrict__ gate_s3,        // [H]
+    const uint8_t* __restrict__ saved_q_idx,  // [B*T*H]
+    const uint8_t* __restrict__ saved_k_idx,  // [B*T*H]
+    const float* __restrict__ saved_q_gain,   // [B*T*H]
+    const float* __restrict__ saved_k_gain,   // [B*T*H]
+    const float* __restrict__ d_carrier_in,   // [B*T, d_model]
+    float* __restrict__ d_q_proj,             // [B*T, qk_dim] (in/out)
+    float* __restrict__ d_v_proj,             // [B*T, d_model] (in/out)
+    float* __restrict__ grad_q_rotor,         // [B*T*H, 4] (in/out)
+    float* __restrict__ grad_t,               // [H, 120] (in/out)
+    float* __restrict__ grad_gate_s3,         // [H] (in/out)
+    int32_t l_max,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t qk_dim,
+    int32_t H
+) {
+    __shared__ uint8_t s_rel_lut[120][120];
+    __shared__ float s_t[120];
+    __shared__ float s_gt[120];
+    __shared__ float s_g[9];
+    __shared__ float s_ggate;
+    __shared__ float s_w[8][S3_PRI_WIN];
+    __shared__ float s_dw[8][S3_PRI_WIN];
+
+    const int32_t bh = static_cast<int32_t>(blockIdx.x);
+    const int32_t b = bh / H;
+    const int32_t h = bh - b * H;
+    if (b >= B || h >= H) return;
+
+    for (int i = threadIdx.x; i < 14400; i += blockDim.x) s_rel_lut[0][i] = rel_idx_lut[i];
+    if (threadIdx.x < 120) {
+        s_t[threadIdx.x] = t_f32[h * 120 + threadIdx.x];
+        s_gt[threadIdx.x] = 0.0f;
+    }
+    const int limit = (l_max < 8) ? l_max : 8;
+    if (threadIdx.x < 9) {
+        s_g[threadIdx.x] = gains[h * 9 + threadIdx.x];
+    }
+    if (threadIdx.x == 0) s_ggate = 0.0f;
+    __syncthreads();
+
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int32_t d_head = d_model / H;
+    const float g_h = gate_s3[h];
+    const int32_t t = static_cast<int32_t>(blockIdx.y) * 8 + warp_id;
+
+    float loc_ggate = 0.0f;
+
+    if (t > 0 && t < T) {
+        const size_t tok_q = static_cast<size_t>(b) * T + t;
+        const size_t ht_q = tok_q * H + h;
+        const int win_lim = (t < S3_PRI_WIN) ? t : S3_PRI_WIN;
+
+        const uint8_t iq = saved_q_idx[ht_q];
+        const float rq = saved_q_gain[ht_q];
+        const float rot_q[4] = {
+            q_rotor_f32[ht_q * 4], q_rotor_f32[ht_q * 4 + 1],
+            q_rotor_f32[ht_q * 4 + 2], q_rotor_f32[ht_q * 4 + 3]
+        };
+        const int32_t* q_src = q_proj + tok_q * static_cast<size_t>(qk_dim) + 8 + h * 4;
+        const float q_raw[4] = {
+            static_cast<float>(q_src[0]) * (S3_PRI_Q_SCALE / 256.0f),
+            static_cast<float>(q_src[1]) * (S3_PRI_Q_SCALE / 256.0f),
+            static_cast<float>(q_src[2]) * (S3_PRI_Q_SCALE / 256.0f),
+            static_cast<float>(q_src[3]) * (S3_PRI_Q_SCALE / 256.0f)
+        };
+        float qr[4];
+        p13_qmul_f32(rot_q, q_raw, qr);
+        const float inv_rq = 1.0f / rq;
+        const float uq[4] = {qr[0] * inv_rq, qr[1] * inv_rq, qr[2] * inv_rq, qr[3] * inv_rq};
+
+        float s0 = 0.0f, p0 = 0.0f, a0 = 0.0f;
+        uint8_t g0 = 0;
+        const int dt0 = lane + 1;
+        if (dt0 <= t) {
+            const size_t ht_k = (tok_q - dt0) * H + h;
+            g0 = s_rel_lut[iq][saved_k_idx[ht_k]];
+            s0 = rq * saved_k_gain[ht_k] * s_t[g0];
+            p0 = fminf(fmaxf(s0, 0.0f), 4.0f);
+            a0 = p0 * p0 * p0;
+        }
+
+        float s1 = 0.0f, p1 = 0.0f, a1 = 0.0f;
+        uint8_t g1 = 0;
+        const int dt1 = lane + 33;
+        if (dt1 <= t) {
+            const size_t ht_k = (tok_q - dt1) * H + h;
+            g1 = s_rel_lut[iq][saved_k_idx[ht_k]];
+            s1 = rq * saved_k_gain[ht_k] * s_t[g1];
+            p1 = fminf(fmaxf(s1, 0.0f), 4.0f);
+            a1 = p1 * p1 * p1;
+        }
+
+        float denom = a0 + a1;
+        denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 16);
+        denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 8);
+        denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 4);
+        denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 2);
+        denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 1);
+        const float inv_den = 1.0f / (denom + 0.25f);
+        const float w0 = a0 * inv_den;
+        const float w1 = a1 * inv_den;
+        s_w[warp_id][lane] = w0;
+        s_w[warp_id][lane + 32] = w1;
+        __syncwarp();
+
+        for (int c_base = 0; c_base < d_head; c_base += 32) {
+            const int c = c_base + lane;
+            const bool c_valid = (c < d_head);
+            const float dc_q = c_valid ? d_carrier_in[tok_q * d_model + h * d_head + c] : 0.0f;
+            const float dc_g = dc_q * g_h;
+            for (int d_off = 0; d_off < win_lim; ++d_off) {
+                const float w_d = s_w[warp_id][d_off];
+                const size_t vidx = (tok_q - (d_off + 1)) * d_model + h * d_head + c;
+                const int32_t v_raw = c_valid ? v_proj[vidx] : 0;
+                const float vf = c_valid
+                    ? (static_cast<float>(p13_clamp_i32(v_raw, -2048, 2048)) * (1.0f / 256.0f))
+                    : 0.0f;
+                float prod = dc_g * vf;
+                #pragma unroll
+                for (int off = 16; off > 0; off >>= 1) {
+                    prod += __shfl_down_sync(0xFFFFFFFFU, prod, off);
+                }
+                if (lane == 0) {
+                    s_dw[warp_id][d_off] = (c_base == 0) ? prod : (s_dw[warp_id][d_off] + prod);
+                }
+                if (c_valid) {
+                    loc_ggate += w_d * dc_q * vf;
+                    if (v_raw >= -2048 && v_raw <= 2048) {
+                        atomicAdd(&d_v_proj[vidx], dc_g * w_d);
+                    }
+                }
+            }
+        }
+        __syncwarp();
+
+        const float dw0 = (dt0 <= t) ? s_dw[warp_id][lane] : 0.0f;
+        const float dw1 = (dt1 <= t) ? s_dw[warp_id][lane + 32] : 0.0f;
+        float dot_dw_w = dw0 * w0 + dw1 * w1;
+        dot_dw_w += __shfl_xor_sync(0xFFFFFFFFU, dot_dw_w, 16);
+        dot_dw_w += __shfl_xor_sync(0xFFFFFFFFU, dot_dw_w, 8);
+        dot_dw_w += __shfl_xor_sync(0xFFFFFFFFU, dot_dw_w, 4);
+        dot_dw_w += __shfl_xor_sync(0xFFFFFFFFU, dot_dw_w, 2);
+        dot_dw_w += __shfl_xor_sync(0xFFFFFFFFU, dot_dw_w, 1);
+
+        float drq_acc = 0.0f;
+        float gq_tan0 = 0.0f, gq_tan1 = 0.0f, gq_tan2 = 0.0f, gq_tan3 = 0.0f;
+
+        #pragma unroll
+        for (int pass = 0; pass < 2; ++pass) {
+            const int dt = (pass == 0) ? dt0 : dt1;
+            const float s = (pass == 0) ? s0 : s1;
+            const float p = (pass == 0) ? p0 : p1;
+            const float dw = (pass == 0) ? dw0 : dw1;
+            const uint8_t g_idx = (pass == 0) ? g0 : g1;
+            if (dt <= t && s > 0.0f && s < 4.0f) {
+                const float ds = (dw - dot_dw_w) * inv_den * (3.0f * p * p);
+                if (ds != 0.0f) {
+                    const size_t tok_k = tok_q - dt;
+                    const size_t ht_k = tok_k * H + h;
+                    const float rk = saved_k_gain[ht_k];
+                    const float t_val = s_t[g_idx];
+
+                    atomicAdd(&s_gt[g_idx], ds * rq * rk);
+                    drq_acc += ds * rk * t_val;
+                    const float drk = ds * rq * t_val;
+
+                    const float rot_k[4] = {
+                        q_rotor_f32[ht_k * 4], q_rotor_f32[ht_k * 4 + 1],
+                        q_rotor_f32[ht_k * 4 + 2], q_rotor_f32[ht_k * 4 + 3]
+                    };
+                    const int32_t* k_src = q_proj + tok_k * static_cast<size_t>(qk_dim) + (8 + 4 * H) + h * 4;
+                    const float k_raw[4] = {
+                        static_cast<float>(k_src[0]) * (S3_PRI_Q_SCALE / 256.0f),
+                        static_cast<float>(k_src[1]) * (S3_PRI_Q_SCALE / 256.0f),
+                        static_cast<float>(k_src[2]) * (S3_PRI_Q_SCALE / 256.0f),
+                        static_cast<float>(k_src[3]) * (S3_PRI_Q_SCALE / 256.0f)
+                    };
+                    float kr[4];
+                    p13_qmul_f32(rot_k, k_raw, kr);
+                    const float inv_rk = 1.0f / rk;
+                    const float uk[4] = {kr[0] * inv_rk, kr[1] * inv_rk, kr[2] * inv_rk, kr[3] * inv_rk};
+                    const float x = uq[0] * uk[0] + uq[1] * uk[1] + uq[2] * uk[2] + uq[3] * uk[3];
+                    const float df_dx = p13_cheb_u_deriv_sum(x, s_g, limit);
+
+                    const float sk_tan = ds * rq * df_dx;
+                    const float gkr[4] = {
+                        drk * uk[0] + sk_tan * (uq[0] - x * uk[0]),
+                        drk * uk[1] + sk_tan * (uq[1] - x * uk[1]),
+                        drk * uk[2] + sk_tan * (uq[2] - x * uk[2]),
+                        drk * uk[3] + sk_tan * (uq[3] - x * uk[3])
+                    };
+                    const float conj_rk[4] = {rot_k[0], -rot_k[1], -rot_k[2], -rot_k[3]};
+                    float gk_raw[4];
+                    p13_qmul_f32(conj_rk, gkr, gk_raw);
+                    float* dk_dst = d_q_proj + tok_k * static_cast<size_t>(qk_dim) + (8 + 4 * H) + h * 4;
+                    #pragma unroll
+                    for (int j = 0; j < 4; ++j) {
+                        atomicAdd(&dk_dst[j], gk_raw[j] * S3_PRI_Q_SCALE);
+                    }
+                    const float conj_k[4] = {k_raw[0], -k_raw[1], -k_raw[2], -k_raw[3]};
+                    float grk[4];
+                    p13_qmul_f32(gkr, conj_k, grk);
+                    #pragma unroll
+                    for (int j = 0; j < 4; ++j) {
+                        atomicAdd(&grad_q_rotor[ht_k * 4 + j], grk[j]);
+                    }
+
+                    if (df_dx != 0.0f) {
+                        const float sq_tan = ds * rk * df_dx;
+                        gq_tan0 += sq_tan * (uk[0] - x * uq[0]);
+                        gq_tan1 += sq_tan * (uk[1] - x * uq[1]);
+                        gq_tan2 += sq_tan * (uk[2] - x * uq[2]);
+                        gq_tan3 += sq_tan * (uk[3] - x * uq[3]);
+                    }
+                }
+            }
+        }
+
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            drq_acc += __shfl_down_sync(0xFFFFFFFFU, drq_acc, off);
+            gq_tan0 += __shfl_down_sync(0xFFFFFFFFU, gq_tan0, off);
+            gq_tan1 += __shfl_down_sync(0xFFFFFFFFU, gq_tan1, off);
+            gq_tan2 += __shfl_down_sync(0xFFFFFFFFU, gq_tan2, off);
+            gq_tan3 += __shfl_down_sync(0xFFFFFFFFU, gq_tan3, off);
+        }
+        if (lane == 0) {
+            const float gqr[4] = {
+                drq_acc * uq[0] + gq_tan0,
+                drq_acc * uq[1] + gq_tan1,
+                drq_acc * uq[2] + gq_tan2,
+                drq_acc * uq[3] + gq_tan3
+            };
+            if (gqr[0] != 0.0f || gqr[1] != 0.0f || gqr[2] != 0.0f || gqr[3] != 0.0f) {
+                const float conj_rq[4] = {rot_q[0], -rot_q[1], -rot_q[2], -rot_q[3]};
+                float gq_raw[4];
+                p13_qmul_f32(conj_rq, gqr, gq_raw);
+                float* dq_dst = d_q_proj + tok_q * static_cast<size_t>(qk_dim) + 8 + h * 4;
+                #pragma unroll
+                for (int j = 0; j < 4; ++j) {
+                    atomicAdd(&dq_dst[j], gq_raw[j] * S3_PRI_Q_SCALE);
+                }
+                const float conj_q[4] = {q_raw[0], -q_raw[1], -q_raw[2], -q_raw[3]};
+                float grq[4];
+                p13_qmul_f32(gqr, conj_q, grq);
+                #pragma unroll
+                for (int j = 0; j < 4; ++j) {
+                    atomicAdd(&grad_q_rotor[ht_q * 4 + j], grq[j]);
+                }
+            }
+        }
+    }
+
+    {
+        float v = loc_ggate;
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xFFFFFFFFU, v, off);
+        if (lane == 0 && v != 0.0f) atomicAdd(&s_ggate, v);
+    }
+    __syncthreads();
+
+    if (threadIdx.x < 120) {
+        const float gt_m = s_gt[threadIdx.x];
+        if (gt_m != 0.0f) atomicAdd(&grad_t[h * 120 + threadIdx.x], gt_m);
+    }
+    if (threadIdx.x == 0 && s_ggate != 0.0f) {
+        atomicAdd(&grad_gate_s3[h], s_ggate);
+    }
+}
+
+/// Exact analytical backward contraction of `grad_t[H, 120]` into:
+/// - `grad_class[H, 9]`
+/// - `grad_gains[H, 9]`
+/// - `grad_w1[H, 9]`  (Spin-1 D^1 contraction)
+/// - `grad_w2[H, 25]` (Spin-2 D^2 contraction)
+/// Grid: (H, 1, 1), Block: (128, 1, 1).
+extern "C" __global__ __launch_bounds__(128, 4) void s3_wigner_table_bwd_kernel(
+    const float* __restrict__ grad_t,     // [H, 120]
+    const uint8_t* __restrict__ class_of, // [120]
+    const float* __restrict__ chi_f32,    // [9, 9]
+    const float* __restrict__ d1_f32,     // [120, 9]
+    const float* __restrict__ d2_f32,     // [120, 25]
+    const uint8_t* __restrict__ null_perm,// [120]
+    int32_t null_mode,
+    int32_t l_max,
+    int32_t H,
+    float* __restrict__ grad_class,       // [H, 9] (out, overwritten)
+    float* __restrict__ grad_gains,       // [H, 9] (out, overwritten)
+    float* __restrict__ grad_w1,          // [H, 9] (out, overwritten)
+    float* __restrict__ grad_w2           // [H, 25] (out, overwritten)
+) {
+    __shared__ float s_gt[120];
+    __shared__ float s_gc[9];
+
+    const int h = static_cast<int>(blockIdx.x);
+    const int tid = static_cast<int>(threadIdx.x);
+    if (h >= H) return;
+
+    if (tid < 120) s_gt[tid] = grad_t[h * 120 + tid];
+    if (tid < 9) s_gc[tid] = 0.0f;
+    __syncthreads();
+
+    if (tid < 120) {
+        const float dt = s_gt[tid];
+        if (dt != 0.0f) {
+            atomicAdd(&s_gc[class_of[tid]], dt);
+        }
+    }
+    __syncthreads();
+
+    const int limit = (l_max < 8) ? l_max : 8;
+    if (tid < 9) {
+        grad_class[h * 9 + tid] = s_gc[tid];
+        float gg = 0.0f;
+        if (tid <= limit) {
+            for (int c = 0; c < 9; ++c) gg += s_gc[c] * chi_f32[tid * 9 + c];
+        }
+        grad_gains[h * 9 + tid] = gg;
+    }
+    // Threads 0..8 -> grad_w1[h, tid]; threads 32..56 -> grad_w2[h, tid - 32]
+    if (tid < 9) {
+        float acc = 0.0f;
+        for (int g = 0; g < 120; ++g) {
+            const int g_eff = (null_mode != 0) ? static_cast<int>(null_perm[g]) : g;
+            acc += s_gt[g] * d1_f32[g_eff * 9 + tid];
+        }
+        grad_w1[h * 9 + tid] = acc;
+    } else if (tid >= 32 && tid < 57) {
+        const int k = tid - 32;
+        float acc = 0.0f;
+        for (int g = 0; g < 120; ++g) {
+            const int g_eff = (null_mode != 0) ? static_cast<int>(null_perm[g]) : g;
+            acc += s_gt[g] * d2_f32[g_eff * 25 + k];
+        }
+        grad_w2[h * 25 + k] = acc;
+    }
+}
+
+/// Sobolev-damped AdamW + Q12 STE quantizer for Wigner-D parameters (`W^1` damp 1/5, `W^2` damp 1/17).
+/// Grid: (ceil(H * 34 / 256), 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 4) void s3_wigner_adamw_sobolev_kernel(
+    float* __restrict__ w1_shadow,   // [H * 9]
+    float* __restrict__ w1_m,
+    float* __restrict__ w1_v,
+    const float* __restrict__ grad_w1,
+    int16_t* __restrict__ w1_q12,
+    float* __restrict__ w1_f32,
+    float* __restrict__ w2_shadow,   // [H * 25]
+    float* __restrict__ w2_m,
+    float* __restrict__ w2_v,
+    const float* __restrict__ grad_w2,
+    int16_t* __restrict__ w2_q12,
+    float* __restrict__ w2_f32,
+    int32_t H,
+    int32_t sobolev,
+    float lr,
+    float inv_tok,
+    float wd,
+    float bc1_inv,
+    float bc2_inv,
+    float clamp_abs
+) {
+    const int n1 = H * 9;
+    const int n2 = H * 25;
+    const int idx = static_cast<int>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx < n1) {
+        const float damp = (sobolev != 0) ? (1.0f / 5.0f) : 1.0f;
+        const float eff_lr = lr * damp;
+        const float eff_clamp = clamp_abs * damp;
+        const float g = grad_w1[idx] * inv_tok;
+        const float m_new = 0.9f * w1_m[idx] + 0.1f * g;
+        const float v_new = 0.999f * w1_v[idx] + 0.001f * g * g;
+        w1_m[idx] = m_new;
+        w1_v[idx] = v_new;
+        const float m_hat = m_new * bc1_inv;
+        const float v_hat = v_new * bc2_inv;
+        const float upd = (m_hat / (sqrtf(v_hat) + 1e-8f)) + wd * w1_shadow[idx];
+        const float sh = fminf(fmaxf(w1_shadow[idx] - eff_lr * upd, -eff_clamp), eff_clamp);
+        w1_shadow[idx] = sh;
+        long long q = llroundf(sh * 4096.0f);
+        if (q < -32767LL) q = -32767LL;
+        if (q > 32767LL) q = 32767LL;
+        w1_q12[idx] = static_cast<int16_t>(q);
+        w1_f32[idx] = static_cast<float>(q) * (1.0f / 4096.0f);
+    } else if (idx < n1 + n2) {
+        const int i = idx - n1;
+        const float damp = (sobolev != 0) ? (1.0f / 17.0f) : 1.0f;
+        const float eff_lr = lr * damp;
+        const float eff_clamp = clamp_abs * damp;
+        const float g = grad_w2[i] * inv_tok;
+        const float m_new = 0.9f * w2_m[i] + 0.1f * g;
+        const float v_new = 0.999f * w2_v[i] + 0.001f * g * g;
+        w2_m[i] = m_new;
+        w2_v[i] = v_new;
+        const float m_hat = m_new * bc1_inv;
+        const float v_hat = v_new * bc2_inv;
+        const float upd = (m_hat / (sqrtf(v_hat) + 1e-8f)) + wd * w2_shadow[i];
+        const float sh = fminf(fmaxf(w2_shadow[i] - eff_lr * upd, -eff_clamp), eff_clamp);
+        w2_shadow[i] = sh;
+        long long q = llroundf(sh * 4096.0f);
+        if (q < -32767LL) q = -32767LL;
+        if (q > 32767LL) q = 32767LL;
+        w2_q12[i] = static_cast<int16_t>(q);
+        w2_f32[i] = static_cast<float>(q) * (1.0f / 4096.0f);
+    }
+}
+
+// ============================================================================
 // STAGE 2B NATIVE: ORTHOGONAL HAMILTON-BLOCK 2I (Z[phi]) + INT8 WMMA FORWARD
 // ============================================================================
 

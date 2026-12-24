@@ -1347,10 +1347,10 @@ test('S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 
     /gate_s3_q10/
   );
   expectReject(
-    'unknown flag bit 19',
+    'unknown flag bit 21',
     (c) => {
       const dv = new DataView(c.buffer);
-      dv.setUint32(80, dv.getUint32(80, true) | (1 << 19), true);
+      dv.setUint32(80, dv.getUint32(80, true) | (1 << 21), true);
     },
     /unknown flags/
   );

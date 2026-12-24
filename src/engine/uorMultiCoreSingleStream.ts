@@ -22,7 +22,14 @@ import {
   type WasmFullModelLike,
 } from './uorlWasmSimd128Full.ts';
 import type { UorlV2Model, UorlV2RuntimeState } from './uorLutLoader.ts';
-import { UORL_V10_VERSION, UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4 } from './uorlV10E8.ts';
+import {
+  STAGE3B_CL06_BYTES,
+  UORL_V10_VERSION,
+  UORL_V10_WEIGHT_CODE_UOR_ADDR_TILE4,
+  applyCl06VecFwdI32,
+  applyCl06VecInvI32,
+  selectCl06FrameExact,
+} from './uorlV10E8.ts';
 
 // ============================================================================
 // WASM Zero-FP Opcode Auditor
@@ -139,13 +146,19 @@ export interface ExactPerTokenByteReport {
     readonly stage3aSplitBlock: number | null;
     readonly stage3b: { nLow: number; nUp: number; nPost: number; stride: number } | null;
     readonly engramSites: number;
+    readonly wignerD?: boolean;
+    readonly stage3bCl06?: boolean;
   };
   /** Exact total file/weights size in bytes. */
   readonly totalWeightBytes: number;
   /** Exact bytes of L2/L3-resident trunk (non-routed per-block weights + 14.4 KB S³ LUT + roProj + runtime state). */
   readonly l2L3HotCoreBytes: number;
-  /** Exact bytes of `S³` 120×120 Cayley + class LUT (`14,400 B`). */
+  /** Exact bytes of `S³` 120×120 Cayley + class/group-index LUT (`14,400 B`). */
   readonly s3CayleyLutBytes: number;
+  /** Exact total bytes of pre-contracted Wigner-D `group_table_q10` (`H × 120 × 2 B/blk`, L2/L3-resident). */
+  readonly wignerDGroupTableBytes?: number;
+  /** Exact bytes of `Stage3BCl06FrameSelector` (`1,024 B`) + `Cl+(0,6)` tables (`1,088 B`, L2/L3-resident). */
+  readonly stage3bCl06Bytes?: number;
   /** Exact routed expert bytes read per active block (e.g. 6 × Tile4 B_4 micro-experts). */
   readonly routedBytesPerBlock: number;
   /** Exact `256`-cell CSR Stage-1 centroid table bytes (typically L2/L3 resident). */
@@ -214,7 +227,7 @@ export function computeExactPerTokenBytes(
     const s3pBlkBytes = model.s3Primary
       ? model.s3Primary.blocks[0].wRotorQ15.byteLength +
         model.s3Primary.blocks[0].omegaHeadQ15.byteLength +
-        model.s3Primary.blocks[0].classTableQ10.byteLength +
+        (model.wignerD ? nh * 120 * 2 : model.s3Primary.blocks[0].classTableQ10.byteLength) +
         model.s3Primary.blocks[0].gateS3Q10.byteLength
       : 0;
     const m2rBlkBytes = model.moe2i2i
@@ -259,9 +272,15 @@ export function computeExactPerTokenBytes(
     h.numBlocks * (16 + 1 + 3 * d * 4 + d * shm * 4 + nh * shm * 4) +
     d * 16;
 
+  const hasWignerD = Boolean(model.s3Primary && model.wignerD);
+  const wignerDGroupTableBytes = hasWignerD ? h.numBlocks * nh * 120 * 2 : 0;
+  const hasStage3bCl06 = Boolean(model.stage3b && model.stage3bCl06);
+  const stage3bCl06Bytes = hasStage3bCl06 ? STAGE3B_CL06_BYTES + 64 * 8 + 64 * 8 + 64 : 0;
+
   const l2L3HotCoreBytes =
     h.numBlocks * perBlockTrunkBytes +
     s3CayleyLutBytes +
+    stage3bCl06Bytes +
     roProjBytes +
     csrCentroidsBytes +
     stateBytes;
@@ -328,10 +347,14 @@ export function computeExactPerTokenBytes(
       stage3aSplitBlock: splitBlock,
       stage3b: s3b,
       engramSites,
+      wignerD: hasWignerD,
+      stage3bCl06: hasStage3bCl06,
     },
     totalWeightBytes,
     l2L3HotCoreBytes,
     s3CayleyLutBytes,
+    wignerDGroupTableBytes,
+    stage3bCl06Bytes,
     routedBytesPerBlock,
     csrCentroidsBytes,
     csrStage2AvgBytes,
@@ -1399,7 +1422,22 @@ export class UorMultiCoreSingleStreamEngine {
             i32[carOff + i] = Number(avg);
             acc64[i] = 0n;
           }
+          let cl06Frame = -1;
+          const cl06Cfg = i32[md + 74] !== 0 ? this.model.stage3bCl06 : undefined;
+          if (cl06Cfg) {
+            const carView = new Int32Array(this.core.memory.buffer, carrierPtr, d);
+            cl06Frame = selectCl06FrameExact(cl06Cfg.wFrameQ8, carView);
+            const rot = new Int32Array(d);
+            applyCl06VecFwdI32(carView, cl06Frame, rot);
+            carView.set(rot);
+          }
           for (let b = nLow; b < nLow + nUp; b++) runBlock(b);
+          if (cl06Frame >= 0) {
+            const carView = new Int32Array(this.core.memory.buffer, carrierPtr, d);
+            const unrot = new Int32Array(d);
+            applyCl06VecInvI32(carView, cl06Frame, unrot);
+            carView.set(unrot);
+          }
           for (let i = 0; i < d; i++) {
             i32[prevUpOff + i] = i32[carOff + i];
             i32[carOff + i] = i32[scrOff + i];

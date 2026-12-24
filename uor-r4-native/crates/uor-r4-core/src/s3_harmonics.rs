@@ -163,6 +163,16 @@ const CLASS_2RE_ZPHI_SPEC: [ZPhi; NUM_2I_CLASSES] = [
 ];
 
 impl S3HarmonicTable {
+    /// Cached process-wide `S3HarmonicTable` built once in pure integers.
+    pub fn global() -> &'static Self {
+        static CACHE: OnceLock<S3HarmonicTable> = OnceLock::new();
+        CACHE.get_or_init(|| {
+            let cb = Hopf2ICodebook::build();
+            let alg = Hopf2IGroupAlgebra::build(&cb);
+            Self::build(&cb, &alg)
+        })
+    }
+
     /// Builds the complete `2I` 9-class table and `9×9` `SU(2)` character matrices purely in integers.
     pub fn build(cb: &Hopf2ICodebook, alg: &Hopf2IGroupAlgebra) -> Self {
         let mut class_of = [0u8; HOPF_2I_COUNT];
@@ -1561,6 +1571,33 @@ pub fn s3_primary_step_exact(
     v_proj: &[i32],
     carriers: &mut [i32],
 ) {
+    s3_primary_step_exact_with_wigner(
+        params,
+        block_idx,
+        tables,
+        None,
+        blk_state,
+        saved_normed,
+        q_proj,
+        v_proj,
+        carriers,
+    );
+}
+
+/// Same as `s3_primary_step_exact`, optionally indexing a pre-contracted `120`-entry chiral
+/// Wigner-D (`D¹+D²`) group table `T_h[g]` (`g = rel_idx_lut[iq][ik] ∈ 0..119`) per head.
+/// When `wigner` is `None` (or when `W¹ = W² = 0`), produces bit-identical output to `s3_primary_step_exact`.
+pub fn s3_primary_step_exact_with_wigner(
+    params: &S3PrimaryParams,
+    block_idx: usize,
+    tables: &S3PrimaryTables,
+    wigner: Option<(&crate::wigner_d::WignerDTables, &[[i16; HOPF_2I_COUNT]])>,
+    blk_state: &mut S3PrimaryBlockState,
+    saved_normed: &[i32],
+    q_proj: &[i32],
+    v_proj: &[i32],
+    carriers: &mut [i32],
+) {
     let nh = blk_state.num_heads;
     let d_head = blk_state.d_head;
     let d_model = nh * d_head;
@@ -1658,8 +1695,13 @@ pub fn s3_primary_step_exact(
                 let past_off = past_slot * nh + h;
                 let k_idx = blk_state.hist_k_idx[past_off] as usize;
                 let k_gain = blk_state.hist_k_gain[past_off] as i64;
-                let cls = tables.rel_class_lut[iq as usize][k_idx] as usize;
-                let c_q10 = bpar.class_table_q10[c_base + cls] as i64;
+                let c_q10 = if let Some((wd_tbl, grp_tbls)) = wigner {
+                    let g = wd_tbl.rel_idx_lut[iq as usize][k_idx] as usize;
+                    grp_tbls[h][g] as i64
+                } else {
+                    let cls = tables.rel_class_lut[iq as usize][k_idx] as usize;
+                    bpar.class_table_q10[c_base + cls] as i64
+                };
                 let s_q8 = ((rq_q8 as i64 * k_gain * c_q10) >> 18) as i32;
                 let p_q8 = s_q8.clamp(0, 1024) as u64;
                 let a = p_q8 * p_q8 * p_q8;

@@ -71,6 +71,10 @@ pub const V10_FLAG_DIRECT_READOUT: u32 = 1 << 16;
 pub const V10_FLAG_ENGRAM: u32 = 1 << 17;
 /// The file appends the Stage 3A spatial `φ`-scale early-exit trailer at the very end of `body`.
 pub const V10_FLAG_STAGE3A: u32 = 1 << 18;
+/// The file appends the Pillar 3 Non-Abelian Wigner-D (`D¹+D²` on `2I`) trailer after `[STAGE3A]`.
+pub use crate::wigner_d::V10_FLAG_WIGNER_D;
+/// The file appends the Stage 3B `Cl(0,6)` 64-frame Upper-R4 selector (`1,024 B`) after `[WIGNER_D]`.
+pub const V10_FLAG_STAGE3B_CL06: u32 = 1 << 20;
 /// Seed of the 32-token parity probe for v10 files (spec §7).
 pub const V10_PARITY_SEED: u64 = 0x554F_524C_000A_0000;
 pub const V10_WEIGHT_CODE_NAME: &str = "e8-2level-sharehalf-g64";
@@ -1587,6 +1591,23 @@ impl UorlV10Model {
             }
             body.extend_from_slice(&s3a.to_bytes());
         }
+        if let Some(ref wd) = self.base.wigner_d {
+            if self.base.s3_primary.is_none() {
+                return Err(V10Error::ShapeMismatch(
+                    "V10_FLAG_WIGNER_D requires V10_FLAG_S3_PRIMARY".into(),
+                ));
+            }
+            wd.validate(nb, h.num_heads as usize).map_err(V10Error::ShapeMismatch)?;
+            body.extend_from_slice(&wd.to_bytes());
+        }
+        if let Some(ref cl06) = self.base.stage3b_cl06 {
+            if self.base.stage3b.is_none() {
+                return Err(V10Error::ShapeMismatch(
+                    "V10_FLAG_STAGE3B_CL06 requires V10_FLAG_STAGE3B".into(),
+                ));
+            }
+            body.extend_from_slice(&cl06.to_bytes());
+        }
         let total = v10_total_groups_for(h, wc).ok_or(V10Error::UnsupportedShape {
             what: "routed-expert group count",
             value: u64::MAX,
@@ -1616,6 +1637,8 @@ impl UorlV10Model {
             + (self.base.direct_readout as u32) * V10_FLAG_DIRECT_READOUT
             + (self.base.engram.is_some() as u32) * V10_FLAG_ENGRAM
             + (self.base.stage3a.is_some() as u32) * V10_FLAG_STAGE3A
+            + (self.base.wigner_d.is_some() as u32) * V10_FLAG_WIGNER_D
+            + (self.base.stage3b_cl06.is_some() as u32) * V10_FLAG_STAGE3B_CL06
             + (self.mem_mode_recorded as u32)
                 * (V10_FLAG_MEM_MODE | (self.base.mem_mode as u32) << V10_MEM_MODE_SHIFT);
         let group_size = match wc {
@@ -1784,7 +1807,9 @@ impl UorlV10Model {
             | V10_MEM_MODE_MASK
             | V10_FLAG_DIRECT_READOUT
             | V10_FLAG_ENGRAM
-            | V10_FLAG_STAGE3A;
+            | V10_FLAG_STAGE3A
+            | V10_FLAG_WIGNER_D
+            | V10_FLAG_STAGE3B_CL06;
         if ext.flags & !known != 0 {
             return Err(V10Error::BadExtField {
                 field: "flags",
@@ -1816,11 +1841,39 @@ impl UorlV10Model {
         let has_mtp = ext.flags & V10_FLAG_MTP != 0;
         let has_engram = ext.flags & V10_FLAG_ENGRAM != 0;
         let has_s3a = ext.flags & V10_FLAG_STAGE3A != 0;
+        let has_wigner_d = ext.flags & V10_FLAG_WIGNER_D != 0;
+        let has_s3b_cl06 = ext.flags & V10_FLAG_STAGE3B_CL06 != 0;
+        if has_wigner_d && !has_s3p {
+            return Err(V10Error::ShapeMismatch(
+                "V10_FLAG_WIGNER_D requires V10_FLAG_S3_PRIMARY".into(),
+            ));
+        }
+        if has_s3b_cl06 && !has_s3b {
+            return Err(V10Error::ShapeMismatch(
+                "V10_FLAG_STAGE3B_CL06 requires V10_FLAG_STAGE3B".into(),
+            ));
+        }
         let s3a_trailer_bytes = if has_s3a {
             Stage3AParams::trailer_bytes(header.d_model as usize) as u64
         } else {
             0
         };
+        let wd_trailer_bytes = if has_wigner_d {
+            crate::wigner_d::WignerDParams::trailer_bytes(
+                header.num_blocks as usize,
+                header.num_heads as usize,
+            ) as u64
+        } else {
+            0
+        };
+        let cl06_trailer_bytes = if has_s3b_cl06 {
+            crate::stage3::STAGE3B_CL06_BYTES as u64
+        } else {
+            0
+        };
+        let tail_trailer_bytes = s3a_trailer_bytes
+            .saturating_add(wd_trailer_bytes)
+            .saturating_add(cl06_trailer_bytes);
         if has_csr && (header.ro_dim == 0 || header.ro_dim % 64 != 0) {
             return Err(V10Error::ShapeMismatch(format!(
                 "csr_readout requires ro_dim % 64 == 0, got {}",
@@ -1863,7 +1916,7 @@ impl UorlV10Model {
         // Every offset below is a sum of these terms; bounding each by the file length first keeps
         // the arithmetic far from u64 overflow on hostile headers.
         if ext.body_bytes > len
-            || ext.body_bytes < fixed_trailer_bytes.saturating_add(csr_trailer_bytes).saturating_add(s3a_trailer_bytes)
+            || ext.body_bytes < fixed_trailer_bytes.saturating_add(csr_trailer_bytes).saturating_add(tail_trailer_bytes)
         {
             return Err(V10Error::BadExtField {
                 field: "body_bytes",
@@ -1917,7 +1970,9 @@ impl UorlV10Model {
         let man_end = V10_MANIFEST_OFFSET as u64 + ext.manifest_bytes as u64;
         let tok_end = man_end + ext.tokenizer_bytes as u64;
         let body_end_full = lay.body_offset + lay.body_bytes;
-        let body_end = body_end_full - s3a_trailer_bytes;
+        let cl06_start = body_end_full - cl06_trailer_bytes;
+        let wd_start = cl06_start - wd_trailer_bytes;
+        let body_end = wd_start - s3a_trailer_bytes;
         check_zero(bytes, tok_end, lay.body_offset)?;
         check_zero(bytes, body_end_full, lay.expert_offset)?;
         check_zero(bytes, lay.i_offset + lay.i_bytes, lay.q_offset)?;
@@ -2410,7 +2465,7 @@ impl UorlV10Model {
             let d_model = base.header.d_model as usize;
             let num_blocks = base.header.num_blocks as usize;
             let s3a = Stage3AParams::from_bytes(
-                &bytes[body_end as usize..body_end_full as usize],
+                &bytes[body_end as usize..wd_start as usize],
                 num_blocks,
                 d_model,
             )
@@ -2425,6 +2480,22 @@ impl UorlV10Model {
                 }
             }
             base.stage3a = Some(s3a);
+        }
+        if has_wigner_d {
+            let wd = crate::wigner_d::WignerDParams::from_bytes(
+                &bytes[wd_start as usize..cl06_start as usize],
+                base.header.num_blocks as usize,
+                base.header.num_heads as usize,
+            )
+            .map_err(V10Error::ShapeMismatch)?;
+            base.wigner_d = Some(wd);
+        }
+        if has_s3b_cl06 {
+            let cl06 = crate::stage3::Stage3BCl06FrameSelector::from_bytes(
+                &bytes[cl06_start as usize..body_end_full as usize],
+            )
+            .map_err(V10Error::ShapeMismatch)?;
+            base.stage3b_cl06 = Some(cl06);
         }
         if mem_mode_recorded {
             check_mem_mode(&base, mem_mode)?;

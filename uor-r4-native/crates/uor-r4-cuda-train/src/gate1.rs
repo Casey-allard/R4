@@ -11,18 +11,19 @@
 
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUstream, CudaDriver, DeviceBuf};
 use crate::p13_native::{
-    commit_s3_native_adamw, launch_compact_win_raw,
+    commit_s3_native_adamw, export_wigner_d_params, launch_compact_win_raw,
     launch_hopf2i_ham_commit_lowstate_matrix, launch_hopf2i_ham_commit_matrix,
     launch_hopf2i_ham_init_lowstate_matrix, launch_hopf2i_ham_init_matrix,
     launch_hopf2i_ham_quantize_scratch, launch_hopf2i_ham_quantize_scratch_q15,
     launch_hopf2i_ham_resume_expand, launch_moe_2i2i_router_adamw,
     launch_s3_native_bwd, launch_s3_native_fwd, launch_s3_primary_bwd, launch_s3_primary_bwd_win,
-    launch_s3_primary_fwd, launch_s3_primary_serving_fwd, launch_uor_addr4_commit_lowstate_matrix,
+    launch_s3_primary_fwd, launch_s3_primary_serving_fwd, launch_s3_wigner_contract_tables,
+    launch_uor_addr4_commit_lowstate_matrix,
     launch_uor_addr4_commit_matrix, launch_uor_addr4_init_lowstate_matrix,
     launch_uor_addr4_init_matrix, launch_uor_addr4_resume_expand, launch_uor_addr_commit_matrix,
     launch_uor_addr_init_matrix, pack_slots_from_tile4_mats, split_tile4_planes_from_gpu,
     tile4_cb_aux_tables, engram_null_salt, CsrReadoutGpu, GpuEngram, GpuEngramSite,
-    Hopf2IHamBlock, Hopf2IHamTables, MoE2I2IBlock,
+    Hopf2IHamBlock, Hopf2IHamTables, MoE2I2IBlock, WignerDNullArg,
     MoE2I2IScratch, MoE2I2ITables, MtpGpu, P13Kernels, S3GradRoute, S3NativeBlock,
     S3NativeScratch, S3NativeTables, S3NullMode, UorAddr4Block, UorAddr4Tables, UorAddrBlock,
     UorAddrTables,
@@ -55,7 +56,13 @@ use uor_r4_core::p3c_mtp_rlvr::{
     MTP_MAX_HEADS, MTP_VERSION,
 };
 use uor_r4_core::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams};
-use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3AParams, Stage3BParams};
+use uor_r4_core::stage3::{
+    effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8,
+    Stage3AParams, Stage3BCl06FrameSelector, Stage3BParams, STAGE3B_CL06_BYTES,
+    STAGE3B_CL06_FRAMES,
+};
+use uor_r4_core::v9::Cl06Group;
+use uor_r4_core::wigner_d::WignerDParams;
 use uor_r4_core::stage3c::{
     addressable_params as s3c_addressable_params, MoE2I2IBlockParams, MoE2I2IParams,
     MOE_2I2I_ACTIVE_K, MOE_2I2I_MICRO_INTER, MOE_2I_SIZE, MOE_ROUTER_BIAS_CLAMP,
@@ -154,6 +161,8 @@ pub struct Gate1Config {
     /// Stage 3B: Temporal R4-on-R4 `(n_low, n_up, n_post)` layout + chunk stride (None = off).
     pub stage3b_layout: Option<(usize, usize, usize)>,
     pub stage3b_stride: usize,
+    pub stage3b_cl06: bool,
+    pub stage3b_cl06_null: i32,
     /// Pillar 1 SM 8.9 Tensor-Core acceleration for projection & shared-expert backward hotspots.
     pub tc_trunk: bool,
     /// Pillar 3 native S^3 9-class spherical harmonics + trainable Lie rotor + Kuramoto clock.
@@ -164,6 +173,8 @@ pub struct Gate1Config {
     pub s3_grad_route: S3GradRoute,
     pub s3_grow_sched: HarmonicGrowthSchedule,
     pub s3_sobolev: bool,
+    pub wigner_d: bool,
+    pub wigner_d_null: WignerDNullArg,
     pub hopf_fibre_mode: i32,
     /// Stage 3C: UOR-ADDR `8x8` tile codebook size (`K in 16..=65536`, default `1024`) + `2I x 2I` ultra-sparse MoE.
     pub uor_addr_tiles: usize,
@@ -254,6 +265,8 @@ pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
         stage3a_random: false,
         stage3b_layout: None,
         stage3b_stride: 4,
+        stage3b_cl06: false,
+        stage3b_cl06_null: 0,
         tc_trunk: true,
         s3_harmonics_native: false,
         s3_primary: false,
@@ -262,6 +275,8 @@ pub fn default_smoke_config(tier: TierConfig, out_path: &str) -> Gate1Config {
         s3_grad_route: S3GradRoute::All,
         s3_grow_sched: HarmonicGrowthSchedule::disabled(),
         s3_sobolev: false,
+        wigner_d: false,
+        wigner_d_null: WignerDNullArg::None,
         hopf_fibre_mode: 0,
         uor_addr_tiles: 32,
         uor_addr4_cb_lr_mult: 24.0,
@@ -1831,6 +1846,206 @@ struct Gate1Kernels {
     s3b_chunk_inject_fwd: CUfunction,
     s3b_chunk_inject_bwd: CUfunction,
     s3b_chunk_pool_bwd: CUfunction,
+    s3b_cl06_select_apply_fwd: CUfunction,
+    s3b_cl06_apply_inv: CUfunction,
+    s3b_cl06_apply_fwd_grad: CUfunction,
+    s3b_cl06_bwd: CUfunction,
+    s3b_cl06_adamw_ste: CUfunction,
+}
+
+struct Stage3BCl06Gpu<'a> {
+    cl06_perm: DeviceBuf<'a, u8>,
+    cl06_sign: DeviceBuf<'a, i8>,
+    cl06_inv: DeviceBuf<'a, u8>,
+    w_frame_q8: DeviceBuf<'a, i8>,
+    w_frame_shadow: DeviceBuf<'a, f32>,
+    w_frame_m: DeviceBuf<'a, f32>,
+    w_frame_v: DeviceBuf<'a, f32>,
+    grad_w_frame: DeviceBuf<'a, f32>,
+    up_pre_cl06: DeviceBuf<'a, i32>,
+    frames: DeviceBuf<'a, u8>,
+    probs: DeviceBuf<'a, f32>,
+    null_mode: i32,
+    inv_temp: f32,
+}
+
+impl<'a> Stage3BCl06Gpu<'a> {
+    fn new(
+        drv: &'a CudaDriver,
+        total_chunks: usize,
+        d_model: usize,
+        init_sel: Option<&Stage3BCl06FrameSelector>,
+        null_mode: i32,
+    ) -> Result<Self, String> {
+        let grp = Cl06Group::get();
+        let mut perm_flat = Vec::with_capacity(STAGE3B_CL06_FRAMES * 8);
+        let mut sign_flat = Vec::with_capacity(STAGE3B_CL06_FRAMES * 8);
+        for f in 0..STAGE3B_CL06_FRAMES {
+            perm_flat.extend_from_slice(&grp.perm[f]);
+            sign_flat.extend_from_slice(&grp.sign[f]);
+        }
+        let w_q8_init: Vec<i8> = match init_sel {
+            Some(s) if null_mode == 0 => s.w_frame_q8.to_vec(),
+            _ => vec![0i8; STAGE3B_CL06_BYTES],
+        };
+        let w_sh_init: Vec<f32> = w_q8_init.iter().map(|&q| (q as f32) / 256.0).collect();
+        let tc = total_chunks.max(1);
+        Ok(Self {
+            cl06_perm: drv.htod_copy(&perm_flat)?,
+            cl06_sign: drv.htod_copy(&sign_flat)?,
+            cl06_inv: drv.htod_copy(&grp.inverse)?,
+            w_frame_q8: drv.htod_copy(&w_q8_init)?,
+            w_frame_shadow: drv.htod_copy(&w_sh_init)?,
+            w_frame_m: drv.alloc_zeros::<f32>(STAGE3B_CL06_BYTES)?,
+            w_frame_v: drv.alloc_zeros::<f32>(STAGE3B_CL06_BYTES)?,
+            grad_w_frame: drv.alloc_zeros::<f32>(STAGE3B_CL06_BYTES)?,
+            up_pre_cl06: drv.alloc_zeros::<i32>(tc * d_model)?,
+            frames: drv.alloc_zeros::<u8>(tc)?,
+            probs: drv.alloc_zeros::<f32>(tc * STAGE3B_CL06_FRAMES)?,
+            null_mode,
+            inv_temp: 1.0,
+        })
+    }
+
+    fn export_selector(&self, drv: &CudaDriver) -> Result<Stage3BCl06FrameSelector, String> {
+        let v = drv.dtoh_copy(&self.w_frame_q8)?;
+        let mut w_frame_q8 = [0i8; STAGE3B_CL06_BYTES];
+        w_frame_q8.copy_from_slice(&v);
+        Ok(Stage3BCl06FrameSelector { w_frame_q8 })
+    }
+
+    unsafe fn launch_select_apply_fwd(
+        &mut self,
+        drv: &CudaDriver,
+        k: &Gate1Kernels,
+        up_car: &mut DeviceBuf<'_, i32>,
+        total_chunks: usize,
+        d_model: usize,
+    ) -> Result<(), String> {
+        let mut tc_i = total_chunks as i32;
+        let mut d_i = d_model as i32;
+        let mut nm_i = self.null_mode;
+        let mut it_f = self.inv_temp;
+        let mut params = [
+            up_car.as_param(),
+            self.up_pre_cl06.as_param(),
+            self.w_frame_q8.as_param(),
+            self.cl06_perm.as_param(),
+            self.cl06_sign.as_param(),
+            self.frames.as_param(),
+            self.probs.as_param(),
+            arg_ptr(&mut it_f),
+            arg_ptr(&mut nm_i),
+            arg_ptr(&mut tc_i),
+            arg_ptr(&mut d_i),
+        ];
+        drv.launch(k.s3b_cl06_select_apply_fwd, (total_chunks as u32, 1, 1), (256, 1, 1), 0, &mut params)
+    }
+
+    unsafe fn launch_apply_inv(
+        &mut self,
+        drv: &CudaDriver,
+        k: &Gate1Kernels,
+        up_car: &mut DeviceBuf<'_, i32>,
+        total_chunks: usize,
+        d_model: usize,
+    ) -> Result<(), String> {
+        let mut tc_i = total_chunks as i32;
+        let mut d_i = d_model as i32;
+        let mut params = [
+            up_car.as_param(),
+            self.frames.as_param(),
+            self.cl06_perm.as_param(),
+            self.cl06_sign.as_param(),
+            self.cl06_inv.as_param(),
+            arg_ptr(&mut tc_i),
+            arg_ptr(&mut d_i),
+        ];
+        drv.launch(k.s3b_cl06_apply_inv, (total_chunks as u32, 1, 1), (256, 1, 1), 0, &mut params)
+    }
+
+    unsafe fn launch_apply_fwd_grad(
+        &mut self,
+        drv: &CudaDriver,
+        k: &Gate1Kernels,
+        up_dc: &mut DeviceBuf<'_, f32>,
+        total_chunks: usize,
+        d_model: usize,
+    ) -> Result<(), String> {
+        let mut tc_i = total_chunks as i32;
+        let mut d_i = d_model as i32;
+        let mut params = [
+            up_dc.as_param(),
+            self.frames.as_param(),
+            self.cl06_perm.as_param(),
+            self.cl06_sign.as_param(),
+            arg_ptr(&mut tc_i),
+            arg_ptr(&mut d_i),
+        ];
+        drv.launch(k.s3b_cl06_apply_fwd_grad, (total_chunks as u32, 1, 1), (256, 1, 1), 0, &mut params)
+    }
+
+    unsafe fn launch_bwd(
+        &mut self,
+        drv: &CudaDriver,
+        k: &Gate1Kernels,
+        up_dc: &mut DeviceBuf<'_, f32>,
+        total_chunks: usize,
+        d_model: usize,
+    ) -> Result<(), String> {
+        let mut tc_i = total_chunks as i32;
+        let mut d_i = d_model as i32;
+        let mut nm_i = self.null_mode;
+        let mut it_f = self.inv_temp;
+        let mut params = [
+            up_dc.as_param(),
+            self.up_pre_cl06.as_param(),
+            self.w_frame_q8.as_param(),
+            self.cl06_perm.as_param(),
+            self.cl06_sign.as_param(),
+            self.cl06_inv.as_param(),
+            self.frames.as_param(),
+            self.probs.as_param(),
+            self.grad_w_frame.as_param(),
+            arg_ptr(&mut it_f),
+            arg_ptr(&mut nm_i),
+            arg_ptr(&mut tc_i),
+            arg_ptr(&mut d_i),
+        ];
+        drv.launch(k.s3b_cl06_bwd, (total_chunks as u32, 1, 1), (128, 1, 1), 0, &mut params)
+    }
+
+    unsafe fn launch_adamw_ste(
+        &mut self,
+        drv: &CudaDriver,
+        k: &Gate1Kernels,
+        lr: f32,
+        inv_tok: f32,
+        wd: f32,
+        bc1_inv: f32,
+        bc2_inv: f32,
+    ) -> Result<(), String> {
+        let mut nm_i = self.null_mode;
+        let mut lr_a = lr;
+        let mut it_a = inv_tok;
+        let mut wd_a = wd;
+        let mut b1_a = bc1_inv;
+        let mut b2_a = bc2_inv;
+        let mut params = [
+            self.w_frame_shadow.as_param(),
+            self.w_frame_m.as_param(),
+            self.w_frame_v.as_param(),
+            self.grad_w_frame.as_param(),
+            self.w_frame_q8.as_param(),
+            arg_ptr(&mut nm_i),
+            arg_ptr(&mut lr_a),
+            arg_ptr(&mut it_a),
+            arg_ptr(&mut wd_a),
+            arg_ptr(&mut b1_a),
+            arg_ptr(&mut b2_a),
+        ];
+        drv.launch(k.s3b_cl06_adamw_ste, (4, 1, 1), (256, 1, 1), 0, &mut params)
+    }
 }
 
 struct Stage3State<'a> {
@@ -1875,6 +2090,7 @@ struct Stage3State<'a> {
     s3b_up_car: DeviceBuf<'a, i32>,
     s3b_lower_dc: DeviceBuf<'a, f32>,
     s3b_up_dc: DeviceBuf<'a, f32>,
+    cl06: Option<Stage3BCl06Gpu<'a>>,
 }
 
 /// P0: per-block gradient buffers (v19 shared one set across blocks and committed each block
@@ -2340,6 +2556,8 @@ fn download_model_from_gpu(
         mtp: None,
         direct_readout: is_direct_ro,
         engram: None,
+        wigner_d: None,
+        stage3b_cl06: None,
     })
 }
 
@@ -2751,6 +2969,9 @@ fn run_eval_pass<'a>(
                     ];
                     unsafe {
                         drv.launch(k.s3b_chunk_pool_fwd, ((b_size * t_up) as u32, 1, 1), (256, 1, 1), 0, &mut pool_params)?;
+                        if let Some(ref mut cl06) = s3.cl06 {
+                            cl06.launch_select_apply_fwd(drv, k, &mut s3.s3b_up_car, b_size * t_up, cfg.d_model)?;
+                        }
                     }
                 }
                 if s3.s3b_active && fbi >= s3.s3b_n_low && fbi < s3.s3b_n_low + s3.s3b_n_up {
@@ -3009,6 +3230,12 @@ fn run_eval_pass<'a>(
             }
             if let Some(s3) = stage3.as_deref_mut() {
                 if s3.s3b_active && fbi + 1 == s3.s3b_n_low + s3.s3b_n_up {
+                    if let Some(ref mut cl06) = s3.cl06 {
+                        let t_up = seq_len / s3.s3b_stride;
+                        unsafe {
+                            cl06.launch_apply_inv(drv, k, &mut s3.s3b_up_car, b_size * t_up, cfg.d_model)?;
+                        }
+                    }
                     let mut st_i = s3.s3b_stride as i32;
                     let mut inj_params = [
                         s3.s3b_lower_car.as_param(),
@@ -3246,7 +3473,7 @@ fn verify_full_model_gpu_cpu_parity(
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
     cpu_v10: Option<&UorlV10Model>,
-    mut s3b_gpu: Option<(&Stage3BParams, &mut DeviceBuf<'_, i16>)>,
+    mut s3b_gpu: Option<(&Stage3BParams, &mut DeviceBuf<'_, i16>, Option<&mut Stage3BCl06Gpu<'_>>)>,
     mut s3p_gpu: Option<(&S3PrimaryParams, &P13Kernels, &mut S3NativeTables<'_>, &mut [S3NativeBlock<'_>])>,
     mut hopf_gpu: Option<(&P13Kernels, &mut [Hopf2IHamBlock<'_>], &mut B1Bufs<'_>, &mut FwdI8Bufs<'_>)>,
     mut s3c_gpu: Option<S3CParityGpu<'_, '_>>,
@@ -3277,7 +3504,7 @@ fn verify_full_model_gpu_cpu_parity(
     let mut d_msk = drv.htod_copy(&test_mask)?;
     let qk_dim = cfg.num_heads * k.shm;
     let mut d_carriers = drv.alloc_zeros::<i32>(t_len * d)?;
-    let s3b_t_up = s3b_gpu.as_ref().map_or(1, |(p, _)| (t_len / p.stride).max(1));
+    let s3b_t_up = s3b_gpu.as_ref().map_or(1, |(p, _, _)| (t_len / p.stride).max(1));
     let mut d_s3b_lower = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { t_len * d } else { 1 })?;
     let mut d_s3b_up = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { s3b_t_up * d } else { 1 })?;
     let mut d_pre_normed = drv.alloc_zeros::<i32>(t_len * d)?;
@@ -3333,7 +3560,7 @@ fn verify_full_model_gpu_cpu_parity(
     for (fbi, gb) in gpu_blocks.iter_mut().enumerate() {
         let mut t_blk = t_len;
         let mut use_s3b_up = false;
-        if let Some((s3b, _)) = s3b_gpu.as_ref() {
+        if let Some((s3b, _, cl06_opt)) = s3b_gpu.as_mut() {
             if fbi == s3b.n_low {
                 let mut st_i = s3b.stride as i32;
                 let mut pool_params = [
@@ -3347,6 +3574,9 @@ fn verify_full_model_gpu_cpu_parity(
                 ];
                 unsafe {
                     drv.launch(k.s3b_chunk_pool_fwd, (s3b_t_up as u32, 1, 1), (256, 1, 1), 0, &mut pool_params)?;
+                    if let Some(cl06) = cl06_opt.as_mut() {
+                        cl06.launch_select_apply_fwd(drv, k, &mut d_s3b_up, s3b_t_up, d)?;
+                    }
                 }
             }
             if fbi >= s3b.n_low && fbi < s3b.n_low + s3b.n_up {
@@ -3627,8 +3857,13 @@ fn verify_full_model_gpu_cpu_parity(
                 }
             }
         }
-        if let Some((s3b, d_w_up_inj)) = s3b_gpu.as_mut() {
+        if let Some((s3b, d_w_up_inj, cl06_opt)) = s3b_gpu.as_mut() {
             if fbi + 1 == s3b.n_low + s3b.n_up {
+                if let Some(cl06) = cl06_opt.as_mut() {
+                    unsafe {
+                        cl06.launch_apply_inv(drv, k, &mut d_s3b_up, s3b_t_up, d)?;
+                    }
+                }
                 let mut st_i = s3b.stride as i32;
                 let mut inj_params = [
                     d_s3b_lower.as_param(),
@@ -3890,6 +4125,8 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         stage3a_random: false,
         stage3b_layout: None,
         stage3b_stride: 4,
+        stage3b_cl06: false,
+        stage3b_cl06_null: 0,
         tc_trunk: true,
         s3_harmonics_native: true,
         s3_primary: true,
@@ -3898,6 +4135,8 @@ pub fn verify_p2a_step1_parity(cfg: TierConfig) -> Result<(), Box<dyn std::error
         s3_grad_route: S3GradRoute::All,
         s3_grow_sched: HarmonicGrowthSchedule::disabled(),
         s3_sobolev: false,
+        wigner_d: false,
+        wigner_d_null: WignerDNullArg::None,
         hopf_fibre_mode: 0,
         uor_addr_tiles: 32,
         uor_addr4_cb_lr_mult: 24.0,
@@ -4587,6 +4826,11 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         s3b_chunk_inject_fwd: drv.get_function(module, "stage3b_chunk_inject_fwd_kernel")?,
         s3b_chunk_inject_bwd: drv.get_function(module, "stage3b_chunk_inject_bwd_kernel")?,
         s3b_chunk_pool_bwd: drv.get_function(module, "stage3b_chunk_pool_bwd_kernel")?,
+        s3b_cl06_select_apply_fwd: drv.get_function(module, "stage3b_cl06_select_apply_fwd_kernel")?,
+        s3b_cl06_apply_inv: drv.get_function(module, "stage3b_cl06_apply_inv_kernel")?,
+        s3b_cl06_apply_fwd_grad: drv.get_function(module, "stage3b_cl06_apply_fwd_grad_kernel")?,
+        s3b_cl06_bwd: drv.get_function(module, "stage3b_cl06_bwd_kernel")?,
+        s3b_cl06_adamw_ste: drv.get_function(module, "stage3b_cl06_adamw_ste_kernel")?,
     };
 
     let s3a_active = gcfg.stage3a_split_block > 0;
@@ -4668,8 +4912,10 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let mut resume_tile4: Option<(UorAddrTile4Codebooks, Vec<Vec<UorAddrTile4ExpertMatrix>>, Vec<Vec<UorAddrTile4ExpertMatrix>>)> = None;
     let mut resume_moe_2i2i: Option<MoE2I2IParams> = None;
     let mut resume_w_up_inj: Option<Vec<i16>> = None;
+    let mut resume_stage3b_cl06: Option<Stage3BCl06FrameSelector> = None;
     let mut resume_s3a: Option<Stage3AParams> = None;
     let mut resume_s3_primary: Option<S3PrimaryParams> = None;
+    let mut resume_wigner_d: Option<WignerDParams> = None;
     let mut resume_engram: Option<uor_r4_core::prime_router::EngramParams> = None;
     let mut resume_csr: Option<CsrReadoutParams> = None;
     let mut resume_mtp: Option<MtpParams> = None;
@@ -4718,6 +4964,34 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             }
             (None, true) => {
                 return Err(format!("RESUME: {rpath} has no --moe-2i2i trailer").into());
+            }
+            (None, false) => {}
+        }
+        match (&loaded.base.wigner_d, gcfg.wigner_d) {
+            (Some(wd), true) => {
+                resume_wigner_d = Some(wd.clone());
+            }
+            (Some(_), false) => {
+                return Err(format!(
+                    "RESUME: {rpath} has Wigner-D weights (V10_FLAG_WIGNER_D); pass --wigner-d"
+                ).into());
+            }
+            (None, true) => {
+                println!("[WIGNER-D] RESUME: {rpath} has no Wigner-D trailer; initializing W1=W2=0 (function-preserving)");
+            }
+            (None, false) => {}
+        }
+        match (&loaded.base.stage3b_cl06, gcfg.stage3b_cl06) {
+            (Some(sel), true) => {
+                resume_stage3b_cl06 = Some(*sel);
+            }
+            (Some(_), false) => {
+                return Err(format!(
+                    "RESUME: {rpath} has Stage 3B Cl(0,6) selector (V10_FLAG_STAGE3B_CL06); pass --stage3b-cl06"
+                ).into());
+            }
+            (None, true) => {
+                println!("[STAGE3B-CL06] RESUME: {rpath} has no Cl(0,6) trailer; initializing w_frame_q8=0 (function-preserving)");
             }
             (None, false) => {}
         }
@@ -4776,6 +5050,34 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 return Err(format!(
                     "RESUME: {rpath} has no S3Primary weights, cannot resume with --s3-primary"
                 ).into());
+            }
+            (None, false) => {}
+        }
+        match (&loaded.base.wigner_d, gcfg.wigner_d) {
+            (Some(wd), true) => {
+                resume_wigner_d = Some(wd.clone());
+            }
+            (Some(_), false) => {
+                return Err(format!(
+                    "RESUME: {rpath} has Wigner-D weights (V10_FLAG_WIGNER_D); pass --wigner-d"
+                ).into());
+            }
+            (None, true) => {
+                println!("[WIGNER-D] RESUME: {rpath} has no Wigner-D trailer; initializing W1=W2=0 (function-preserving)");
+            }
+            (None, false) => {}
+        }
+        match (&loaded.base.stage3b_cl06, gcfg.stage3b_cl06) {
+            (Some(sel), true) => {
+                resume_stage3b_cl06 = Some(*sel);
+            }
+            (Some(_), false) => {
+                return Err(format!(
+                    "RESUME: {rpath} has Stage 3B Cl(0,6) selector (V10_FLAG_STAGE3B_CL06); pass --stage3b-cl06"
+                ).into());
+            }
+            (None, true) => {
+                println!("[STAGE3B-CL06] RESUME: {rpath} has no Cl(0,6) trailer; initializing w_frame_q8=0 (function-preserving)");
             }
             (None, false) => {}
         }
@@ -4885,6 +5187,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 sk_rb[..ne.min(blk.router_bias.len())].copy_from_slice(&blk.router_bias[..ne.min(blk.router_bias.len())]);
                 blk.router_bias = sk_rb;
                 blk.w_gate = TernaryBitPlaneMatrix::new_deterministic(ne, d, 0x554F_524C_2026_0008);
+                blk.w_gate.row_scale_q15.fill(128);
                 blk.experts_up = sk.experts_up.clone();
                 blk.experts_down = sk.experts_down.clone();
             }
@@ -6228,6 +6531,23 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         s3b_up_car: drv.alloc_zeros::<i32>(s3b_sz(s3b_n_up_tok * d))?,
         s3b_lower_dc: drv.alloc_zeros::<f32>(s3b_sz(n_tok * d))?,
         s3b_up_dc: drv.alloc_zeros::<f32>(s3b_sz(s3b_n_up_tok * d))?,
+        cl06: if s3b_active && gcfg.stage3b_cl06 {
+            let sel = Stage3BCl06Gpu::new(
+                &drv,
+                s3b_n_up_tok,
+                d,
+                resume_stage3b_cl06.as_ref(),
+                gcfg.stage3b_cl06_null,
+            )?;
+            println!(
+                "[STAGE3B-CL06] 64-frame Cl+(0,6) Upper-R4 gauge ON | null={} | chunks={} ({}x{}) | d={} | resumed={}",
+                if gcfg.stage3b_cl06_null != 0 { "fixed" } else { "none" },
+                s3b_n_up_tok, gcfg.batch, s3b_t_up, d, resume_stage3b_cl06.is_some()
+            );
+            Some(sel)
+        } else {
+            None
+        },
     };
     let mut block_t_len: Vec<usize> = vec![gcfg.seq_len; nb];
     let mut block_n_tok: Vec<usize> = vec![n_tok; nb];
@@ -6254,9 +6574,15 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         let mut tbl = S3NativeTables::build(&drv, init_s3_lmax, gcfg.s3_null, gcfg.s3_grad_route, gcfg.s3_primary)?;
         tbl.s3_growth_enabled = s3_grow_sched.is_enabled();
         tbl.s3_sobolev = gcfg.s3_sobolev;
+        if gcfg.wigner_d {
+            if !gcfg.s3_primary {
+                return Err("--wigner-d requires --s3-primary".into());
+            }
+            tbl.enable_wigner_d(&drv, gcfg.wigner_d_null)?;
+        }
         let mut blks = Vec::with_capacity(nb);
         for bi in 0..nb {
-            blks.push(S3NativeBlock::new_with_primary(
+            let mut sb = S3NativeBlock::new_with_primary(
                 &drv,
                 bi,
                 gcfg.batch,
@@ -6267,13 +6593,24 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 gcfg.s3_primary,
                 Some(&tbl.harm_table),
                 resume_s3_primary.as_ref().map(|p| &p.blocks[bi]),
-            )?);
+            )?;
+            if gcfg.wigner_d {
+                let init_heads = resume_wigner_d.as_ref().map(|wd| &wd.heads[bi * nh..(bi + 1) * nh]);
+                sb.enable_wigner_d(&drv, p13_kernels.as_ref().ok_or("P13Kernels missing for --wigner-d")?, &mut tbl, nh, init_heads)?;
+            }
+            blks.push(sb);
         }
         let sc = S3NativeScratch::new(&drv, n_tok, d, gcfg.batch, nh)?;
         println!(
             "[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary={} | L_max={} (grow={:?} sobolev={}) | null={} | grad_route={} | tc_trunk={}",
             gcfg.s3_primary, tbl.l_max, s3_grow_sched.steps, gcfg.s3_sobolev, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str(), gcfg.tc_trunk
         );
+        if gcfg.wigner_d {
+            println!(
+                "[WIGNER-D] Non-Abelian D^1+D^2 on 2I ON | null={} | sobolev={} (W1 damp 1/5, W2 damp 1/17) | heads={}/blk | resumed={}",
+                gcfg.wigner_d_null.as_str(), gcfg.s3_sobolev, nh, resume_wigner_d.is_some()
+            );
+        }
         Some((tbl, blks, sc))
     } else {
         if gcfg.tc_trunk {
@@ -6376,10 +6713,15 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         None
     };
 
+    let active_moe_grow_sched = if resume_moe_2i2i.as_ref().is_some_and(|m2| m2.c_delta_q15 > 0) {
+        MoE2I2IGrowthSchedule::disabled()
+    } else {
+        gcfg.moe_2i2i_grow_sched
+    };
     let (init_cb_q15, init_cd_q15) = if let Some(ref m2) = resume_moe_2i2i {
         (m2.c_base_q15 as i32, m2.c_delta_q15 as i32)
     } else {
-        let (_, _, cbq, cdq) = gcfg.moe_2i2i_grow_sched.scales_for_step(0);
+        let (_, _, cbq, cdq) = active_moe_grow_sched.scales_for_step(0);
         (cbq, cdq)
     };
     let mut last_moe_scales_q15 = (init_cb_q15, init_cd_q15);
@@ -6705,15 +7047,15 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 }
             }
         }
-        let (moe_cb_f32, moe_cd_f32, moe_cb_q15, moe_cd_q15) = gcfg.moe_2i2i_grow_sched.scales_for_step(step.max(1));
+        let (moe_cb_f32, moe_cd_f32, moe_cb_q15, moe_cd_q15) = active_moe_grow_sched.scales_for_step(step.max(1));
         last_moe_scales_q15 = (moe_cb_q15, moe_cd_q15);
-        if !is_rlvr_pre && !is_rlvr_post && moe_2i2i && gcfg.moe_2i2i_grow_sched.delta_start > 0 {
-            if step == gcfg.moe_2i2i_grow_sched.delta_start + 1 {
+        if !is_rlvr_pre && !is_rlvr_post && moe_2i2i && active_moe_grow_sched.delta_start > 0 {
+            if step == active_moe_grow_sched.delta_start + 1 {
                 println!(
                     "[P2B-SO2  step={:4}] 2I x 2I delta ramp start: base_only -> SO(2) (c_base={:.4}, c_delta={:.4}, q15=({},{}))",
                     step, moe_cb_f32, moe_cd_f32, moe_cb_q15, moe_cd_q15
                 );
-            } else if gcfg.moe_2i2i_grow_sched.delta_ramp > 0 && step == gcfg.moe_2i2i_grow_sched.delta_start + gcfg.moe_2i2i_grow_sched.delta_ramp {
+            } else if active_moe_grow_sched.delta_ramp > 0 && step == active_moe_grow_sched.delta_start + active_moe_grow_sched.delta_ramp {
                 println!(
                     "[P2B-SO2  step={:4}] 2I x 2I delta ramp complete: unitary (c_base={:.4}, c_delta={:.4}, q15=({},{}))",
                     step, moe_cb_f32, moe_cd_f32, moe_cb_q15, moe_cd_q15
@@ -6800,6 +7142,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         }
         if s3b_active {
             drv.zero_buf(&mut s3_state.grad_w_up_inj)?;
+            if let Some(ref mut cl06) = s3_state.cl06 {
+                drv.zero_buf(&mut cl06.grad_w_frame)?;
+            }
         }
         if let Some(ref mut eng) = engram_state {
             for s in &mut eng.sites {
@@ -6905,6 +7250,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 ];
                 unsafe {
                     drv.launch(kernels.s3b_chunk_pool_fwd, ((gcfg.batch * s3_state.t_up) as u32, 1, 1), (256, 1, 1), 0, &mut pool_params)?;
+                    if let Some(ref mut cl06) = s3_state.cl06 {
+                        cl06.launch_select_apply_fwd(&drv, &kernels, &mut s3_state.s3b_up_car, gcfg.batch * s3_state.t_up, d)?;
+                    }
                 }
             }
             if s3a_active && fbi >= s3_state.s3a_split && s3_state.s3a_k_max == 0 {
@@ -7392,6 +7740,11 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 }
             }
             if s3b_active && fbi + 1 == s3_state.s3b_n_low + s3_state.s3b_n_up {
+                if let Some(ref mut cl06) = s3_state.cl06 {
+                    unsafe {
+                        cl06.launch_apply_inv(&drv, &kernels, &mut s3_state.s3b_up_car, gcfg.batch * s3_state.t_up, d)?;
+                    }
+                }
                 let mut st_i = s3_state.s3b_stride as i32;
                 let mut inj_params = [
                     s3_state.s3b_lower_car.as_param(),
@@ -8169,6 +8522,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 ];
                 unsafe {
                     drv.launch(kernels.s3b_chunk_inject_bwd, ((gcfg.batch * s3_state.t_up) as u32, 1, 1), (256, 1, 1), 0, &mut inj_bwd_params)?;
+                    if let Some(ref mut cl06) = s3_state.cl06 {
+                        cl06.launch_apply_fwd_grad(&drv, &kernels, &mut s3_state.s3b_up_dc, gcfg.batch * s3_state.t_up, d)?;
+                    }
                 }
             }
 
@@ -9248,6 +9604,11 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 }
             }
             if s3b_active && bi == s3_state.s3b_n_low {
+                if let Some(ref mut cl06) = s3_state.cl06 {
+                    unsafe {
+                        cl06.launch_bwd(&drv, &kernels, &mut s3_state.s3b_up_dc, gcfg.batch * s3_state.t_up, d)?;
+                    }
+                }
                 let mut st_i = s3_state.s3b_stride as i32;
                 let mut pb_params = [
                     s3_state.s3b_lower_dc.as_param(),
@@ -9839,7 +10200,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                     arg_ptr(&mut max_scale_up),
                 ];
                 let moe_exp_lr = if moe_2i2i { lr_block_arg * gcfg.moe_2i2i_lr_mult } else { lr_block_arg };
-                let moe_base_only_commit = moe_2i2i && moe_cd_q15 == 0 && step < gcfg.moe_2i2i_grow_sched.delta_start;
+                let moe_base_only_commit = moe_2i2i && moe_cd_q15 == 0 && step < active_moe_grow_sched.delta_start;
                 let eff_up_commit_rows = if moe_base_only_commit { (up_total_rows as usize) / 2 } else { up_total_rows as usize };
                 let eff_dn_commit_rows = if moe_base_only_commit { (down_total_rows as usize) / 2 } else { down_total_rows as usize };
                 if kernels.code == 7 {
@@ -10338,6 +10699,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
             ];
             unsafe {
                 drv.launch(kernels.adamw_i16, (((d + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut s3b_commit_params)?;
+                if let Some(ref mut cl06) = s3_state.cl06 {
+                    cl06.launch_adamw_ste(&drv, &kernels, lr_arg, inv_tok_arg, 1e-4, bc1_inv, bc2_inv)?;
+                }
             }
         }
         if let (Some(pk), Some(ref mut eng)) = (&p13_kernels, &mut engram_state) {
@@ -10580,6 +10944,35 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                         "[STAGE3B step={:4}] w_up_inj mean={:+.4} rms={:.4} max|w|={:.4} (stride={}, T_up={})",
                         step, mean_w, rms_w, max_w, s3_state.s3b_stride, s3_state.t_up
                     );
+                    if let Some(ref cl06) = s3_state.cl06 {
+                        let gw = drv.dtoh_copy(&cl06.grad_w_frame)?;
+                        let grad_cl06_l2 = gw.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt() * inv_tok_arg as f64;
+                        let wf = drv.dtoh_copy(&cl06.w_frame_q8)?;
+                        let wf_rms = (wf.iter().map(|&x| (x as f64 / 256.0).powi(2)).sum::<f64>() / (wf.len().max(1) as f64)).sqrt();
+                        let fr = drv.dtoh_copy(&cl06.frames)?;
+                        let mut hist = [0u32; STAGE3B_CL06_FRAMES];
+                        for &f in &fr {
+                            if (f as usize) < STAGE3B_CL06_FRAMES {
+                                hist[f as usize] += 1;
+                            }
+                        }
+                        let total_f = fr.len().max(1) as f64;
+                        let mut ent = 0.0f64;
+                        let mut uniq = 0usize;
+                        for &cnt in &hist {
+                            if cnt > 0 {
+                                uniq += 1;
+                                let p = (cnt as f64) / total_f;
+                                ent -= p * p.ln();
+                            }
+                        }
+                        let norm_ent = ent / (STAGE3B_CL06_FRAMES as f64).ln();
+                        println!(
+                            "[STAGE3B-CL06 step={:4}] null={} | grad_cl06_frame={:.3e} w_cl06_rms={:.5} frame_ent={:.4} uniq_frames={}/64",
+                            step, if cl06.null_mode != 0 { "fixed" } else { "none" },
+                            grad_cl06_l2, wf_rms, norm_ent, uniq
+                        );
+                    }
                 }
                 if let Some((ref tbl, ref s3_blks, ref s3_sc)) = s3_native_state {
                     let mut g2_sum = 0.0f64;
@@ -10607,6 +11000,34 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                         om_l2 * inv_tok_arg as f64,
                         (gt2_sum.sqrt()) * inv_tok_arg as f64
                     );
+                    if tbl.wigner_tables.is_some() {
+                        let mut gw1_sq = 0.0f64;
+                        let mut gw2_sq = 0.0f64;
+                        let mut w1_sq = 0.0f64;
+                        let mut w2_sq = 0.0f64;
+                        let mut wd_cnt1 = 0usize;
+                        let mut wd_cnt2 = 0usize;
+                        for sb in s3_blks {
+                            if let Some(ref wb) = sb.wigner {
+                                gw1_sq += drv.dtoh_copy(&wb.grad_w1)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>();
+                                gw2_sq += drv.dtoh_copy(&wb.grad_w2)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>();
+                                let w1q = drv.dtoh_copy(&wb.w1_q12)?;
+                                let w2q = drv.dtoh_copy(&wb.w2_q12)?;
+                                w1_sq += w1q.iter().map(|&x| (x as f64 / 4096.0).powi(2)).sum::<f64>();
+                                w2_sq += w2q.iter().map(|&x| (x as f64 / 4096.0).powi(2)).sum::<f64>();
+                                wd_cnt1 += w1q.len();
+                                wd_cnt2 += w2q.len();
+                            }
+                        }
+                        println!(
+                            "[WIGNER-D step={:4}] null={} | grad_w1={:.3e} grad_w2={:.3e} w1_rms={:.5} w2_rms={:.5}",
+                            step, gcfg.wigner_d_null.as_str(),
+                            gw1_sq.sqrt() * inv_tok_arg as f64,
+                            gw2_sq.sqrt() * inv_tok_arg as f64,
+                            (w1_sq / wd_cnt1.max(1) as f64).sqrt(),
+                            (w2_sq / wd_cnt2.max(1) as f64).sqrt(),
+                        );
+                    }
                 }
                 if let Some((kw, nw, abt, tat, mkl, msl)) = last_p2a_stats {
                     let mode_str = if gcfg.surprise_bwd_random {
@@ -10922,7 +11343,11 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         if gcfg.save_steps.contains(&step) && (!gcfg.s3_harmonics_native || gcfg.s3_primary) {
             // A multiple of --eval-every (checked at start), so last_val is this step's val pass.
             let sp = format!("{}.step{}.uor-lut", gcfg.out_path.strip_suffix(".uor-lut").unwrap_or(&gcfg.out_path), step);
-            let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj)) } else { None };
+            let s3b_exp = if s3b_active {
+                gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj, s3_state.cl06.as_mut()))
+            } else {
+                None
+            };
             let s3p_exp = match (&p13_kernels, &mut s3_native_state) {
                 (Some(pk), Some((ref mut tbl, ref mut blks, _))) if tbl.s3_primary => {
                     Some((pk, tbl, blks.as_mut_slice()))
@@ -11061,7 +11486,11 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         if gcfg.s3_harmonics_native && !gcfg.s3_primary {
             println!("[STAGE3] Skipping UORL v10 export (custom native topology)");
         } else {
-            let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj)) } else { None };
+            let s3b_exp = if s3b_active {
+                gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj, s3_state.cl06.as_mut()))
+            } else {
+                None
+            };
             let s3p_exp = match (&p13_kernels, &mut s3_native_state) {
                 (Some(pk), Some((ref mut tbl, ref mut blks, _))) if tbl.s3_primary => {
                     Some((pk, tbl, blks.as_mut_slice()))
@@ -11640,7 +12069,7 @@ fn export_v10<'a>(
     d_voc_bias: &mut DeviceBuf<'_, i16>,
     b1_bufs_arg: &mut B1Bufs<'a>,
     fwd_i8_arg: &mut FwdI8Bufs<'a>,
-    s3b_export: Option<((usize, usize, usize), usize, &mut DeviceBuf<'_, i16>)>,
+    mut s3b_export: Option<((usize, usize, usize), usize, &mut DeviceBuf<'_, i16>, Option<&mut Stage3BCl06Gpu<'a>>)>,
     mut s3p_export: Option<(&P13Kernels, &mut S3NativeTables<'_>, &mut [S3NativeBlock<'_>])>,
     mut hopf_export: Option<(&P13Kernels, &mut Hopf2IHamTables<'_>, &mut [Hopf2IHamBlock<'_>])>,
     mut uor4_export: Option<(&P13Kernels, &mut [UorAddr4Block<'a>])>,
@@ -11975,11 +12404,33 @@ fn export_v10<'a>(
         train_steps, val_bpb_x1000, 0,
     )?;
     base.mem_mode = gcfg.mem_mode;
-    if let Some(((n_low, n_up, n_post), stride, ref d_w_up_inj)) = s3b_export {
+    if let Some(((n_low, n_up, n_post), stride, ref d_w_up_inj, ref mut cl06_opt)) = s3b_export {
         let w_up_inj_q10 = drv.dtoh_copy(*d_w_up_inj)?;
         let s3b = Stage3BParams { n_low, n_up, n_post, stride, w_up_inj_q10 };
         s3b.validate(nb, d)?;
         base.stage3b = Some(s3b);
+        if let Some(cl06) = cl06_opt.as_deref_mut() {
+            let sel = cl06.export_selector(drv)?;
+            base.stage3b_cl06 = Some(sel);
+        }
+    }
+    let mut wigner_null_saved: Option<i32> = None;
+    if let Some((pk_wd, ref mut tbl, ref mut s3_blks)) = s3p_export.as_mut() {
+        if let Some(ref wt) = tbl.wigner_tables {
+            let wd = export_wigner_d_params(drv, s3_blks, cfg.num_heads)?;
+            base.wigner_d = Some(wd);
+            if wt.null_mode != 0 {
+                // CPU model.rs evaluates WignerDParams with WignerDNullMode::None (null mode is train/eval only).
+                // Temporarily re-contract t_q10 under canonical None to verify exported weight parity on disk.
+                wigner_null_saved = Some(wt.null_mode);
+                for sb in s3_blks.iter_mut() {
+                    unsafe {
+                        launch_s3_wigner_contract_tables(drv, pk_wd, tbl, sb, cfg.num_heads, Some(0))?;
+                    }
+                }
+                println!("[WIGNER-D-NULL] parity check uses canonical identity map (train/eval used null={})", gcfg.wigner_d_null.as_str());
+            }
+        }
     }
     if let Some((_, ref tbl, ref s3_blks)) = s3p_export {
         let mut p_blks = Vec::with_capacity(nb);
@@ -12150,7 +12601,10 @@ fn export_v10<'a>(
     if let Some(eng) = engram_export.as_deref() {
         model.base.engram = Some(eng.export_params(drv)?);
     }
-    let s3b_parity_ref = s3b_export.and_then(|(_, _, buf)| model.base.stage3b.as_ref().map(|p| (p, buf)));
+    let s3b_parity_ref = match s3b_export {
+        Some((_, _, buf, cl06_opt)) => model.base.stage3b.as_ref().map(|p| (p, buf, cl06_opt)),
+        None => None,
+    };
     let s3p_parity_ref = match (s3p_export.as_mut(), model.base.s3_primary.as_ref()) {
         (Some((pk, tbl, blks)), Some(p)) => Some((p, *pk, &mut **tbl, &mut **blks)),
         _ => None,
@@ -12192,6 +12646,13 @@ fn export_v10<'a>(
             _ => None,
         },
     )?;
+    if let (Some(_), Some((pk_wd, ref mut tbl, ref mut s3_blks))) = (wigner_null_saved, s3p_export.as_mut()) {
+        for sb in s3_blks.iter_mut() {
+            unsafe {
+                launch_s3_wigner_contract_tables(drv, pk_wd, tbl, sb, cfg.num_heads, None)?;
+            }
+        }
+    }
     model.base.header.parity_checksum = chk;
     // Attach Stage 3A trailer after full-depth GPU==CPU weight parity check;
     // Stage 3A early-exit forward parity is verified via 3-way WO-04 (Rust == TS == WASM SIMD128).
@@ -12215,6 +12676,12 @@ fn export_v10<'a>(
     }
     if reloaded.base.s3_primary != model.base.s3_primary {
         return Err("V10 EXPORT: reloaded S3Primary config does not match exported model".into());
+    }
+    if reloaded.base.wigner_d != model.base.wigner_d {
+        return Err("V10 EXPORT: reloaded WignerD config does not match exported model".into());
+    }
+    if reloaded.base.stage3b_cl06 != model.base.stage3b_cl06 {
+        return Err("V10 EXPORT: reloaded Stage3B Cl(0,6) selector does not match exported model".into());
     }
     if reloaded.base.moe_2i2i != model.base.moe_2i2i {
         return Err("V10 EXPORT: reloaded MoE2I2I config does not match exported model".into());
@@ -12244,6 +12711,14 @@ fn export_v10<'a>(
         Some(p) => format!(" | s3_primary(W={},L={},k={})", p.window, p.l_max, p.coupling_k_q15),
         None => String::new(),
     };
+    let wd_tag = match &reloaded.base.wigner_d {
+        Some(wd) => format!(" | wigner_d(B={},H={},bytes={})", wd.num_blocks, wd.num_heads, wd.to_bytes().len()),
+        None => String::new(),
+    };
+    let cl06_tag = match &reloaded.base.stage3b_cl06 {
+        Some(_) => format!(" | stage3b_cl06(frames={STAGE3B_CL06_FRAMES},bytes={STAGE3B_CL06_BYTES})"),
+        None => String::new(),
+    };
     let moe_tag = match &reloaded.base.moe_2i2i {
         Some(m) => format!(" | moe_2i2i(cb={},cd={})", m.c_base_q15, m.c_delta_q15),
         None => String::new(),
@@ -12264,9 +12739,9 @@ fn export_v10<'a>(
         None => String::new(),
     };
     println!(
-        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}{}{}{}{}",
+        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}{}{}{}{}{}{}",
         out_path, bytes, wc_tag, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
-        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3a_tag, s3b_tag, s3p_tag, moe_tag, csr_tag, mtp_tag, eng_tag
+        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3a_tag, s3b_tag, s3p_tag, wd_tag, cl06_tag, moe_tag, csr_tag, mtp_tag, eng_tag
     );
     Ok(chk)
 }
@@ -12881,6 +13356,8 @@ pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         stage3a_random: false,
         stage3b_layout: None,
         stage3b_stride: 4,
+        stage3b_cl06: false,
+        stage3b_cl06_null: 0,
         tc_trunk: true,
         s3_harmonics_native: true,
         s3_primary: true,
@@ -12889,6 +13366,8 @@ pub fn verify_p2d_all5_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         s3_grad_route: S3GradRoute::All,
         s3_grow_sched: HarmonicGrowthSchedule { steps: [1, 2, 3], sobolev: true },
         s3_sobolev: true,
+        wigner_d: false,
+        wigner_d_null: WignerDNullArg::None,
         hopf_fibre_mode: 0,
         uor_addr_tiles: 32,
         uor_addr4_cb_lr_mult: 24.0,
@@ -13092,7 +13571,7 @@ fn build_v10_forward_kernels<'a>(
     Option<(S3NativeTables<'a>, Vec<S3NativeBlock<'a>>)>,
     Option<(Hopf2IHamTables<'a>, Vec<Hopf2IHamBlock<'a>>, B1Bufs<'a>, FwdI8Bufs<'a>)>,
     Option<(UorAddr4Tables<'a>, Vec<UorAddr4Block<'a>>, Option<(MoE2I2ITables<'a>, Vec<MoE2I2IBlockQ12Gpu<'a>>, MoE2I2IScratch<'a>, (i32, i32))>, B1Bufs<'a>, FwdI8Bufs<'a>)>,
-    Option<(Stage3BParams, DeviceBuf<'a, i16>)>,
+    Option<(Stage3BParams, DeviceBuf<'a, i16>, Option<Stage3BCl06Gpu<'a>>)>,
 ), Box<dyn std::error::Error>> {
     let h = &loaded.base.header;
     let d = h.d_model as usize;
@@ -13216,6 +13695,11 @@ fn build_v10_forward_kernels<'a>(
         s3b_chunk_inject_fwd: drv.get_function(module, "stage3b_chunk_inject_fwd_kernel")?,
         s3b_chunk_inject_bwd: drv.get_function(module, "stage3b_chunk_inject_bwd_kernel")?,
         s3b_chunk_pool_bwd: drv.get_function(module, "stage3b_chunk_pool_bwd_kernel")?,
+        s3b_cl06_select_apply_fwd: drv.get_function(module, "stage3b_cl06_select_apply_fwd_kernel")?,
+        s3b_cl06_apply_inv: drv.get_function(module, "stage3b_cl06_apply_inv_kernel")?,
+        s3b_cl06_apply_fwd_grad: drv.get_function(module, "stage3b_cl06_apply_fwd_grad_kernel")?,
+        s3b_cl06_bwd: drv.get_function(module, "stage3b_cl06_bwd_kernel")?,
+        s3b_cl06_adamw_ste: drv.get_function(module, "stage3b_cl06_adamw_ste_kernel")?,
     };
     let _ = &mut kernels;
     let pk = P13Kernels::load(drv)?;
@@ -13363,22 +13847,35 @@ fn build_v10_forward_kernels<'a>(
     }
 
     let s3b_gpu = match &loaded.base.stage3b {
-        Some(s) => Some((s.clone(), drv.htod_copy(&s.w_up_inj_q10)?)),
+        Some(s) => {
+            let cl06 = match &loaded.base.stage3b_cl06 {
+                Some(sel) => Some(Stage3BCl06Gpu::new(drv, (n_tok / s.stride).max(1), d, Some(sel), 0)?),
+                None => None,
+            };
+            Some((s.clone(), drv.htod_copy(&s.w_up_inj_q10)?, cl06))
+        }
         None => None,
     };
 
     let s3p_gpu = if let Some(ref s3p) = loaded.base.s3_primary {
-        let tbl = S3NativeTables::build(drv, s3p.l_max as usize, S3NullMode::None, S3GradRoute::All, true)?;
+        let mut tbl = S3NativeTables::build(drv, s3p.l_max as usize, S3NullMode::None, S3GradRoute::All, true)?;
+        if loaded.base.wigner_d.is_some() {
+            tbl.enable_wigner_d(drv, WignerDNullArg::None)?;
+        }
         let mut blks = Vec::with_capacity(nb);
         for bi in 0..nb {
-            let t_blk = if let Some((ref sb, _)) = s3b_gpu {
+            let t_blk = if let Some((ref sb, _, _)) = s3b_gpu {
                 if bi >= sb.n_low && bi < sb.n_low + sb.n_up { n_tok / sb.stride } else { n_tok }
             } else {
                 n_tok
             };
-            blks.push(S3NativeBlock::new_with_primary(
+            let mut sb = S3NativeBlock::new_with_primary(
                 drv, bi, 1, t_blk, nh, qk_dim, s3p.l_max as usize, true, Some(&tbl.harm_table), Some(&s3p.blocks[bi]),
-            )?);
+            )?;
+            if let Some(ref wd) = loaded.base.wigner_d {
+                sb.enable_wigner_d(drv, &pk, &mut tbl, nh, Some(&wd.heads[bi * nh..(bi + 1) * nh]))?;
+            }
+            blks.push(sb);
         }
         Some((tbl, blks))
     } else {
@@ -13546,7 +14043,7 @@ fn run_v10_backbone_forward<'a>(
     d_ro_scale: &mut DeviceBuf<'_, i16>,
     d_s3b_lower: &mut DeviceBuf<'_, i32>,
     d_s3b_up: &mut DeviceBuf<'a, i32>,
-    s3b_gpu: &mut Option<(Stage3BParams, DeviceBuf<'a, i16>)>,
+    s3b_gpu: &mut Option<(Stage3BParams, DeviceBuf<'a, i16>, Option<Stage3BCl06Gpu<'a>>)>,
     s3p_gpu: &mut Option<(S3NativeTables<'a>, Vec<S3NativeBlock<'a>>)>,
     hopf_gpu: &mut Option<(Hopf2IHamTables<'a>, Vec<Hopf2IHamBlock<'a>>, B1Bufs<'a>, FwdI8Bufs<'a>)>,
     s3c_gpu: &mut Option<(UorAddr4Tables<'a>, Vec<UorAddr4Block<'a>>, Option<(MoE2I2ITables<'a>, Vec<MoE2I2IBlockQ12Gpu<'a>>, MoE2I2IScratch<'a>, (i32, i32))>, B1Bufs<'a>, FwdI8Bufs<'a>)>,
@@ -13589,7 +14086,7 @@ fn run_v10_backbone_forward<'a>(
     for (fbi, gb) in gpu_blocks.iter_mut().enumerate() {
         let mut t_blk = seq_len;
         let mut use_s3b_up = false;
-        if let Some((ref sb, _)) = s3b_gpu {
+        if let Some((ref sb, _, ref mut cl06_opt)) = s3b_gpu {
             if fbi == sb.n_low {
                 let mut st_i = sb.stride as i32;
                 let mut pool_params = [
@@ -13598,6 +14095,9 @@ fn run_v10_backbone_forward<'a>(
                 ];
                 unsafe {
                     drv.launch(k.s3b_chunk_pool_fwd, ((b_size * (seq_len / sb.stride)) as u32, 1, 1), (256, 1, 1), 0, &mut pool_params)?;
+                    if let Some(cl06) = cl06_opt.as_mut() {
+                        cl06.launch_select_apply_fwd(drv, k, d_s3b_up, b_size * (seq_len / sb.stride), d)?;
+                    }
                 }
             }
             if fbi >= sb.n_low && fbi < sb.n_low + sb.n_up {
@@ -13774,8 +14274,13 @@ fn run_v10_backbone_forward<'a>(
             }
         }
 
-        if let Some((ref sb, ref mut d_w_up_inj)) = s3b_gpu {
+        if let Some((ref sb, ref mut d_w_up_inj, ref mut cl06_opt)) = s3b_gpu {
             if fbi + 1 == sb.n_low + sb.n_up {
+                if let Some(cl06) = cl06_opt.as_mut() {
+                    unsafe {
+                        cl06.launch_apply_inv(drv, k, d_s3b_up, b_size * (seq_len / sb.stride), d)?;
+                    }
+                }
                 let mut st_i = sb.stride as i32;
                 let mut inj_p = [
                     d_s3b_lower.as_param(), d_s3b_up.as_param(), d_w_up_inj.as_param(), d_carriers.as_param(),
@@ -13900,7 +14405,7 @@ pub fn run_export_uord(
     let mut d_ro_vec = drv.alloc_zeros::<i32>(n_tok * ro_dim)?;
     let mut d_ro_act_pos = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
     let mut d_ro_act_neg = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
-    let s3b_up_n = s3b_gpu.as_ref().map_or(1, |(s, _)| (n_tok / s.stride).max(1));
+    let s3b_up_n = s3b_gpu.as_ref().map_or(1, |(s, _, _)| (n_tok / s.stride).max(1));
     let mut d_s3b_lower = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { n_tok * d } else { 1 })?;
     let mut d_s3b_up = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { s3b_up_n * d } else { 1 })?;
     let mut d_moe_pi1 = drv.alloc_zeros::<u32>(if has_moe { moe_slots } else { 1 })?;
@@ -14112,7 +14617,7 @@ pub fn run_eval_csr_recall(
     let mut d_ro_act_pos = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
     let mut d_ro_act_neg = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
     let mut d_ro_act_i8 = drv.alloc_zeros::<i8>(n_tok * ro_dim)?;
-    let s3b_up_n = s3b_gpu.as_ref().map_or(1, |(s, _)| (n_tok / s.stride).max(1));
+    let s3b_up_n = s3b_gpu.as_ref().map_or(1, |(s, _, _)| (n_tok / s.stride).max(1));
     let mut d_s3b_lower = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { n_tok * d } else { 1 })?;
     let mut d_s3b_up = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { s3b_up_n * d } else { 1 })?;
     let mut d_moe_pi1 = drv.alloc_zeros::<u32>(if has_moe { moe_slots } else { 1 })?;
@@ -14486,7 +14991,7 @@ pub fn run_eval_mtp(
     let mut d_ro_vec = drv.alloc_zeros::<i32>(n_tok * ro_dim)?;
     let mut d_ro_act_pos = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
     let mut d_ro_act_neg = drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_ro)?;
-    let s3b_up_n = s3b_gpu.as_ref().map_or(1, |(s, _)| (n_tok / s.stride).max(1));
+    let s3b_up_n = s3b_gpu.as_ref().map_or(1, |(s, _, _)| (n_tok / s.stride).max(1));
     let mut d_s3b_lower = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { n_tok * d } else { 1 })?;
     let mut d_s3b_up = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { s3b_up_n * d } else { 1 })?;
     let mut d_moe_pi1 = drv.alloc_zeros::<u32>(if has_moe { moe_slots } else { 1 })?;

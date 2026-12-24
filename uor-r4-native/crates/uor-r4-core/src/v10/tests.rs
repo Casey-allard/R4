@@ -402,7 +402,7 @@ fn v10_v7_rejects_bad_ext_fields() {
         (1usize, 2u32, "weight_code"),
         (2, 32, "group_size"),
         (3, 16, "gscale_shift"),
-        (4, 1 << 19, "flags"),
+        (4, 1 << 21, "flags"),
     ] {
         let mut b2 = b.clone();
         b2[64 + 4 * word..68 + 4 * word].copy_from_slice(&value.to_le_bytes());
@@ -926,7 +926,7 @@ fn mem_mode_rejects_unknown_misfit_and_half_set_flags() {
     assert_eq!(with(10 << 8), bad(10), "a mode without bit 7");
     assert!(matches!(with(0x80 | 6 << 8), Some(V10Error::ShapeMismatch(_))));
     assert!(matches!(with(0x80), Some(V10Error::ShapeMismatch(_))));
-    assert!(matches!(with(1 << 19), Some(V10Error::BadExtField { field: "flags", .. })));
+    assert!(matches!(with(1 << 21), Some(V10Error::BadExtField { field: "flags", .. })));
     let mut m = mode_fixture(9);
     m.base.mem_mode = 4;
     assert!(matches!(m.to_bytes(), Err(V10Error::ShapeMismatch(_))));
@@ -1234,7 +1234,7 @@ fn s3_primary_round_trips_in_v10_and_rejects_bad_trailer() {
 
     // Unknown flag bit remains rejected
     let mut bad_flag = bytes.clone();
-    let uf = flags_of(&bad_flag) | (1 << 19);
+    let uf = flags_of(&bad_flag) | (1 << 21);
     bad_flag[80..84].copy_from_slice(&uf.to_le_bytes());
     assert!(matches!(
         UorlV10Model::from_bytes(&bad_flag),
@@ -2259,6 +2259,75 @@ fn d2048_nh32_sinter512_round_trips_and_steps_deterministically() {
         let (t2, l2, _) = back.forward_step(&mut st2, tok, ph, false);
         assert_eq!((t1, l1), (t2, l2));
     }
+}
+
+#[test]
+fn v10_wigner_d_and_stage3b_cl06_roundtrip_and_checksums() {
+    use crate::stage3::{Stage3BCl06FrameSelector, STAGE3B_CL06_BYTES};
+    use crate::wigner_d::{
+        d1_q15_fnv1a64, d2_q15_fnv1a64, rel_idx_lut_fnv1a32, rel_idx_lut_fnv1a64,
+        WignerDParams, WignerDTables, V10_FLAG_WIGNER_D,
+    };
+
+    let wt = WignerDTables::global();
+    println!(
+        "[WIGNER-D-CHECKSUMS] rel_idx_fnv64=0x{:016x} rel_idx_fnv32=0x{:08x} d1_q15_fnv64=0x{:016x} d2_q15_fnv64=0x{:016x}",
+        rel_idx_lut_fnv1a64(&wt.rel_idx_lut),
+        rel_idx_lut_fnv1a32(&wt.rel_idx_lut),
+        d1_q15_fnv1a64(&wt.d1_q15),
+        d2_q15_fnv1a64(&wt.d2_q15),
+    );
+
+    let mut m = s3_primary_fixture(3, 77, true);
+    let nb = m.base.header.num_blocks as usize;
+    let nh = m.base.header.num_heads as usize;
+
+    // Missing prerequisites rejected
+    let mut m_no_s3 = m.clone();
+    m_no_s3.base.s3_primary = None;
+    m_no_s3.base.wigner_d = Some(WignerDParams::zeros(nb, nh));
+    assert!(m_no_s3.to_bytes().is_err(), "WignerD without s3_primary must fail");
+    let mut m_no_s3b = m.clone();
+    m_no_s3b.base.stage3b = None;
+    m_no_s3b.base.stage3b_cl06 = Some(Stage3BCl06FrameSelector::zeros());
+    assert!(m_no_s3b.to_bytes().is_err(), "Stage3BCl06 without stage3b must fail");
+
+    // Full joint roundtrip with s3_primary + stage3b + wigner_d + stage3b_cl06
+    let mut wd = WignerDParams::zeros(nb, nh);
+    wd.head_mut(0, 0).w1_q12[1] = 300;
+    wd.head_mut(0, 0).w1_q12[3] = -300;
+    wd.head_mut(0, 0).w2_q12[7] = 200;
+    m.base.wigner_d = Some(wd.clone());
+    let mut cl06 = Stage3BCl06FrameSelector::zeros();
+    for i in 0..16 {
+        cl06.w_frame_q8[19 * 16 + i] = 10;
+    }
+    m.base.stage3b_cl06 = Some(cl06.clone());
+
+    let bytes = m.to_bytes().unwrap();
+    assert_ne!(flags_of(&bytes) & V10_FLAG_WIGNER_D, 0);
+    assert_ne!(flags_of(&bytes) & V10_FLAG_STAGE3B_CL06, 0);
+    let back = UorlV10Model::from_bytes(&bytes).unwrap();
+    assert_eq!(back.base.wigner_d.as_ref(), Some(&wd));
+    assert_eq!(back.base.stage3b_cl06.as_ref(), Some(&cl06));
+    assert_eq!(back.parity_probe(), m.parity_probe());
+
+    // Tamper WignerD header version -> rejected
+    let mut bad = bytes.clone();
+    let lay_end = (u64::from_le_bytes(bad[96..104].try_into().unwrap())
+        + u64::from_le_bytes(bad[104..112].try_into().unwrap())) as usize;
+    let wd_off = lay_end - STAGE3B_CL06_BYTES - WignerDParams::trailer_bytes(nb, nh);
+    bad[wd_off] ^= 0xFF;
+    assert!(UorlV10Model::from_bytes(&bad).is_err());
+
+    // Function preservation: zero WignerD + zero Cl06 selector match absent flags bit-for-bit
+    let mut m_zero = m.clone();
+    m_zero.base.wigner_d = Some(WignerDParams::zeros(nb, nh));
+    m_zero.base.stage3b_cl06 = Some(Stage3BCl06FrameSelector::zeros());
+    let mut m_none = m.clone();
+    m_none.base.wigner_d = None;
+    m_none.base.stage3b_cl06 = None;
+    assert_eq!(m_zero.parity_probe(), m_none.parity_probe());
 }
 
 #[test]

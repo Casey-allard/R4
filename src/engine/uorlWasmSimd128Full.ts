@@ -32,10 +32,16 @@ import {
   type UorlMtpConfig,
   type UorlV10ExpertSection,
   B4_PERM_FLAT_U8,
+  STAGE3B_CL06_BYTES,
+  type UorlStage3BCl06Config,
+  type UorlWignerDConfig,
   align4096,
+  contractBlockGroupTablesQ10,
+  getCl06GroupTables,
   getE8DoubledRootTable241,
   getHopf2IZPhiTables,
   getS3PrimaryTables,
+  getWignerDTables,
 } from './uorlV10E8.ts';
 
 // Minimal structural interfaces to avoid circular imports with uorLutLoader.ts
@@ -145,7 +151,9 @@ export interface WasmFullModelLike {
   v10Experts?: UorlV10ExpertSection;
   stage3a?: { readonly splitBlock: number; readonly bS3aQ8: number; wS3aQ8: Int16Array };
   stage3b?: WasmStage3BConfigLike;
+  stage3bCl06?: UorlStage3BCl06Config;
   s3Primary?: WasmS3PrimaryConfigLike;
+  wignerD?: UorlWignerDConfig;
   tile4Codebooks?: WasmTile4CodebooksLike;
   moe2i2i?: WasmMoE2I2IConfigLike;
   csrReadout?: UorlCsrReadoutConfig;
@@ -2599,18 +2607,67 @@ export function buildFullUorlSimd128Wasm(sharedMaxPages?: number): Uint8Array<Ar
   // --------------------------------------------------------------------------
   const fnForwardStep = (() => {
     // Params: 0=mDesc, 1=sDesc, 2=tokenId, 3=penaltyPtr
-    // i32 locals (4..22 -> 19 locals):
+    // i32 locals (4..28 -> 25 locals):
     const L_nb = 4, L_d = 5, L_roDim = 6, L_dBytes = 7;
     const L_carrier = 8, L_normed = 9, L_actPos = 10, L_actNeg = 11;
     const L_i = 12, L_tmp = 13;
     const L_s3bActive = 14, L_nLow = 15, L_nUp = 16, L_stride = 17, L_wUpInjPtr = 18;
     const L_tokPos = 19, L_accPtr = 20, L_prevUpPtr = 21, L_scratchPtr = 22;
-    // i64 locals (23..26 -> 4 locals):
-    const L_sum64 = 23, L_half64 = 24, L_s64 = 25, L_tmp64 = 26;
+    const L_cl06F = 23, L_cl06Sl = 24, L_cl06C = 25, L_cl06Base = 26, L_cl06Scr = 27, L_cl06Sym = 28;
+    // i64 locals (29..32 -> 4 locals):
+    const L_sum64 = 29, L_half64 = 30, L_s64 = 31, L_tmp64 = 32;
+
+    const emitCl06ApplyVec = (symLocal: number): number[] => [
+      // L_cl06Base = symLocal * 8
+      ...localGet(symLocal), ...i32Const(3), 0x74, ...localSet(L_cl06Base),
+      ...localGet(0), ...i32Load(316), ...localSet(L_cl06Scr),
+      ...i32Const(0), ...localSet(L_cl06Sl),
+      0x02, 0x40,
+        0x03, 0x40,
+          ...localGet(L_cl06Sl), ...localGet(L_d), 0x4e, 0x0d, 1,
+          ...i32Const(0), ...localSet(L_cl06C),
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_cl06C), ...i32Const(8), 0x4e, 0x0d, 1,
+              // permIdx = permPtr[cl06Base + c]
+              ...localGet(0), ...i32Load(304), ...localGet(L_cl06Base), 0x6a, ...localGet(L_cl06C), 0x6a, ...i32Load8U(0),
+              // v = carrier[(sl + permIdx) * 4]
+              ...localGet(L_cl06Sl), 0x6a, ...i32Const(2), 0x74, ...localGet(L_carrier), 0x6a, ...i32Load(0), ...localSet(L_tmp),
+              // s = signPtr[cl06Base + c]
+              ...localGet(L_cl06Scr), ...localGet(L_cl06Sl), ...localGet(L_cl06C), 0x6a, ...i32Const(2), 0x74, 0x6a,
+              ...localGet(0), ...i32Load(308), ...localGet(L_cl06Base), 0x6a, ...localGet(L_cl06C), 0x6a, ...i32Load8S(0),
+              ...i32Const(0), 0x4e, // s >= 0
+              0x04, I32,
+                ...localGet(L_tmp),
+              0x05,
+                ...i32Const(0), ...localGet(L_tmp), 0x6b,
+              0x0b,
+              ...i32Store(0),
+              ...localGet(L_cl06C), ...i32Const(1), 0x6a, ...localSet(L_cl06C),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+          ...localGet(L_cl06Sl), ...i32Const(8), 0x6a, ...localSet(L_cl06Sl),
+          0x0c, 0,
+        0x0b,
+      0x0b,
+      // copy cl06Scr -> carrier
+      ...i32Const(0), ...localSet(L_i),
+      0x02, 0x40,
+        0x03, 0x40,
+          ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
+          ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+          ...localGet(L_cl06Scr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0),
+          ...i32Store(0),
+          ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+          0x0c, 0,
+        0x0b,
+      0x0b,
+    ];
 
     return wrapBody([
       2,
-      19, I32,
+      25, I32,
       4, I64,
       // Load model header fields
       ...localGet(0), ...i32Load(4), ...localSet(L_nb),
@@ -2722,9 +2779,66 @@ export function buildFullUorlSimd128Wasm(sharedMaxPages?: number): Uint8Array<Ar
             0x0b,
           0x0b,
 
+          // Optional Stage 3B Cl(0,6) 64-frame forward rotation (md[74] @ byte 296)
+          ...localGet(0), ...i32Load(296),
+          0x04, 0x40,
+            // Compute bestDot on f = 0 -> L_half64 (bestDot), L_cl06Sym = 0
+            ...i32Const(0), ...localSet(L_cl06Sym),
+            ...i64Const(0), ...localSet(L_half64),
+            ...localGet(0), ...i32Load(300), ...localSet(L_cl06Base),
+            ...i32Const(0), ...localSet(L_i),
+            0x02, 0x40,
+              0x03, 0x40,
+                ...localGet(L_i), ...i32Const(16), 0x4e, 0x0d, 1,
+                ...localGet(L_half64),
+                ...localGet(L_cl06Base), ...localGet(L_i), 0x6a, ...i32Load8S(0), 0xac,
+                ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+                0x7e, 0x7c, ...localSet(L_half64),
+                ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+                0x0c, 0,
+              0x0b,
+            0x0b,
+            // Loop f = 1..63, strict '>' tie-break
+            ...i32Const(1), ...localSet(L_cl06F),
+            0x02, 0x40,
+              0x03, 0x40,
+                ...localGet(L_cl06F), ...i32Const(64), 0x4e, 0x0d, 1,
+                ...i64Const(0), ...localSet(L_sum64),
+                ...localGet(0), ...i32Load(300), ...localGet(L_cl06F), ...i32Const(4), 0x74, 0x6a, ...localSet(L_cl06Base),
+                ...i32Const(0), ...localSet(L_i),
+                0x02, 0x40,
+                  0x03, 0x40,
+                    ...localGet(L_i), ...i32Const(16), 0x4e, 0x0d, 1,
+                    ...localGet(L_sum64),
+                    ...localGet(L_cl06Base), ...localGet(L_i), 0x6a, ...i32Load8S(0), 0xac,
+                    ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+                    0x7e, 0x7c, ...localSet(L_sum64),
+                    ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+                    0x0c, 0,
+                  0x0b,
+                0x0b,
+                ...localGet(L_sum64), ...localGet(L_half64), 0x55, // i64.gt_s
+                0x04, 0x40,
+                  ...localGet(L_sum64), ...localSet(L_half64),
+                  ...localGet(L_cl06F), ...localSet(L_cl06Sym),
+                0x0b,
+                ...localGet(L_cl06F), ...i32Const(1), 0x6a, ...localSet(L_cl06F),
+                0x0c, 0,
+              0x0b,
+            0x0b,
+            ...emitCl06ApplyVec(L_cl06Sym),
+          0x0b,
+
           // Upper R4 blocks nLow..nLow+nUp
           ...localGet(0), ...localGet(1), ...localGet(L_nLow), ...localGet(L_nLow), ...localGet(L_nUp), 0x6a,
           ...callFn(FN_RUN_BLOCK_RANGE),
+
+          // Optional Stage 3B Cl(0,6) inverse rotation
+          ...localGet(0), ...i32Load(296),
+          0x04, 0x40,
+            ...localGet(0), ...i32Load(312), ...localGet(L_cl06Sym), 0x6a, ...i32Load8U(0), ...localSet(L_cl06F),
+            ...emitCl06ApplyVec(L_cl06F),
+          0x0b,
 
           // Save prevUp = carrier, restore carrier = scratch
           ...i32Const(0), ...localSet(L_i),
@@ -3398,7 +3512,7 @@ export function buildFullUorlSimd128Wasm(sharedMaxPages?: number): Uint8Array<Ar
                 ...localGet(L_tmp3), ...localGet(L_histKIdxPtr), ...localGet(L_tmp), 0x6a, ...i32Load8U(0), 0x6a, ...i32Load8U(0), ...localSet(L_tmp2),
                 // sQ8 = clamp((rq * kGain * cQ10) >> 18, 0, 1024)
                 ...localGet(L_rqQ8), 0xac, ...localGet(L_kGain), 0x7e,
-                ...localGet(L_classTblPtr), ...localGet(L_h), ...i32Const(9), 0x6c, ...localGet(L_tmp2), 0x6a, ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac, 0x7e,
+                ...localGet(L_classTblPtr), ...localGet(L_h), ...localGet(0), ...i32Load(292), 0x6c, ...localGet(L_tmp2), 0x6a, ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac, 0x7e,
                 ...i64Const(18), 0x87,
                 ...clampI64(L_tmp64, 0, 1024), ...localTee(L_acc),
                 // a = p^3
@@ -6795,7 +6909,7 @@ export class WasmSimd128FullUorlEngine {
     };
 
     // Descriptors + constants
-    alloc(288, 16); // modelDesc (extended to 288 bytes for Stage 3B + S3Primary + Ham2 + Tile4 + MoE 2I2I + CSR + MTP)
+    alloc(336, 16); // modelDesc (extended to 336 bytes for Wigner-D tbl_stride + Stage 3B Cl(0,6) + moe_2i2i md[72])
     alloc(256, 16); // stateDesc (extended to 256 bytes for mem_mode 6..10 + Stage 3B + S3Primary + Tile4/MoE + CSR + MTP)
     alloc(64, 16);  // headDecays ([0..31]=Q8, [32..63]=Q10)
     alloc(h.numBlocks * 160, 16); // blockDescs (extended to 160 bytes for S3P + Tile4 CB + MoE router)
@@ -6809,7 +6923,16 @@ export class WasmSimd128FullUorlEngine {
     if (model.stage3b) {
       alloc(model.stage3b.wUpInjQ10.byteLength, 16);
     }
+    const hasStage3bCl06 = Boolean(model.stage3b && model.stage3bCl06);
+    if (hasStage3bCl06) {
+      alloc(STAGE3B_CL06_BYTES, 16); // wFrameQ8
+      alloc(64 * 8, 16);             // cl06.perm
+      alloc(64 * 8, 16);             // cl06.sign
+      alloc(64, 16);                 // cl06.inverse
+      alloc(d * 4, 16);              // cl06Scratch
+    }
     const hasS3p = model.s3Primary !== undefined;
+    const hasWignerD = Boolean(hasS3p && model.wignerD);
     const hasMoe2i2i = model.moe2i2i !== undefined;
     this.s3pActive = hasS3p;
     if (hasS3p || hasMoe2i2i) {
@@ -6855,7 +6978,7 @@ export class WasmSimd128FullUorlEngine {
         const s3pb = model.s3Primary!.blocks[b];
         alloc(s3pb.wRotorQ15.byteLength, 16);
         alloc(s3pb.omegaHeadQ15.byteLength, 16);
-        alloc(s3pb.classTableQ10.byteLength, 16);
+        alloc(hasWignerD ? h.numHeads * 120 * 2 : s3pb.classTableQ10.byteLength, 16);
         alloc(s3pb.gateS3Q10.byteLength, 16);
       }
       if (isTile4V10 && model.tile4Codebooks) {
@@ -7118,7 +7241,7 @@ export class WasmSimd128FullUorlEngine {
       return [p.ptr, n.ptr, s.ptr];
     };
 
-    this.modelDescPtr = alloc(304, 16);
+    this.modelDescPtr = alloc(336, 16);
     this.stateDescPtr = alloc(256, 16);
     const headDecaysPtr = alloc(64, 16);
     for (let i = 0; i < 8; i++) {
@@ -7137,15 +7260,30 @@ export class WasmSimd128FullUorlEngine {
     if (model.stage3b && s3bInjPlaced) {
       model.stage3b.wUpInjQ10 = s3bInjPlaced.view;
     }
+    let cl06WPtr = 0, cl06PermPtr = 0, cl06SignPtr = 0, cl06InvPtr = 0, cl06ScrPtr = 0;
+    if (hasStage3bCl06 && model.stage3bCl06) {
+      const grp = getCl06GroupTables();
+      cl06WPtr = alloc(STAGE3B_CL06_BYTES, 16);
+      new Int8Array(buf, cl06WPtr, STAGE3B_CL06_BYTES).set(model.stage3bCl06.wFrameQ8);
+      cl06PermPtr = alloc(grp.perm.byteLength, 16);
+      u8.set(grp.perm, cl06PermPtr);
+      cl06SignPtr = alloc(grp.sign.byteLength, 16);
+      new Int8Array(buf, cl06SignPtr, grp.sign.length).set(grp.sign);
+      cl06InvPtr = alloc(grp.inverse.byteLength, 16);
+      u8.set(grp.inverse, cl06InvPtr);
+      cl06ScrPtr = alloc(d * 4, 16);
+    }
     let s3pQuatsPtr = 0;
     let s3pRelLutPtr = 0;
-    if (hasS3p || hasMoe2i2i) {
-      const tbl = getS3PrimaryTables();
-      s3pQuatsPtr = alloc(tbl.quatsQ15.byteLength, 16);
-      new Int32Array(buf, s3pQuatsPtr, tbl.quatsQ15.length).set(tbl.quatsQ15);
+    const s3TblCached = (hasS3p || hasMoe2i2i) ? getS3PrimaryTables() : null;
+    const wdTblCached = hasWignerD ? getWignerDTables() : null;
+    if (s3TblCached) {
+      s3pQuatsPtr = alloc(s3TblCached.quatsQ15.byteLength, 16);
+      new Int32Array(buf, s3pQuatsPtr, s3TblCached.quatsQ15.length).set(s3TblCached.quatsQ15);
       if (hasS3p) {
-        s3pRelLutPtr = alloc(tbl.relClassLut.byteLength, 16);
-        u8.set(tbl.relClassLut, s3pRelLutPtr);
+        const lutSrc = wdTblCached ? wdTblCached.relIdxLut : s3TblCached.relClassLut;
+        s3pRelLutPtr = alloc(lutSrc.byteLength, 16);
+        u8.set(lutSrc, s3pRelLutPtr);
       }
     }
     let tile4B4PermPtr = 0;
@@ -7199,7 +7337,19 @@ export class WasmSimd128FullUorlEngine {
         const s3pb = model.s3Primary!.blocks[b];
         const wp = placeI16(s3pb.wRotorQ15); s3pb.wRotorQ15 = wp.view; i32[bd + 26] = wp.ptr;
         const op = placeI16(s3pb.omegaHeadQ15); s3pb.omegaHeadQ15 = op.view; i32[bd + 27] = op.ptr;
-        const cp = placeI16(s3pb.classTableQ10); s3pb.classTableQ10 = cp.view; i32[bd + 28] = cp.ptr;
+        if (hasWignerD && wdTblCached && s3TblCached && model.wignerD) {
+          const grpTbl = contractBlockGroupTablesQ10(
+            model.wignerD,
+            b,
+            s3pb.classTableQ10,
+            wdTblCached,
+            s3TblCached.classOf
+          );
+          const cp = placeI16(grpTbl);
+          i32[bd + 28] = cp.ptr;
+        } else {
+          const cp = placeI16(s3pb.classTableQ10); s3pb.classTableQ10 = cp.view; i32[bd + 28] = cp.ptr;
+        }
         const gp = placeI16(s3pb.gateS3Q10); s3pb.gateS3Q10 = gp.view; i32[bd + 29] = gp.ptr;
       }
       if (isTile4V10 && model.tile4Codebooks) {
@@ -7467,6 +7617,15 @@ export class WasmSimd128FullUorlEngine {
       i32[md + 70] = 0;
       i32[md + 71] = 0;
     }
+    // md[72] reserved for moe_2i2i route-only early return flag
+    i32[md + 72] = 0;
+    i32[md + 73] = hasWignerD ? 120 : 9;
+    i32[md + 74] = hasStage3bCl06 ? 1 : 0;
+    i32[md + 75] = cl06WPtr;
+    i32[md + 76] = cl06PermPtr;
+    i32[md + 77] = cl06SignPtr;
+    i32[md + 78] = cl06InvPtr;
+    i32[md + 79] = cl06ScrPtr;
 
     // Allocate Runtime State Arena & write State Descriptor
     const s3Ptr = alloc(h.numBlocks * 4 * 4, 16);
@@ -8157,13 +8316,21 @@ export class WasmS3PrimaryStandaloneRunner {
   readonly histKGainView: Int32Array;
   readonly histVQ8View: Int16Array;
 
-  constructor(cfg: WasmS3PrimaryConfigLike, blockIdx: number, numHeads: number, dHead: number) {
+  constructor(
+    cfg: WasmS3PrimaryConfigLike,
+    blockIdx: number,
+    numHeads: number,
+    dHead: number,
+    wigner?: { readonly relIdxLut: Uint8Array; readonly groupTablesQ10: Int16Array }
+  ) {
     this.numHeads = numHeads;
     this.dHead = dHead;
     this.dModel = numHeads * dHead;
     this.qkDim = Math.max(8 + 8 * numHeads, numHeads * 16);
     const tbl = getS3PrimaryTables();
     const blk = cfg.blocks[blockIdx];
+    const lutSrc = wigner ? wigner.relIdxLut : tbl.relClassLut;
+    const tblSrc = wigner ? wigner.groupTablesQ10 : blk.classTableQ10;
 
     let cursor = 64;
     const alloc = (bytes: number): number => {
@@ -8174,14 +8341,14 @@ export class WasmS3PrimaryStandaloneRunner {
       return ptr;
     };
 
-    this.modelDescPtr = alloc(176);
+    this.modelDescPtr = alloc(336);
     this.blkDescPtr = alloc(128);
     this.stateDescPtr = alloc(176);
     const quatsPtr = alloc(tbl.quatsQ15.byteLength);
-    const relLutPtr = alloc(tbl.relClassLut.byteLength);
+    const relLutPtr = alloc(lutSrc.byteLength);
     const wRotorPtr = alloc(blk.wRotorQ15.byteLength);
     const omegaHeadPtr = alloc(blk.omegaHeadQ15.byteLength);
-    const classTblPtr = alloc(blk.classTableQ10.byteLength);
+    const classTblPtr = alloc(tblSrc.byteLength);
     const gateS3Ptr = alloc(blk.gateS3Q10.byteLength);
     const normedPtr = alloc(this.dModel * 4);
     const carrierPtr = alloc(this.dModel * 4);
@@ -8210,10 +8377,10 @@ export class WasmS3PrimaryStandaloneRunner {
     const u8 = new Uint8Array(buf);
 
     new Int32Array(buf, quatsPtr, tbl.quatsQ15.length).set(tbl.quatsQ15);
-    u8.set(tbl.relClassLut, relLutPtr);
+    u8.set(lutSrc, relLutPtr);
     new Int16Array(buf, wRotorPtr, blk.wRotorQ15.length).set(blk.wRotorQ15);
     new Int16Array(buf, omegaHeadPtr, blk.omegaHeadQ15.length).set(blk.omegaHeadQ15);
-    new Int16Array(buf, classTblPtr, blk.classTableQ10.length).set(blk.classTableQ10);
+    new Int16Array(buf, classTblPtr, tblSrc.length).set(tblSrc);
     new Int16Array(buf, gateS3Ptr, blk.gateS3Q10.length).set(blk.gateS3Q10);
 
     const md = this.modelDescPtr >>> 2;
@@ -8223,6 +8390,7 @@ export class WasmS3PrimaryStandaloneRunner {
     i32[md + 38] = cfg.couplingKQ15 >>> 0;
     i32[md + 39] = quatsPtr;
     i32[md + 40] = relLutPtr;
+    i32[md + 73] = wigner ? 120 : 9;
 
     const bd = this.blkDescPtr >>> 2;
     i32[bd + 26] = wRotorPtr;

@@ -1,0 +1,43 @@
+[UORLH-CANONICAL] Pure multi-tiered S^3 spherical harmonic preset active (L=1->2->4->8 + Sobolev + SO(2) 2I x 2I + Tile4 + V11-F + CSR2 + MTP4; Engram OFF)
+[DATA] Loaded UORT v1 stream: 6176768 tokens (header_vocab=32768, max_tok=32766, vocab=32768) in 0.01s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=STAGE-3B-R4-ON-R4 | Tier=uor-hopf-6m | blocks=8 d=512 qk_dim=128 ro_dim=192 shared=384 expert=192 experts=120 vocab=32768
+Batch=16 x Seq=256 (4096 tok/step) | Steps=1 | EvalEvery=1 | Peak AdamW LR=0.0000 | Out=/mnt/nvme2tb/claude/uor-native/runs/uorlh-v1-gate2a-s3/tmp_resume_fix_check.uor-lut
+============================================================================
+[SPLIT] Train=5559092 tokens | Strictly Held-Out Val=617676 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/runs/uorlh-v1-gate1/data/qwen4_top32k_vocab.json
+[RUNG 2 BASELINES] (1.19s, n=609192) Uniform: NLL=10.397 BPB=3.944 | Unigram: NLL=7.400 BPB=2.807 | Bigram: NLL=4.435 BPB=1.683 Top1=22.45%
+[STAGE3B] layout=(1,6,1) | stride=8 (T_up=32) | avg_active_blocks=2.75/8
+[RESUME] Loaded UORL v10 /mnt/nvme2tb/claude/uor-native/runs/uorlh-v1-gate2a-s3/sh2_s3b161_l8.uor-lut (mem_mode 10, weight_code tile4, moe_2i2i=true, run uorlh-g2a-sh2-s3b161-l8, data qwen4-top32k-uord, prev_steps=3000, val_nll=5.7585, parity=0x15629ca552a5725b, start_cursor=0) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded Tile4 planes); AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps 1; router EMA starts fresh
+[P6B3] --tile4-l2-scale ON (6-candidate L2-optimal group scale, zero wire-format change)
+[RESUME] routed experts: the file's Tile4 B_4 v10 planes (packed_slots/g/codebooks) are the live planes; w8/deq expanded directly (no starting quantization)
+[MTP] Multi-Token Prediction training ON: num_heads=4 (gamma=5) | ro_dim=192 d_model=512
+[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary=true | L_max=8 (grow=[0, 0, 0] sobolev=true) | null=none | grad_route=all | tc_trunk=true
+[STAGE3C] --moe-2i2i ON | 2I x 2I = 14,400 micro-experts (top-6 x 64 = 384 active) | 240 physical experts (7.55B addressable) | RESUMED q12 router + SO(2)=(23170,23170)
+[P2B] grow_steps=[0, 0, 0] sobolev=true | cb4_lr_mult=24.0 cb4_wd=0.050 | 2i2i_delta_start=300 ramp=300 lr_mult=1.40 step0_q15=(32768,0)
+[VAL step=   0] NLL=5.7583 (Uniform=10.397) | BPT=8.307 | est_BPB=2.184 | Serve_Top1=20.68%
+[XRAY  step=   0] embed_rms=147.8 | carrier_rms=263.5 | carrier_mean=-7.0
+[P1] carrier_exact_bwd=true | norm_true_scale=false
+[D97] mid_norm_penalty lambda=0 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=0 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=0 (0 = model default, commit bound 2048)
+[P0] turn_aligned=false | clip_norm=1 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=1
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0404/0.1022/0.0665/0.0475 | b1 0.0618/0.0895/0.0759/0.0724 | b2 0.0343/0.0801/0.0660/0.0617 | b3 0.0286/0.0704/0.0553/0.0509 | b4 0.0290/0.0627/0.0466/0.0420 | b5 0.0314/0.0576/0.0417/0.0374 | b6 0.0344/0.0547/0.0396/0.0360 | b7 0.0411/0.1099/0.0757/0.0543
+[MTP   step=   1/1] k1:nll=6.966/top1=9.58% | k2:nll=7.193/top1=7.84% | k3:nll=7.284/top1=6.80% | k4:nll=7.327/top1=6.35%
+[TRAIN step=   1/1] NLL=6.1042 | BPT=8.806 | Top1=17.06% | H4_alive=184.8/240 | lr=0.00000 | 65823 tok/s
+[STAGE3B step=   1] w_up_inj mean=+0.3561 rms=0.3756 max|w|=0.8213 (stride=8, T_up=32)
+[S3-P13 step=   1] s3_primary=true L_max=8 null=none grad_route=all | grad_g=2.662e-3 grad_c=8.985e-4 grad_rotor=8.697e-2 (oh=3.789e-2 wrot=7.828e-2 om_blk0=6.465e-3) grad_gate=5.980e-3
+[P0    step=   1] route_entropy mean=0.8433 min_block_step=0.7510 (1.0=uniform over 120 experts, 8 samples) | grad_norm mean=4.9025 max=4.9025 clipped=1/1 steps
+[VAL   step=   1/1] NLL=5.7644 | BPT=8.316 | est_BPB=2.187 (vs Uni=-0.620, Bi=+0.504) | Serve_Top1=20.71% (n=64696)
+[XRAY  step=   1] embed_rms=147.8 | carrier_rms=263.3 | carrier_mean=-7.0 | b7_max|hmem|=2553 (sat=0.00%) | b7_max|w_conv|=0.262 | b7_max|w_sh_out|=0.492 | b7_q/k_sc=98.5/73.1 | b7_v/g_sc=149.4/128.0 | b7_up_sc=76.7 | b7_dn_sc=80.6 | voc_sc=93.0
+[V10] step=1 overflow_groups=0 (cumulative since start)
+[BEST  step=   1/1] New best val NLL=5.7644 (est_BPB=2.187) | weight code 7 (no export)
+[DONE TRAIN] 1 steps (0.00M tokens, next_cursor=4096) in 0.2s (17977 train tok/s) | train NLL 6.1042 -> 6.1042 | val NLL 5.7583 -> 5.7644
+[P13-SPEED] steps=1 | 227.84 ms/step | 17977 train tok/s | tc_trunk=true | s3_harmonics_native=true | s3_primary=true | L_max=8 | null=none | grad_route=all
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/uorlh-v1-gate2a-s3/tmp_resume_fix_check.uor-lut | groups: 491520 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[CSR-SUPERVISED] V=32768 topk=2 samples=4034 | cell_recall=77.52% -> 94.50% (delta=+16.98%)
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 7: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/uorlh-v1-gate2a-s3/tmp_resume_fix_check.uor-lut | 56266752 bytes | weight_code=tile4 | steps=3001 val_nll=5.7644 val_bpb=2.1868 | GPU==CPU parity=0xb1845a06ba973afc | disk reload parity=0xb1845a06ba973afc | overflow_groups=0 | trainer_commit=ea7a6abfec8a824c8c58f650e9ddb0521cd38385 | mem_mode=10 (from the file) | stage3b=(1,6,1)@8 | s3_primary(W=64,L=8,k=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=2) | mtp(gamma=5)
+[MTP-EVAL TF] model=/mnt/nvme2tb/claude/uor-native/runs/uorlh-v1-gate2a-s3/tmp_resume_fix_check.uor-lut gamma=5 held_out_tokens=8080 | primary_Top1=19.78% | k1=10.35% k2=7.98% k3=6.93% k4=6.68% | tf_mean_accept=0.114 (mean_tok_per_cycle=1.114)
+[MTP-EVAL AR] spec==AR 192/192 exact tokens (0 mismatches, 79 cycles) | ar_mean_accept=0.532 (mean_tok_per_cycle=1.532)

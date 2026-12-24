@@ -57,6 +57,10 @@ export const UORL_V10_FLAG_DIRECT_READOUT = 1 << 16;
 export const UORL_V10_FLAG_ENGRAM = 1 << 17;
 /** Flags bit 18: appends Stage 3A spatial `φ`-scale early-exit trailer at the very end of `body`. */
 export const UORL_V10_FLAG_STAGE3A = 1 << 18;
+/** Flags bit 19: appends Pillar 3 Non-Abelian Wigner-D (`D¹+D²` on `2I`) trailer after `[STAGE3A]`. */
+export const UORL_V10_FLAG_WIGNER_D = 1 << 19;
+/** Flags bit 20: appends Stage 3B `Cl(0,6)` 64-frame Upper-R4 selector (`1,024 B`) after `[WIGNER_D]`. */
+export const UORL_V10_FLAG_STAGE3B_CL06 = 1 << 20;
 export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_TRAINED |
   UORL_V10_FLAG_TOKENIZER_EMBEDDED |
@@ -69,7 +73,9 @@ export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_MEM_MODE_MASK |
   UORL_V10_FLAG_DIRECT_READOUT |
   UORL_V10_FLAG_ENGRAM |
-  UORL_V10_FLAG_STAGE3A;
+  UORL_V10_FLAG_STAGE3A |
+  UORL_V10_FLAG_WIGNER_D |
+  UORL_V10_FLAG_STAGE3B_CL06;
 
 /** Flags word of a v10 file that records `memMode`. */
 export function withMemModeFlag(flags: number, memMode: number): number {
@@ -438,6 +444,8 @@ export interface UorlV10ExtHeader {
   readonly s3Primary: boolean;
   readonly stage3b: boolean;
   readonly stage3a?: boolean;
+  readonly wignerD?: boolean;
+  readonly stage3bCl06?: boolean;
   readonly directReadout?: boolean;
   readonly engram?: boolean;
   /** The memory mode the file records, or undefined for files from before flags bit 7. */
@@ -841,6 +849,8 @@ export function parseUorlV10Sections(
     s3Primary: (flags & UORL_V10_FLAG_S3_PRIMARY) !== 0,
     stage3b: (flags & UORL_V10_FLAG_STAGE3B) !== 0,
     stage3a: (flags & UORL_V10_FLAG_STAGE3A) !== 0,
+    wignerD: (flags & UORL_V10_FLAG_WIGNER_D) !== 0,
+    stage3bCl06: (flags & UORL_V10_FLAG_STAGE3B_CL06) !== 0,
     directReadout: (flags & UORL_V10_FLAG_DIRECT_READOUT) !== 0,
     engram: (flags & UORL_V10_FLAG_ENGRAM) !== 0,
     memMode,
@@ -2180,7 +2190,8 @@ export function s3PrimaryStepExact(
   savedNormed: Int32Array,
   qProj: Int32Array,
   vProj: Int32Array,
-  carriers: Int32Array
+  carriers: Int32Array,
+  wigner?: { readonly relIdxLut: Uint8Array; readonly groupTablesQ10: Int16Array }
 ): void {
   const nh = blkState.numHeads;
   const dHead = blkState.dHead;
@@ -2330,8 +2341,14 @@ export function s3PrimaryStepExact(
         const pastOff = pastSlot * nh + h;
         const kIdx = blkState.histKIdx[pastOff];
         const kGain = BigInt(blkState.histKGain[pastOff]);
-        const cls = tables.relClassLut[iqRow + kIdx];
-        const cQ10 = BigInt(bpar.classTableQ10[cBase + cls]);
+        let cQ10: bigint;
+        if (wigner) {
+          const g = wigner.relIdxLut[iqRow + kIdx];
+          cQ10 = BigInt(wigner.groupTablesQ10[h * S3_PRIMARY_HOPF_2I_COUNT + g]);
+        } else {
+          const cls = tables.relClassLut[iqRow + kIdx];
+          cQ10 = BigInt(bpar.classTableQ10[cBase + cls]);
+        }
         const sQ8 = Number((rqBig * kGain * cQ10) >> 18n);
         const pQ8 = BigInt(s3ClampI32(sQ8, 0, 1024));
         const a = pQ8 * pQ8 * pQ8;
@@ -4727,4 +4744,753 @@ export function engramSiteStepScalar(
     else if (nc < -32767n) nc = -32767n;
     carrier[c] = Number(nc);
   }
+}
+
+// ============================================================================
+// 11. PILLAR 3 NON-ABELIAN WIGNER-D (`D¹+D²` ON `2I`, `V10_FLAG_WIGNER_D = 1<<19`)
+//     AND STAGE 3B `Cl(0,6)` 64-FRAME SELECTOR (`V10_FLAG_STAGE3B_CL06 = 1<<20`)
+// ============================================================================
+
+export const WIGNER_D_VERSION = 1;
+export const WIGNER_D_W1_ELEMS = 9;
+export const WIGNER_D_W2_ELEMS = 25;
+export const WIGNER_D_HEADER_BYTES = 16;
+export const WIGNER_D_HEAD_BYTES = (WIGNER_D_W1_ELEMS + WIGNER_D_W2_ELEMS) * 2; // 68 B/head
+export const WIGNER_D_REL_IDX_LUT_FNV1A64 = 0x0d61_170c_9c16_9f55n;
+export const WIGNER_D_REL_IDX_LUT_FNV1A32 = 0x5e91_5ef5;
+export const WIGNER_D_D1_Q15_FNV1A64 = 0xd3d6_9d77_a078_1a4dn;
+export const WIGNER_D_D2_Q15_FNV1A64 = 0xd708_6c33_e2d5_960dn;
+
+export const STAGE3B_CL06_FRAMES = 64;
+export const STAGE3B_CL06_DIM = 16;
+export const STAGE3B_CL06_BYTES = STAGE3B_CL06_FRAMES * STAGE3B_CL06_DIM; // 1024 B
+
+export interface UorlWignerDHeadConfig {
+  readonly w1Q12: Int16Array; // length 9 (3x3 row-major)
+  readonly w2Q12: Int16Array; // length 25 (5x5 row-major)
+}
+
+export interface UorlWignerDConfig {
+  readonly version: number;
+  readonly numBlocks: number;
+  readonly numHeads: number;
+  readonly flags: number;
+  readonly heads: UorlWignerDHeadConfig[]; // length numBlocks * numHeads (block-major, head-minor)
+}
+
+export interface UorlStage3BCl06Config {
+  readonly wFrameQ8: Int8Array; // length 1024 (64 x 16 row-major)
+}
+
+export interface WignerDTables {
+  /** `120 × 120` row-major LUT: `relIdxLut[iq * 120 + ik] = idx(q^-1 * k) ∈ 0..119`. */
+  readonly relIdxLut: Uint8Array;
+  /** `120`-entry inverse map `invTable[g] = idx(g^-1)`. */
+  readonly invTable: Uint8Array;
+  /** `120 × 3 × 3` row-major Q15 `D¹(g) ∈ SO(3)` (`1080` i32 = `4,320` B LE). */
+  readonly d1Q15: Int32Array;
+  /** `120 × 5 × 5` row-major Q15 `D²(g) ∈ SO(5)` (`3000` i32 = `12,000` B LE). */
+  readonly d2Q15: Int32Array;
+}
+
+export function relIdxLutFnv1a64(relIdxLut: Uint8Array): bigint {
+  return fnv1a64Bytes(relIdxLut);
+}
+
+export function relIdxLutFnv1a32(relIdxLut: Uint8Array): number {
+  return fnv1a32Bytes(relIdxLut);
+}
+
+export function d1Q15Fnv1a64(d1Q15: Int32Array): bigint {
+  const buf = new Uint8Array(d1Q15.length * 4);
+  const dv = new DataView(buf.buffer);
+  for (let i = 0; i < d1Q15.length; i++) dv.setInt32(i * 4, d1Q15[i], true);
+  return fnv1a64Bytes(buf);
+}
+
+export function d2Q15Fnv1a64(d2Q15: Int32Array): bigint {
+  const buf = new Uint8Array(d2Q15.length * 4);
+  const dv = new DataView(buf.buffer);
+  for (let i = 0; i < d2Q15.length; i++) dv.setInt32(i * 4, d2Q15[i], true);
+  return fnv1a64Bytes(buf);
+}
+
+function f64RoundHalfAway(x: number): number {
+  return x >= 0 ? Math.floor(x + 0.5) : -Math.floor(-x + 0.5);
+}
+
+function f64ToQ15I32(v: number): number {
+  const r = f64RoundHalfAway(v * 32768.0);
+  return r < -32768 ? -32768 : r > 32768 ? 32768 : r;
+}
+
+function roundShiftSymBig(val: bigint, shift: bigint): bigint {
+  const half = 1n << (shift - 1n);
+  return val >= 0n ? (val + half) >> shift : -((-val + half) >> shift);
+}
+
+function sym0Basis3x3(): number[][][] {
+  const s2 = 1.0 / Math.sqrt(2.0);
+  const s6 = 1.0 / Math.sqrt(6.0);
+  return [
+    [[0, s2, 0], [s2, 0, 0], [0, 0, 0]],
+    [[0, 0, 0], [0, 0, s2], [0, s2, 0]],
+    [[-s6, 0, 0], [0, -s6, 0], [0, 0, 2.0 * s6]],
+    [[0, 0, s2], [0, 0, 0], [s2, 0, 0]],
+    [[s2, 0, 0], [0, -s2, 0], [0, 0, 0]],
+  ];
+}
+
+function quatToSo3F64(w: number, x: number, y: number, z: number): number[][] {
+  return [
+    [
+      1.0 - 2.0 * (y * y + z * z),
+      2.0 * (x * y - w * z),
+      2.0 * (x * z + w * y),
+    ],
+    [
+      2.0 * (x * y + w * z),
+      1.0 - 2.0 * (x * x + z * z),
+      2.0 * (y * z - w * x),
+    ],
+    [
+      2.0 * (x * z - w * y),
+      2.0 * (y * z + w * x),
+      1.0 - 2.0 * (x * x + y * y),
+    ],
+  ];
+}
+
+function so3ToD2F64(r: number[][], basis: number[][][]): number[][] {
+  const d2: number[][] = Array.from({ length: 5 }, () => new Array<number>(5).fill(0));
+  const tmp: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  const conj: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let b = 0; b < 5; b++) {
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        let acc = 0.0;
+        for (let k = 0; k < 3; k++) acc += r[i][k] * basis[b][k][j];
+        tmp[i][j] = acc;
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        let acc = 0.0;
+        for (let k = 0; k < 3; k++) acc += tmp[i][k] * r[j][k];
+        conj[i][j] = acc;
+      }
+    }
+    for (let a = 0; a < 5; a++) {
+      let tr = 0.0;
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) tr += basis[a][i][j] * conj[i][j];
+      }
+      d2[a][b] = tr;
+    }
+  }
+  return d2;
+}
+
+/**
+ * Builds canonical `WignerDTables` aligned to `buildS3PrimaryTables()` / `uor_r4_core::wigner_d::WignerDTables`.
+ * Serving contraction uses pure integer `BigInt` math over `d1Q15`/`d2Q15` (zero floats at serve time).
+ */
+export function buildWignerDTables(): WignerDTables {
+  const N = S3_PRIMARY_HOPF_2I_COUNT;
+  const zPhiA: [number, number, number, number][] = [];
+  const zPhiB: [number, number, number, number][] = [];
+  const keyToIdx = new Map<string, number>();
+
+  const push = (
+    a: [number, number, number, number],
+    b: [number, number, number, number]
+  ): void => {
+    const key = `${a[0]},${a[1]},${a[2]},${a[3]}|${b[0]},${b[1]},${b[2]},${b[3]}`;
+    if (keyToIdx.has(key)) return;
+    keyToIdx.set(key, zPhiA.length);
+    zPhiA.push(a);
+    zPhiB.push(b);
+  };
+
+  for (let axis = 0; axis < 4; axis++) {
+    for (const s of [1, -1]) {
+      const a: [number, number, number, number] = [0, 0, 0, 0];
+      a[axis] = s * 2;
+      push(a, [0, 0, 0, 0]);
+    }
+  }
+  for (let mask = 0; mask < 16; mask++) {
+    push(
+      [
+        (mask & 1) !== 0 ? -1 : 1,
+        (mask & 2) !== 0 ? -1 : 1,
+        (mask & 4) !== 0 ? -1 : 1,
+        (mask & 8) !== 0 ? -1 : 1,
+      ],
+      [0, 0, 0, 0]
+    );
+  }
+  for (const perm of EVEN_PERMS_4_2I) {
+    for (let sm = 0; sm < 8; sm++) {
+      const s0 = (sm & 1) !== 0 ? -1 : 1;
+      const s1 = (sm & 2) !== 0 ? -1 : 1;
+      const s2 = (sm & 4) !== 0 ? -1 : 1;
+      const baseA = [0, s1, -s2, 0];
+      const baseB = [s0, 0, s2, 0];
+      const a: [number, number, number, number] = [0, 0, 0, 0];
+      const b: [number, number, number, number] = [0, 0, 0, 0];
+      for (let k = 0; k < 4; k++) {
+        a[perm[k]] = baseA[k];
+        b[perm[k]] = baseB[k];
+      }
+      push(a, b);
+    }
+  }
+  if (zPhiA.length !== N) {
+    throw new Error(`Expected ${N} 2I elements in buildWignerDTables, got ${zPhiA.length}`);
+  }
+
+  const invTable = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const ca: [number, number, number, number] = [
+      zPhiA[i][0], -zPhiA[i][1], -zPhiA[i][2], -zPhiA[i][3],
+    ];
+    const cb: [number, number, number, number] = [
+      zPhiB[i][0], -zPhiB[i][1], -zPhiB[i][2], -zPhiB[i][3],
+    ];
+    const key = `${ca[0]},${ca[1]},${ca[2]},${ca[3]}|${cb[0]},${cb[1]},${cb[2]},${cb[3]}`;
+    const inv = keyToIdx.get(key);
+    if (inv === undefined) throw new Error(`2I inverse missing for element ${i}`);
+    invTable[i] = inv;
+  }
+
+  const relIdxLut = new Uint8Array(N * N);
+  for (let q = 0; q < N; q++) {
+    const qInv = invTable[q];
+    const rowBase = q * N;
+    for (let k = 0; k < N; k++) {
+      const [ao, bo] = zphiQuatMul2x(zPhiA[qInv], zPhiB[qInv], zPhiA[k], zPhiB[k]);
+      const key = `${ao[0]},${ao[1]},${ao[2]},${ao[3]}|${bo[0]},${bo[1]},${bo[2]},${bo[3]}`;
+      const rel = keyToIdx.get(key);
+      if (rel === undefined) throw new Error(`2I product missing for (${qInv}, ${k})`);
+      relIdxLut[rowBase + k] = rel;
+    }
+  }
+
+  const phiF64 = (1.0 + Math.sqrt(5.0)) * 0.5;
+  const basis = sym0Basis3x3();
+  const d1Q15 = new Int32Array(N * 9);
+  const d2Q15 = new Int32Array(N * 25);
+  for (let g = 0; g < N; g++) {
+    const w = (zPhiA[g][0] + zPhiB[g][0] * phiF64) * 0.5;
+    const x = (zPhiA[g][1] + zPhiB[g][1] * phiF64) * 0.5;
+    const y = (zPhiA[g][2] + zPhiB[g][2] * phiF64) * 0.5;
+    const z = (zPhiA[g][3] + zPhiB[g][3] * phiF64) * 0.5;
+    const r = quatToSo3F64(w, x, y, z);
+    const d2 = so3ToD2F64(r, basis);
+    const off1 = g * 9;
+    for (let a = 0; a < 3; a++) {
+      for (let b = 0; b < 3; b++) {
+        d1Q15[off1 + a * 3 + b] = f64ToQ15I32(r[a][b]);
+      }
+    }
+    const off2 = g * 25;
+    for (let a = 0; a < 5; a++) {
+      for (let b = 0; b < 5; b++) {
+        d2Q15[off2 + a * 5 + b] = f64ToQ15I32(d2[a][b]);
+      }
+    }
+  }
+
+  return { relIdxLut, invTable, d1Q15, d2Q15 };
+}
+
+/** Verifies all 4 locked FNV-1a checksums for `WignerDTables`. */
+export function verifyWignerDTablesChecksums(tables: WignerDTables): void {
+  const r64 = relIdxLutFnv1a64(tables.relIdxLut);
+  const r32 = relIdxLutFnv1a32(tables.relIdxLut);
+  const d1 = d1Q15Fnv1a64(tables.d1Q15);
+  const d2 = d2Q15Fnv1a64(tables.d2Q15);
+  if (r64 !== WIGNER_D_REL_IDX_LUT_FNV1A64) {
+    throw new Error(
+      `WignerD rel_idx_lut FNV-1a64 mismatch: got 0x${r64.toString(16)}, expected 0x${WIGNER_D_REL_IDX_LUT_FNV1A64.toString(16)}`
+    );
+  }
+  if (r32 !== WIGNER_D_REL_IDX_LUT_FNV1A32) {
+    throw new Error(
+      `WignerD rel_idx_lut FNV-1a32 mismatch: got 0x${r32.toString(16)}, expected 0x${WIGNER_D_REL_IDX_LUT_FNV1A32.toString(16)}`
+    );
+  }
+  if (d1 !== WIGNER_D_D1_Q15_FNV1A64) {
+    throw new Error(
+      `WignerD d1_q15 FNV-1a64 mismatch: got 0x${d1.toString(16)}, expected 0x${WIGNER_D_D1_Q15_FNV1A64.toString(16)}`
+    );
+  }
+  if (d2 !== WIGNER_D_D2_Q15_FNV1A64) {
+    throw new Error(
+      `WignerD d2_q15 FNV-1a64 mismatch: got 0x${d2.toString(16)}, expected 0x${WIGNER_D_D2_Q15_FNV1A64.toString(16)}`
+    );
+  }
+}
+
+let cachedWignerDTables: WignerDTables | null = null;
+
+/** Cached canonical `WignerDTables` verified against all 4 locked FNV-1a checksums. */
+export function getWignerDTables(): WignerDTables {
+  if (!cachedWignerDTables) {
+    const built = buildWignerDTables();
+    verifyWignerDTablesChecksums(built);
+    cachedWignerDTables = built;
+  }
+  return cachedWignerDTables;
+}
+
+/**
+ * Pure-integer pre-contraction matching `uor_r4_core::wigner_d::contract_head_table_from_class_q10`.
+ * Exact 0-bit-diff invariant when `w1Q12 == 0` and `w2Q12 == 0`.
+ */
+export function contractHeadTableFromClassQ10(
+  tables: WignerDTables,
+  classOf: Uint8Array,
+  classTableQ10: Int16Array,
+  classOff: number,
+  w1Q12: Int16Array,
+  w2Q12: Int16Array,
+  out: Int16Array,
+  outOff: number
+): void {
+  const N = S3_PRIMARY_HOPF_2I_COUNT;
+  for (let g = 0; g < N; g++) {
+    const baseQ10 = BigInt(classTableQ10[classOff + classOf[g]]);
+    let deltaQ27 = 0n;
+    const off1 = g * 9;
+    for (let i = 0; i < 9; i++) {
+      deltaQ27 += BigInt(w1Q12[i]) * BigInt(tables.d1Q15[off1 + i]);
+    }
+    const off2 = g * 25;
+    for (let i = 0; i < 25; i++) {
+      deltaQ27 += BigInt(w2Q12[i]) * BigInt(tables.d2Q15[off2 + i]);
+    }
+    const deltaQ10 = roundShiftSymBig(deltaQ27, 17n);
+    const v = baseQ10 + deltaQ10;
+    out[outOff + g] = Number(v < -32767n ? -32767n : v > 32767n ? 32767n : v);
+  }
+}
+
+/** Pre-contracts all `H × 120` Q10 group lookup tables for a single block (zero floats). */
+export function contractBlockGroupTablesQ10(
+  wd: UorlWignerDConfig,
+  blockIdx: number,
+  classTableQ10: Int16Array,
+  tables: WignerDTables = getWignerDTables(),
+  classOf: Uint8Array = getS3PrimaryTables().classOf
+): Int16Array {
+  const nh = wd.numHeads;
+  const out = new Int16Array(nh * S3_PRIMARY_HOPF_2I_COUNT);
+  for (let h = 0; h < nh; h++) {
+    const hp = wd.heads[blockIdx * nh + h];
+    contractHeadTableFromClassQ10(
+      tables,
+      classOf,
+      classTableQ10,
+      h * S3_PRIMARY_NUM_2I_CLASSES,
+      hp.w1Q12,
+      hp.w2Q12,
+      out,
+      h * S3_PRIMARY_HOPF_2I_COUNT
+    );
+  }
+  return out;
+}
+
+export function wignerDTrailerBytes(numBlocks: number, numHeads: number): number {
+  return WIGNER_D_HEADER_BYTES + numBlocks * numHeads * WIGNER_D_HEAD_BYTES;
+}
+
+export function validateWignerDConfig(
+  cfg: UorlWignerDConfig,
+  expectedBlocks: number,
+  expectedHeads: number
+): void {
+  if (cfg.version !== WIGNER_D_VERSION) {
+    throw new Error(
+      `UORL v10 wigner_d unsupported version ${cfg.version} (expected ${WIGNER_D_VERSION})`
+    );
+  }
+  if (cfg.flags !== 0) {
+    throw new Error(`UORL v10 wigner_d unknown flags 0x${(cfg.flags >>> 0).toString(16)}`);
+  }
+  if (expectedBlocks < 1 || expectedHeads < 1) {
+    throw new Error('UORL v10 wigner_d requires num_blocks >= 1 and num_heads >= 1');
+  }
+  if (cfg.numBlocks !== expectedBlocks) {
+    throw new Error(
+      `UORL v10 wigner_d num_blocks ${cfg.numBlocks} != expected ${expectedBlocks}`
+    );
+  }
+  if (cfg.numHeads !== expectedHeads) {
+    throw new Error(
+      `UORL v10 wigner_d num_heads ${cfg.numHeads} != expected ${expectedHeads}`
+    );
+  }
+  const wantHeads = expectedBlocks * expectedHeads;
+  if (cfg.heads.length !== wantHeads) {
+    throw new Error(
+      `UORL v10 wigner_d heads len ${cfg.heads.length} != expected ${wantHeads}`
+    );
+  }
+  for (let i = 0; i < wantHeads; i++) {
+    const hp = cfg.heads[i];
+    if (hp.w1Q12.length !== WIGNER_D_W1_ELEMS || hp.w2Q12.length !== WIGNER_D_W2_ELEMS) {
+      throw new Error(`UORL v10 wigner_d head ${i}: invalid w1/w2 length`);
+    }
+    for (let j = 0; j < WIGNER_D_W1_ELEMS; j++) {
+      if (hp.w1Q12[j] === -32768) {
+        throw new Error(`UORL v10 wigner_d head ${i}: w1_q12[${j}] = -32768 out of [-32767, 32767]`);
+      }
+    }
+    for (let j = 0; j < WIGNER_D_W2_ELEMS; j++) {
+      if (hp.w2Q12[j] === -32768) {
+        throw new Error(`UORL v10 wigner_d head ${i}: w2_q12[${j}] = -32768 out of [-32767, 32767]`);
+      }
+    }
+  }
+}
+
+export function parseWignerDTrailer(
+  dv: DataView,
+  offset: number,
+  byteLength: number,
+  expectedBlocks: number,
+  expectedHeads: number
+): UorlWignerDConfig {
+  const need = wignerDTrailerBytes(expectedBlocks, expectedHeads);
+  if (byteLength !== need || offset + need > dv.byteLength) {
+    throw new Error(
+      `UORL v10 wigner_d trailer len ${byteLength} != expected ${need}`
+    );
+  }
+  const version = dv.getUint32(offset + 0, true);
+  const numBlocks = dv.getUint32(offset + 4, true);
+  const numHeads = dv.getUint32(offset + 8, true);
+  const flags = dv.getUint32(offset + 12, true);
+  let pos = offset + WIGNER_D_HEADER_BYTES;
+  const total = expectedBlocks * expectedHeads;
+  const heads: UorlWignerDHeadConfig[] = [];
+  for (let i = 0; i < total; i++) {
+    const w1Q12 = new Int16Array(WIGNER_D_W1_ELEMS);
+    for (let j = 0; j < WIGNER_D_W1_ELEMS; j++) {
+      w1Q12[j] = dv.getInt16(pos, true);
+      pos += 2;
+    }
+    const w2Q12 = new Int16Array(WIGNER_D_W2_ELEMS);
+    for (let j = 0; j < WIGNER_D_W2_ELEMS; j++) {
+      w2Q12[j] = dv.getInt16(pos, true);
+      pos += 2;
+    }
+    heads.push({ w1Q12, w2Q12 });
+  }
+  const cfg: UorlWignerDConfig = { version, numBlocks, numHeads, flags, heads };
+  validateWignerDConfig(cfg, expectedBlocks, expectedHeads);
+  return cfg;
+}
+
+export function writeWignerDTrailer(
+  dv: DataView,
+  offset: number,
+  cfg: UorlWignerDConfig,
+  expectedBlocks: number,
+  expectedHeads: number
+): number {
+  validateWignerDConfig(cfg, expectedBlocks, expectedHeads);
+  dv.setUint32(offset + 0, cfg.version >>> 0, true);
+  dv.setUint32(offset + 4, cfg.numBlocks >>> 0, true);
+  dv.setUint32(offset + 8, cfg.numHeads >>> 0, true);
+  dv.setUint32(offset + 12, cfg.flags >>> 0, true);
+  let pos = offset + WIGNER_D_HEADER_BYTES;
+  for (const hp of cfg.heads) {
+    for (let j = 0; j < WIGNER_D_W1_ELEMS; j++) {
+      dv.setInt16(pos, hp.w1Q12[j], true);
+      pos += 2;
+    }
+    for (let j = 0; j < WIGNER_D_W2_ELEMS; j++) {
+      dv.setInt16(pos, hp.w2Q12[j], true);
+      pos += 2;
+    }
+  }
+  return pos - offset;
+}
+
+export function validateStage3BCl06Config(cfg: UorlStage3BCl06Config): void {
+  if (cfg.wFrameQ8.length !== STAGE3B_CL06_BYTES) {
+    throw new Error(
+      `Stage3BCl06FrameSelector len ${cfg.wFrameQ8.length} != expected ${STAGE3B_CL06_BYTES}`
+    );
+  }
+}
+
+export function parseStage3BCl06Trailer(
+  bytes: Uint8Array,
+  offset: number,
+  byteLength: number
+): UorlStage3BCl06Config {
+  if (byteLength !== STAGE3B_CL06_BYTES || offset + STAGE3B_CL06_BYTES > bytes.byteLength) {
+    throw new Error(
+      `Stage3BCl06FrameSelector len ${byteLength} != expected ${STAGE3B_CL06_BYTES}`
+    );
+  }
+  const wFrameQ8 = new Int8Array(STAGE3B_CL06_BYTES);
+  for (let i = 0; i < STAGE3B_CL06_BYTES; i++) {
+    wFrameQ8[i] = (bytes[offset + i] << 24) >> 24;
+  }
+  return { wFrameQ8 };
+}
+
+export function writeStage3BCl06Trailer(
+  bytes: Uint8Array,
+  offset: number,
+  cfg: UorlStage3BCl06Config
+): number {
+  validateStage3BCl06Config(cfg);
+  for (let i = 0; i < STAGE3B_CL06_BYTES; i++) {
+    bytes[offset + i] = cfg.wFrameQ8[i] & 0xff;
+  }
+  return STAGE3B_CL06_BYTES;
+}
+
+// ============================================================================
+// Cl+(0,6) 64-element signed-permutation group (exact mirror of v9.rs::Cl06Group)
+// ============================================================================
+
+export interface Cl06GroupTables {
+  /** `[64][8]` row-major permutation table. */
+  readonly perm: Uint8Array;
+  /** `[64][8]` row-major sign table (`+1` or `-1`). */
+  readonly sign: Int8Array;
+  /** `[64][64]` row-major composition table. */
+  readonly compose: Uint8Array;
+  /** `[64]` exact inverse map (`compose[a*64 + inverse[a]] === 0`). */
+  readonly inverse: Uint8Array;
+}
+
+const FANO_LINES_CL06: readonly (readonly [number, number, number])[] = [
+  [1, 2, 3],
+  [1, 4, 5],
+  [1, 7, 6],
+  [2, 4, 6],
+  [2, 5, 7],
+  [3, 4, 7],
+  [3, 6, 5],
+];
+
+function octonionBasisProduct(i: number, j: number): [number, number] {
+  if (i === 0) return [1, j];
+  if (j === 0) return [1, i];
+  if (i === j) return [-1, 0];
+  for (const [a, b, c] of FANO_LINES_CL06) {
+    if (i === a && j === b) return [1, c];
+    if (i === b && j === c) return [1, a];
+    if (i === c && j === a) return [1, b];
+    if (i === b && j === a) return [-1, c];
+    if (i === c && j === b) return [-1, a];
+    if (i === a && j === c) return [-1, b];
+  }
+  return [1, 0];
+}
+
+function buildCl06GroupTables(): Cl06GroupTables {
+  const perm = new Uint8Array(64 * 8);
+  const sign = new Int8Array(64 * 8);
+  const compose = new Uint8Array(64 * 64);
+  const inverse = new Uint8Array(64);
+
+  const composePS = (
+    pa: number[], sa: number[], pb: number[], sb: number[]
+  ): [number[], number[]] => {
+    const po = new Array<number>(8);
+    const so = new Array<number>(8);
+    for (let j = 0; j < 8; j++) {
+      const mid = pb[j];
+      po[j] = pa[mid];
+      so[j] = sa[mid] * sb[j];
+    }
+    return [po, so];
+  };
+
+  const leftP: number[][] = Array.from({ length: 7 }, () => new Array<number>(8).fill(0));
+  const leftS: number[][] = Array.from({ length: 7 }, () => new Array<number>(8).fill(1));
+  for (let k = 1; k <= 6; k++) {
+    for (let j = 0; j < 8; j++) {
+      const [s, idx] = octonionBasisProduct(k, j);
+      leftP[k][j] = idx;
+      leftS[k][j] = s;
+    }
+  }
+
+  const genP: number[][] = [ [0, 1, 2, 3, 4, 5, 6, 7] ];
+  const genS: number[][] = [ [1, 1, 1, 1, 1, 1, 1, 1] ];
+  for (let i = 1; i <= 6; i++) {
+    for (let j = i + 1; j <= 6; j++) {
+      const [bp, bs] = composePS(leftP[i], leftS[i], leftP[j], leftS[j]);
+      genP.push(bp);
+      genS.push(bs);
+    }
+  }
+
+  const findFrame = (p: number[], s: number[], n: number): number => {
+    for (let idx = 0; idx < n; idx++) {
+      const base = idx * 8;
+      let match = true;
+      for (let j = 0; j < 8; j++) {
+        if (perm[base + j] !== p[j] || sign[base + j] !== s[j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) return idx;
+    }
+    return -1;
+  };
+
+  let count = 0;
+  for (let g = 0; g < 16; g++) {
+    if (findFrame(genP[g], genS[g], count) >= 0) {
+      throw new Error(`Duplicate Cl+(0,6) bivector generator at slot ${g}`);
+    }
+    for (let j = 0; j < 8; j++) {
+      perm[count * 8 + j] = genP[g][j];
+      sign[count * 8 + j] = genS[g][j];
+    }
+    count++;
+  }
+
+  let head = 0;
+  while (head < count) {
+    const bp: number[] = [];
+    const bs: number[] = [];
+    for (let j = 0; j < 8; j++) {
+      bp.push(perm[head * 8 + j]);
+      bs.push(sign[head * 8 + j]);
+    }
+    for (let g = 1; g < 16; g++) {
+      const [np, ns] = composePS(genP[g], genS[g], bp, bs);
+      if (findFrame(np, ns, count) < 0) {
+        if (count >= 64) {
+          throw new Error('Cl+(0,6) even subgroup closure exceeded 64 elements');
+        }
+        for (let j = 0; j < 8; j++) {
+          perm[count * 8 + j] = np[j];
+          sign[count * 8 + j] = ns[j];
+        }
+        count++;
+      }
+    }
+    head++;
+  }
+  if (count !== 64) {
+    throw new Error(`Cl+(0,6) even subgroup expected 64 frames, got ${count}`);
+  }
+
+  const getPS = (a: number): [number[], number[]] => {
+    const p: number[] = [];
+    const s: number[] = [];
+    for (let j = 0; j < 8; j++) {
+      p.push(perm[a * 8 + j]);
+      s.push(sign[a * 8 + j]);
+    }
+    return [p, s];
+  };
+
+  for (let a = 0; a < 64; a++) {
+    const [pa, sa] = getPS(a);
+    for (let b = 0; b < 64; b++) {
+      const [pb, sb] = getPS(b);
+      const [cp, cs] = composePS(pa, sa, pb, sb);
+      const found = findFrame(cp, cs, 64);
+      if (found < 0) throw new Error(`Cl+(0,6) composition missing for (${a}, ${b})`);
+      compose[a * 64 + b] = found;
+    }
+    const invP = new Array<number>(8);
+    const invS = new Array<number>(8);
+    for (let j = 0; j < 8; j++) {
+      const dst = pa[j];
+      invP[dst] = j;
+      invS[dst] = sa[j];
+    }
+    const invFound = findFrame(invP, invS, 64);
+    if (invFound < 0) throw new Error(`Cl+(0,6) inverse missing for ${a}`);
+    inverse[a] = invFound;
+  }
+
+  return { perm, sign, compose, inverse };
+}
+
+let cachedCl06Group: Cl06GroupTables | null = null;
+
+export function getCl06GroupTables(): Cl06GroupTables {
+  if (!cachedCl06Group) {
+    cachedCl06Group = buildCl06GroupTables();
+  }
+  return cachedCl06Group;
+}
+
+/** Exact pure-integer mirror of `uor_r4_core::stage3::apply_cl06_vec_fwd_i32`. */
+export function applyCl06VecFwdI32(
+  x: Int32Array,
+  sym: number,
+  out: Int32Array,
+  grp: Cl06GroupTables = getCl06GroupTables()
+): void {
+  if (x.length !== out.length || x.length % 8 !== 0) {
+    throw new Error(`Cl(0,6) fwd requires equal lengths divisible by 8 (got ${x.length}, ${out.length})`);
+  }
+  if (sym < 0 || sym >= STAGE3B_CL06_FRAMES) {
+    throw new Error(`Cl(0,6) frame index ${sym} out of range 0..63`);
+  }
+  const base = sym * 8;
+  const slices = x.length >>> 3;
+  for (let sl = 0; sl < slices; sl++) {
+    const off = sl << 3;
+    for (let c = 0; c < 8; c++) {
+      const v = x[off + grp.perm[base + c]];
+      out[off + c] = grp.sign[base + c] >= 0 ? v : -v;
+    }
+  }
+}
+
+/** Exact pure-integer mirror of `uor_r4_core::stage3::apply_cl06_vec_inv_i32`. */
+export function applyCl06VecInvI32(
+  x: Int32Array,
+  sym: number,
+  out: Int32Array,
+  grp: Cl06GroupTables = getCl06GroupTables()
+): void {
+  if (sym < 0 || sym >= STAGE3B_CL06_FRAMES) {
+    throw new Error(`Cl(0,6) frame index ${sym} out of range 0..63`);
+  }
+  applyCl06VecFwdI32(x, grp.inverse[sym], out, grp);
+}
+
+/**
+ * Exact pure-integer argmax frame selector matching `Stage3BCl06FrameSelector::select_cl06_frame_exact`.
+ * Strict `>` tie-break guarantees `zeros()` selects identity frame `0`.
+ */
+export function selectCl06FrameExact(wFrameQ8: Int8Array, xChunk: Int32Array): number {
+  if (xChunk.length < STAGE3B_CL06_DIM) {
+    throw new Error(`xChunk len ${xChunk.length} < ${STAGE3B_CL06_DIM}`);
+  }
+  let bestF = 0;
+  let bestDot = -(1n << 63n);
+  for (let f = 0; f < STAGE3B_CL06_FRAMES; f++) {
+    const base = f * STAGE3B_CL06_DIM;
+    let acc = 0n;
+    for (let i = 0; i < STAGE3B_CL06_DIM; i++) {
+      acc += BigInt(wFrameQ8[base + i]) * BigInt(xChunk[i]);
+    }
+    if (acc > bestDot) {
+      bestDot = acc;
+      bestF = f;
+    }
+  }
+  return bestF;
 }

@@ -54,6 +54,10 @@ use uor_r4_core::v10::{
 };
 use uor_r4_core::v9::Cl06Group;
 use uor_r4_core::weight_codes::{Hopf2ICodebook, HOPF_2I_COUNT};
+use uor_r4_core::wigner_d::{
+    WignerDHeadParams, WignerDNullMode, WignerDParams, WignerDTables, WIGNER_D_W1_ELEMS,
+    WIGNER_D_W2_ELEMS,
+};
 use uor_r4_core::{TierConfig, UnitS3Q30, Q15_ONE, Q30_ONE, TIER_6M};
 
 pub const P13_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_p13_native.ptx"));
@@ -90,6 +94,21 @@ impl S3GradRoute {
             Self::All => "all",
             Self::RotorOnly => "rotor-only",
             Self::Damped01 => "damped-0.1",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WignerDNullArg {
+    None = 0,
+    Perm = 1,
+}
+
+impl WignerDNullArg {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Perm => "perm",
         }
     }
 }
@@ -167,6 +186,12 @@ pub struct P13Kernels {
     pub s3_rot_chunk_fwd_p3_q30: CUfunction,
     pub s3_pri_quantize_qk_2i_i32: CUfunction,
     pub s3_pri_attn_fwd_i32: CUfunction,
+    pub s3_wigner_contract_tables: CUfunction,
+    pub s3_pri_wigner_attn_fwd: CUfunction,
+    pub s3_pri_wigner_attn_fwd_i32: CUfunction,
+    pub s3_pri_wigner_attn_bwd: CUfunction,
+    pub s3_wigner_table_bwd: CUfunction,
+    pub s3_wigner_adamw_sobolev: CUfunction,
     pub hopf2i_ham_init_q_shadow: CUfunction,
     pub hopf2i_ham_bwd_dq: CUfunction,
     pub hopf2i_ham_adamw_update: CUfunction,
@@ -289,6 +314,12 @@ impl P13Kernels {
             s3_rot_chunk_fwd_p3_q30: drv.get_function(m, "s3_rotor_chunk_fwd_p3_q30_kernel")?,
             s3_pri_quantize_qk_2i_i32: drv.get_function(m, "s3_primary_quantize_qk_2i_i32_kernel")?,
             s3_pri_attn_fwd_i32: drv.get_function(m, "s3_primary_attn_fwd_i32_kernel")?,
+            s3_wigner_contract_tables: drv.get_function(m, "s3_wigner_contract_tables_kernel")?,
+            s3_pri_wigner_attn_fwd: drv.get_function(m, "s3_primary_wigner_attn_fwd_kernel")?,
+            s3_pri_wigner_attn_fwd_i32: drv.get_function(m, "s3_primary_wigner_attn_fwd_i32_kernel")?,
+            s3_pri_wigner_attn_bwd: drv.get_function(m, "s3_primary_wigner_attn_bwd_kernel")?,
+            s3_wigner_table_bwd: drv.get_function(m, "s3_wigner_table_bwd_kernel")?,
+            s3_wigner_adamw_sobolev: drv.get_function(m, "s3_wigner_adamw_sobolev_kernel")?,
             hopf2i_ham_init_q_shadow: drv.get_function(m, "hopf2i_ham_init_q_shadow_kernel")?,
             hopf2i_ham_bwd_dq: drv.get_function(m, "hopf2i_ham_bwd_dq_kernel")?,
             hopf2i_ham_adamw_update: drv.get_function(m, "hopf2i_ham_adamw_update_kernel")?,
@@ -940,6 +971,152 @@ pub unsafe fn launch_hopf2i_ham_commit_matrix(
     drv.launch(pk.hopf2i_ham_quantize_expand, (num_groups.div_ceil(16) as u32, 1, 1), (256, 1, 1), 0, &mut qp)
 }
 
+/// Read-only GPU lookup tables for Pillar 3 Non-Abelian Wigner-D (`D¹+D²` on `2I`).
+pub struct WignerDGpuTables<'a> {
+    pub rel_idx_lut: DeviceBuf<'a, u8>,
+    pub class_of: DeviceBuf<'a, u8>,
+    pub d1_f32: DeviceBuf<'a, f32>,
+    pub d2_f32: DeviceBuf<'a, f32>,
+    pub d1_q15: DeviceBuf<'a, i32>,
+    pub d2_q15: DeviceBuf<'a, i32>,
+    pub null_perm: DeviceBuf<'a, u8>,
+    pub null_mode: i32,
+}
+
+impl<'a> WignerDGpuTables<'a> {
+    pub fn build(drv: &'a CudaDriver, harm_tbl: &S3HarmonicTable, null_arg: WignerDNullArg) -> Result<Self, String> {
+        let wd_tbl = WignerDTables::global();
+        let fnv64 = wd_tbl.rel_idx_lut_fnv1a64();
+        let fnv32 = wd_tbl.rel_idx_lut_fnv1a32();
+        let d1_fnv = wd_tbl.d1_q15_fnv1a64();
+        let d2_fnv = wd_tbl.d2_q15_fnv1a64();
+        if fnv64 != 0x0d61170c9c169f55 || fnv32 != 0x5e915ef5 {
+            return Err(format!(
+                "WignerDTables rel_idx_lut checksum mismatch: fnv64=0x{fnv64:016x} fnv32=0x{fnv32:08x}"
+            ));
+        }
+        if d1_fnv != 0xd3d69d77a0781a4d || d2_fnv != 0xd7086c33e2d5960d {
+            return Err(format!(
+                "WignerDTables d1/d2 q15 checksum mismatch: d1=0x{d1_fnv:016x} d2=0x{d2_fnv:016x}"
+            ));
+        }
+        let rel_flat = wd_tbl.rel_idx_lut_bytes();
+        let class_of_flat = harm_tbl.class_of.to_vec();
+        let mut d1_f32_flat = Vec::with_capacity(HOPF_2I_COUNT * WIGNER_D_W1_ELEMS);
+        let mut d1_q15_flat = Vec::with_capacity(HOPF_2I_COUNT * WIGNER_D_W1_ELEMS);
+        let mut d2_f32_flat = Vec::with_capacity(HOPF_2I_COUNT * WIGNER_D_W2_ELEMS);
+        let mut d2_q15_flat = Vec::with_capacity(HOPF_2I_COUNT * WIGNER_D_W2_ELEMS);
+        for g in 0..HOPF_2I_COUNT {
+            for a in 0..3 {
+                for b in 0..3 {
+                    d1_f32_flat.push(wd_tbl.d1_f64[g][a][b] as f32);
+                    d1_q15_flat.push(wd_tbl.d1_q15[g][a][b]);
+                }
+            }
+            for a in 0..5 {
+                for b in 0..5 {
+                    d2_f32_flat.push(wd_tbl.d2_f64[g][a][b] as f32);
+                    d2_q15_flat.push(wd_tbl.d2_q15[g][a][b]);
+                }
+            }
+        }
+        let null_perm_vec: Vec<u8> = match null_arg {
+            WignerDNullArg::None => (0..HOPF_2I_COUNT as u8).collect(),
+            WignerDNullArg::Perm => match WignerDNullMode::permuted_group(0x5749_474E_4552_0001) {
+                WignerDNullMode::PermutedGroup { perm } => perm.to_vec(),
+                WignerDNullMode::None => unreachable!(),
+            },
+        };
+        Ok(Self {
+            rel_idx_lut: drv.htod_copy(&rel_flat)?,
+            class_of: drv.htod_copy(&class_of_flat)?,
+            d1_f32: drv.htod_copy(&d1_f32_flat)?,
+            d2_f32: drv.htod_copy(&d2_f32_flat)?,
+            d1_q15: drv.htod_copy(&d1_q15_flat)?,
+            d2_q15: drv.htod_copy(&d2_q15_flat)?,
+            null_perm: drv.htod_copy(&null_perm_vec)?,
+            null_mode: null_arg as i32,
+        })
+    }
+}
+
+/// Per-block trainable Wigner-D (`D¹+D²` on `2I`) state and pre-contracted `T_h[0..120]` tables.
+pub struct WignerDGpuBlock<'a> {
+    pub w1_shadow: DeviceBuf<'a, f32>,
+    pub w1_m: DeviceBuf<'a, f32>,
+    pub w1_v: DeviceBuf<'a, f32>,
+    pub grad_w1: DeviceBuf<'a, f32>,
+    pub w1_q12: DeviceBuf<'a, i16>,
+    pub w1_f32: DeviceBuf<'a, f32>,
+
+    pub w2_shadow: DeviceBuf<'a, f32>,
+    pub w2_m: DeviceBuf<'a, f32>,
+    pub w2_v: DeviceBuf<'a, f32>,
+    pub grad_w2: DeviceBuf<'a, f32>,
+    pub w2_q12: DeviceBuf<'a, i16>,
+    pub w2_f32: DeviceBuf<'a, f32>,
+
+    pub t_f32: DeviceBuf<'a, f32>,
+    pub t_q10: DeviceBuf<'a, i16>,
+    pub grad_t: DeviceBuf<'a, f32>,
+}
+
+impl<'a> WignerDGpuBlock<'a> {
+    pub fn new(
+        drv: &'a CudaDriver,
+        num_heads: usize,
+        init_heads: Option<&[WignerDHeadParams]>,
+    ) -> Result<Self, String> {
+        let n1 = num_heads * WIGNER_D_W1_ELEMS;
+        let n2 = num_heads * WIGNER_D_W2_ELEMS;
+        let mut w1_q12_init = vec![0i16; n1];
+        let mut w2_q12_init = vec![0i16; n2];
+        if let Some(heads) = init_heads {
+            assert_eq!(heads.len(), num_heads);
+            for (h, hp) in heads.iter().enumerate() {
+                w1_q12_init[h * WIGNER_D_W1_ELEMS..(h + 1) * WIGNER_D_W1_ELEMS]
+                    .copy_from_slice(&hp.w1_q12);
+                w2_q12_init[h * WIGNER_D_W2_ELEMS..(h + 1) * WIGNER_D_W2_ELEMS]
+                    .copy_from_slice(&hp.w2_q12);
+            }
+        }
+        let w1_f32_init: Vec<f32> = w1_q12_init.iter().map(|&q| (q as f32) / 4096.0).collect();
+        let w2_f32_init: Vec<f32> = w2_q12_init.iter().map(|&q| (q as f32) / 4096.0).collect();
+        Ok(Self {
+            w1_shadow: drv.htod_copy(&w1_f32_init)?,
+            w1_m: drv.alloc_zeros::<f32>(n1)?,
+            w1_v: drv.alloc_zeros::<f32>(n1)?,
+            grad_w1: drv.alloc_zeros::<f32>(n1)?,
+            w1_q12: drv.htod_copy(&w1_q12_init)?,
+            w1_f32: drv.htod_copy(&w1_f32_init)?,
+
+            w2_shadow: drv.htod_copy(&w2_f32_init)?,
+            w2_m: drv.alloc_zeros::<f32>(n2)?,
+            w2_v: drv.alloc_zeros::<f32>(n2)?,
+            grad_w2: drv.alloc_zeros::<f32>(n2)?,
+            w2_q12: drv.htod_copy(&w2_q12_init)?,
+            w2_f32: drv.htod_copy(&w2_f32_init)?,
+
+            t_f32: drv.alloc_zeros::<f32>(num_heads * HOPF_2I_COUNT)?,
+            t_q10: drv.alloc_zeros::<i16>(num_heads * HOPF_2I_COUNT)?,
+            grad_t: drv.alloc_zeros::<f32>(num_heads * HOPF_2I_COUNT)?,
+        })
+    }
+
+    pub fn download_heads(&self, drv: &CudaDriver, num_heads: usize) -> Result<Vec<WignerDHeadParams>, String> {
+        let w1 = drv.dtoh_copy(&self.w1_q12)?;
+        let w2 = drv.dtoh_copy(&self.w2_q12)?;
+        let mut out = Vec::with_capacity(num_heads);
+        for h in 0..num_heads {
+            let mut hp = WignerDHeadParams::zeros();
+            hp.w1_q12.copy_from_slice(&w1[h * WIGNER_D_W1_ELEMS..(h + 1) * WIGNER_D_W1_ELEMS]);
+            hp.w2_q12.copy_from_slice(&w2[h * WIGNER_D_W2_ELEMS..(h + 1) * WIGNER_D_W2_ELEMS]);
+            out.push(hp);
+        }
+        Ok(out)
+    }
+}
+
 /// Shared read-only Pillar 3 lookup tables uploaded to GPU once when `--s3-harmonics-native` is active.
 pub struct S3NativeTables<'a> {
     pub quats_f32: DeviceBuf<'a, f32>,
@@ -957,6 +1134,7 @@ pub struct S3NativeTables<'a> {
     pub s3_primary: bool,
     pub s3_growth_enabled: bool,
     pub s3_sobolev: bool,
+    pub wigner_tables: Option<WignerDGpuTables<'a>>,
 }
 
 impl<'a> S3NativeTables<'a> {
@@ -1024,7 +1202,13 @@ impl<'a> S3NativeTables<'a> {
             s3_primary,
             s3_growth_enabled: false,
             s3_sobolev: false,
+            wigner_tables: None,
         })
+    }
+
+    pub fn enable_wigner_d(&mut self, drv: &'a CudaDriver, null_arg: WignerDNullArg) -> Result<(), String> {
+        self.wigner_tables = Some(WignerDGpuTables::build(drv, &self.harm_table, null_arg)?);
+        Ok(())
     }
 }
 
@@ -1078,6 +1262,7 @@ pub struct S3NativeBlock<'a> {
     pub gate_s3_q10: DeviceBuf<'a, i16>,
     pub saved_q_gain_i32: DeviceBuf<'a, i32>,
     pub saved_k_gain_i32: DeviceBuf<'a, i32>,
+    pub wigner: Option<WignerDGpuBlock<'a>>,
 }
 
 impl<'a> S3NativeBlock<'a> {
@@ -1257,8 +1442,86 @@ impl<'a> S3NativeBlock<'a> {
             gate_s3_q10: if s3_primary { drv.htod_copy(&gate_q10_init)? } else { drv.alloc_zeros::<i16>(0)? },
             saved_q_gain_i32: drv.alloc_zeros::<i32>(if s3_primary { n_ht } else { 0 })?,
             saved_k_gain_i32: drv.alloc_zeros::<i32>(if s3_primary { n_ht } else { 0 })?,
+            wigner: None,
         })
     }
+
+    pub fn enable_wigner_d(
+        &mut self,
+        drv: &'a CudaDriver,
+        pk: &P13Kernels,
+        tbl: &mut S3NativeTables<'_>,
+        num_heads: usize,
+        init_heads: Option<&[WignerDHeadParams]>,
+    ) -> Result<(), String> {
+        self.wigner = Some(WignerDGpuBlock::new(drv, num_heads, init_heads)?);
+        unsafe {
+            launch_s3_wigner_contract_tables(drv, pk, tbl, self, num_heads, None)?;
+        }
+        Ok(())
+    }
+}
+
+/// Pre-contracts `T_h[0..120]` (both `f32` and exact Q10) for a single block.
+/// If `null_mode_override` is `Some(m)`, uses `m` instead of `tbl.wigner_tables.null_mode`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_s3_wigner_contract_tables(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut S3NativeTables<'_>,
+    sb: &mut S3NativeBlock<'_>,
+    num_heads: usize,
+    null_mode_override: Option<i32>,
+) -> Result<(), String> {
+    let wt = tbl.wigner_tables.as_mut().ok_or("wigner_tables missing")?;
+    let wb = sb.wigner.as_mut().ok_or("wigner block missing")?;
+    let mut null_m = null_mode_override.unwrap_or(wt.null_mode);
+    let mut lmax_i32 = tbl.l_max as i32;
+    let mut h_i32 = num_heads as i32;
+    let mut params = [
+        sb.gains.as_param(),
+        tbl.chi_f32.as_param(),
+        wt.class_of.as_param(),
+        sb.class_table_q10.as_param(),
+        wb.w1_f32.as_param(),
+        wb.w2_f32.as_param(),
+        wb.w1_q12.as_param(),
+        wb.w2_q12.as_param(),
+        wt.d1_f32.as_param(),
+        wt.d2_f32.as_param(),
+        wt.d1_q15.as_param(),
+        wt.d2_q15.as_param(),
+        wt.null_perm.as_param(),
+        arg_ptr(&mut null_m),
+        arg_ptr(&mut lmax_i32),
+        arg_ptr(&mut h_i32),
+        wb.t_f32.as_param(),
+        wb.t_q10.as_param(),
+    ];
+    drv.launch(pk.s3_wigner_contract_tables, (num_heads as u32, 1, 1), (128, 1, 1), 0, &mut params)
+}
+
+/// Exports `WignerDParams` across all blocks from GPU `w1_q12` / `w2_q12`.
+pub fn export_wigner_d_params(
+    drv: &CudaDriver,
+    blks: &[S3NativeBlock<'_>],
+    num_heads: usize,
+) -> Result<WignerDParams, String> {
+    let nb = blks.len();
+    let mut heads = Vec::with_capacity(nb * num_heads);
+    for sb in blks {
+        let wb = sb.wigner.as_ref().ok_or("export_wigner_d_params: missing block wigner state")?;
+        heads.extend(wb.download_heads(drv, num_heads)?);
+    }
+    let wd = WignerDParams {
+        version: uor_r4_core::wigner_d::WIGNER_D_VERSION,
+        num_blocks: nb,
+        num_heads,
+        flags: 0,
+        heads,
+    };
+    wd.validate(nb, num_heads)?;
+    Ok(wd)
 }
 
 /// Shared scratch buffers reused across blocks during `--s3-harmonics-native` backward.
@@ -1522,32 +1785,57 @@ pub unsafe fn launch_s3_primary_fwd(
         &mut q2i_params,
     )?;
 
-    let mut attn_params = [
-        v_proj,
-        tbl.rel_class_lut.as_param(),
-        tbl.chi_f32.as_param(),
-        sb.gains.as_param(),
-        sb.gate_s3.as_param(),
-        arg_ptr(&mut lmax_i32),
-        arg_ptr(&mut null_m_i32),
-        tbl.null_perm.as_param(),
-        sb.saved_q_idx.as_param(),
-        sb.saved_k_idx.as_param(),
-        sb.saved_q_gain.as_param(),
-        sb.saved_k_gain.as_param(),
-        carriers,
-        arg_ptr(&mut b_i32),
-        arg_ptr(&mut t_i32),
-        arg_ptr(&mut d_i32),
-        arg_ptr(&mut h_i32),
-    ];
-    drv.launch(
-        pk.s3_pri_attn_fwd,
-        ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
-        (256, 1, 1),
-        0,
-        &mut attn_params,
-    )?;
+    if let (Some(ref mut wt), Some(ref mut wb)) = (&mut tbl.wigner_tables, &mut sb.wigner) {
+        let mut attn_params = [
+            v_proj,
+            wt.rel_idx_lut.as_param(),
+            wb.t_f32.as_param(),
+            sb.gate_s3.as_param(),
+            sb.saved_q_idx.as_param(),
+            sb.saved_k_idx.as_param(),
+            sb.saved_q_gain.as_param(),
+            sb.saved_k_gain.as_param(),
+            carriers,
+            arg_ptr(&mut b_i32),
+            arg_ptr(&mut t_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut h_i32),
+        ];
+        drv.launch(
+            pk.s3_pri_wigner_attn_fwd,
+            ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
+            (256, 1, 1),
+            0,
+            &mut attn_params,
+        )?;
+    } else {
+        let mut attn_params = [
+            v_proj,
+            tbl.rel_class_lut.as_param(),
+            tbl.chi_f32.as_param(),
+            sb.gains.as_param(),
+            sb.gate_s3.as_param(),
+            arg_ptr(&mut lmax_i32),
+            arg_ptr(&mut null_m_i32),
+            tbl.null_perm.as_param(),
+            sb.saved_q_idx.as_param(),
+            sb.saved_k_idx.as_param(),
+            sb.saved_q_gain.as_param(),
+            sb.saved_k_gain.as_param(),
+            carriers,
+            arg_ptr(&mut b_i32),
+            arg_ptr(&mut t_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut h_i32),
+        ];
+        drv.launch(
+            pk.s3_pri_attn_fwd,
+            ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
+            (256, 1, 1),
+            0,
+            &mut attn_params,
+        )?;
+    }
 
     Ok(())
 }
@@ -1648,28 +1936,53 @@ pub unsafe fn launch_s3_primary_serving_fwd(
         &mut q2i_params,
     )?;
 
-    let mut attn_params = [
-        v_proj,
-        tbl.rel_class_lut.as_param(),
-        sb.class_table_q10.as_param(),
-        sb.gate_s3_q10.as_param(),
-        sb.saved_q_idx.as_param(),
-        sb.saved_k_idx.as_param(),
-        sb.saved_q_gain_i32.as_param(),
-        sb.saved_k_gain_i32.as_param(),
-        carriers,
-        arg_ptr(&mut b_i32),
-        arg_ptr(&mut t_i32),
-        arg_ptr(&mut d_i32),
-        arg_ptr(&mut h_i32),
-    ];
-    drv.launch(
-        pk.s3_pri_attn_fwd_i32,
-        ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
-        (256, 1, 1),
-        0,
-        &mut attn_params,
-    )?;
+    if let (Some(ref mut wt), Some(ref mut wb)) = (&mut tbl.wigner_tables, &mut sb.wigner) {
+        let mut attn_params = [
+            v_proj,
+            wt.rel_idx_lut.as_param(),
+            wb.t_q10.as_param(),
+            sb.gate_s3_q10.as_param(),
+            sb.saved_q_idx.as_param(),
+            sb.saved_k_idx.as_param(),
+            sb.saved_q_gain_i32.as_param(),
+            sb.saved_k_gain_i32.as_param(),
+            carriers,
+            arg_ptr(&mut b_i32),
+            arg_ptr(&mut t_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut h_i32),
+        ];
+        drv.launch(
+            pk.s3_pri_wigner_attn_fwd_i32,
+            ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
+            (256, 1, 1),
+            0,
+            &mut attn_params,
+        )?;
+    } else {
+        let mut attn_params = [
+            v_proj,
+            tbl.rel_class_lut.as_param(),
+            sb.class_table_q10.as_param(),
+            sb.gate_s3_q10.as_param(),
+            sb.saved_q_idx.as_param(),
+            sb.saved_k_idx.as_param(),
+            sb.saved_q_gain_i32.as_param(),
+            sb.saved_k_gain_i32.as_param(),
+            carriers,
+            arg_ptr(&mut b_i32),
+            arg_ptr(&mut t_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut h_i32),
+        ];
+        drv.launch(
+            pk.s3_pri_attn_fwd_i32,
+            ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
+            (256, 1, 1),
+            0,
+            &mut attn_params,
+        )?;
+    }
 
     Ok(())
 }
@@ -1708,44 +2021,97 @@ pub unsafe fn launch_s3_primary_bwd(
     drv.zero_buf(&mut sb.grad_gate_s3)?;
     drv.zero_buf(&mut sc.grad_q_rotor)?;
 
-    let mut bwd_attn_params = [
-        sb.saved_q_proj.as_param(),
-        v_proj,
-        sb.q_rotor_f32.as_param(),
-        tbl.rel_class_lut.as_param(),
-        tbl.chi_f32.as_param(),
-        sb.gains.as_param(),
-        sb.gate_s3.as_param(),
-        sb.saved_q_idx.as_param(),
-        sb.saved_k_idx.as_param(),
-        sb.saved_q_gain.as_param(),
-        sb.saved_k_gain.as_param(),
-        sc.dc_in.as_param(),
-        d_q_proj,
-        d_v_proj,
-        sc.grad_q_rotor.as_param(),
-        sb.grad_class.as_param(),
-        sb.grad_gains.as_param(),
-        sb.grad_gate_s3.as_param(),
-        arg_ptr(&mut lmax_i32),
-        arg_ptr(&mut null_m_i32),
-        tbl.null_perm.as_param(),
-        arg_ptr(&mut b_i32),
-        arg_ptr(&mut t_i32),
-        arg_ptr(&mut d_i32),
-        arg_ptr(&mut qk_i32),
-        arg_ptr(&mut h_i32),
-    ];
     let num_chunks = t_len.div_ceil(64).max(1);
     let mut nc_i32 = num_chunks as i32;
 
-    drv.launch(
-        pk.s3_pri_attn_bwd,
-        ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
-        (256, 1, 1),
-        0,
-        &mut bwd_attn_params,
-    )?;
+    if let (Some(ref mut wt), Some(ref mut wb)) = (&mut tbl.wigner_tables, &mut sb.wigner) {
+        drv.zero_buf(&mut wb.grad_t)?;
+        let mut bwd_attn_params = [
+            sb.saved_q_proj.as_param(),
+            v_proj,
+            sb.q_rotor_f32.as_param(),
+            wt.rel_idx_lut.as_param(),
+            wb.t_f32.as_param(),
+            sb.gains.as_param(),
+            sb.gate_s3.as_param(),
+            sb.saved_q_idx.as_param(),
+            sb.saved_k_idx.as_param(),
+            sb.saved_q_gain.as_param(),
+            sb.saved_k_gain.as_param(),
+            sc.dc_in.as_param(),
+            d_q_proj,
+            d_v_proj,
+            sc.grad_q_rotor.as_param(),
+            wb.grad_t.as_param(),
+            sb.grad_gate_s3.as_param(),
+            arg_ptr(&mut lmax_i32),
+            arg_ptr(&mut b_i32),
+            arg_ptr(&mut t_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut qk_i32),
+            arg_ptr(&mut h_i32),
+        ];
+        drv.launch(
+            pk.s3_pri_wigner_attn_bwd,
+            ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
+            (256, 1, 1),
+            0,
+            &mut bwd_attn_params,
+        )?;
+        let mut wd_null_m = wt.null_mode;
+        let mut tb_params = [
+            wb.grad_t.as_param(),
+            wt.class_of.as_param(),
+            tbl.chi_f32.as_param(),
+            wt.d1_f32.as_param(),
+            wt.d2_f32.as_param(),
+            wt.null_perm.as_param(),
+            arg_ptr(&mut wd_null_m),
+            arg_ptr(&mut lmax_i32),
+            arg_ptr(&mut h_i32),
+            sb.grad_class.as_param(),
+            sb.grad_gains.as_param(),
+            wb.grad_w1.as_param(),
+            wb.grad_w2.as_param(),
+        ];
+        drv.launch(pk.s3_wigner_table_bwd, (num_heads as u32, 1, 1), (128, 1, 1), 0, &mut tb_params)?;
+    } else {
+        let mut bwd_attn_params = [
+            sb.saved_q_proj.as_param(),
+            v_proj,
+            sb.q_rotor_f32.as_param(),
+            tbl.rel_class_lut.as_param(),
+            tbl.chi_f32.as_param(),
+            sb.gains.as_param(),
+            sb.gate_s3.as_param(),
+            sb.saved_q_idx.as_param(),
+            sb.saved_k_idx.as_param(),
+            sb.saved_q_gain.as_param(),
+            sb.saved_k_gain.as_param(),
+            sc.dc_in.as_param(),
+            d_q_proj,
+            d_v_proj,
+            sc.grad_q_rotor.as_param(),
+            sb.grad_class.as_param(),
+            sb.grad_gains.as_param(),
+            sb.grad_gate_s3.as_param(),
+            arg_ptr(&mut lmax_i32),
+            arg_ptr(&mut null_m_i32),
+            tbl.null_perm.as_param(),
+            arg_ptr(&mut b_i32),
+            arg_ptr(&mut t_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut qk_i32),
+            arg_ptr(&mut h_i32),
+        ];
+        drv.launch(
+            pk.s3_pri_attn_bwd,
+            ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
+            (256, 1, 1),
+            0,
+            &mut bwd_attn_params,
+        )?;
+    }
 
     let mut rbp1_params = [
         sb.omegas_f32.as_param(),
@@ -1872,6 +2238,9 @@ pub unsafe fn launch_s3_primary_bwd_win(
     drv.zero_buf(&mut sb.grad_gate_s3)?;
     drv.zero_buf(&mut sc.grad_q_rotor)?;
 
+    if tbl.wigner_tables.is_some() && sb.wigner.is_some() {
+        return Err("Wigner-D does not yet support windowed surprise backward (--surprise-bwd-keep < 1.0)".into());
+    }
     let mut bwd_attn_params = [
         sb.saved_q_proj.as_param(),
         v_proj,
@@ -2257,6 +2626,49 @@ pub unsafe fn commit_s3_native_adamw(
             arg_ptr(&mut lmax_i32),
         ];
         drv.launch(pk.s3_ste_quantize_primary, (total_elems.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut q_params)?;
+        if tbl.wigner_tables.is_some() && sb.wigner.is_some() {
+            if let Some(ref mut wb) = sb.wigner {
+                let mut h_wd = num_heads as i32;
+                let mut sob_wd = if tbl.s3_sobolev { 1i32 } else { 0i32 };
+                let mut lr_wd = lr;
+                let mut it_wd = inv_tok;
+                let mut wd_wd = 1e-4f32;
+                let mut b1_wd = bc1_inv;
+                let mut b2_wd = bc2_inv;
+                let mut cl_wd = 2.0f32;
+                let tot_wd = num_heads * (WIGNER_D_W1_ELEMS + WIGNER_D_W2_ELEMS);
+                let mut wp = [
+                    wb.w1_shadow.as_param(),
+                    wb.w1_m.as_param(),
+                    wb.w1_v.as_param(),
+                    wb.grad_w1.as_param(),
+                    wb.w1_q12.as_param(),
+                    wb.w1_f32.as_param(),
+                    wb.w2_shadow.as_param(),
+                    wb.w2_m.as_param(),
+                    wb.w2_v.as_param(),
+                    wb.grad_w2.as_param(),
+                    wb.w2_q12.as_param(),
+                    wb.w2_f32.as_param(),
+                    arg_ptr(&mut h_wd),
+                    arg_ptr(&mut sob_wd),
+                    arg_ptr(&mut lr_wd),
+                    arg_ptr(&mut it_wd),
+                    arg_ptr(&mut wd_wd),
+                    arg_ptr(&mut b1_wd),
+                    arg_ptr(&mut b2_wd),
+                    arg_ptr(&mut cl_wd),
+                ];
+                drv.launch(
+                    pk.s3_wigner_adamw_sobolev,
+                    (tot_wd.div_ceil(256) as u32, 1, 1),
+                    (256, 1, 1),
+                    0,
+                    &mut wp,
+                )?;
+            }
+            launch_s3_wigner_contract_tables(drv, pk, tbl, sb, num_heads, None)?;
+        }
     } else {
         launch_upd(&mut sb.omega_head, &mut sb.omega_head_m, &mut sb.omega_head_v, &mut sb.grad_omega_head, num_heads, 0.0, 0.5)?;
         launch_upd(&mut sb.w_rotor_p13, &mut sb.w_rotor_p13_m, &mut sb.w_rotor_p13_v, &mut sb.grad_w_rotor_p13, num_heads * 3 * 16, 1e-3, 1.0)?;

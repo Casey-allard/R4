@@ -638,6 +638,10 @@ pub struct UorlV2Model {
     pub direct_readout: bool,
     /// Mechanism 11 / Tier-A Engram prime-modulus N-gram lookup sites (`V10_FLAG_ENGRAM`).
     pub engram: Option<crate::prime_router::EngramParams>,
+    /// Optional Pillar 3 Non-Abelian Wigner-D (`D¹+D²` on `2I`) per-head parameters (`V10_FLAG_WIGNER_D`).
+    pub wigner_d: Option<crate::wigner_d::WignerDParams>,
+    /// Optional Stage 3B `Cl(0,6)` 64-frame Upper-R4 orthogonal gauge selector (`V10_FLAG_STAGE3B_CL06`).
+    pub stage3b_cl06: Option<crate::stage3::Stage3BCl06FrameSelector>,
 }
 
 fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16) -> TernaryBitPlaneMatrix {
@@ -785,6 +789,8 @@ impl UorlV2Model {
             mtp: None,
             direct_readout: false,
             engram: None,
+            wigner_d: None,
+            stage3b_cl06: None,
         }
     }
 
@@ -1060,6 +1066,8 @@ impl UorlV2Model {
             mtp: None,
             direct_readout,
             engram: None,
+            wigner_d: None,
+            stage3b_cl06: None,
         })
     }
 
@@ -1575,16 +1583,48 @@ pub fn forward_block_step_exact<E: RoutedExperts>(
                 .map(|_| crate::s3_harmonics::S3PrimaryBlockState::new(nh, d_head))
                 .collect();
         }
-        crate::s3_harmonics::s3_primary_step_exact(
-            s3p,
-            b,
-            crate::s3_harmonics::S3PrimaryTables::global(),
-            &mut state.s3_primary_states[b],
-            &state.normed,
-            &state.q_proj,
-            &state.v_proj,
-            &mut state.carrier,
-        );
+        let s3_tbl = crate::s3_harmonics::S3PrimaryTables::global();
+        if let Some(ref wd) = model.wigner_d {
+            let wd_tbl = crate::wigner_d::WignerDTables::global();
+            let s3h_tbl = crate::s3_harmonics::S3HarmonicTable::global();
+            let cls_tbls: Vec<[i16; crate::s3_harmonics::NUM_2I_CLASSES]> = (0..nh)
+                .map(|hh| {
+                    let mut arr = [0i16; crate::s3_harmonics::NUM_2I_CLASSES];
+                    let off = hh * crate::s3_harmonics::NUM_2I_CLASSES;
+                    arr.copy_from_slice(&s3p.blocks[b].class_table_q10[off..off + crate::s3_harmonics::NUM_2I_CLASSES]);
+                    arr
+                })
+                .collect();
+            let grp_tbls = wd.contract_block_tables_q10(
+                b,
+                wd_tbl,
+                s3h_tbl,
+                &cls_tbls,
+                &crate::wigner_d::WignerDNullMode::None,
+            );
+            crate::s3_harmonics::s3_primary_step_exact_with_wigner(
+                s3p,
+                b,
+                s3_tbl,
+                Some((wd_tbl, &grp_tbls)),
+                &mut state.s3_primary_states[b],
+                &state.normed,
+                &state.q_proj,
+                &state.v_proj,
+                &mut state.carrier,
+            );
+        } else {
+            crate::s3_harmonics::s3_primary_step_exact(
+                s3p,
+                b,
+                s3_tbl,
+                &mut state.s3_primary_states[b],
+                &state.normed,
+                &state.q_proj,
+                &state.v_proj,
+                &mut state.carrier,
+            );
+        }
     }
 
     // 2c. 3-Plane INT4 Shared Expert + Routed Experts (H4 Top-2 or Stage 3C Product-Key 2I×2I)
@@ -1697,8 +1737,22 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 state.carrier[i] = q.clamp(-32767, 32767) as i32;
                 state.s3b_chunk_accum[i] = 0;
             }
+            let cl06_frame = if let Some(ref sel) = model.stage3b_cl06 {
+                let f = sel.select_cl06_frame_exact(&state.carrier[..d]);
+                let mut rot = vec![0i32; d];
+                crate::stage3::apply_cl06_vec_fwd_i32(&state.carrier[..d], f, &mut rot);
+                state.carrier[..d].copy_from_slice(&rot);
+                Some(f)
+            } else {
+                None
+            };
             for b in s3b.n_low..(s3b.n_low + s3b.n_up) {
                 last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
+            }
+            if let Some(f) = cl06_frame {
+                let mut unrot = vec![0i32; d];
+                crate::stage3::apply_cl06_vec_inv_i32(&state.carrier[..d], f, &mut unrot);
+                state.carrier[..d].copy_from_slice(&unrot);
             }
             state.s3b_prev_up[..d].copy_from_slice(&state.carrier[..d]);
             state.carrier[..d].copy_from_slice(&state.s3b_scratch[..d]);

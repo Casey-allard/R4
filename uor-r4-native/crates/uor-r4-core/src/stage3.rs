@@ -4,6 +4,8 @@
 
 use crate::isqrt_u64;
 use crate::model::beta_gate_q8_v11e;
+use crate::tilebank::UOR_ADDR_CL06_SYMS;
+use crate::v9::Cl06Group;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stage3AConfig {
@@ -411,6 +413,279 @@ pub fn stage3b_chunk_pool_bwd_cpu(
         }
     }
     out
+}
+
+// ============================================================================
+// Stage 3B Cl(0,6) 64-Frame Multi-Tier Upper-R4 Gauge Equivariance
+// ============================================================================
+
+/// Number of `Cl+(0,6)` gauge frames (reuses locked `Cl06Group` table from `v9.rs` / `tilebank.rs`).
+pub const STAGE3B_CL06_FRAMES: usize = UOR_ADDR_CL06_SYMS;
+
+/// Number of leading channels fed into the compact `64 × 16` `Cl(0,6)` frame router.
+pub const STAGE3B_CL06_DIM: usize = 16;
+
+/// Total serialized byte footprint of `Stage3BCl06FrameSelector` (`64 × 16 = 1,024 B`).
+pub const STAGE3B_CL06_BYTES: usize = STAGE3B_CL06_FRAMES * STAGE3B_CL06_DIM;
+
+/// Pure-integer forward `Cl+(0,6)` signed-permutation action applied independently to every
+/// 8-channel `E8` slice (`d % 8 == 0`). Zero multiplications, exact L2 norm preservation.
+///
+/// Matches `tilebank::apply_tile_cl06_forward` element-for-element on each 8-channel row:
+/// `out[off + c] = sign[sym][c] * x[off + perm[sym][c]]`.
+pub fn apply_cl06_vec_fwd_i32(x: &[i32], sym: u8, out: &mut [i32]) {
+    assert_eq!(x.len(), out.len(), "Cl(0,6) fwd len mismatch");
+    assert_eq!(x.len() % 8, 0, "Cl(0,6) fwd requires d % 8 == 0");
+    assert!(
+        (sym as usize) < STAGE3B_CL06_FRAMES,
+        "Cl(0,6) frame index {sym} >= {STAGE3B_CL06_FRAMES}"
+    );
+    let grp = Cl06Group::get();
+    let p = &grp.perm[sym as usize];
+    let s = &grp.sign[sym as usize];
+    let slices = x.len() / 8;
+    for sl in 0..slices {
+        let off = sl * 8;
+        for c in 0..8 {
+            let v = x[off + p[c] as usize];
+            out[off + c] = if s[c] >= 0 { v } else { -v };
+        }
+    }
+}
+
+/// Pure-integer inverse `Cl+(0,6)` signed-permutation action via `Cl06Group::get().inverse[sym]`.
+/// Exact roundtrip: `inv(fwd(x, f), f) == x` and `fwd(inv(x, f), f) == x` for all `f ∈ 0..64`.
+pub fn apply_cl06_vec_inv_i32(x: &[i32], sym: u8, out: &mut [i32]) {
+    assert!(
+        (sym as usize) < STAGE3B_CL06_FRAMES,
+        "Cl(0,6) frame index {sym} >= {STAGE3B_CL06_FRAMES}"
+    );
+    let inv_sym = Cl06Group::get().inverse[sym as usize];
+    apply_cl06_vec_fwd_i32(x, inv_sym, out);
+}
+
+/// Float-space forward `Cl+(0,6)` signed-permutation action for differentiable STE checks.
+pub fn apply_cl06_vec_fwd_f64(x: &[f64], sym: u8, out: &mut [f64]) {
+    assert_eq!(x.len(), out.len(), "Cl(0,6) fwd_f64 len mismatch");
+    assert_eq!(x.len() % 8, 0, "Cl(0,6) fwd_f64 requires d % 8 == 0");
+    assert!(
+        (sym as usize) < STAGE3B_CL06_FRAMES,
+        "Cl(0,6) frame index {sym} >= {STAGE3B_CL06_FRAMES}"
+    );
+    let grp = Cl06Group::get();
+    let p = &grp.perm[sym as usize];
+    let s = &grp.sign[sym as usize];
+    let slices = x.len() / 8;
+    for sl in 0..slices {
+        let off = sl * 8;
+        for c in 0..8 {
+            out[off + c] = (s[c] as f64) * x[off + p[c] as usize];
+        }
+    }
+}
+
+/// Equal-byte null control for `Stage3BCl06FrameSelector`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage3BCl06NullMode {
+    /// Active learned `64 × 16` router selecting `f ∈ 0..64`.
+    None,
+    /// Equal-byte null control: keeps identical `1,024 B` weights but always selects identity frame `0`.
+    FixedIdentity,
+}
+
+/// Output of the straight-through `Stage3BCl06FrameSelector` forward pass.
+#[derive(Clone, Debug)]
+pub struct Stage3BCl06Forward {
+    pub frame: u8,
+    pub logits: [f64; STAGE3B_CL06_FRAMES],
+    pub probs: [f64; STAGE3B_CL06_FRAMES],
+}
+
+/// Compact `64 × 16` (`1,024 B`) integer router selecting one of the `64` `Cl+(0,6)` gauge frames
+/// for each Upper-R4 chunk (`zero` extra Upper-R4 weight bytes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stage3BCl06FrameSelector {
+    /// Row-major `[64][16]` Q8 signed weights (`i8`).
+    pub w_frame_q8: [i8; STAGE3B_CL06_BYTES],
+}
+
+impl Stage3BCl06FrameSelector {
+    /// Function-preserving zero init: all logits tie at `0`, so frame `0` (identity) is selected.
+    #[inline]
+    pub const fn zeros() -> Self {
+        Self {
+            w_frame_q8: [0i8; STAGE3B_CL06_BYTES],
+        }
+    }
+
+    pub fn to_bytes(&self) -> [u8; STAGE3B_CL06_BYTES] {
+        let mut out = [0u8; STAGE3B_CL06_BYTES];
+        for i in 0..STAGE3B_CL06_BYTES {
+            out[i] = self.w_frame_q8[i] as u8;
+        }
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() != STAGE3B_CL06_BYTES {
+            return Err(format!(
+                "Stage3BCl06FrameSelector len {} != expected {STAGE3B_CL06_BYTES}",
+                bytes.len()
+            ));
+        }
+        let mut w_frame_q8 = [0i8; STAGE3B_CL06_BYTES];
+        for i in 0..STAGE3B_CL06_BYTES {
+            w_frame_q8[i] = bytes[i] as i8;
+        }
+        Ok(Self { w_frame_q8 })
+    }
+
+    /// Exact pure-integer argmax dot product over the first `16` channels of `x_chunk`.
+    /// Strict `>` tie-breaking guarantees `zeros()` always selects identity frame `0`.
+    pub fn select_cl06_frame_exact(&self, x_chunk: &[i32]) -> u8 {
+        assert!(
+            x_chunk.len() >= STAGE3B_CL06_DIM,
+            "x_chunk len {} < {STAGE3B_CL06_DIM}",
+            x_chunk.len()
+        );
+        let mut best_f = 0u8;
+        let mut best_dot = i64::MIN;
+        for f in 0..STAGE3B_CL06_FRAMES {
+            let base = f * STAGE3B_CL06_DIM;
+            let mut acc: i64 = 0;
+            for i in 0..STAGE3B_CL06_DIM {
+                acc += (self.w_frame_q8[base + i] as i64) * (x_chunk[i] as i64);
+            }
+            if acc > best_dot {
+                best_dot = acc;
+                best_f = f as u8;
+            }
+        }
+        best_f
+    }
+
+    /// Frame selection respecting the equal-byte `FixedIdentity` null control.
+    #[inline]
+    pub fn select_cl06_frame_with_null(
+        &self,
+        x_chunk: &[i32],
+        null_mode: Stage3BCl06NullMode,
+    ) -> u8 {
+        match null_mode {
+            Stage3BCl06NullMode::None => self.select_cl06_frame_exact(x_chunk),
+            Stage3BCl06NullMode::FixedIdentity => 0,
+        }
+    }
+
+    /// Straight-through forward pass: exact integer hard frame + smooth softmax probabilities
+    /// over `inv_temp * (W_q8 / 256) · (x_chunk / 256)`.
+    pub fn forward_ste(
+        &self,
+        x_chunk: &[i32],
+        inv_temp: f64,
+        null_mode: Stage3BCl06NullMode,
+    ) -> Stage3BCl06Forward {
+        assert!(
+            x_chunk.len() >= STAGE3B_CL06_DIM,
+            "x_chunk len {} < {STAGE3B_CL06_DIM}",
+            x_chunk.len()
+        );
+        let mut w_f64 = [0.0f64; STAGE3B_CL06_BYTES];
+        for i in 0..STAGE3B_CL06_BYTES {
+            w_f64[i] = (self.w_frame_q8[i] as f64) / 256.0;
+        }
+        let mut x_f64 = [0.0f64; STAGE3B_CL06_DIM];
+        for i in 0..STAGE3B_CL06_DIM {
+            x_f64[i] = (x_chunk[i] as f64) / 256.0;
+        }
+        let mut out = Self::forward_ste_f64(&w_f64, &x_f64, inv_temp, null_mode);
+        out.frame = self.select_cl06_frame_with_null(x_chunk, null_mode);
+        out
+    }
+
+    /// Differentiable `f64` straight-through softmax/argmax forward pass for training & FD checks.
+    pub fn forward_ste_f64(
+        w_f64: &[f64; STAGE3B_CL06_BYTES],
+        x_f64: &[f64; STAGE3B_CL06_DIM],
+        inv_temp: f64,
+        null_mode: Stage3BCl06NullMode,
+    ) -> Stage3BCl06Forward {
+        if null_mode == Stage3BCl06NullMode::FixedIdentity {
+            let mut probs = [0.0f64; STAGE3B_CL06_FRAMES];
+            probs[0] = 1.0;
+            return Stage3BCl06Forward {
+                frame: 0,
+                logits: [0.0f64; STAGE3B_CL06_FRAMES],
+                probs,
+            };
+        }
+        let mut logits = [0.0f64; STAGE3B_CL06_FRAMES];
+        let mut max_l = f64::NEG_INFINITY;
+        let mut best_f = 0u8;
+        let mut best_dot = f64::NEG_INFINITY;
+        for f in 0..STAGE3B_CL06_FRAMES {
+            let base = f * STAGE3B_CL06_DIM;
+            let mut dot = 0.0f64;
+            for i in 0..STAGE3B_CL06_DIM {
+                dot += w_f64[base + i] * x_f64[i];
+            }
+            if dot > best_dot {
+                best_dot = dot;
+                best_f = f as u8;
+            }
+            let l = inv_temp * dot;
+            logits[f] = l;
+            if l > max_l {
+                max_l = l;
+            }
+        }
+        let mut probs = [0.0f64; STAGE3B_CL06_FRAMES];
+        let mut sum_e = 0.0f64;
+        for f in 0..STAGE3B_CL06_FRAMES {
+            let e = (logits[f] - max_l).exp();
+            probs[f] = e;
+            sum_e += e;
+        }
+        let inv_s = 1.0 / sum_e.max(1e-30);
+        for p in &mut probs {
+            *p *= inv_s;
+        }
+        Stage3BCl06Forward {
+            frame: best_f,
+            logits,
+            probs,
+        }
+    }
+
+    /// Analytical backward through the straight-through softmax router probabilities.
+    /// Given `d_probs[f] = ∂L / ∂p_f` (e.g. `⟨d_y, T_f(x)⟩` in STE), returns `(d_w, d_x)`.
+    pub fn backward_ste_f64(
+        w_f64: &[f64; STAGE3B_CL06_BYTES],
+        x_f64: &[f64; STAGE3B_CL06_DIM],
+        probs: &[f64; STAGE3B_CL06_FRAMES],
+        d_probs: &[f64; STAGE3B_CL06_FRAMES],
+        inv_temp: f64,
+        null_mode: Stage3BCl06NullMode,
+    ) -> ([f64; STAGE3B_CL06_BYTES], [f64; STAGE3B_CL06_DIM]) {
+        let mut d_w = [0.0f64; STAGE3B_CL06_BYTES];
+        let mut d_x = [0.0f64; STAGE3B_CL06_DIM];
+        if null_mode == Stage3BCl06NullMode::FixedIdentity {
+            return (d_w, d_x);
+        }
+        let mut dot_pd = 0.0f64;
+        for f in 0..STAGE3B_CL06_FRAMES {
+            dot_pd += probs[f] * d_probs[f];
+        }
+        for f in 0..STAGE3B_CL06_FRAMES {
+            let d_logit = inv_temp * probs[f] * (d_probs[f] - dot_pd);
+            let base = f * STAGE3B_CL06_DIM;
+            for i in 0..STAGE3B_CL06_DIM {
+                d_w[base + i] = d_logit * x_f64[i];
+                d_x[i] += d_logit * w_f64[base + i];
+            }
+        }
+        (d_w, d_x)
+    }
 }
 
 #[cfg(test)]
@@ -869,5 +1144,205 @@ mod tests {
                 "streaming vs batched carrier mismatch at t={t}"
             );
         }
+    }
+
+    #[test]
+    fn test_cl06_vec_norm_preservation_and_roundtrip() {
+        let grp = Cl06Group::get();
+        let d = 64usize;
+        let x: Vec<i32> = (0..d)
+            .map(|i| ((i as i32 * 173 + 29) % 4096) - 2048)
+            .collect();
+        let norm_x: i64 = x.iter().map(|&v| (v as i64) * (v as i64)).sum();
+        assert!(norm_x > 0);
+
+        let mut fwd = vec![0i32; d];
+        let mut back = vec![0i32; d];
+        let mut inv_first = vec![0i32; d];
+        let mut back2 = vec![0i32; d];
+
+        for f in 0..STAGE3B_CL06_FRAMES {
+            // 1. Exact norm preservation for all 64 frames.
+            apply_cl06_vec_fwd_i32(&x, f as u8, &mut fwd);
+            let norm_fwd: i64 = fwd.iter().map(|&v| (v as i64) * (v as i64)).sum();
+            assert_eq!(norm_fwd, norm_x, "Cl(0,6) norm not preserved at frame {f}");
+
+            // 2. Exact roundtrip inv(fwd(x, f), f) == x and fwd(inv(x, f), f) == x.
+            apply_cl06_vec_inv_i32(&fwd, f as u8, &mut back);
+            assert_eq!(back, x, "Cl(0,6) inv(fwd(x, {f}), {f}) != x");
+
+            apply_cl06_vec_inv_i32(&x, f as u8, &mut inv_first);
+            apply_cl06_vec_fwd_i32(&inv_first, f as u8, &mut back2);
+            assert_eq!(back2, x, "Cl(0,6) fwd(inv(x, {f}), {f}) != x");
+
+            // Check actual group inverse & order laws against Cl06Group::get().
+            let inv_f = grp.inverse[f] as usize;
+            assert_eq!(grp.compose[f][inv_f], 0, "compose[{f}][inv] != 0");
+            assert_eq!(grp.compose[inv_f][f], 0, "compose[inv][{f}] != 0");
+
+            let g2 = grp.compose[f][f] as usize;
+            let g3 = grp.compose[g2][f] as usize;
+            let g4 = grp.compose[g3][f] as usize;
+            assert_eq!(g4, 0, "Cl+(0,6) element {f} has order not dividing 4");
+            assert_eq!(
+                g3, inv_f,
+                "Cl+(0,6) element {f}: g^3 ({g3}) != inverse[{f}] ({inv_f})"
+            );
+        }
+
+        // Verify composition compatibility: fwd(fwd(x, a), b) == fwd(x, compose[a][b]).
+        let mut tmp = vec![0i32; d];
+        let mut lhs = vec![0i32; d];
+        let mut rhs = vec![0i32; d];
+        for a in (0..STAGE3B_CL06_FRAMES).step_by(7) {
+            for b in (0..STAGE3B_CL06_FRAMES).step_by(5) {
+                apply_cl06_vec_fwd_i32(&x, a as u8, &mut tmp);
+                apply_cl06_vec_fwd_i32(&tmp, b as u8, &mut lhs);
+                apply_cl06_vec_fwd_i32(&x, grp.compose[a][b], &mut rhs);
+                assert_eq!(lhs, rhs, "composition mismatch for ({a}, {b})");
+            }
+        }
+    }
+
+    #[test]
+    fn test_cl06_identity_and_zero_init_preservation() {
+        let d = 32usize;
+        let x: Vec<i32> = (0..d).map(|i| (i as i32) * 37 - 512).collect();
+        let mut out = vec![0i32; d];
+
+        // Frame 0 is exact identity.
+        apply_cl06_vec_fwd_i32(&x, 0, &mut out);
+        assert_eq!(out, x);
+        apply_cl06_vec_inv_i32(&x, 0, &mut out);
+        assert_eq!(out, x);
+
+        // Function-preserving zero init always selects identity frame 0.
+        let sel_zero = Stage3BCl06FrameSelector::zeros();
+        assert_eq!(sel_zero.select_cl06_frame_exact(&x), 0);
+        let fwd_zero = sel_zero.forward_ste(&x, 1.0, Stage3BCl06NullMode::None);
+        assert_eq!(fwd_zero.frame, 0);
+        for &p in &fwd_zero.probs {
+            assert!((p - 1.0 / (STAGE3B_CL06_FRAMES as f64)).abs() < 1e-12);
+        }
+
+        // Non-zero selector roundtrips 1,024 B and FixedIdentity null locks frame 0.
+        let mut sel = Stage3BCl06FrameSelector::zeros();
+        for f in 0..STAGE3B_CL06_FRAMES {
+            for i in 0..STAGE3B_CL06_DIM {
+                sel.w_frame_q8[f * STAGE3B_CL06_DIM + i] =
+                    (((f * 29 + i * 17) as i16 % 199) - 99) as i8;
+            }
+        }
+        // Align frame 19 with x[0..16] sign so argmax unambiguously selects a non-identity frame.
+        for i in 0..STAGE3B_CL06_DIM {
+            sel.w_frame_q8[19 * STAGE3B_CL06_DIM + i] = if x[i] >= 0 { 100 } else { -100 };
+        }
+        let bytes = sel.to_bytes();
+        assert_eq!(bytes.len(), 1_024);
+        let back = Stage3BCl06FrameSelector::from_bytes(&bytes).unwrap();
+        assert_eq!(back, sel);
+        assert!(Stage3BCl06FrameSelector::from_bytes(&bytes[..1_023]).is_err());
+
+        let chosen = sel.select_cl06_frame_exact(&x);
+        assert_eq!(chosen, 19, "non-zero test selector should pick aligned non-identity frame 19");
+        assert_eq!(
+            sel.select_cl06_frame_with_null(&x, Stage3BCl06NullMode::FixedIdentity),
+            0
+        );
+    }
+
+    #[test]
+    fn test_cl06_frame_selector_ste_fd_gradcheck() {
+        let mut w_f64 = [0.0f64; STAGE3B_CL06_BYTES];
+        for f in 0..STAGE3B_CL06_FRAMES {
+            for i in 0..STAGE3B_CL06_DIM {
+                w_f64[f * STAGE3B_CL06_DIM + i] =
+                    (((f * 13 + i * 7) as f64) * 0.23).sin() * 0.4;
+            }
+        }
+        let mut x_f64 = [0.0f64; STAGE3B_CL06_DIM];
+        for i in 0..STAGE3B_CL06_DIM {
+            x_f64[i] = ((i as f64) * 0.37 + 0.1).cos() * 0.8;
+        }
+        // Construct d_probs via actual Cl(0,6) frame outputs: L = sum_f p_f * <d_y, T_f(x)>.
+        let d_y: [f64; STAGE3B_CL06_DIM] =
+            core::array::from_fn(|i| ((i as f64) * 0.29).sin() * 0.7);
+        let mut d_probs = [0.0f64; STAGE3B_CL06_FRAMES];
+        let mut tf_out = [0.0f64; STAGE3B_CL06_DIM];
+        for f in 0..STAGE3B_CL06_FRAMES {
+            apply_cl06_vec_fwd_f64(&x_f64, f as u8, &mut tf_out);
+            d_probs[f] = (0..STAGE3B_CL06_DIM).map(|i| d_y[i] * tf_out[i]).sum();
+        }
+
+        let inv_temp = 1.7f64;
+        let fwd = Stage3BCl06FrameSelector::forward_ste_f64(
+            &w_f64,
+            &x_f64,
+            inv_temp,
+            Stage3BCl06NullMode::None,
+        );
+        let (dw, dx) = Stage3BCl06FrameSelector::backward_ste_f64(
+            &w_f64,
+            &x_f64,
+            &fwd.probs,
+            &d_probs,
+            inv_temp,
+            Stage3BCl06NullMode::None,
+        );
+
+        let loss = |w: &[f64; STAGE3B_CL06_BYTES], x: &[f64; STAGE3B_CL06_DIM]| -> f64 {
+            let fo = Stage3BCl06FrameSelector::forward_ste_f64(
+                w,
+                x,
+                inv_temp,
+                Stage3BCl06NullMode::None,
+            );
+            (0..STAGE3B_CL06_FRAMES).map(|f| fo.probs[f] * d_probs[f]).sum()
+        };
+
+        let eps = 1e-6f64;
+        let mut num_w = 0.0f64;
+        let mut den_w = 0.0f64;
+        for idx in 0..STAGE3B_CL06_BYTES {
+            let orig = w_f64[idx];
+            w_f64[idx] = orig + eps;
+            let lp = loss(&w_f64, &x_f64);
+            w_f64[idx] = orig - eps;
+            let lm = loss(&w_f64, &x_f64);
+            w_f64[idx] = orig;
+            let fd = (lp - lm) / (2.0 * eps);
+            num_w += (fd - dw[idx]).powi(2);
+            den_w += fd.powi(2);
+        }
+        let rel_w = (num_w / den_w.max(1e-30)).sqrt();
+        assert!(rel_w < 1e-5, "d_w rel_l2 {rel_w:e} >= 1e-5");
+
+        let mut num_x = 0.0f64;
+        let mut den_x = 0.0f64;
+        for i in 0..STAGE3B_CL06_DIM {
+            let orig = x_f64[i];
+            x_f64[i] = orig + eps;
+            let lp = loss(&w_f64, &x_f64);
+            x_f64[i] = orig - eps;
+            let lm = loss(&w_f64, &x_f64);
+            x_f64[i] = orig;
+            let fd = (lp - lm) / (2.0 * eps);
+            num_x += (fd - dx[i]).powi(2);
+            den_x += fd.powi(2);
+        }
+        let rel_x = (num_x / den_x.max(1e-30)).sqrt();
+        assert!(rel_x < 1e-5, "d_x rel_l2 {rel_x:e} >= 1e-5");
+
+        // Equal-byte FixedIdentity null mode yields strictly zero gradients.
+        let (dw_null, dx_null) = Stage3BCl06FrameSelector::backward_ste_f64(
+            &w_f64,
+            &x_f64,
+            &fwd.probs,
+            &d_probs,
+            inv_temp,
+            Stage3BCl06NullMode::FixedIdentity,
+        );
+        assert!(dw_null.iter().all(|&v| v == 0.0));
+        assert!(dx_null.iter().all(|&v| v == 0.0));
     }
 }

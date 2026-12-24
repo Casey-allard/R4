@@ -6289,6 +6289,345 @@ extern "C" __global__ __launch_bounds__(256, 2) void stage3b_chunk_pool_bwd_kern
     }
 }
 
+// ============================================================================
+// STAGE 3B Cl(0,6) 64-FRAME UPPER-R4 GAUGE EQUIVARIANCE KERNELS
+// ============================================================================
+
+/// Selects Cl+(0,6) gauge frame f in 0..63 via exact integer argmax (or forced 0 for FixedIdentity null),
+/// saves pre-rotation pooled chunk + STE softmax probabilities, and applies forward Cl+(0,6) to up_car.
+/// Grid: (B * T_up, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void stage3b_cl06_select_apply_fwd_kernel(
+    int32_t* __restrict__ up_car,            // [B * T_up, d_model] (in/out)
+    int32_t* __restrict__ up_pre_cl06,       // [B * T_up, d_model] (out: saved pre-rotation)
+    const int8_t* __restrict__ w_frame_q8,   // [64, 16]
+    const uint8_t* __restrict__ cl06_perm,   // [64, 8]
+    const int8_t* __restrict__ cl06_sign,    // [64, 8]
+    uint8_t* __restrict__ frames_out,        // [B * T_up]
+    float* __restrict__ probs_out,           // [B * T_up, 64]
+    float inv_temp,
+    int32_t null_mode,                       // 0 = None, 1 = FixedIdentity
+    int32_t total_chunks,                    // B * T_up
+    int32_t d_model
+) {
+    __shared__ int64_t s_dots[64];
+    __shared__ float s_logits[64];
+    __shared__ uint8_t s_best_f;
+    __shared__ uint8_t s_perm[8];
+    __shared__ int8_t s_sign[8];
+
+    const int blk = static_cast<int>(blockIdx.x);
+    if (blk >= total_chunks) return;
+    const int tid = static_cast<int>(threadIdx.x);
+    int32_t* x_io = up_car + static_cast<size_t>(blk) * d_model;
+    int32_t* x_pre = up_pre_cl06 + static_cast<size_t>(blk) * d_model;
+
+    for (int i = tid; i < d_model; i += blockDim.x) {
+        x_pre[i] = x_io[i];
+    }
+    __syncthreads();
+
+    if (null_mode != 0) {
+        if (tid < 64) probs_out[static_cast<size_t>(blk) * 64 + tid] = (tid == 0) ? 1.0f : 0.0f;
+        if (tid == 0) {
+            frames_out[blk] = 0;
+            s_best_f = 0;
+        }
+    } else {
+        if (tid < 64) {
+            const int8_t* w_row = w_frame_q8 + tid * 16;
+            int64_t acc = 0;
+            float dot_f = 0.0f;
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) {
+                const int64_t xv = static_cast<int64_t>(x_pre[i]);
+                const int64_t wv = static_cast<int64_t>(w_row[i]);
+                acc += wv * xv;
+                dot_f += (static_cast<float>(wv) * (1.0f / 256.0f))
+                       * (static_cast<float>(xv) * (1.0f / 256.0f));
+            }
+            s_dots[tid] = acc;
+            s_logits[tid] = inv_temp * dot_f;
+        }
+        __syncthreads();
+
+        if (tid == 0) {
+            int64_t best_dot = s_dots[0];
+            uint8_t best_f = 0;
+            float max_l = s_logits[0];
+            for (int f = 1; f < 64; ++f) {
+                if (s_dots[f] > best_dot) {
+                    best_dot = s_dots[f];
+                    best_f = static_cast<uint8_t>(f);
+                }
+                if (s_logits[f] > max_l) max_l = s_logits[f];
+            }
+            float sum_e = 0.0f;
+            for (int f = 0; f < 64; ++f) {
+                const float e = expf(s_logits[f] - max_l);
+                s_logits[f] = e;
+                sum_e += e;
+            }
+            const float inv_s = 1.0f / fmaxf(sum_e, 1e-30f);
+            for (int f = 0; f < 64; ++f) {
+                probs_out[static_cast<size_t>(blk) * 64 + f] = s_logits[f] * inv_s;
+            }
+            frames_out[blk] = best_f;
+            s_best_f = best_f;
+        }
+    }
+    __syncthreads();
+
+    if (tid < 8) {
+        const int f = static_cast<int>(s_best_f);
+        s_perm[tid] = cl06_perm[f * 8 + tid];
+        s_sign[tid] = cl06_sign[f * 8 + tid];
+    }
+    __syncthreads();
+
+    for (int i = tid; i < d_model; i += blockDim.x) {
+        const int sl = i & ~7;
+        const int c = i & 7;
+        const int32_t v = x_pre[sl + s_perm[c]];
+        x_io[i] = (s_sign[c] >= 0) ? v : -v;
+    }
+}
+
+/// Applies inverse Cl+(0,6) frame action in-place to Upper-R4 output `up_car` using saved `frames[blk]`.
+/// Exact roundtrip matching `stage3.rs::apply_cl06_vec_inv_i32`.
+/// Grid: (B * T_up, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void stage3b_cl06_apply_inv_kernel(
+    int32_t* __restrict__ up_car,            // [B * T_up, d_model] (in/out)
+    const uint8_t* __restrict__ frames,      // [B * T_up]
+    const uint8_t* __restrict__ cl06_perm,   // [64, 8]
+    const int8_t* __restrict__ cl06_sign,    // [64, 8]
+    const uint8_t* __restrict__ cl06_inv,    // [64]
+    int32_t total_chunks,
+    int32_t d_model
+) {
+    __shared__ uint8_t s_perm[8];
+    __shared__ int8_t s_sign[8];
+
+    const int blk = static_cast<int>(blockIdx.x);
+    if (blk >= total_chunks) return;
+    const int tid = static_cast<int>(threadIdx.x);
+
+    if (tid < 8) {
+        const int inv_f = static_cast<int>(cl06_inv[frames[blk]]);
+        s_perm[tid] = cl06_perm[inv_f * 8 + tid];
+        s_sign[tid] = cl06_sign[inv_f * 8 + tid];
+    }
+    __syncthreads();
+
+    int32_t* x_io = up_car + static_cast<size_t>(blk) * d_model;
+    const int num_slices = d_model >> 3;
+    for (int sl = tid; sl < num_slices; sl += blockDim.x) {
+        const int off = sl << 3;
+        int32_t tmp[8];
+        #pragma unroll
+        for (int c = 0; c < 8; ++c) tmp[c] = x_io[off + c];
+        #pragma unroll
+        for (int c = 0; c < 8; ++c) {
+            const int32_t v = tmp[s_perm[c]];
+            x_io[off + c] = (s_sign[c] >= 0) ? v : -v;
+        }
+    }
+}
+
+/// Applies forward Cl+(0,6) frame action in-place to float gradient `up_dc`.
+/// Since `(T_f^{-1})^T = T_f`, this is the exact adjoint of `stage3b_cl06_apply_inv_kernel`.
+/// Grid: (B * T_up, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void stage3b_cl06_apply_fwd_grad_kernel(
+    float* __restrict__ up_dc,               // [B * T_up, d_model] (in/out)
+    const uint8_t* __restrict__ frames,      // [B * T_up]
+    const uint8_t* __restrict__ cl06_perm,   // [64, 8]
+    const int8_t* __restrict__ cl06_sign,    // [64, 8]
+    int32_t total_chunks,
+    int32_t d_model
+) {
+    __shared__ uint8_t s_perm[8];
+    __shared__ int8_t s_sign[8];
+
+    const int blk = static_cast<int>(blockIdx.x);
+    if (blk >= total_chunks) return;
+    const int tid = static_cast<int>(threadIdx.x);
+
+    if (tid < 8) {
+        const int f = static_cast<int>(frames[blk]);
+        s_perm[tid] = cl06_perm[f * 8 + tid];
+        s_sign[tid] = cl06_sign[f * 8 + tid];
+    }
+    __syncthreads();
+
+    float* g_io = up_dc + static_cast<size_t>(blk) * d_model;
+    const int num_slices = d_model >> 3;
+    for (int sl = tid; sl < num_slices; sl += blockDim.x) {
+        const int off = sl << 3;
+        float tmp[8];
+        #pragma unroll
+        for (int c = 0; c < 8; ++c) tmp[c] = g_io[off + c];
+        #pragma unroll
+        for (int c = 0; c < 8; ++c) {
+            const float v = tmp[s_perm[c]];
+            g_io[off + c] = (s_sign[c] >= 0) ? v : -v;
+        }
+    }
+}
+
+/// Backward through `stage3b_cl06_select_apply_fwd_kernel`:
+/// - Computes STE softmax gradient on frame logits `grad_w_frame[64, 16]` (when null_mode == 0)
+/// - Transforms `up_dc` by `T_f^{-1}` (exact adjoint of `T_f`) and adds router gradient on channels 0..15.
+/// Grid: (B * T_up, 1, 1), Block: (128, 1, 1).
+extern "C" __global__ __launch_bounds__(128, 2) void stage3b_cl06_bwd_kernel(
+    float* __restrict__ up_dc,               // [B * T_up, d_model] (in/out)
+    const int32_t* __restrict__ up_pre_cl06, // [B * T_up, d_model]
+    const int8_t* __restrict__ w_frame_q8,   // [64, 16]
+    const uint8_t* __restrict__ cl06_perm,   // [64, 8]
+    const int8_t* __restrict__ cl06_sign,    // [64, 8]
+    const uint8_t* __restrict__ cl06_inv,    // [64]
+    const uint8_t* __restrict__ frames,      // [B * T_up]
+    const float* __restrict__ probs,         // [B * T_up, 64]
+    float* __restrict__ grad_w_frame,        // [64, 16] (in/out, atomicAdd)
+    float inv_temp,
+    int32_t null_mode,
+    int32_t total_chunks,
+    int32_t d_model
+) {
+    __shared__ float s_dp[64];
+    __shared__ float s_p[64];
+    __shared__ float s_dlogit[64];
+    __shared__ uint8_t s_inv_perm[8];
+    __shared__ int8_t s_inv_sign[8];
+
+    const int blk = static_cast<int>(blockIdx.x);
+    if (blk >= total_chunks) return;
+    const int tid = static_cast<int>(threadIdx.x);
+
+    float* g_io = up_dc + static_cast<size_t>(blk) * d_model;
+    const int32_t* x_pre = up_pre_cl06 + static_cast<size_t>(blk) * d_model;
+    const int f_sel = static_cast<int>(frames[blk]);
+
+    if (tid < 8) {
+        const int inv_f = static_cast<int>(cl06_inv[f_sel]);
+        s_inv_perm[tid] = cl06_perm[inv_f * 8 + tid];
+        s_inv_sign[tid] = cl06_sign[inv_f * 8 + tid];
+    }
+
+    if (null_mode == 0) {
+        if (tid < 64) {
+            const float p_f = probs[static_cast<size_t>(blk) * 64 + tid];
+            s_p[tid] = p_f;
+            uint8_t p8[8];
+            int8_t s8[8];
+            #pragma unroll
+            for (int c = 0; c < 8; ++c) {
+                p8[c] = cl06_perm[tid * 8 + c];
+                s8[c] = cl06_sign[tid * 8 + c];
+            }
+            float acc = 0.0f;
+            const int num_slices = d_model >> 3;
+            for (int sl = 0; sl < num_slices; ++sl) {
+                const int off = sl << 3;
+                #pragma unroll
+                for (int c = 0; c < 8; ++c) {
+                    const float xv = static_cast<float>(x_pre[off + p8[c]]) * (1.0f / 256.0f);
+                    const float x_rot = (s8[c] >= 0) ? xv : -xv;
+                    acc += g_io[off + c] * x_rot;
+                }
+            }
+            s_dp[tid] = acc;
+        }
+        __syncthreads();
+
+        if (tid == 0) {
+            float dot_pd = 0.0f;
+            for (int f = 0; f < 64; ++f) dot_pd += s_p[f] * s_dp[f];
+            for (int f = 0; f < 64; ++f) {
+                s_dlogit[f] = inv_temp * s_p[f] * (s_dp[f] - dot_pd);
+            }
+        }
+        __syncthreads();
+
+        if (tid < 64) {
+            const float dl = s_dlogit[tid];
+            if (dl != 0.0f) {
+                float* gw_row = grad_w_frame + tid * 16;
+                #pragma unroll
+                for (int i = 0; i < 16; ++i) {
+                    const float xf = static_cast<float>(x_pre[i]) * (1.0f / 256.0f);
+                    atomicAdd(&gw_row[i], dl * xf);
+                }
+            }
+        }
+    } else {
+        __syncthreads();
+    }
+
+    // Apply T_f^{-1}(d_y) in-place (for null_mode != 0, f_sel == 0 so identity).
+    const int num_slices = d_model >> 3;
+    for (int sl = tid; sl < num_slices; sl += blockDim.x) {
+        const int off = sl << 3;
+        float tmp[8];
+        #pragma unroll
+        for (int c = 0; c < 8; ++c) tmp[c] = g_io[off + c];
+        #pragma unroll
+        for (int c = 0; c < 8; ++c) {
+            const float v = tmp[s_inv_perm[c]];
+            g_io[off + c] = (s_inv_sign[c] >= 0) ? v : -v;
+        }
+    }
+    if (null_mode == 0) {
+        __syncthreads();
+        if (tid < 16) {
+            float dx_r = 0.0f;
+            for (int f = 0; f < 64; ++f) {
+                dx_r += s_dlogit[f] * (static_cast<float>(w_frame_q8[f * 16 + tid]) * (1.0f / 256.0f));
+            }
+            g_io[tid] += dx_r;
+        }
+    }
+}
+
+/// AdamW + Q8 STE quantizer for Stage 3B Cl(0,6) frame selector (`w_frame_q8[1024]`).
+/// When `null_mode != 0` (`FixedIdentity`), keeps weights strictly zero.
+/// Grid: (4, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 4) void stage3b_cl06_adamw_ste_kernel(
+    float* __restrict__ w_shadow,     // [1024]
+    float* __restrict__ w_m,          // [1024]
+    float* __restrict__ w_v,          // [1024]
+    const float* __restrict__ grad,   // [1024]
+    int8_t* __restrict__ w_q8,        // [1024]
+    int32_t null_mode,
+    float lr,
+    float inv_tok,
+    float wd,
+    float bc1_inv,
+    float bc2_inv
+) {
+    const int idx = static_cast<int>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= 1024) return;
+    if (null_mode != 0) {
+        w_shadow[idx] = 0.0f;
+        w_m[idx] = 0.0f;
+        w_v[idx] = 0.0f;
+        w_q8[idx] = 0;
+        return;
+    }
+    const float g = grad[idx] * inv_tok;
+    const float m_new = 0.9f * w_m[idx] + 0.1f * g;
+    const float v_new = 0.999f * w_v[idx] + 0.001f * g * g;
+    w_m[idx] = m_new;
+    w_v[idx] = v_new;
+    const float m_hat = m_new * bc1_inv;
+    const float v_hat = v_new * bc2_inv;
+    const float upd = (m_hat / (sqrtf(v_hat) + 1e-8f)) + wd * w_shadow[idx];
+    const float sh = fminf(fmaxf(w_shadow[idx] - lr * upd, -0.496f), 0.496f);
+    w_shadow[idx] = sh;
+    long long q = llroundf(sh * 256.0f);
+    if (q < -127LL) q = -127LL;
+    if (q > 127LL) q = 127LL;
+    w_q8[idx] = static_cast<int8_t>(q);
+}
+
 /// Phase 2 / P2-C: Chunk transition matrix `M_c[16][16]` for 2-pass exact V11-F backward scan.
 /// Grid: (B * C, num_heads, 1), Block: (16, 16, 1).
 extern "C" __global__ __launch_bounds__(256, 2) void hopf_qkn_m10_chunk_bwd_mat_kernel(

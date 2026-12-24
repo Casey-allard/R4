@@ -1,0 +1,8 @@
+=== UORL-H GATE 1 EVAL label=2b3_null bytes=56270848 ===
+[PROMPT] "The quick brown fox" -> ":\n    \"\"\"\n    \"\"\"\n    \"\"\"\n    \"\"\"\n    return a list of the `n` is to the `n` function should be a list of the `n` class.\n\n    \"\"\"\n    \"\"\"\n" | tok=48 bi_uniq=0.489 rep=24 tps=1793.7
+[PROMPT] "What is the capital of France?" -> "\n    \"\"\"\n    \"\"\"\n    \"\"\"\n    \"\"\"\n    \"\"\"\n    \"\"\"\n    \"\"\"\n    \"\"\"\n    \"\"\"\n    return a list of the `n` is to the `n` class.\n    \"\"\"" | tok=48 bi_uniq=0.362 rep=30 tps=1977.1
+[PROMPT] "In mathematics, a prime number is" -> " to the `n` and the `n` and `n` and `n` that the `n` and `n` that the `n` and `n` and `n` and `n` that the `n" | tok=48 bi_uniq=0.191 rep=38 tps=2062.7
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "    \"\"\"\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n" | tok=48 bi_uniq=0.149 rep=40 tps=2042.7
+[PROMPT] "function sumEven(arr) {\n" -> "    }\n    }\n    }\n    }\n    return a\n    }\n    if the `n` is to the `n` function should be a list of the `n` function should be a list of th" | tok=48 bi_uniq=0.447 rep=26 tps=2002.6
+[PROSE-SUMMARY] label=2b3_null collapsed=5/5 avg_bi_uniq=0.328
+[PASS1] label=2b3_null pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}

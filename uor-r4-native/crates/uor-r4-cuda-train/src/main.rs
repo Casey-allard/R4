@@ -591,6 +591,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stage3a_random: bool = false;
     let mut stage3b_layout: Option<(usize, usize, usize)> = None;
     let mut stage3b_stride: usize = 4;
+    let mut stage3b_cl06 = false;
+    let mut stage3b_cl06_null: i32 = 0;
     let mut verify_p13_native = false;
     let mut verify_stage2b_ham = false;
     let mut verify_stage3c = false;
@@ -622,6 +624,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut s3_grad_route = p13_native::S3GradRoute::All;
     let mut s3_grow_steps: [usize; 3] = [0, 0, 0];
     let mut s3_sobolev = false;
+    let mut wigner_d = false;
+    let mut wigner_d_null = p13_native::WignerDNullArg::None;
     let mut hopf_fibre_mode: i32 = 0;
     let mut uor_addr_tiles: usize = 1024;
     let mut uor_addr4_cb_lr_mult: f32 = 24.0;
@@ -950,6 +954,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if stage3b_layout.is_none() {
                     stage3b_layout = Some((4, 4, 4));
                 }
+                i += 2;
+            }
+            "--stage3b-cl06" => {
+                stage3b_cl06 = true;
+                i += 1;
+            }
+            "--stage3b-cl06-null" if i + 1 < args.len() => {
+                stage3b_cl06_null = match args[i + 1].as_str() {
+                    "none" => 0,
+                    "fixed" => 1,
+                    other => panic!("--stage3b-cl06-null takes none or fixed (got {other})"),
+                };
+                stage3b_cl06 = true;
+                i += 2;
+            }
+            "--wigner-d" => {
+                wigner_d = true;
+                i += 1;
+            }
+            "--wigner-d-null" if i + 1 < args.len() => {
+                wigner_d_null = match args[i + 1].as_str() {
+                    "none" => p13_native::WignerDNullArg::None,
+                    "perm" => p13_native::WignerDNullArg::Perm,
+                    other => panic!("--wigner-d-null takes none or perm (got {other})"),
+                };
+                wigner_d = true;
                 i += 2;
             }
             "--verify-p13-native" => {
@@ -1427,10 +1457,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         s3_primary = loaded.base.s3_primary.is_some();
         s3_harmonics_native = s3_primary;
         s3_bandlimit = loaded.base.s3_primary.as_ref().map_or(8, |p| p.l_max as usize);
+        wigner_d = loaded.base.wigner_d.is_some();
         moe_2i2i = loaded.base.moe_2i2i.is_some();
         if let Some(ref sb) = loaded.base.stage3b {
             stage3b_layout = Some((sb.n_low, sb.n_up, sb.n_post));
             stage3b_stride = sb.stride;
+            stage3b_cl06 = loaded.base.stage3b_cl06.is_some();
         }
         if build_csr_topk.is_none() {
             build_csr_topk = loaded.base.csr_readout.as_ref().map(|c| c.top_k_cells as usize);
@@ -1642,6 +1674,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             stage3a_random,
             stage3b_layout,
             stage3b_stride,
+            stage3b_cl06,
+            stage3b_cl06_null,
             tc_trunk,
             s3_harmonics_native,
             s3_primary,
@@ -1653,6 +1687,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 sobolev: s3_sobolev,
             },
             s3_sobolev,
+            wigner_d,
+            wigner_d_null,
             hopf_fibre_mode,
             uor_addr_tiles,
             uor_addr4_cb_lr_mult,
