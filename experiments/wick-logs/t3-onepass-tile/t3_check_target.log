@@ -1,0 +1,29 @@
+=== t3:: spills ===
+ALL 0/0/0
+=== CHECK-TARGET ===
+=== T3 CHECK-TARGET ORACLE (verifying H_z^-1 & P_ro^+ sign/scale) ===
+[T3] Building exact Readout Gauss-Newton operator (H_z^-1, P_ro^+, Omega)...
+  [SELF-CHECK] host Cholesky (512x512 H_z^-1): rel_res=2.670e-15 mu_z=2.6077e-05
+  [SELF-CHECK] GPU batched chol32: rel_res=1.458e-07
+
+  [tg1_canonical_4k] base kl_ce=3.2884 ce=3.9655 (nv=4064)
+    eta=0.00 -> kl_ce=2.2464 ce=2.8392 (d_klce=-1.0420)
+    eta=0.01 -> kl_ce=1.6901 ce=2.1995 (d_klce=-1.5983)
+    eta=0.02 -> kl_ce=1.2881 ce=1.6361 (d_klce=-2.0003)
+    eta=0.03 -> kl_ce=1.3293 ce=1.5264 (d_klce=-1.9591)
+    eta=0.05 -> kl_ce=1.7198 ce=1.6543 (d_klce=-1.5686)
+    eta=0.08 -> kl_ce=2.3330 ce=1.9678 (d_klce=-0.9555)
+    eta=0.10 -> kl_ce=2.6630 ce=2.1492 (d_klce=-0.6254)
+  [tg1_canonical_4k] BEST eta=0.02 kl_ce=1.2881 (delta=-2.0003) ce=1.6361
+
+  [raw_emb_2p_only] base kl_ce=9.0161 ce=9.6615 (nv=4064)
+    eta=0.00 -> kl_ce=6.4900 ce=7.0436 (d_klce=-2.5261)
+    eta=0.01 -> kl_ce=4.5236 ce=4.9868 (d_klce=-4.4925)
+    eta=0.02 -> kl_ce=2.5285 ce=2.8203 (d_klce=-6.4876)
+    eta=0.03 -> kl_ce=1.9609 ce=2.0994 (d_klce=-7.0553)
+    eta=0.05 -> kl_ce=2.0961 ce=1.9890 (d_klce=-6.9200)
+    eta=0.08 -> kl_ce=2.6374 ce=2.2841 (d_klce=-6.3787)
+    eta=0.10 -> kl_ce=2.9307 ce=2.4679 (d_klce=-6.0854)
+  [raw_emb_2p_only] BEST eta=0.03 kl_ce=1.9609 (delta=-7.0553) ce=2.0994
+
+=== T3_TARGET_ORACLE_PASS ===

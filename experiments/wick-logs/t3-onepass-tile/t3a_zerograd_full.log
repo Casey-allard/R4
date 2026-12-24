@@ -1,0 +1,116 @@
+=== T3-A: PURE ZERO-GRADIENT FULL-MODEL ONE-PASS TILING (INT4, rounds=2) ===
+[T3] Building exact Readout Gauss-Newton operator (H_z^-1, P_ro^+, Omega)...
+  [SELF-CHECK] host Cholesky (512x512 H_z^-1): rel_res=1.831e-15 mu_z=2.6077e-05
+  [SELF-CHECK] GPU batched chol32: rel_res=1.458e-07
+[DATA] loaded 488 batches (B=16 S=512 -> 4.00M raw tok) from /mnt/nvme2tb/claude/uor-native/runs/p6b8a-250m-distill/uord_250m
+[DATA] loaded 1 batches (B=16 S=512 -> 0.01M raw tok) from /mnt/nvme2tb/claude/uor-native/runs/p6b8a-250m-distill/uord_250m
+[EVAL BLANK-INIT INT4] dense_2P=10.0301 pq_hyb=9.6675 top1=0.99% top5=4.18%
+
+--- T3-A ZERO-GRAD ROUND 1/2 (sm.T=8192) ---
+  [PCA-INIT blk0_bot] Fitting streaming PCA (wq/wk/wv/wu) + cross-cov (wg)...
+    [CAL-GUARD blk0_bot.wo] alpha=0.25 (cal 9.3787 -> 8.2682, delta=-1.1105)
+    [CAL-GUARD blk0_bot.wd] alpha=0.00 (cal 8.2682 -> 8.2682, delta=+0.0000)
+  [TILE-BLK blk0_bot] closed-form W_o + W_d solved -> 1P in 36.2s
+[EVAL R1+BOT   ] dense_2P=8.8876 pq_hyb=8.7462 top1=5.52% top5=13.09%
+  [PCA-INIT blk1_up] Fitting streaming PCA (wq/wk/wv/wu) + cross-cov (wg)...
+    [CAL-GUARD blk1_up.wo] alpha=0.00 (cal 8.2682 -> 8.2682, delta=+0.0000)
+    [CAL-GUARD blk1_up.wd] alpha=0.00 (cal 8.2682 -> 8.2682, delta=+0.0000)
+  [TILE-BLK blk1_up] closed-form W_o + W_d solved -> 1P in 33.1s
+    [PK-ROUTER] Fitting streaming PCA (2048->128) + balanced spherical k-means (2x120)...
+  [TILE-MOE moe0_upper] N/batch=512 batches=488 reinit_u=1 preserve=0 act_qat=4
+    [U] cross-cov fitted & quantized to 1P
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 11945/14400 active experts (mean|a|=0.1745)
+    [CAL-GUARD moe0_upper] ACCEPTED mult=0.25 (cal 8.2682 -> 8.1986, delta=-0.0696)
+    [done] moe0_upper tiled+guarded in 47.4s
+  [PCA-INIT blk2_up] Fitting streaming PCA (wq/wk/wv/wu) + cross-cov (wg)...
+    [CAL-GUARD blk2_up.wo] alpha=0.75 (cal 8.1986 -> 8.1820, delta=-0.0165)
+    [CAL-GUARD blk2_up.wd] alpha=0.25 (cal 8.1820 -> 8.1805, delta=-0.0016)
+  [TILE-BLK blk2_up] closed-form W_o + W_d solved -> 1P in 33.2s
+    [PK-ROUTER] Fitting streaming PCA (2048->128) + balanced spherical k-means (2x120)...
+  [TILE-MOE moe1_upper] N/batch=512 batches=488 reinit_u=1 preserve=0 act_qat=4
+    [U] cross-cov fitted & quantized to 1P
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 11909/14400 active experts (mean|a|=0.1813)
+    [CAL-GUARD moe1_upper] ACCEPTED mult=1.25 (cal 8.1810 -> 7.8823, delta=-0.2987)
+    [done] moe1_upper tiled+guarded in 47.4s
+    [PK-ROUTER] Fitting streaming PCA (2048->128) + balanced spherical k-means (2x120)...
+  [TILE-MOE moe2_upper] N/batch=512 batches=488 reinit_u=1 preserve=0 act_qat=4
+    [U] cross-cov fitted & quantized to 1P
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 11411/14400 active experts (mean|a|=0.2352)
+    [CAL-GUARD moe2_upper] ACCEPTED mult=1.25 (cal 7.8820 -> 7.7272, delta=-0.1548)
+    [done] moe2_upper tiled+guarded in 47.4s
+    [PK-ROUTER] Fitting streaming PCA (2048->128) + balanced spherical k-means (2x120)...
+  [TILE-MOE moe3_upper] N/batch=512 batches=488 reinit_u=1 preserve=0 act_qat=4
+    [U] cross-cov fitted & quantized to 1P
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 11201/14400 active experts (mean|a|=0.1988)
+    [CAL-GUARD moe3_upper] ACCEPTED mult=1.25 (cal 7.7368 -> 7.6819, delta=-0.0549)
+    [done] moe3_upper tiled+guarded in 47.5s
+[EVAL R1+UPR4  ] dense_2P=8.3578 pq_hyb=8.2785 top1=6.26% top5=16.59%
+  [PCA-INIT blk3_top0] Fitting streaming PCA (wq/wk/wv/wu) + cross-cov (wg)...
+    [CAL-GUARD blk3_top0.wo] alpha=0.00 (cal 7.6819 -> 7.6819, delta=+0.0000)
+    [CAL-GUARD blk3_top0.wd] alpha=0.00 (cal 7.6819 -> 7.6819, delta=+0.0000)
+  [TILE-BLK blk3_top0] closed-form W_o + W_d solved -> 1P in 36.4s
+[EVAL R1+TOP0  ] dense_2P=8.3578 pq_hyb=8.2785 top1=6.26% top5=16.59%
+    [PK-ROUTER] Fitting streaming PCA (2048->128) + balanced spherical k-means (2x120)...
+  [TILE-MOE moe4_lower] N/batch=8192 batches=488 reinit_u=1 preserve=0 act_qat=4
+    [U] cross-cov fitted & quantized to 1P
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 12821/14400 active experts (mean|a|=0.4903)
+    [gate_sc] closed-form base=0.8478 (num=1.426e+04 den=1.682e+04)
+    [CAL-GUARD moe4_lower] ACCEPTED mult=0.75 (cal 7.6819 -> 7.2583, delta=-0.4236)
+    [done] moe4_lower tiled+guarded in 50.9s
+[EVAL R1+MOE4  ] dense_2P=7.9229 pq_hyb=7.8634 top1=10.78% top5=21.04%
+  [PCA-INIT blk4_top1] Fitting streaming PCA (wq/wk/wv/wu) + cross-cov (wg)...
+    [CAL-GUARD blk4_top1.wo] alpha=0.00 (cal 7.2583 -> 7.2583, delta=+0.0000)
+    [CAL-GUARD blk4_top1.wd] alpha=0.00 (cal 7.2583 -> 7.2583, delta=+0.0000)
+  [TILE-BLK blk4_top1] closed-form W_o + W_d solved -> 1P in 36.4s
+  [AFFINE-REFIT] ACCEPTED (cal 7.2583 -> 7.1730) across 521004 valid tok (eta=0.025)
+[EVAL R1+FINAL ] dense_2P=7.8236 pq_hyb=7.7856 top1=10.96% top5=21.61%
+
+--- T3-A ZERO-GRAD ROUND 2/2 (sm.T=8192) ---
+    [CAL-GUARD blk0_bot.wo] alpha=0.00 (cal 7.1730 -> 7.1730, delta=+0.0000)
+    [CAL-GUARD blk0_bot.wd] alpha=0.00 (cal 7.1730 -> 7.1730, delta=+0.0000)
+  [TILE-BLK blk0_bot] closed-form W_o + W_d solved -> 1P in 36.7s
+[EVAL R2+BOT   ] dense_2P=7.8236 pq_hyb=7.7856 top1=10.96% top5=21.61%
+  [TILE-MOE moe0_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=4
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 11945/14400 active experts (mean|a|=0.1360)
+    [CAL-GUARD moe0_upper] REJECTED (before=7.1730 best_try=7.1730), restored old bank
+    [done] moe0_upper tiled+guarded in 31.9s
+  [TILE-MOE moe1_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=4
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 11909/14400 active experts (mean|a|=0.1112)
+    [CAL-GUARD moe1_upper] REJECTED (before=7.1730 best_try=7.1730), restored old bank
+    [done] moe1_upper tiled+guarded in 31.9s
+  [TILE-MOE moe2_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=4
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 11411/14400 active experts (mean|a|=0.1438)
+    [CAL-GUARD moe2_upper] REJECTED (before=7.1730 best_try=7.1730), restored old bank
+    [done] moe2_upper tiled+guarded in 31.9s
+  [TILE-MOE moe3_upper] N/batch=512 batches=488 reinit_u=0 preserve=1 act_qat=4
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 11201/14400 active experts (mean|a|=0.1180)
+    [CAL-GUARD moe3_upper] REJECTED (before=7.1730 best_try=7.1730), restored old bank
+    [done] moe3_upper tiled+guarded in 31.9s
+[EVAL R2+UPR4  ] dense_2P=7.8236 pq_hyb=7.7856 top1=10.96% top5=21.61%
+    [CAL-GUARD blk3_top0.wo] alpha=0.00 (cal 7.1730 -> 7.1730, delta=+0.0000)
+    [CAL-GUARD blk3_top0.wd] alpha=0.00 (cal 7.1730 -> 7.1730, delta=+0.0000)
+  [TILE-BLK blk3_top0] closed-form W_o + W_d solved -> 1P in 36.7s
+[EVAL R2+TOP0  ] dense_2P=7.8236 pq_hyb=7.7856 top1=10.96% top5=21.61%
+  [TILE-MOE moe4_lower] N/batch=8192 batches=488 reinit_u=0 preserve=1 act_qat=4
+    [V] solved 120/120 exact 32x32 Cholesky systems -> 1P
+    [alpha] solved 12821/14400 active experts (mean|a|=0.2788)
+    [gate_sc] closed-form base=0.8526 (num=4.216e+04 den=4.945e+04)
+    [CAL-GUARD moe4_lower] REJECTED (before=7.1730 best_try=7.1730), restored old bank
+    [done] moe4_lower tiled+guarded in 36.6s
+[EVAL R2+MOE4  ] dense_2P=7.8236 pq_hyb=7.7856 top1=10.96% top5=21.61%
+    [CAL-GUARD blk4_top1.wo] alpha=0.00 (cal 7.1730 -> 7.1730, delta=+0.0000)
+    [CAL-GUARD blk4_top1.wd] alpha=0.00 (cal 7.1730 -> 7.1730, delta=+0.0000)
+  [TILE-BLK blk4_top1] closed-form W_o + W_d solved -> 1P in 36.7s
+  [AFFINE-REFIT] ACCEPTED (cal 7.1730 -> 7.1042) across 521004 valid tok (eta=0.025)
+[EVAL R2+FINAL ] dense_2P=7.7547 pq_hyb=7.7317 top1=11.14% top5=21.59%
+[SAVED] runs/t3-onepass-tile/t3a_zerograd_full.bin | wall=719.9s | eff_stream_tps=11106.7 tok/s
+=== T3A_ZEROGRAD_FULL_DONE ===

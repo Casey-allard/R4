@@ -1,0 +1,17 @@
+=== TG1-C BASELINE PROFILE (B=4, S=512, steps=20) ===
+
+--- BASELINE PER-STAGE BREAKDOWN (mean over 20 steps) ---
+  h2d_data              0.157 ms (  0.1%)
+  weight_prep           0.001 ms (  0.0%)
+  fwd_bot               1.826 ms (  1.0%)
+  fwd_up                1.968 ms (  1.1%)
+  fwd_top_moe           4.277 ms (  2.3%)
+  fwd_readout_loss      2.768 ms (  1.5%)
+  fwd_mtp               8.409 ms (  4.6%)
+  bwd_readout_mtp       5.285 ms (  2.9%)
+  bwd_top_moe          91.702 ms ( 50.0%)
+  bwd_up               12.457 ms (  6.8%)
+  bwd_bot              47.916 ms ( 26.1%)
+  bal_gnorm_adamw       6.541 ms (  3.6%)
+  sync_other            0.029 ms (  0.0%)
+  TOTAL               183.338 ms | tok/s=11070.7 | vram_used=5.40 GiB / 23.52 GiB

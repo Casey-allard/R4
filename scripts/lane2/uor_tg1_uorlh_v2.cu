@@ -2505,6 +2505,7 @@ static int run_eval_stdio(const std::string& bank_path, const std::string& ro_pa
 
 } // namespace tg1
 
+#ifndef TG1_AS_LIB
 int main(int argc, char** argv) {
     using namespace tg1;
     std::string mode = "gradcheck";
@@ -2545,3 +2546,4 @@ int main(int argc, char** argv) {
     if (mode == "eval") return run_eval_stdio(bank, readout, ckpt, cfg);
     return 1;
 }
+#endif

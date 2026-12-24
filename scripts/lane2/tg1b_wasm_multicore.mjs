@@ -154,15 +154,22 @@ function countFpOpcodes(codeBytes) {
         if (sub >= 0x41 && sub <= 0x4c) count++;
         if (sub >= 0xe0) count++;
         if (sub === 0x13 || sub === 0x14 || sub === 0x1f || sub === 0x20 || sub === 0x21 || sub === 0x22) count++;
+        if (sub === 0x5e || sub === 0x5f || (sub >= 0x67 && sub <= 0x6a) || sub === 0x74 || sub === 0x75 || sub === 0x7a || sub === 0x94) count++;
         if (sub === 0x00 || sub === 0x0b) { rdUleb(); rdUleb(); }
         else if (sub === 0x1b || (sub >= 0x15 && sub <= 0x22)) { i++; }
+      } else if (op === 0xfc) {
+        const sub = rdUleb();
+        if (sub <= 7) count++;
+        if (sub === 8 || sub === 10 || sub === 12 || sub === 14) { rdUleb(); rdUleb(); }
+        else if (sub === 9 || sub === 11 || sub === 13) { rdUleb(); }
       } else if (op === 0xfe) {
         const sub = rdUleb();
-        if (sub !== 0x03 && sub !== 0x17) { rdUleb(); rdUleb(); }
+        if (sub === 0x03) { i++; }
+        else if (sub !== 0x17) { rdUleb(); rdUleb(); }
       } else if (op === 0x43) { i += 4; count++; }
       else if (op === 0x44) { i += 8; count++; }
       else if ((op >= 0x2a && op <= 0x2b) || (op >= 0x38 && op <= 0x39)) { count++; rdUleb(); rdUleb(); }
-      else if ((op >= 0x5b && op <= 0x66) || (op >= 0x8b && op <= 0xa6) || (op >= 0xb2 && op <= 0xbf)) count++;
+      else if ((op >= 0x5b && op <= 0x66) || (op >= 0x8b && op <= 0xa6) || (op >= 0xa8 && op <= 0xab) || (op >= 0xae && op <= 0xbf)) count++;
       else if (op === 0x28 || op === 0x29 || (op >= 0x2c && op <= 0x37) || (op >= 0x3a && op <= 0x3e)) { rdUleb(); rdUleb(); }
       else if (op === 0x41 || op === 0x42) { while (i < fnEnd && (codeBytes[i++] & 0x80)) {} }
       else if (op === 0x20 || op === 0x21 || op === 0x22 || op === 0x23 || op === 0x24 || op === 0x0c || op === 0x0d || op === 0x10) { rdUleb(); }
@@ -1518,7 +1525,7 @@ function forwardStep(W, st, tok, genObj, timings = null, recordTrace = false, fa
     ex.matvec_1p_batch(mp.K2, rsPK2, OFF_ZP1, OFF_ZN1, OFF_S2PK, 0, N_2I, R_PK2, AP, zsc1, hdr.shMoeK2[mi]);
     const s1O = OFF_S1PK >> 2, s2O = OFF_S2PK >> 2, b1O = mp.b1 >> 1, b2O = mp.b2 >> 1;
     const ti1 = [0, 0, 0, 0], ti2 = [0, 0, 0, 0];
-    const tv1 = [-1e18, -1e18, -1e18, -1e18], tv2 = [-1e18, -1e18, -1e18, -1e18];
+    const tv1 = [-2147483648, -2147483648, -2147483648, -2147483648], tv2 = [-2147483648, -2147483648, -2147483648, -2147483648];
     for (let i = 0; i < N_2I; i++) {
       const s1v = i32[s1O + i], s2v = i32[s2O + i]; s1Pk[i] = s1v; s2Pk[i] = s2v;
       const sc1 = s1v + i16[b1O + i];
@@ -1526,7 +1533,7 @@ function forwardStep(W, st, tok, genObj, timings = null, recordTrace = false, fa
       const sc2 = s2v + i16[b2O + i];
       if (sc2 > tv2[3]) { let p = 3; while (p > 0 && sc2 > tv2[p - 1]) { tv2[p] = tv2[p - 1]; ti2[p] = ti2[p - 1]; p--; } tv2[p] = sc2; ti2[p] = i; }
     }
-    let bi0 = ti1[0], bj0 = ti2[0], bi1 = ti1[0], bj1 = ti2[1], bs0 = -1e18, bs1 = -1e18;
+    let bi0 = ti1[0], bj0 = ti2[0], bi1 = ti1[0], bj1 = ti2[1], bs0 = -2147483648, bs1 = -2147483648;
     for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) {
       const sc = tv1[a] + tv2[b];
       if (sc > bs0) { bs1 = bs0; bi1 = bi0; bj1 = bj0; bs0 = sc; bi0 = ti1[a]; bj0 = ti2[b]; }
@@ -1604,7 +1611,7 @@ function forwardStep(W, st, tok, genObj, timings = null, recordTrace = false, fa
     for (let m = 0; m < N_UP_M; m++) {
       const hscCl = ex.quant_act_planes(OFF_HU, OFF_XP, OFF_XNG, 0, D, AP, RM);
       runCmd(W, genObj, CMD_MATVEC_1P, [P.clr[m].W, rsD, OFF_XP, OFF_XNG, OFF_CLLOG, N_CL, D, AP, hscCl, hdr.shCl[m]]);
-      let bf = 0, bs = -1e18, bl = 0;
+      let bf = 0, bs = -2147483648, bl = 0;
       const clO = OFF_CLLOG >> 2, cbO = P.clr[m].bias >> 1;
       for (let f = 0; f < N_CL; f++) { const lr = i32[clO + f]; const sc = lr + i16[cbO + f]; if (sc > bs) { bs = sc; bf = f; bl = lr; } }
       if (clTrace) clTrace[m] = bf;

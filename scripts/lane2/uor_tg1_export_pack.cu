@@ -7,7 +7,9 @@
 //     scripts/lane2/uor_tg1_export_pack.cu -lcublas -lpthread \
 //     -o /mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/uor_tg1_export_pack
 
-#include "uor_tg1_uorlh_v2_lib.cu"
+#define TG1_AS_LIB
+#include "uor_tg1_uorlh_v2.cu"
+#undef TG1_AS_LIB
 
 #include <array>
 #include <cinttypes>
