@@ -1,0 +1,22 @@
+=== T8-DEEP18 TRAIN (B=8 steps=300 lr=2.00e-04->1.50e-04 old_mult=0.10 ro_mult=0.25 unfreeze_ro=0 replay=0.15) ===
+
+--- EXACT SERVE BUDGET (LAW 0, T8-DEEP18 CANONICAL, ENGRAM OFF) ---
+  Emb 2P=33619968 B | Readout PQ+2P=11154688 B | 8 phys 1P blk=20375296 B (19.43 MiB) | 16 Cl06=528384 B
+  4x up MoE(r=48,K=1)=26880256 B | 2x lo MoE(r=32,K=1)=9031808 B | MTP-4=1600512 B
+  Total serve package=103207296 B (98.43 MiB, 0.096 GiB << 1.000 GiB)
+  DRAM/tok (worst-case): up_S8=24697 + lo=65860 + PQ_M128=33024 + emb=1026 = 124607 B (121.69 KiB/tok <= 128.00 KiB)
+[INIT] function-preserving growth from T7 /mnt/nvme2tb/claude/uor-native/runs/t7-codechat/t7_codechat_best.bin
+[MODEL] trainable_params=220382976 (220.38 M) | main_shards=24 replay_shards=488
+[VAL] prose=13 seqs | code=15 seqs (off=12137626)
+[EVAL] t=    0s step=   0 tok=       0 tps=    0.0 | CODE d2P=2.8507 pq=3.0852 top1=42.33% top5=67.49% mtp=30.8/22.8/18.7% | PROSE d2P=3.9025 pq=4.2218 top1=33.48%
+[TRAIN] step= 100 t=  59.2s tok=  404651 (code=351746 rep=52905) tps= 6833.5 | loss=2.6554 ce=3.0786 mtp=1.4660 gnorm=0.90 lr=1.95e-04
+[EVAL] t=   59s step= 100 tok=  404651 tps= 6833.5 | CODE d2P=2.6331 pq=2.8330 top1=45.78% top5=70.71% mtp=34.6/26.8/22.5% | PROSE d2P=3.7388 pq=4.0088 top1=35.85%
+[CKPT] saved best score=3.5678 -> t8_probe300.bin + t8_probe300_ro.bin
+[TRAIN] step= 200 t= 127.5s tok=  809179 (code=719617 rep=89562) tps= 6346.4 | loss=2.4527 ce=2.8537 mtp=1.3945 gnorm=1.15 lr=1.67e-04
+[EVAL] t=  127s step= 200 tok=  809179 tps= 6346.4 | CODE d2P=2.5446 pq=2.7385 top1=47.38% top5=72.33% mtp=36.1/28.0/23.4% | PROSE d2P=3.6582 pq=3.9173 top1=37.66%
+[CKPT] saved best score=3.4592 -> t8_probe300.bin + t8_probe300_ro.bin
+[TRAIN] step= 300 t= 195.4s tok= 1213715 (code=1075334 rep=138381) tps= 6211.8 | loss=2.3421 ce=2.7643 mtp=1.3667 gnorm=1.20 lr=1.50e-04
+[EVAL] t=  195s step= 300 tok= 1213715 tps= 6211.8 | CODE d2P=2.4992 pq=2.6829 top1=47.78% top5=72.49% mtp=36.7/28.7/23.8% | PROSE d2P=3.6239 pq=3.8763 top1=38.81%
+[CKPT] saved best score=3.4051 -> t8_probe300.bin + t8_probe300_ro.bin
+[DONE] best_score=3.4051 out_ckpt=t8_probe300.bin out_ro=t8_probe300_ro.bin
+=== T8_TRAIN_DONE ===

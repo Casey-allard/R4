@@ -1,0 +1,39 @@
+=== TG0-C LIVE EVAL label=t8_deep18 ckpt=t8_deep18_best.bin ===
+[PROMPT] "The quick brown fox" -> " and the other the world of the world.\nThe 1996 was the first part of the world, and the 19th century was the first and first of the 19th ce" | tok=48 bi_uniq=0.660 rep=16 tps=109.5
+[PROMPT] "What is the capital of France?" -> "\nThe first thing is that the first thing of the world is the first thing that we are. The first thing we can be to be a part of the world. W" | tok=48 bi_uniq=0.766 rep=11 tps=138.7
+[PROMPT] "In mathematics, a prime number is" -> " a mathematical mathematical mathematical. A mathematical mathematical mathematical mathematical mathematical mathematical mathematical math" | tok=48 bi_uniq=0.234 rep=36 tps=139.6
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "    # Check if a string is a palindrome, ignoring spaces and punctuation\n    # Check for palindrome palindromes\n    s = s[::-1]\n    # Check " | tok=48 bi_uniq=0.702 rep=14 tps=132.8
+[PROMPT] "function sumEven(arr) {\n" -> "    return sum((x - x) / x) / (x + x) / x)\n}\n\n// Example usage:\nconst my = { x: 1, y: 2 };\nconsole.log(sum" | tok=48 bi_uniq=0.851 rep=7 tps=138.9
+[PROSE-SUMMARY] label=t8_deep18 collapsed=1/5 avg_bi_uniq=0.643
+[TASK] py_ho_max2 (python) -> FAIL | tps=127.8 | gen="    if not lst:\n        return None\n    max_val = max(max2\n    m"
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=128.6 | gen="    if n == 1:\n        return 1\n    else:\n        return n * (n "
+[TASK] py_ho_title_case (python) -> FAIL | tps=129.5 | gen="    words = sentence.split()\n    words = sentence.split()\n    fo"
+[TASK] py_ho_min_idx (python) -> FAIL | tps=123.1 | gen="    # 2\n    # 2\n    # 2\n    # 2\n    # 2\n    # 2 3\n    # 2 3 4\n  "
+[TASK] py_ho_intersect (python) -> FAIL | tps=126.2 | gen="    \"\"\"\n    Computes the greatest common divisor of a and b.\n   "
+[TASK] py_ho_max_sub (python) -> FAIL | tps=120.8 | gen="    if not nums:\n        return 0\n\n    dp = [1] * len(nums[0]\n  "
+[TASK] py_ho_is_even (python) -> FAIL | tps=123.5 | gen="    if n < 1:\n        return \"Error: n must be a positive intege"
+[TASK] py_ho_fib_list (python) -> FAIL | tps=122.8 | gen="    if n == 1:\n        return [0]\n    if n == 1:\n        return "
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=122.8 | gen="    if not d:\n        return []\n    for d in d:\n        if d[0] "
+[TASK] py_ho_zip_add (python) -> FAIL | tps=127.6 | gen="    # Add a new element to the list\n    return a + b\n\n# Example "
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=122.3 | gen="    a + b\n}\n\npub fn sum_of_numbers(n(a1, b2: i32) -> i32 {\n    a"
+[TASK] rs_ho_square (rustc) -> FAIL | tps=122.1 | gen="    x * i\n}\n\npub fn sum_of_even_numbers(num: i32 -> i32 {\n    su"
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=123.0 | gen="    a, b = 0, 1;\n    b = 1;\n    b = 1;\n    b = 1;\n    b = 1;\n   "
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=122.0 | gen="    sum: i32\n}\n```\n\nThe `sumOfEvenNumbers` function takes a list"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=123.8 | gen="    if n < 2 {\n        return 0;\n    }\n    if n < 1 {\n        re"
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=122.4 | gen="    if x % 2 == 0 {\n        return false;\n    }\n    if x % 2 == "
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=117.0 | gen="    if i % 4 == 0 {\n        return 0;\n    }\n}\n\npub fn sum_of_eve"
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=121.9 | gen="    if i % 4 == 0 {\n        return 0;\n    }\n    if n < 1 {\n     "
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=124.0 | gen="    if input.len == 0 {\n        return Err(\"Invalid input\".to_st"
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=119.5 | gen="   let mut result = Vec::new();\n    for i in 0..1 {\n        if i"
+[TASK] js_ho_sub (node) -> FAIL | tps=123.1 | gen="    a, b = b, a\n    b = b\n    return a\n\ndef sum_of(a, b):\n    a,"
+[TASK] js_ho_square (node) -> FAIL | tps=126.2 | gen="    return (x * x)\n\n# 2. **Different values**\n\nThis is a simple "
+[TASK] js_ho_sum (node) -> FAIL | tps=126.9 | gen="    return (\n        (\n            (\n           \n            (\n "
+[TASK] js_ho_max2 (node) -> FAIL | tps=120.4 | gen="  return (a, b) => a + b;\n}\n\nconst a = b - b;\nconst b = b - a;\nc"
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=122.7 | gen="+  return (x + y) / (x + y) / (x + y)\n  return x * x + y * x + y"
+[TASK] js_ho_count_pos (node) -> FAIL | tps=122.2 | gen="   .map((a, b) => a, b);\n    return a;\n}\n\n// 1. 2\nconst b = 2;\nc"
+[TASK] js_ho_neg_all (node) -> FAIL | tps=125.7 | gen="    if (a) {\n       return {\n            return false;\n        }"
+[TASK] js_ho_double_all (node) -> FAIL | tps=122.3 | gen="    if (a, b) {\n        return a;\n    }\n}\n\nclass Solution {\n    "
+[TASK] js_ho_is_zero (node) -> FAIL | tps=125.1 | gen="  return (x + y) * 1;\n}\n\n// 1. 2\n// 2.0 2\n// 2.0 2\n// 2.0 2\n// 2"
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=123.2 | gen="  .then((a) => a => b);\n  const b = a + b;\n  const b = a + b;\n  "
+[PASS1] label=t8_deep18 pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===

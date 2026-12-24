@@ -1,0 +1,23 @@
+=== T8-DEEP18 VERIFY: BUDGET + 11-PARAM FD + WARM-START + B=8 VRAM/SPEED ===
+
+--- EXACT SERVE BUDGET (LAW 0, T8-DEEP18 CANONICAL, ENGRAM OFF) ---
+  Emb 2P=33619968 B | Readout PQ+2P=11154688 B | 8 phys 1P blk=20375296 B (19.43 MiB) | 16 Cl06=528384 B
+  4x up MoE(r=48,K=1)=26880256 B | 2x lo MoE(r=32,K=1)=9031808 B | MTP-4=1600512 B
+  Total serve package=103207296 B (98.43 MiB, 0.096 GiB << 1.000 GiB)
+  DRAM/tok (worst-case): up_S8=24697 + lo=65860 + PQ_M128=33024 + emb=1026 = 124607 B (121.69 KiB/tok <= 128.00 KiB)
+[MODEL] trainable_params=220382976 (220.38 M)
+  [PASS] b0.g_s3[max]     ana=-4.35320e+00 fd=-4.36367e+00 rel=2.400e-03
+  [PASS] b4.wq[max]       ana=+1.62528e-02 fd=+1.61915e-02 rel=3.773e-03
+  [PASS] b4.wg[max]       ana=+1.33408e-02 fd=+1.33299e-02 rel=8.183e-04
+  [PASS] clm0.W[max]      ana=+3.31790e-03 fd=+3.31837e-03 rel=1.406e-04
+  [PASS] mu0.U[max]       ana=+6.72468e-03 fd=+6.72133e-03 rel=4.969e-04
+  [PASS] mu0.V[max]       ana=+3.86492e-03 fd=+3.86473e-03 rel=4.959e-05
+  [PASS] ml1.U[max]       ana=-4.70548e-04 fd=-4.72507e-04 rel=4.146e-03
+  [PASS] ml1.alpha[max]   ana=+5.87406e-04 fd=+5.87981e-04 rel=9.792e-04
+  [PASS] ro.P_ro[max]     ana=+7.01629e-02 fd=+7.01641e-02 rel=1.647e-05
+  [PASS] ro.W_ro[max]     ana=+4.19536e-01 fd=+4.19636e-01 rel=2.385e-04
+  [PASS] ro.b_vocab[max]  ana=+5.29274e-02 fd=+5.29287e-02 rel=2.551e-05
+[T8-FD] 11/11 PASS
+[WARM-START] CODE d2P=2.3554 pq=2.5291 top1=49.89% | PROSE d2P=3.5216 pq=3.7532 top1=39.53%
+[BENCH B=8 T=4096] 601.22 ms/step | 6812.8 tok/s | VRAM=15.91 GiB / 23.52 GiB
+=== T8_VERIFY_PASS ===

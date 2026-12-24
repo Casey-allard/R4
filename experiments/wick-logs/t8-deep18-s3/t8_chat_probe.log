@@ -1,0 +1,31 @@
+=== T7 CHAT/CODE PROBE ckpt=t8_deep18_best.bin readout=t8_deep18_readout.bin ===
+
+[PROMPT 0] "User: Write a Python function to reverse a string.\nAssistant:\n"
+  -> (113.5 tok/s) "To reverse the string, the reversed version of the string are:\n- reverse: reverse string\n- reverse: reverse: reverse: reverse: reverse: reverse: reverse: reverse: reverse: reverse: reverse: reverse: reverse\n    reversed: reverse: reverse: reverse: reverse\n    reversed: reverse: reverse: reverse:\n    reversed reverse:"
+
+[PROMPT 1] "User: What is the difference between a stack and a queue?\nAssistant:\n"
+  -> (130.3 tok/s) "The first line is a set of rules that are not the first set of rules.\n\nThe first line of the first line contains the first line of the second line, the second line contains the second line. The second line contains two integers `a` and `b` (1 ≤ a, b ≤ 10^5), the second"
+
+[PROMPT 2] "User: Write a JavaScript function that returns the sum of an array of numbers.\nAssistant:\n"
+  -> (129.7 tok/s) "To solve this problem, we need to implement a function `sumOfEvenNumbers(numArray` and a function `sumOfEvenNumbers` that takes a list of integers as input and returns the sum of all even numbers in the array.\n\nFor example, given the input array `[1, 2, 3, 4, 5,"
+
+[PROMPT 3] "User: Write a Rust function that adds two i64 numbers.\nAssistant:\n"
+  -> (124.8 tok/s) "To solve this problem, we need to create a function `fibonacci(n` that takes an integer `n` as input and returns the sum of all even Fibonacci numbers less than or equal to `n`.\n\n**Input:**\n- `n`: A positive integer `n` (where `n` is"
+
+[PROMPT 4] "User: Explain recursion in two sentences.\nAssistant:\n"
+  -> (128.2 tok/s) "The first line is the first line of the paragraph. Then, the second line contains a single paragraph.\n\nThe second line contains the first line of paragraphs. The second line contains the paragraph.\n\nThe second line contains the paragraph.\n\nThe second line contains the paragraph.\n\nThe second line contains the paragraph.\n\nOutput\n\nInput\n\n\nThe second"
+
+[PROMPT 5] "def add(a, b):\n"
+  -> (133.4 tok/s) "    a, b = b + a\n    return a\n\ndef add(a, b):\n    a = b + b\n    return a\n\n# Example usage\na = 10\nresult = 3\nresult = add(a + b\nprint(result\nprint(result\nprint(result\n```\n\nThis is a sample of the"
+
+[PROMPT 6] "def is_palindrome(s):\n"
+  -> (133.6 tok/s) "    # Check for palindromes\n    s = s[::-1]\n    s = s[0]\n    # Check for palindromes\n    s = s[0]\n    # Check for palindromes\n    s = s[0]\n   # Check for palindromes\n    s"
+
+[PROMPT 7] "pub fn add(a: i64, b: i64) -> i64 {\n"
+  -> (129.3 tok/s) "    a + b\n}\n\npub fn main() {\n    a = b\n    a\n}\n```\n\nThis function takes two arguments: `a` and `b`, which is the first `a` and `b`. It then returns the result of `a` and `b`.\n\n```rust\nfn main()"
+
+[PROMPT 8] "exports.add = (a, b) =>"
+  -> (133.4 tok/s) " a + b\n    a + b\n}\n\n// Function to get a list of numbers\nconst a: number = 2;\nconst a = b - 1;\nconst b = 2;\n\n// Function to get a function\nconst b = 2;\nconst b = 2;\nconst b = 2;"
+
+[PROMPT 9] "The capital of Japan is"
+  -> (127.9 tok/s) " the most important. The 19999, the 19999 was the first 19999. The 19999 was the first 19999, which was the first 19th century. The first 19th century was the first 19th century,"

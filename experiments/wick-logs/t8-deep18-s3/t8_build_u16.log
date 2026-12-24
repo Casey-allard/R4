@@ -1,0 +1,14 @@
+[DENYLIST] loaded 30 held-out tasks -> 30 sigs, 30 regexes
+[READ] opencode_pass.jsonl (Python)...
+  opencode Python: docs=11130 toks=2992140
+[READ] magicoder data-oss_instruct-decontaminated.jsonl (Py + ALL Rust + ALL TS/JS)...
+  after magicoder: py=5440130 (22415), rs_uniq=1377685 (code=4275, qa=948), js_uniq=1440581 (code=4539, qa=1526)
+  after balanced repeat (max 2x): rs=2370308 (+4275 code), js=2277026 (+4539 code)
+[READ] cosmopedia_sample.jsonl...
+  cosmo: docs=7510 toks=3389380
+[SUMMARY] wrote /mnt/nvme2tb/claude/uor-native/runs/t8-deep18/t8_multilang.tokens.u16
+  total_tokens=13300354 train_tokens=12137626 val_tokens=1162728 (val_code_off=12137626)
+  docs: train=45029 val=4118 (split BEFORE repeat -> zero train->val leak)
+  heldout_pre_filtered=28 post_write_audited_docs=49147 post_write_leaks=0
+  file_bytes=26600772 out_of_range=0
+=== T8_BUILD_U16_OK ===
