@@ -908,11 +908,11 @@ static int run_train(
     const std::string& uord_dir, const std::string& data_path,
     const std::string& init_ckpt, const std::string& out_ckpt,
     int B, int max_steps, int eval_every, float lr_peak, float lr_min,
-    int g0, int g1, int g2, int act_qat, int act_qat_start, int start_shard = 0
+    int g0, int g1, int g2, int act_qat, int act_qat_start, int start_shard = 0, int warmup_steps = 50
 ) {
     RunCfg cfg; cfg.s3_grow[0] = g0; cfg.s3_grow[1] = g1; cfg.s3_grow[2] = g2;
-    printf("=== T6 FAST ZERO-ATOMIC NATIVE S^3 TRAIN (B=%d, S=512, steps=%d, lr=%.2e->%.2e, s3_grow=%d,%d,%d, act_qat=%d@%d, start_shard=%d) ===\n",
-           B, max_steps, lr_peak, lr_min, g0, g1, g2, act_qat, act_qat_start, start_shard);
+    printf("=== T6 FAST ZERO-ATOMIC NATIVE S^3 TRAIN (B=%d, S=512, steps=%d, lr=%.2e->%.2e, warmup=%d, s3_grow=%d,%d,%d, act_qat=%d@%d, start_shard=%d) ===\n",
+           B, max_steps, lr_peak, lr_min, warmup_steps, g0, g1, g2, act_qat, act_qat_start, start_shard);
     print_exact_budget();
     FrozenAssets fa; fa.load(bank_path, ro_path);
     TG1Model M; M.init();
@@ -942,9 +942,10 @@ static int run_train(
 
     double best_hyb = 1e30;
     {
-        auto vm = eval_val(M, fa, W, sm, val_seqs, cfg, 1, true);
-        printf("[EVAL] t=   0s step=    0 tok=       0 L=1 | dense_2P=%.4f pq_hyb=%.4f top1=%5.2f%% top5=%5.2f%% mtp=%.1f/%.1f/%.1f%%\n",
-               vm.dense_2p, vm.pq_hyb, vm.top1, vm.top5, vm.mtp_t1[0], vm.mtp_t1[1], vm.mtp_t1[2]);
+        int l0 = cur_lmax(0);
+        auto vm = eval_val(M, fa, W, sm, val_seqs, cfg, l0, true);
+        printf("[EVAL] t=   0s step=    0 tok=       0 L=%d | dense_2P=%.4f pq_hyb=%.4f top1=%5.2f%% top5=%5.2f%% mtp=%.1f/%.1f/%.1f%%\n",
+               l0, vm.dense_2p, vm.pq_hyb, vm.top1, vm.top5, vm.mtp_t1[0], vm.mtp_t1[1], vm.mtp_t1[2]);
         fflush(stdout);
         best_hyb = vm.pq_hyb;
         M.save_ckpt(out_ckpt);
@@ -1015,9 +1016,10 @@ static int run_train(
         float gscale = (gnorm > 1.0f && std::isfinite(gnorm)) ? (1.0f / gnorm) : (std::isfinite(gnorm) ? 1.0f : 0.0f);
 
         step++; total_tok += uint64_t(nv);
-        float prog = float(std::min(1.0, double(step) / double(max_steps)));
-        float lr = (step < 50) ? (lr_peak * float(step) / 50.0f)
-                               : (lr_min + 0.5f * (lr_peak - lr_min) * (1.0f + std::cos(3.14159265f * prog)));
+        float prog = float(std::min(1.0, double(std::max(0, step - warmup_steps)) / double(std::max(1, max_steps - warmup_steps))));
+        float lr = (step < warmup_steps)
+            ? (lr_peak * float(step) / float(std::max(1, warmup_steps)))
+            : (lr_min + 0.5f * (lr_peak - lr_min) * (1.0f + std::cos(3.14159265f * prog)));
         float bc1 = 1.0f - std::pow(0.9f, float(step));
         float bc2 = 1.0f - std::pow(0.999f, float(step));
         for (auto& p : M.all_p) {
@@ -1043,6 +1045,7 @@ static int run_train(
                    cur_lmax(step), vm.dense_2p, vm.pq_hyb, vm.top1, vm.top5,
                    vm.mtp_t1[0], vm.mtp_t1[1], vm.mtp_t1[2], cl_u, ui, uj);
             fflush(stdout);
+            M.save_ckpt(out_ckpt + ".last");
             if (vm.pq_hyb < best_hyb) {
                 best_hyb = vm.pq_hyb;
                 M.save_ckpt(out_ckpt);
@@ -1067,7 +1070,7 @@ int main(int argc, char** argv) {
     std::string data_path = "/mnt/nvme2tb/claude/uor-native/data/corpus_p5_clean/train.tokens.u16";
     std::string init_ckpt = "";
     std::string out_ckpt = "t6_best.bin";
-    int B = 8, steps = 8000, eval_every = 1000, act_qat = 0, act_qat_start = 0, start_shard = 0;
+    int B = 8, steps = 8000, eval_every = 1000, act_qat = 0, act_qat_start = 0, start_shard = 0, warmup_steps = 50;
     int g0 = 800, g1 = 1800, g2 = 3000;
     float lr = 1.5e-3f, lr_min = 1.5e-4f;
     for (int i = 1; i < argc; ++i) {
@@ -1087,11 +1090,12 @@ int main(int argc, char** argv) {
         else if (a == "--act-qat" && i+1<argc) act_qat = std::atoi(argv[++i]);
         else if (a == "--act-qat-start" && i+1<argc) act_qat_start = std::atoi(argv[++i]);
         else if (a == "--start-shard" && i+1<argc) start_shard = std::atoi(argv[++i]);
+        else if (a == "--warmup" && i+1<argc) warmup_steps = std::atoi(argv[++i]);
         else if (a == "--s3-grow" && i+1<argc) sscanf(argv[++i], "%d,%d,%d", &g0, &g1, &g2);
     }
     if (mode == "verify") return run_verify(bank, readout);
     if (mode == "train")  return run_train(bank, readout, uord_dir, data_path, init_ckpt, out_ckpt,
-                                           B, steps, eval_every, lr, lr_min, g0, g1, g2, act_qat, act_qat_start, start_shard);
+                                           B, steps, eval_every, lr, lr_min, g0, g1, g2, act_qat, act_qat_start, start_shard, warmup_steps);
     fprintf(stderr, "unknown --mode %s\n", mode.c_str());
     return 1;
 }

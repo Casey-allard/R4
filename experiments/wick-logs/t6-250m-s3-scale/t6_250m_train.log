@@ -1,0 +1,105 @@
+=== T6 FAST ZERO-ATOMIC NATIVE S^3 TRAIN (B=16, S=512, steps=26500, lr=8.00e-04->5.00e-05, warmup=200, s3_grow=0,0,0, act_qat=0@0, start_shard=64) ===
+
+--- EXACT SERVE BUDGET (LAW 0, TG1-A UORL-H v2 CANONICAL, ENGRAM OFF) ---
+  Emb V32 2P=33619968 B (32.06 MiB) | Readout PQ+2P=11154688 B (10.64 MiB)
+  5 phys 1P blk=9284800 B (8.85 MiB) | 4 Cl06 rtr=132096 B (0.13 MiB) | MTP-4=1600512 B (1.53 MiB)
+  5 x 2I x 2I (72,000 virtual exp, r_e=32, 1P+INT8 alpha)=22579520 B (21.53 MiB)
+  Total serve package=78387968 B (74.76 MiB, 0.073 GiB << 1.000 GiB)
+  DRAM/tok (worst-case): 2I2I_up_S16=16465 + 2I2I_lo=65860 + PQ_M128=33024 + emb=1026 = 116375 B (113.65 KiB/tok <= 128.00 KiB)
+[INIT] resumed from t6_32m_best.bin
+[MODEL] trainable_params=125907040 (125.91 M)
+[VAL] loaded 13 disjoint seqs (offset=654250223)
+[EVAL] t=   0s step=    0 tok=       0 L=8 | dense_2P=4.0174 pq_hyb=4.2772 top1=34.99% top5=53.59% mtp=23.7/17.8/15.5%
+[TRAIN] step= 400 t= 103.9s tok= 3256544 tps=31339.1 L=8 aq=0 | loss=3.2295 ce=3.8694 mtp=0.8610 gnorm=0.60 lr=8.00e-04
+[TRAIN] step= 800 t= 208.0s tok= 6513289 tps=31309.9 L=8 aq=0 | loss=3.2589 ce=3.9022 mtp=0.8681 gnorm=0.49 lr=7.99e-04
+[TRAIN] step=1200 t= 312.2s tok= 9770055 tps=31298.8 L=8 aq=0 | loss=3.2105 ce=3.8623 mtp=0.8616 gnorm=0.48 lr=7.97e-04
+[TRAIN] step=1600 t= 416.3s tok=13026953 tps=31291.5 L=8 aq=0 | loss=3.2212 ce=3.8662 mtp=0.8655 gnorm=0.52 lr=7.95e-04
+[TRAIN] step=2000 t= 520.5s tok=16283332 tps=31283.6 L=8 aq=0 | loss=3.1644 ce=3.8175 mtp=0.8605 gnorm=0.74 lr=7.91e-04
+[EVAL] t=  520s step=2000 tok=16283332 tps=31283.5 L=8 | dense_2P=3.9466 pq_hyb=4.1979 top1=34.06% top5=54.45% mtp=23.1/17.2/14.6% cl=64/64 pk=(120,120)/120
+[CKPT] saved best pq_hyb=4.1979 -> t6_250m_best.bin
+[TRAIN] step=2400 t= 628.5s tok=19540092 tps=31088.2 L=8 aq=0 | loss=3.1223 ce=3.7713 mtp=0.8485 gnorm=0.46 lr=7.87e-04
+[TRAIN] step=2800 t= 733.0s tok=22796931 tps=31099.0 L=8 aq=0 | loss=3.1165 ce=3.7736 mtp=0.8533 gnorm=0.59 lr=7.82e-04
+[TRAIN] step=3200 t= 837.5s tok=26053830 tps=31108.4 L=8 aq=0 | loss=3.0779 ce=3.7293 mtp=0.8457 gnorm=0.79 lr=7.76e-04
+[TRAIN] step=3600 t= 942.2s tok=29310575 tps=31107.6 L=8 aq=0 | loss=3.0695 ce=3.7172 mtp=0.8443 gnorm=0.77 lr=7.69e-04
+[TRAIN] step=4000 t=1048.0s tok=32567000 tps=31075.3 L=8 aq=0 | loss=3.0358 ce=3.6749 mtp=0.8375 gnorm=0.49 lr=7.62e-04
+[EVAL] t= 1048s step=4000 tok=32567000 tps=31075.2 L=8 | dense_2P=3.8287 pq_hyb=4.0789 top1=35.62% top5=55.88% mtp=24.8/19.5/15.6% cl=64/64 pk=(120,120)/120
+[CKPT] saved best pq_hyb=4.0789 -> t6_250m_best.bin
+[TRAIN] step=4400 t=1166.3s tok=35823844 tps=30714.9 L=8 aq=0 | loss=3.0386 ce=3.7021 mtp=0.8460 gnorm=0.53 lr=7.54e-04
+[TRAIN] step=4800 t=1271.9s tok=39080719 tps=30726.4 L=8 aq=0 | loss=3.0545 ce=3.7197 mtp=0.8499 gnorm=0.58 lr=7.45e-04
+[TRAIN] step=5200 t=1377.5s tok=42337273 tps=30735.4 L=8 aq=0 | loss=3.0027 ce=3.6575 mtp=0.8374 gnorm=0.51 lr=7.35e-04
+[TRAIN] step=5600 t=1482.8s tok=45594211 tps=30748.8 L=8 aq=0 | loss=3.0125 ce=3.6823 mtp=0.8431 gnorm=0.51 lr=7.25e-04
+[TRAIN] step=6000 t=1588.2s tok=48851256 tps=30759.2 L=8 aq=0 | loss=2.9882 ce=3.6461 mtp=0.8365 gnorm=0.49 lr=7.14e-04
+[EVAL] t= 1588s step=6000 tok=48851256 tps=30759.2 L=8 | dense_2P=3.7697 pq_hyb=4.0178 top1=36.21% top5=56.37% mtp=25.3/18.7/15.7% cl=64/64 pk=(120,120)/120
+[CKPT] saved best pq_hyb=4.0178 -> t6_250m_best.bin
+[TRAIN] step=6400 t=1700.7s tok=52107973 tps=30639.1 L=8 aq=0 | loss=2.9706 ce=3.6383 mtp=0.8382 gnorm=0.59 lr=7.02e-04
+[TRAIN] step=6800 t=1806.0s tok=55364727 tps=30656.3 L=8 aq=0 | loss=2.9354 ce=3.5900 mtp=0.8280 gnorm=0.71 lr=6.89e-04
+[TRAIN] step=7200 t=1911.5s tok=58621526 tps=30667.4 L=8 aq=0 | loss=2.9357 ce=3.6012 mtp=0.8334 gnorm=0.56 lr=6.76e-04
+[TRAIN] step=7600 t=2017.4s tok=61878265 tps=30672.5 L=8 aq=0 | loss=2.9414 ce=3.6036 mtp=0.8293 gnorm=0.68 lr=6.63e-04
+[TRAIN] step=8000 t=2123.2s tok=65134783 tps=30677.1 L=8 aq=0 | loss=2.9053 ce=3.5643 mtp=0.8240 gnorm=0.51 lr=6.49e-04
+[EVAL] t= 2123s step=8000 tok=65134783 tps=30677.1 L=8 | dense_2P=3.7322 pq_hyb=3.9807 top1=37.12% top5=57.62% mtp=25.4/19.9/15.9% cl=64/64 pk=(120,120)/120
+[CKPT] saved best pq_hyb=3.9807 -> t6_250m_best.bin
+[TRAIN] step=8400 t=2237.0s tok=68391852 tps=30573.3 L=8 aq=0 | loss=2.9168 ce=3.5813 mtp=0.8276 gnorm=0.78 lr=6.34e-04
+[TRAIN] step=8800 t=2343.0s tok=71648651 tps=30579.8 L=8 aq=0 | loss=2.8919 ce=3.5643 mtp=0.8252 gnorm=0.63 lr=6.19e-04
+[TRAIN] step=9200 t=2449.3s tok=74905671 tps=30582.1 L=8 aq=0 | loss=2.8756 ce=3.5379 mtp=0.8210 gnorm=0.73 lr=6.03e-04
+[TRAIN] step=9600 t=2555.1s tok=78162362 tps=30591.0 L=8 aq=0 | loss=2.8900 ce=3.5496 mtp=0.8226 gnorm=0.44 lr=5.87e-04
+[TRAIN] step=10000 t=2660.1s tok=81418882 tps=30607.2 L=8 aq=0 | loss=2.8949 ce=3.5753 mtp=0.8287 gnorm=0.68 lr=5.71e-04
+[EVAL] t= 2660s step=10000 tok=81418882 tps=30607.2 L=8 | dense_2P=3.6531 pq_hyb=3.9129 top1=38.18% top5=58.09% mtp=26.3/19.1/16.9% cl=64/64 pk=(120,120)/120
+[CKPT] saved best pq_hyb=3.9129 -> t6_250m_best.bin
+[TRAIN] step=10400 t=2771.3s tok=84675535 tps=30554.1 L=8 aq=0 | loss=2.8394 ce=3.4860 mtp=0.8145 gnorm=0.62 lr=5.54e-04
+[TRAIN] step=10800 t=2876.2s tok=87932508 tps=30572.1 L=8 aq=0 | loss=2.8617 ce=3.5301 mtp=0.8218 gnorm=0.45 lr=5.37e-04
+[TRAIN] step=11200 t=2981.8s tok=91189184 tps=30582.4 L=8 aq=0 | loss=2.8167 ce=3.4758 mtp=0.8128 gnorm=0.72 lr=5.20e-04
+[TRAIN] step=11600 t=3087.2s tok=94446135 tps=30592.9 L=8 aq=0 | loss=2.8550 ce=3.5226 mtp=0.8228 gnorm=0.95 lr=5.03e-04
+[TRAIN] step=12000 t=3193.4s tok=97703166 tps=30594.9 L=8 aq=0 | loss=2.8336 ce=3.4915 mtp=0.8168 gnorm=0.73 lr=4.85e-04
+[EVAL] t= 3193s step=12000 tok=97703166 tps=30594.9 L=8 | dense_2P=3.6684 pq_hyb=3.9346 top1=38.63% top5=57.50% mtp=26.4/19.5/15.9% cl=64/64 pk=(120,120)/120
+[TRAIN] step=12400 t=3307.9s tok=100959838 tps=30520.4 L=8 aq=0 | loss=2.8204 ce=3.4798 mtp=0.8138 gnorm=0.69 lr=4.67e-04
+[TRAIN] step=12800 t=3414.0s tok=104216248 tps=30525.7 L=8 aq=0 | loss=2.7737 ce=3.4229 mtp=0.8054 gnorm=1.55 lr=4.50e-04
+[TRAIN] step=13200 t=3519.4s tok=107472869 tps=30537.6 L=8 aq=0 | loss=2.7748 ce=3.4269 mtp=0.8037 gnorm=1.03 lr=4.32e-04
+[TRAIN] step=13600 t=3624.6s tok=110729737 tps=30549.4 L=8 aq=0 | loss=2.8104 ce=3.4710 mtp=0.8145 gnorm=0.58 lr=4.14e-04
+[TRAIN] step=14000 t=3729.6s tok=113986603 tps=30562.6 L=8 aq=0 | loss=2.7991 ce=3.4629 mtp=0.8103 gnorm=0.87 lr=3.96e-04
+[EVAL] t= 3729s step=14000 tok=113986603 tps=30562.6 L=8 | dense_2P=3.6073 pq_hyb=3.8770 top1=38.43% top5=58.93% mtp=26.9/20.6/17.1% cl=64/64 pk=(120,120)/120
+[CKPT] saved best pq_hyb=3.8770 -> t6_250m_best.bin
+[TRAIN] step=14400 t=3842.0s tok=117243614 tps=30516.6 L=8 aq=0 | loss=2.7787 ce=3.4368 mtp=0.8076 gnorm=0.52 lr=3.78e-04
+[TRAIN] step=14800 t=3947.3s tok=120500424 tps=30527.7 L=8 aq=0 | loss=2.8043 ce=3.4760 mtp=0.8149 gnorm=0.81 lr=3.60e-04
+[TRAIN] step=15200 t=4052.3s tok=123757284 tps=30539.8 L=8 aq=0 | loss=2.7841 ce=3.4578 mtp=0.8128 gnorm=1.16 lr=3.43e-04
+[TRAIN] step=15600 t=4157.7s tok=127014110 tps=30549.2 L=8 aq=0 | loss=2.7688 ce=3.4380 mtp=0.8074 gnorm=0.68 lr=3.25e-04
+[TRAIN] step=16000 t=4262.9s tok=130270769 tps=30559.0 L=8 aq=0 | loss=2.7148 ce=3.3687 mtp=0.7930 gnorm=0.82 lr=3.08e-04
+[EVAL] t= 4262s step=16000 tok=130270769 tps=30559.0 L=8 | dense_2P=3.6086 pq_hyb=3.8523 top1=38.00% top5=59.11% mtp=26.3/20.5/17.0% cl=64/64 pk=(120,120)/120
+[CKPT] saved best pq_hyb=3.8523 -> t6_250m_best.bin
+[TRAIN] step=16400 t=4377.7s tok=133527552 tps=30501.5 L=8 aq=0 | loss=2.8016 ce=3.4829 mtp=0.8169 gnorm=0.57 lr=2.91e-04
+[TRAIN] step=16800 t=4482.7s tok=136784253 tps=30513.8 L=8 aq=0 | loss=2.7612 ce=3.4327 mtp=0.8075 gnorm=0.91 lr=2.75e-04
+[TRAIN] step=17200 t=4587.0s tok=140040765 tps=30529.7 L=8 aq=0 | loss=2.7299 ce=3.3909 mtp=0.8000 gnorm=0.64 lr=2.59e-04
+[TRAIN] step=17600 t=4691.3s tok=143297733 tps=30545.4 L=8 aq=0 | loss=2.7562 ce=3.4290 mtp=0.8080 gnorm=0.57 lr=2.43e-04
+[TRAIN] step=18000 t=4795.5s tok=146554406 tps=30560.5 L=8 aq=0 | loss=2.7290 ce=3.3790 mtp=0.7976 gnorm=0.68 lr=2.27e-04
+[EVAL] t= 4795s step=18000 tok=146554406 tps=30560.5 L=8 | dense_2P=3.5672 pq_hyb=3.8301 top1=38.29% top5=59.25% mtp=26.6/21.2/17.3% cl=64/64 pk=(120,120)/120
+[CKPT] saved best pq_hyb=3.8301 -> t6_250m_best.bin
+[TRAIN] step=18400 t=4903.4s tok=149811015 tps=30552.5 L=8 aq=0 | loss=2.7316 ce=3.3999 mtp=0.8022 gnorm=0.50 lr=2.12e-04
+[TRAIN] step=18800 t=5007.9s tok=153067753 tps=30565.3 L=8 aq=0 | loss=2.7478 ce=3.4132 mtp=0.8052 gnorm=0.60 lr=1.98e-04
+[TRAIN] step=19200 t=5112.4s tok=156324406 tps=30577.3 L=8 aq=0 | loss=2.7389 ce=3.4157 mtp=0.8047 gnorm=0.76 lr=1.84e-04
+[TRAIN] step=19600 t=5217.0s tok=159581122 tps=30588.9 L=8 aq=0 | loss=2.7379 ce=3.4094 mtp=0.8032 gnorm=0.70 lr=1.70e-04
+[TRAIN] step=20000 t=5321.4s tok=162837767 tps=30600.4 L=8 aq=0 | loss=2.6926 ce=3.3597 mtp=0.7934 gnorm=0.75 lr=1.57e-04
+[EVAL] t= 5321s step=20000 tok=162837767 tps=30600.4 L=8 | dense_2P=3.5242 pq_hyb=3.7814 top1=40.05% top5=59.88% mtp=28.2/20.8/17.3% cl=64/64 pk=(120,120)/120
+[CKPT] saved best pq_hyb=3.7814 -> t6_250m_best.bin
+[TRAIN] step=20400 t=5428.1s tok=166094335 tps=30598.7 L=8 aq=0 | loss=2.7147 ce=3.3912 mtp=0.7985 gnorm=0.61 lr=1.45e-04
+[TRAIN] step=20800 t=5532.3s tok=169351136 tps=30611.6 L=8 aq=0 | loss=2.7031 ce=3.3796 mtp=0.7983 gnorm=0.89 lr=1.34e-04
+[TRAIN] step=21200 t=5636.3s tok=172607753 tps=30624.1 L=8 aq=0 | loss=2.7003 ce=3.3604 mtp=0.7970 gnorm=0.62 lr=1.23e-04
+[TRAIN] step=21600 t=5740.4s tok=175864424 tps=30636.1 L=8 aq=0 | loss=2.6877 ce=3.3501 mtp=0.7940 gnorm=0.80 lr=1.12e-04
+[TRAIN] step=22000 t=5844.5s tok=179121313 tps=30647.8 L=8 aq=0 | loss=2.7009 ce=3.3743 mtp=0.7967 gnorm=0.63 lr=1.03e-04
+[EVAL] t= 5844s step=22000 tok=179121313 tps=30647.8 L=8 | dense_2P=3.5288 pq_hyb=3.7954 top1=39.47% top5=59.76% mtp=28.3/21.4/17.6% cl=64/64 pk=(120,120)/120
+[TRAIN] step=22400 t=5951.1s tok=182377973 tps=30646.3 L=8 aq=0 | loss=2.6758 ce=3.3384 mtp=0.7910 gnorm=0.44 lr=9.41e-05
+[TRAIN] step=22800 t=6055.4s tok=185634890 tps=30656.1 L=8 aq=0 | loss=2.6916 ce=3.3561 mtp=0.7925 gnorm=0.51 lr=8.60e-05
+[TRAIN] step=23200 t=6159.7s tok=188891438 tps=30665.6 L=8 aq=0 | loss=2.6722 ce=3.3344 mtp=0.7903 gnorm=0.82 lr=7.88e-05
+[TRAIN] step=23600 t=6264.0s tok=192148547 tps=30674.8 L=8 aq=0 | loss=2.6902 ce=3.3618 mtp=0.7945 gnorm=0.65 lr=7.23e-05
+[TRAIN] step=24000 t=6368.4s tok=195405306 tps=30683.7 L=8 aq=0 | loss=2.6890 ce=3.3622 mtp=0.7950 gnorm=0.47 lr=6.66e-05
+[EVAL] t= 6368s step=24000 tok=195405306 tps=30683.7 L=8 | dense_2P=3.5305 pq_hyb=3.7985 top1=39.62% top5=60.15% mtp=27.6/21.6/17.8% cl=64/64 pk=(120,120)/120
+[TRAIN] step=24400 t=6475.0s tok=198661997 tps=30681.6 L=8 aq=0 | loss=2.6913 ce=3.3465 mtp=0.7940 gnorm=0.63 lr=6.17e-05
+[TRAIN] step=24800 t=6579.3s tok=201918840 tps=30690.1 L=8 aq=0 | loss=2.6818 ce=3.3594 mtp=0.7950 gnorm=0.75 lr=5.77e-05
+[TRAIN] step=25200 t=6683.6s tok=205175615 tps=30698.3 L=8 aq=0 | loss=2.6785 ce=3.3497 mtp=0.7933 gnorm=0.51 lr=5.45e-05
+[TRAIN] step=25600 t=6787.9s tok=208432517 tps=30706.3 L=8 aq=0 | loss=2.6736 ce=3.3399 mtp=0.7905 gnorm=1.01 lr=5.22e-05
+[TRAIN] step=26000 t=6892.3s tok=211689275 tps=30714.0 L=8 aq=0 | loss=2.6858 ce=3.3494 mtp=0.7928 gnorm=0.79 lr=5.07e-05
+[EVAL] t= 6892s step=26000 tok=211689275 tps=30714.0 L=8 | dense_2P=3.4980 pq_hyb=3.7590 top1=40.17% top5=60.33% mtp=27.8/21.0/18.1% cl=64/64 pk=(120,120)/120
+[CKPT] saved best pq_hyb=3.7590 -> t6_250m_best.bin
+[TRAIN] step=26400 t=6999.0s tok=214946185 tps=30711.0 L=8 aq=0 | loss=2.6949 ce=3.3718 mtp=0.7978 gnorm=0.61 lr=5.00e-05
+[TRAIN] step=26500 t=7025.1s tok=215760280 tps=30712.9 L=8 aq=0 | loss=2.6485 ce=3.3166 mtp=0.7852 gnorm=0.38 lr=5.00e-05
+[EVAL] t= 7025s step=26500 tok=215760280 tps=30712.9 L=8 | dense_2P=3.4982 pq_hyb=3.7616 top1=39.87% top5=60.35% mtp=28.4/21.8/17.3% cl=64/64 pk=(120,120)/120
+[DONE] best_pq_hyb=3.7590 steps=26500 total_tok=215760280
+=== T6_TRAIN_DONE ===

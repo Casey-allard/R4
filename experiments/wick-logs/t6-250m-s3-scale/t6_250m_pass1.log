@@ -1,0 +1,39 @@
+=== TG0-C LIVE EVAL label=t6_250m ckpt=/mnt/nvme2tb/claude/uor-native/runs/t6-s3-scale/t6_250m_best.bin ===
+[PROMPT] "The quick brown fox" -> ", and the most recently reported in the journal Journal of the Journal of Medicine.\nThe study was published in the journal Biology of the Jo" | tok=48 bi_uniq=0.617 rep=18 tps=228.5
+[PROMPT] "What is the capital of France?" -> "\nA. The 1998 and 1990, the 1990s, and the 1990s, the 19th century, was the first American American Revolution.\n" | tok=48 bi_uniq=0.617 rep=18 tps=277.6
+[PROMPT] "In mathematics, a prime number is" -> " a prime number. The prime number is a positive integer. For example, 1, 2, 3, 1, 2, 3, 5, 5, 7, 9, 11" | tok=48 bi_uniq=0.574 rep=20 tps=278.0
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "    \"\"\"\n    Determines if a given string is a palindrome, considering only alphanumeric\n    # Remove non-alphanumeric characters\n    s = s[:" | tok=48 bi_uniq=0.915 rep=4 tps=272.6
+[PROMPT] "function sumEven(arr) {\n" -> "    if (arr < arr) {\n        return sum(arr.length;\n    }\n}\n```\n\nAssistant:\n```diffusion\n// 制切入\nstruct 1" | tok=48 bi_uniq=0.936 rep=3 tps=276.9
+[PROSE-SUMMARY] label=t6_250m collapsed=0/5 avg_bi_uniq=0.732
+[TASK] py_ho_max2 (python) -> FAIL | tps=265.3 | gen="    \"\"\"\n    Finds the maximum number of maximum of any two numbe"
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=265.9 | gen="    \"\"\"\n    Calculate the sum of all even numbers from 1 to n.\n\n"
+[TASK] py_ho_title_case (python) -> FAIL | tps=264.5 | gen="    \"\"\"\n    Finds the longest word in the given sentence.\n\n    A"
+[TASK] py_ho_min_idx (python) -> FAIL | tps=263.8 | gen="    def __init__(self, **kwargs):\n        self._set_max_value(se"
+[TASK] py_ho_intersect (python) -> FAIL | tps=263.4 | gen="    \"\"\"\n    Calculate the product of a given number n.\n\n    Para"
+[TASK] py_ho_max_sub (python) -> FAIL | tps=263.1 | gen="    \"\"\"\n    Finds the maximum number of non-overlapping nodes in"
+[TASK] py_ho_is_even (python) -> FAIL | tps=266.0 | gen="    \"\"\"\n    This is a list of all prime numbers less than or equ"
+[TASK] py_ho_fib_list (python) -> FAIL | tps=264.9 | gen="    \"\"\"\n    Finds the k-th smallest element in a list.\n\n    :par"
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=261.4 | gen="    # Your code here\n    return self.root\n\n    def _find_max_in_"
+[TASK] py_ho_zip_add (python) -> FAIL | tps=261.5 | gen="    \"\"\"\n    Returns the sum of all the first 'n' terms.\n    \"\"\"\n"
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=256.6 | gen="    // 2. 大号刷\n    1: 2\n    2\n    2: 3\n    4: 2\n    4: 2\n    2: 3"
+[TASK] rs_ho_square (rustc) -> FAIL | tps=259.1 | gen="    // 2x2x2 = 2x2\n    x2 = 2x2\n    x2 = x2\n    x2 = x2\n    x2 ="
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=257.3 | gen="    // 1: 23343456678\n    12: 12345667877\n    12:378999999999\n  "
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=256.4 | gen="    // 1: 刷号把同\n    1: 切只\n    2: 成的切实合有发在发合发分发发到可合发动发"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=257.0 | gen="    // 大可号又有大发发又合发发又发分动发其又发又合又又发入又其又又又"
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=258.1 | gen="    // Your implementation here\n    let mut self = 0;\n    let mu"
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=258.6 | gen="    // 2x = 0x + 2x - 3x - 12\n    }\n}\n\n// 1. 2x - 2x - 2x - 3x -"
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=257.0 | gen="    // 大可上大分把有大可个可一个可个发可个又可个可个可个又可个可个可"
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=255.5 | gen="    // 只分又本又大发可一又本又发可个又又有可个诣发其可位又可一又有可"
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=254.8 | gen="    // 大大可一个个户合发可分又发发合发合又可又发分又发又又发又又合又"
+[TASK] js_ho_sub (node) -> FAIL | tps=260.4 | gen="\\subsubtract(a, b) = b, c\n\\subsubsubsubsub(a, b) = b(a + b)\n\n# 诣"
+[TASK] js_ho_square (node) -> FAIL | tps=261.7 | gen="    1. 到大\n    1. 大大发入只发发切入其入大入发入入其其发其其其入其其可�"
+[TASK] js_ho_sum (node) -> FAIL | tps=263.0 | gen="    return (x - y) = (x - y)\n    return (x - y)\n\n# 2. 切少向切\n\n# 入大"
+[TASK] js_ho_max2 (node) -> FAIL | tps=261.4 | gen="    return a, b = b, a + b\n\ndef max_b = b + a, b = b, b = b, a ="
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=261.0 | gen="    return (x - 1)\n\ndef main():\n    n = int(input)\n    print(\" \""
+[TASK] js_ho_count_pos (node) -> FAIL | tps=263.5 | gen="    return (x - x) = (x - y) - (y - y)\n    return (x - y)\n\n\ndef "
+[TASK] js_ho_neg_all (node) -> FAIL | tps=263.0 | gen="    return (x, y) = (x + y)\n    return (x - y) = (x - y)\n\n# 2. 到"
+[TASK] js_ho_double_all (node) -> FAIL | tps=263.8 | gen="    if (x == 0) {\n      return 0;\n    }\n  }\n\n  return (x - 1) - "
+[TASK] js_ho_is_zero (node) -> FAIL | tps=262.9 | gen="    return x;\n    if (x == 0) return 0;\n    return 0;\n}\n\n// 1\n//"
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=261.2 | gen="    return (x - x)\n\n# 2.1.1\n  2.\n  2. 3\n  4\n  4\n  5 6\n  1\n  2\n  "
+[PASS1] label=t6_250m pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===

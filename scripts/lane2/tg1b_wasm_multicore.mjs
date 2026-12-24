@@ -1665,9 +1665,10 @@ if (args.parity) {
     for (let i = 0; i < 16; i++) u8[P.blk[0].wq + i] ^= 0xFF;
     const cA = !(await runParity(wTest, golden, 'DEFECT_A_1P_BITFLIP'));
     u8.set(sA, P.blk[0].wq);
-    const sB = i16[P.blk[0].cEff >> 1]; i16[P.blk[0].cEff >> 1] = sB + 64;
+    const sB = i16.slice(P.blk[0].cEff >> 1, (P.blk[0].cEff >> 1) + 9);
+    for (let i = 0; i < 9; i++) i16[(P.blk[0].cEff >> 1) + i] = -sB[i];
     const cB = !(await runParity(wTest, golden, 'DEFECT_B_CEFF_PERTURB'));
-    i16[P.blk[0].cEff >> 1] = sB;
+    i16.set(sB, P.blk[0].cEff >> 1);
     console.log(`[SELFTEST] caught_A=${cA} caught_B=${cB} => ${(cA && cB) ? 'PASS' : 'FAIL'}`);
     if (!(cA && cB)) allOk = false;
   }

@@ -1,0 +1,19 @@
+=== TG1-B v2 ALL-CORE PURE-INTEGER WASM SIMD128 ENGINE (ZERO JS BIGINT) ===
+host=Caseys-MacBook-Pro.local arch=arm64 cpus=8 model=Apple M1
+loadavg=2.98,3.16,3.06
+file=/tmp/t6_250m_tiled_int5.uorlh2 bytes=78405520 (74.77 MiB) act_planes=4 rms_mult=5
+wasm_bytes=9139 valid=true fp_opcodes=0 mem_pages=1245
+TABLE_CHECKSUMS_OK 2i=0x036333726ab24309 cl06=0xb51522f411ed931d sig=0xe3a00017e4677529
+[PARITY WASM W= 1] exact=true mismatches=0/32
+[PARITY WASM W= 2] exact=true mismatches=0/32
+[PARITY WASM W= 4] exact=true mismatches=0/32
+
+--- SINGLE-STREAM INTRA-TOKEN CPU-ONLY BENCHMARK (steps=64, warmup=16) ---
+EXACT_DRAM_FULL_B=116375 (113.65 KiB/tok <= 128.00 KiB) | EXACT_DRAM_STAGE3A_FAST_B=34050 (33.25 KiB/tok)
+TG1B_FULL          W= 1 tok_s=  346.3 us_tok=2888.0 bar_us=0.00 | emb=18.4 bot=627.7 top0=604.5 moeLo=369.5 top1=599.7 up_s16=263.6 ro=397.2 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 1 tok_s= 1007.0 us_tok= 993.0 bar_us=0.00 | emb=13.1 bot=588.8 ro=387.3 | EST_80_20_FROM_MEASURED=728.8 tok/s (1372.0 us)
+TG1B_FULL          W= 2 tok_s=  473.5 us_tok=2111.8 bar_us=0.79 | emb=18.0 bot=481.6 top0=413.4 moeLo=274.5 top1=451.1 up_s16=161.9 ro=306.7 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 2 tok_s= 1567.0 us_tok= 638.2 bar_us=0.79 | emb=13.3 bot=362.8 ro=260.3 | EST_80_20_FROM_MEASURED=1071.9 tok/s (932.9 us)
+TG1B_FULL          W= 4 tok_s=  353.9 us_tok=2825.4 bar_us=0.78 | emb=23.4 bot=726.1 top0=671.6 moeLo=259.9 top1=494.5 up_s16=259.6 ro=377.2 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 4 tok_s=  822.1 us_tok=1216.4 bar_us=0.78 | emb=16.9 bot=522.5 ro=673.3 | EST_80_20_FROM_MEASURED=650.1 tok/s (1538.2 us)
+END_LOADAVG=2.98,3.16,3.06
