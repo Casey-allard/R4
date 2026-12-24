@@ -1,0 +1,22 @@
+=== TG1-B v2 ALL-CORE PURE-INTEGER WASM SIMD128 ENGINE (ZERO JS BIGINT) ===
+host=wick arch=x64 cpus=32 model=AMD Ryzen 9 9950X 16-Core Processor
+loadavg=16.35,9.83,4.95
+file=/mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1b_canonical_4k.uorlh2 bytes=78405520 (74.77 MiB) act_planes=3 rms_mult=3
+wasm_bytes=9139 valid=true fp_opcodes=0 mem_pages=1245
+TABLE_CHECKSUMS_OK 2i=0x036333726ab24309 cl06=0xb51522f411ed931d sig=0xe3a00017e4677529
+
+--- SINGLE-STREAM INTRA-TOKEN CPU-ONLY BENCHMARK (steps=256, warmup=32) ---
+EXACT_DRAM_FULL_B=116375 (113.65 KiB/tok <= 128.00 KiB) | EXACT_DRAM_STAGE3A_FAST_B=34050 (33.25 KiB/tok)
+TG1B_FULL          W= 1 tok_s=  328.4 us_tok=3045.5 bar_us=0.00 | emb=15.1 bot=700.2 top0=666.6 moeLo=300.9 top1=651.5 up_s16=263.3 ro=442.1 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 1 tok_s=  925.2 us_tok=1080.9 bar_us=0.00 | emb=7.3 bot=661.5 ro=406.0 | EST_80_20_FROM_MEASURED=678.5 tok/s (1473.8 us)
+TG1B_FULL          W= 2 tok_s=  573.4 us_tok=1743.8 bar_us=0.93 | emb=13.1 bot=383.7 top0=365.6 moeLo=170.9 top1=378.9 up_s16=153.2 ro=276.5 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 2 tok_s= 1642.2 us_tok= 608.9 bar_us=0.93 | emb=3.1 bot=355.5 ro=249.5 | EST_80_20_FROM_MEASURED=1196.3 tok/s (835.9 us)
+TG1B_FULL          W= 4 tok_s=  996.9 us_tok=1003.1 bar_us=0.62 | emb=11.5 bot=220.5 top0=207.0 moeLo=100.0 top1=205.9 up_s16=92.2 ro=165.3 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 4 tok_s= 3325.9 us_tok= 300.7 bar_us=0.62 | emb=2.0 bot=168.5 ro=129.8 | EST_80_20_FROM_MEASURED=2266.8 tok/s (441.2 us)
+TG1B_FULL          W= 8 tok_s= 1322.3 us_tok= 756.2 bar_us=0.45 | emb=11.6 bot=154.7 top0=151.4 moeLo=79.9 top1=144.9 up_s16=82.3 ro=130.6 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 8 tok_s= 3030.9 us_tok= 329.9 bar_us=0.45 | emb=3.7 bot=180.6 ro=144.9 | EST_80_20_FROM_MEASURED=2408.5 tok/s (415.2 us)
+TG1B_FULL          W=12 tok_s= 1158.6 us_tok= 863.1 bar_us=0.91 | emb=14.9 bot=179.8 top0=183.6 moeLo=84.3 top1=168.1 up_s16=84.6 ro=147.1 fp_opcodes=0
+TG1B_STAGE3A_FAST  W=12 tok_s= 3320.1 us_tok= 301.2 bar_us=0.91 | emb=4.4 bot=163.9 ro=132.4 | EST_80_20_FROM_MEASURED=2417.9 tok/s (413.6 us)
+TG1B_FULL          W=15 tok_s= 1164.7 us_tok= 858.6 bar_us=4.42 | emb=14.2 bot=194.5 top0=173.0 moeLo=80.3 top1=164.0 up_s16=85.6 ro=146.3 fp_opcodes=0
+TG1B_STAGE3A_FAST  W=15 tok_s= 3683.4 us_tok= 271.5 bar_us=4.42 | emb=3.1 bot=145.1 ro=122.9 | EST_80_20_FROM_MEASURED=2571.3 tok/s (388.9 us)
+END_LOADAVG=16.35,9.83,4.95

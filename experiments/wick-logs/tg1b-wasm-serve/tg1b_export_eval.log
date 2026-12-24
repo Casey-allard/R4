@@ -1,0 +1,9 @@
+=== TG1-B UNQUANTIZED Q12 VAL EVAL (/mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1b_canonical_4k.uorlh2, seqs=13) ===
+[Q12-UNQUANT-VAL] n=4424 t=29.6s | dense_2P=4.3596 top1=30.99% top5=48.92%
+  (FP32 STE ref TG1-canonical-4k: dense_2P=4.3490 pq_hyb=4.6203 top1=31.06% top5=48.76%)
+=== TG1-B PURE-INTEGER VAL EVAL (/mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1b_canonical_4k.uorlh2, act_planes=3, rms_mult=3, seqs=13) ===
+[PURE-INT-VAL] AP=3 RM=3 n=4424 t=29.2s | dense_2P=4.8969 pq_hyb=5.1514 top1=22.45% top5=43.63% top1_in_M128=99.48%
+  (FP32 STE ref TG1-canonical-4k: dense_2P=4.3490 pq_hyb=4.6203 top1=31.06% top5=48.76%)
+=== TG1-B PURE-INTEGER VAL EVAL (/mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1b_canonical_4k.uorlh2, act_planes=4, rms_mult=5, seqs=13) ===
+[PURE-INT-VAL] AP=4 RM=5 n=4424 t=32.0s | dense_2P=4.7386 pq_hyb=5.0041 top1=24.32% top5=45.48% top1_in_M128=99.50%
+  (FP32 STE ref TG1-canonical-4k: dense_2P=4.3490 pq_hyb=4.6203 top1=31.06% top5=48.76%)

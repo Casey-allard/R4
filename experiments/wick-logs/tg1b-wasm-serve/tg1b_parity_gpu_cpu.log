@@ -1,0 +1,4 @@
+=== TG1-B GPU == CPU PURE-INTEGER PARITY CHECK (/mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1b_canonical_4k.uorlh2, prompt=8, gen=32) ===
+  GPU==CPU mismatches=0 / 40 steps | gen_head=15,15,15,15,8,220,16,15,15,8,198,2
+  wrote golden parity -> /mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1b_golden_parity.json
+=== TG1B_PARITY_GPU_CPU_PASS ===

@@ -1,0 +1,24 @@
+=== TG1-B v2 ALL-CORE PURE-INTEGER WASM SIMD128 ENGINE (ZERO JS BIGINT) ===
+host=wick arch=x64 cpus=32 model=AMD Ryzen 9 9950X 16-Core Processor
+loadavg=15.29,9.40,4.76
+file=/mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1b_canonical_4k.uorlh2 bytes=78405520 (74.77 MiB) act_planes=3 rms_mult=3
+wasm_bytes=9139 valid=true fp_opcodes=0 mem_pages=1245
+TABLE_CHECKSUMS_OK 2i=0x036333726ab24309 cl06=0xb51522f411ed931d sig=0xe3a00017e4677529
+[PARITY WASM W= 1] exact=true mismatches=0/32
+[PARITY WASM W= 2] exact=true mismatches=0/32
+[PARITY WASM W= 4] exact=true mismatches=0/32
+[PARITY WASM W= 8] exact=true mismatches=0/32
+[PARITY WASM W=12] exact=true mismatches=0/32
+[PARITY WASM W=15] exact=true mismatches=0/32
+
+--- PLANTED-DEFECT SELF-TEST ---
+  [DEFECT_A_1P_BITFLIP MISMATCH s=13] got=(220,45627,0x4e5358665edc1db9) exp=(220,43625,0xb2840b66c8a4021d)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=14] got=(16,47465,0x2e33c5c5adbd8f80) exp=(16,47463,0xda76fa275449d904)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=15] got=(15,61151,0xbf5739119ade6aa4) exp=(15,60986,0x35484f98e1142640)
+[PARITY DEFECT_A_1P_BITFLIP W= 4] exact=false mismatches=18/32
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=0] got=(15,62116,0x2689622d3d14663d) exp=(15,63055,0xea30c90ed885e164)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=1] got=(15,63109,0xf2bbff4a0eda215e) exp=(15,64972,0xc30fd841713ce327)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=2] got=(8,61647,0x3a0d3191540d5ebe) exp=(15,61161,0x54159eb91445f011)
+[PARITY DEFECT_B_CEFF_PERTURB W= 4] exact=false mismatches=32/32
+[SELFTEST] caught_A=true caught_B=true => PASS
+END_LOADAVG=16.55,9.76,4.90

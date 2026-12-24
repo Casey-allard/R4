@@ -1,0 +1,29 @@
+=== TG1-B LAYERWISE FLOAT-VS-Q12 DIAGNOSTIC ===
+
+--- EXACT UNQUANTIZED Q12 ACTIVATIONS vs FP32 STE (t=47, post Stage 3B c=1,2) ---
+  emb            cos=0.99983 relL2=0.0182 ||ref||=0.301 ||q12||=0.301
+  bot            cos=0.99473 relL2=0.1075 ||ref||=54570.115 ||q12||=56060.094
+  up_st          cos=0.99680 relL2=0.0813 ||ref||=38471.473 ||q12||=37775.308
+  top1           cos=0.99439 relL2=0.1107 ||ref||=61601.445 ||q12||=63265.928
+  hc             cos=0.99758 relL2=0.0699 ||ref||=108.991 ||q12||=109.453
+  Z              cos=0.99721 relL2=0.0750 ||ref||=179.229 ||q12||=180.041
+  logits         cos=0.99696 relL2=0.0783 ||ref||=393.432 ||q12||=389.124
+
+--- INT4 (AP=3 RM=3) vs FP32 STE (t=47) ---
+  emb            cos=0.99983 relL2=0.0182 ||ref||=0.301 ||q12||=0.301
+  bot            cos=0.91675 relL2=0.5511 ||ref||=54570.115 ||q12||=29307.199
+  top1           cos=0.91843 relL2=0.5474 ||ref||=61601.445 ||q12||=33267.979
+  hc             cos=0.96477 relL2=0.2662 ||ref||=108.991 ||q12||=109.587
+  Z              cos=0.96328 relL2=0.2699 ||ref||=179.229 ||q12||=177.484
+  logits         cos=0.95949 relL2=0.2840 ||ref||=393.432 ||q12||=391.535
+
+--- INT5 (AP=4 RM=5) vs FP32 STE (t=47) ---
+  emb            cos=0.99983 relL2=0.0182 ||ref||=0.301 ||q12||=0.301
+  bot            cos=0.94118 relL2=0.4474 ||ref||=54570.115 ||q12||=35362.564
+  top1           cos=0.93933 relL2=0.4443 ||ref||=61601.445 ||q12||=40465.976
+  hc             cos=0.97385 relL2=0.2298 ||ref||=108.991 ||q12||=109.921
+  Z              cos=0.97439 relL2=0.2327 ||ref||=179.229 ||q12||=185.365
+  logits         cos=0.97112 relL2=0.2574 ||ref||=393.432 ||q12||=420.059
+=== TG1-B UNQUANTIZED Q12 VAL EVAL (/mnt/nvme2tb/claude/uor-native/runs/tg1-uorlh-v2/tg1b_canonical_4k.uorlh2, seqs=13) ===
+[Q12-UNQUANT-VAL] n=4424 t=38.3s | dense_2P=4.3595 top1=30.99% top5=48.89%
+  (FP32 STE ref TG1-canonical-4k: dense_2P=4.3490 pq_hyb=4.6203 top1=31.06% top5=48.76%)

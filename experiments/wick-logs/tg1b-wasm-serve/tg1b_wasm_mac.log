@@ -1,0 +1,33 @@
+=== TG1-B v2 ALL-CORE PURE-INTEGER WASM SIMD128 ENGINE (ZERO JS BIGINT) ===
+host=Caseys-MacBook-Pro.local arch=arm64 cpus=8 model=Apple M1
+loadavg=2.06,1.80,1.79
+file=/tmp/tg1b_canonical_4k.uorlh2 bytes=78405520 (74.77 MiB) act_planes=3 rms_mult=3
+wasm_bytes=9139 valid=true fp_opcodes=0 mem_pages=1245
+TABLE_CHECKSUMS_OK 2i=0x036333726ab24309 cl06=0xb51522f411ed931d sig=0xe3a00017e4677529
+[PARITY WASM W= 1] exact=true mismatches=0/32
+[PARITY WASM W= 2] exact=true mismatches=0/32
+[PARITY WASM W= 4] exact=true mismatches=0/32
+[PARITY WASM W= 8] exact=true mismatches=0/32
+
+--- PLANTED-DEFECT SELF-TEST ---
+  [DEFECT_A_1P_BITFLIP MISMATCH s=13] got=(220,45627,0x4e5358665edc1db9) exp=(220,43625,0xb2840b66c8a4021d)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=14] got=(16,47465,0x2e33c5c5adbd8f80) exp=(16,47463,0xda76fa275449d904)
+  [DEFECT_A_1P_BITFLIP MISMATCH s=15] got=(15,61151,0xbf5739119ade6aa4) exp=(15,60986,0x35484f98e1142640)
+[PARITY DEFECT_A_1P_BITFLIP W= 4] exact=false mismatches=18/32
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=0] got=(15,62116,0x2689622d3d14663d) exp=(15,63055,0xea30c90ed885e164)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=1] got=(15,63109,0xf2bbff4a0eda215e) exp=(15,64972,0xc30fd841713ce327)
+  [DEFECT_B_CEFF_PERTURB MISMATCH s=2] got=(8,61647,0x3a0d3191540d5ebe) exp=(15,61161,0x54159eb91445f011)
+[PARITY DEFECT_B_CEFF_PERTURB W= 4] exact=false mismatches=32/32
+[SELFTEST] caught_A=true caught_B=true => PASS
+
+--- SINGLE-STREAM INTRA-TOKEN CPU-ONLY BENCHMARK (steps=128, warmup=16) ---
+EXACT_DRAM_FULL_B=116375 (113.65 KiB/tok <= 128.00 KiB) | EXACT_DRAM_STAGE3A_FAST_B=34050 (33.25 KiB/tok)
+TG1B_FULL          W= 1 tok_s=  402.8 us_tok=2482.7 bar_us=0.00 | emb=16.6 bot=506.6 top0=489.7 moeLo=412.5 top1=488.8 up_s16=223.4 ro=342.6 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 1 tok_s= 1243.4 us_tok= 804.2 bar_us=0.00 | emb=10.8 bot=477.3 ro=315.3 | EST_80_20_FROM_MEASURED=877.3 tok/s (1139.9 us)
+TG1B_FULL          W= 2 tok_s=  623.2 us_tok=1604.7 bar_us=0.30 | emb=16.8 bot=318.1 top0=307.7 moeLo=244.2 top1=315.4 up_s16=150.2 ro=249.7 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 2 tok_s= 1863.3 us_tok= 536.7 bar_us=0.30 | emb=11.0 bot=294.5 ro=230.6 | EST_80_20_FROM_MEASURED=1332.8 tok/s (750.3 us)
+TG1B_FULL          W= 4 tok_s=  545.4 us_tok=1833.5 bar_us=0.68 | emb=19.6 bot=386.3 top0=400.4 moeLo=200.5 top1=387.4 up_s16=141.6 ro=295.5 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 4 tok_s= 1532.1 us_tok= 652.7 bar_us=0.68 | emb=15.3 bot=358.8 ro=277.9 | EST_80_20_FROM_MEASURED=1125.0 tok/s (888.8 us)
+TG1B_FULL          W= 8 tok_s=   14.3 us_tok=70144.8 bar_us=2678.27 | emb=25.1 bot=14758.6 top0=14746.0 moeLo=9017.4 top1=15754.1 up_s16=6360.7 ro=9472.9 fp_opcodes=0
+TG1B_STAGE3A_FAST  W= 8 tok_s=   44.6 us_tok=22405.3 bar_us=2678.27 | emb=88.3 bot=13637.5 ro=8674.6 | EST_80_20_FROM_MEASURED=31.3 tok/s (31953.2 us)
+END_LOADAVG=7.71,3.12,2.26
