@@ -20,7 +20,7 @@ use crate::p3c_mtp_rlvr::{
 use crate::s3_harmonics::{
     quats_q15_fnv1a32, S3PrimaryBlockParams, S3PrimaryParams, S3PrimaryTables, NUM_2I_CLASSES,
 };
-use crate::stage3::Stage3BParams;
+use crate::stage3::{Stage3AParams, Stage3BParams};
 use crate::stage3c::{
     moe_2i2i_route_q12, MoE2I2IBlockParams, MoE2I2IExact, MoE2I2IParams, MOE_2I2I_ACTIVE_K,
     MOE_2I_SIZE, MOE_QUATS_Q15_FNV1A32,
@@ -69,6 +69,8 @@ pub const V10_MEM_MODE_MAX: u8 = 10;
 pub const V10_FLAG_DIRECT_READOUT: u32 = 1 << 16;
 /// The file appends the Mechanism 11 / Tier-A Engram prime-modulus N-gram trailer after `[MTP]`.
 pub const V10_FLAG_ENGRAM: u32 = 1 << 17;
+/// The file appends the Stage 3A spatial `φ`-scale early-exit trailer at the very end of `body`.
+pub const V10_FLAG_STAGE3A: u32 = 1 << 18;
 /// Seed of the 32-token parity probe for v10 files (spec §7).
 pub const V10_PARITY_SEED: u64 = 0x554F_524C_000A_0000;
 pub const V10_WEIGHT_CODE_NAME: &str = "e8-2level-sharehalf-g64";
@@ -1572,6 +1574,19 @@ impl UorlV10Model {
             }
             eng.write_trailer(&mut body);
         }
+        if let Some(ref s3a) = self.base.stage3a {
+            s3a.validate(nb, d).map_err(V10Error::ShapeMismatch)?;
+            if let Some(ref s3b) = self.base.stage3b {
+                if s3a.split_block != s3b.n_low + s3b.n_up {
+                    return Err(V10Error::ShapeMismatch(format!(
+                        "Stage 3A split_block={} must equal Stage 3B n_low+n_up={}",
+                        s3a.split_block,
+                        s3b.n_low + s3b.n_up
+                    )));
+                }
+            }
+            body.extend_from_slice(&s3a.to_bytes());
+        }
         let total = v10_total_groups_for(h, wc).ok_or(V10Error::UnsupportedShape {
             what: "routed-expert group count",
             value: u64::MAX,
@@ -1600,6 +1615,7 @@ impl UorlV10Model {
             + (self.base.stage3b.is_some() as u32) * V10_FLAG_STAGE3B
             + (self.base.direct_readout as u32) * V10_FLAG_DIRECT_READOUT
             + (self.base.engram.is_some() as u32) * V10_FLAG_ENGRAM
+            + (self.base.stage3a.is_some() as u32) * V10_FLAG_STAGE3A
             + (self.mem_mode_recorded as u32)
                 * (V10_FLAG_MEM_MODE | (self.base.mem_mode as u32) << V10_MEM_MODE_SHIFT);
         let group_size = match wc {
@@ -1767,7 +1783,8 @@ impl UorlV10Model {
             | V10_FLAG_MEM_MODE
             | V10_MEM_MODE_MASK
             | V10_FLAG_DIRECT_READOUT
-            | V10_FLAG_ENGRAM;
+            | V10_FLAG_ENGRAM
+            | V10_FLAG_STAGE3A;
         if ext.flags & !known != 0 {
             return Err(V10Error::BadExtField {
                 field: "flags",
@@ -1798,6 +1815,12 @@ impl UorlV10Model {
         let has_csr = ext.flags & V10_FLAG_CSR_READOUT != 0;
         let has_mtp = ext.flags & V10_FLAG_MTP != 0;
         let has_engram = ext.flags & V10_FLAG_ENGRAM != 0;
+        let has_s3a = ext.flags & V10_FLAG_STAGE3A != 0;
+        let s3a_trailer_bytes = if has_s3a {
+            Stage3AParams::trailer_bytes(header.d_model as usize) as u64
+        } else {
+            0
+        };
         if has_csr && (header.ro_dim == 0 || header.ro_dim % 64 != 0) {
             return Err(V10Error::ShapeMismatch(format!(
                 "csr_readout requires ro_dim % 64 == 0, got {}",
@@ -1839,7 +1862,9 @@ impl UorlV10Model {
 
         // Every offset below is a sum of these terms; bounding each by the file length first keeps
         // the arithmetic far from u64 overflow on hostile headers.
-        if ext.body_bytes > len || ext.body_bytes < fixed_trailer_bytes.saturating_add(csr_trailer_bytes) {
+        if ext.body_bytes > len
+            || ext.body_bytes < fixed_trailer_bytes.saturating_add(csr_trailer_bytes).saturating_add(s3a_trailer_bytes)
+        {
             return Err(V10Error::BadExtField {
                 field: "body_bytes",
                 value: ext.body_bytes,
@@ -1891,9 +1916,10 @@ impl UorlV10Model {
 
         let man_end = V10_MANIFEST_OFFSET as u64 + ext.manifest_bytes as u64;
         let tok_end = man_end + ext.tokenizer_bytes as u64;
-        let body_end = lay.body_offset + lay.body_bytes;
+        let body_end_full = lay.body_offset + lay.body_bytes;
+        let body_end = body_end_full - s3a_trailer_bytes;
         check_zero(bytes, tok_end, lay.body_offset)?;
-        check_zero(bytes, body_end, lay.expert_offset)?;
+        check_zero(bytes, body_end_full, lay.expert_offset)?;
         check_zero(bytes, lay.i_offset + lay.i_bytes, lay.q_offset)?;
         check_zero(bytes, lay.q_offset + lay.q_bytes, lay.g_offset)?;
 
@@ -2379,6 +2405,26 @@ impl UorlV10Model {
                 }
             }
             base.engram = Some(eng);
+        }
+        if has_s3a {
+            let d_model = base.header.d_model as usize;
+            let num_blocks = base.header.num_blocks as usize;
+            let s3a = Stage3AParams::from_bytes(
+                &bytes[body_end as usize..body_end_full as usize],
+                num_blocks,
+                d_model,
+            )
+            .map_err(V10Error::ShapeMismatch)?;
+            if let Some(ref s3b) = base.stage3b {
+                if s3a.split_block != s3b.n_low + s3b.n_up {
+                    return Err(V10Error::ShapeMismatch(format!(
+                        "Stage 3A split_block={} must equal Stage 3B n_low+n_up={}",
+                        s3a.split_block,
+                        s3b.n_low + s3b.n_up
+                    )));
+                }
+            }
+            base.stage3a = Some(s3a);
         }
         if mem_mode_recorded {
             check_mem_mode(&base, mem_mode)?;

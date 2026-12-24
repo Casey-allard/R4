@@ -55,6 +55,8 @@ export const UORL_V10_MEM_MODE_MAX = 10;
 export const UORL_V10_FLAG_DIRECT_READOUT = 1 << 16;
 /** Flags bit 17: appends Mechanism 11 / Tier-A Engram prime-modulus N-gram trailer after `[MTP]`. */
 export const UORL_V10_FLAG_ENGRAM = 1 << 17;
+/** Flags bit 18: appends Stage 3A spatial `φ`-scale early-exit trailer at the very end of `body`. */
+export const UORL_V10_FLAG_STAGE3A = 1 << 18;
 export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_TRAINED |
   UORL_V10_FLAG_TOKENIZER_EMBEDDED |
@@ -66,7 +68,8 @@ export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_MEM_MODE |
   UORL_V10_MEM_MODE_MASK |
   UORL_V10_FLAG_DIRECT_READOUT |
-  UORL_V10_FLAG_ENGRAM;
+  UORL_V10_FLAG_ENGRAM |
+  UORL_V10_FLAG_STAGE3A;
 
 /** Flags word of a v10 file that records `memMode`. */
 export function withMemModeFlag(flags: number, memMode: number): number {
@@ -434,6 +437,7 @@ export interface UorlV10ExtHeader {
   readonly moe2i2i?: boolean;
   readonly s3Primary: boolean;
   readonly stage3b: boolean;
+  readonly stage3a?: boolean;
   readonly directReadout?: boolean;
   readonly engram?: boolean;
   /** The memory mode the file records, or undefined for files from before flags bit 7. */
@@ -836,6 +840,7 @@ export function parseUorlV10Sections(
     moe2i2i: (flags & UORL_V10_FLAG_MOE_2I2I) !== 0,
     s3Primary: (flags & UORL_V10_FLAG_S3_PRIMARY) !== 0,
     stage3b: (flags & UORL_V10_FLAG_STAGE3B) !== 0,
+    stage3a: (flags & UORL_V10_FLAG_STAGE3A) !== 0,
     directReadout: (flags & UORL_V10_FLAG_DIRECT_READOUT) !== 0,
     engram: (flags & UORL_V10_FLAG_ENGRAM) !== 0,
     memMode,

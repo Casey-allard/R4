@@ -17,6 +17,7 @@ import {
   UORL_V10_FLAG_MOE_2I2I,
   UORL_V10_FLAG_MTP,
   UORL_V10_FLAG_S3_PRIMARY,
+  UORL_V10_FLAG_STAGE3A,
   UORL_V10_FLAG_STAGE3B,
   UORL_V10_PARITY_SEED,
   UORL_V10_VERSION,
@@ -204,6 +205,12 @@ export interface LearnedBlockV2 {
   expertsDown: TernaryBitPlaneMatrixU32[];
 }
 
+export interface UorlStage3AConfig {
+  readonly splitBlock: number;
+  readonly bS3aQ8: number;
+  wS3aQ8: Int16Array;
+}
+
 export interface UorlV2Model {
   header: UorlV2Header;
   memMode?: number;
@@ -220,6 +227,7 @@ export interface UorlV2Model {
   v10ManifestJson?: string;
   v10EmbeddedTokenizerJson?: string | null;
   v10Experts?: UorlV10ExpertSection;
+  stage3a?: UorlStage3AConfig;
   stage3b?: UorlStage3BConfig;
   s3Primary?: UorlS3PrimaryConfig;
   tile4Codebooks?: UorlTile4CodebooksConfig;
@@ -562,6 +570,8 @@ export function parseUorlV2Model(
   const hasCsr = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_CSR_READOUT) !== 0);
   const hasMtp = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_MTP) !== 0);
   const hasEngram = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_ENGRAM) !== 0);
+  const hasStage3a = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_STAGE3A) !== 0);
+  const s3aTrailerBytes = hasStage3a ? 8 + 2 * dModel : 0;
   const hasDirectReadout = Boolean(v10 && (v10.ext.flags & UORL_V10_FLAG_DIRECT_READOUT) !== 0);
   if (hasDirectReadout && roDim !== dModel) {
     throw new Error(`direct_readout requires ro_dim == d_model, got ${roDim} != ${dModel}`);
@@ -573,9 +583,9 @@ export function parseUorlV2Model(
     throw new Error(`mtp requires ro_dim and d_model positive multiples of 64, got ${roDim}x${dModel}`);
   }
   const csrTrailerLen = hasCsr ? csrTrailerBytes(vocabSize, roDim) : 0;
-  if (v10 && v10.ext.bodyBytes < fixedTrailerBytes + csrTrailerLen) {
+  if (v10 && v10.ext.bodyBytes < fixedTrailerBytes + csrTrailerLen + s3aTrailerBytes) {
     throw new Error(
-      `UORL v10 trailer body_bytes too small: ${v10.ext.bodyBytes} < ${fixedTrailerBytes + csrTrailerLen}`
+      `UORL v10 trailer body_bytes too small: ${v10.ext.bodyBytes} < ${fixedTrailerBytes + csrTrailerLen + s3aTrailerBytes}`
     );
   }
   if (v10 && v10.ext.s3Primary) {
@@ -593,11 +603,12 @@ export function parseUorlV2Model(
 
   let parsedBody: ReturnType<typeof readBodyWithQRows> | null = null;
   const bodyEndFull = v10 ? v10.ext.bodyOffset + v10.ext.bodyBytes : 0;
-  let bodyBeforeCsrEnd = v10 ? bodyEndFull - csrTrailerLen : 0;
+  const bodyEndNoS3a = bodyEndFull - s3aTrailerBytes;
+  let bodyBeforeCsrEnd = v10 ? bodyEndNoS3a - csrTrailerLen : 0;
   let csrParsedInBranch: UorlCsrReadoutConfig | undefined;
   let mtpParsed: UorlMtpConfig | undefined;
   let engramParsed: UorlEngramConfig | undefined;
-  let coreBodyBytes = v10 ? v10.ext.bodyBytes - fixedTrailerBytes - csrTrailerLen : 0;
+  let coreBodyBytes = v10 ? v10.ext.bodyBytes - fixedTrailerBytes - csrTrailerLen - s3aTrailerBytes : 0;
   let tile4Codebooks: UorlTile4CodebooksConfig | undefined;
   let moe2i2i: UorlMoE2I2IConfig | undefined;
 
@@ -615,25 +626,25 @@ export function parseUorlV2Model(
       try {
         const attempt = readBodyWithQRows(qRows);
         let cur = v10.ext.bodyOffset + attempt.bodyReadBytes + fixedTrailerBytes;
-        if (cur > bodyEndFull) {
+        if (cur > bodyEndNoS3a) {
           throw new Error(`UORL v10 body_bytes too small: need >= ${cur - v10.ext.bodyOffset}, have ${v10.ext.bodyBytes}`);
         }
         let parsedT4: UorlTile4CodebooksConfig | undefined;
         if (hasTile4) {
-          const r = parseTile4CodebooksTrailer(bytes, dv, cur, bodyEndFull, numBlocks);
+          const r = parseTile4CodebooksTrailer(bytes, dv, cur, bodyEndNoS3a, numBlocks);
           parsedT4 = r.config;
           cur += r.byteLength;
         }
         let parsedM2: UorlMoE2I2IConfig | undefined;
         if (hasMoe2i2i) {
-          const r = parseMoE2I2ITrailer(dv, cur, bodyEndFull, numBlocks, expertInter, numExperts);
+          const r = parseMoE2I2ITrailer(dv, cur, bodyEndNoS3a, numBlocks, expertInter, numExperts);
           parsedM2 = r.config;
           cur += r.byteLength;
         }
         let parsedCsr: UorlCsrReadoutConfig | undefined;
         const csrStartHere = cur;
         if (hasCsr) {
-          if (cur + csrTrailerLen > bodyEndFull) {
+          if (cur + csrTrailerLen > bodyEndNoS3a) {
             throw new Error(`UORL v10 csr_readout truncated: need ${cur + csrTrailerLen - v10.ext.bodyOffset}, have ${v10.ext.bodyBytes}`);
           }
           const r = parseCsrReadoutTrailer(bytes, dv, cur, cur + csrTrailerLen, vocabSize, roDim);
@@ -642,17 +653,17 @@ export function parseUorlV2Model(
         }
         let parsedMtp: UorlMtpConfig | undefined;
         if (hasMtp) {
-          const r = parseMtpTrailer(bytes, dv, cur, bodyEndFull, roDim, dModel);
+          const r = parseMtpTrailer(bytes, dv, cur, bodyEndNoS3a, roDim, dModel);
           parsedMtp = r.config;
           cur += r.byteLength;
         }
         let parsedEng: UorlEngramConfig | undefined;
         if (hasEngram) {
-          const r = parseEngramTrailer(bytes, dv, cur, bodyEndFull, dModel, numBlocks);
+          const r = parseEngramTrailer(bytes, dv, cur, bodyEndNoS3a, dModel, numBlocks);
           parsedEng = r.config;
           cur += r.byteLength;
         }
-        if (cur !== bodyEndFull) {
+        if (cur !== bodyEndNoS3a) {
           throw new Error(
             `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${cur - v10.ext.bodyOffset}`
           );
@@ -746,6 +757,26 @@ export function parseUorlV2Model(
     }
   }
 
+  let stage3a: UorlStage3AConfig | undefined;
+  if (v10 && hasStage3a) {
+    const tPos = bodyEndNoS3a;
+    const splitBlock = dv.getUint32(tPos + 0, true);
+    const bS3aQ8 = dv.getInt32(tPos + 4, true);
+    if (splitBlock === 0 || splitBlock >= numBlocks) {
+      throw new Error(
+        `UORL v10 invalid Stage 3A splitBlock=${splitBlock} for numBlocks=${numBlocks}`
+      );
+    }
+    if (stage3b && splitBlock !== stage3b.nLow + stage3b.nUp) {
+      throw new Error(
+        `UORL v10 Stage 3A splitBlock=${splitBlock} must equal Stage 3B nLow+nUp=${stage3b.nLow + stage3b.nUp}`
+      );
+    }
+    const wCursor = { pos: tPos + 8 };
+    const wS3aQ8 = readI16Array(dv, wCursor, dModel);
+    stage3a = { splitBlock, bS3aQ8, wS3aQ8 };
+  }
+
   let s3Primary: UorlS3PrimaryConfig | undefined;
   if (v10 && v10.ext.s3Primary) {
     const tPos = v10.ext.bodyOffset + coreBodyBytes + s3bTrailerBytes;
@@ -832,6 +863,7 @@ export function parseUorlV2Model(
           v10Experts: v10.experts,
         }
       : {}),
+    ...(stage3a ? { stage3a } : {}),
     ...(stage3b ? { stage3b } : {}),
     ...(s3Primary ? { s3Primary } : {}),
     ...(tile4Codebooks ? { tile4Codebooks } : {}),
@@ -1023,6 +1055,19 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
   if (model.engram) {
     bodyLen += engramTrailerBytes(model.engram);
   }
+  if (model.stage3a) {
+    if (
+      model.stage3a.splitBlock === 0 ||
+      model.stage3a.splitBlock >= h.numBlocks ||
+      model.stage3a.wS3aQ8.length !== h.dModel
+    ) {
+      throw new Error('Invalid Stage 3A config in serializeUorlV10Model');
+    }
+    if (model.stage3b && model.stage3a.splitBlock !== model.stage3b.nLow + model.stage3b.nUp) {
+      throw new Error('Stage 3A splitBlock must equal Stage 3B nLow+nUp in serializeUorlV10Model');
+    }
+    bodyLen += 8 + 2 * h.dModel;
+  }
 
   const bodyBytes = new Uint8Array(bodyLen);
   const bdv = new DataView(bodyBytes.buffer);
@@ -1113,6 +1158,13 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
     cursor.pos += writeEngramTrailer(bdv, cursor.pos, model.engram);
     extFlags = (extFlags | UORL_V10_FLAG_ENGRAM) >>> 0;
   }
+  if (model.stage3a) {
+    bdv.setUint32(cursor.pos + 0, model.stage3a.splitBlock >>> 0, true);
+    bdv.setInt32(cursor.pos + 4, model.stage3a.bS3aQ8 | 0, true);
+    cursor.pos += 8;
+    writeI16Array(bodyBytes, bdv, cursor, model.stage3a.wS3aQ8);
+    extFlags = (extFlags | UORL_V10_FLAG_STAGE3A) >>> 0;
+  }
 
   return assembleUorlV10Bytes({
     headerV8Bytes,
@@ -1123,6 +1175,66 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
     bodyBytes,
     experts: model.v10Experts,
   });
+}
+
+export function stage3aGateScoreRef(
+  carrier: Int32Array,
+  wS3aQ8: Int16Array,
+  bS3aQ8: number
+): number {
+  const d = carrier.length;
+  const denom = BigInt(Math.max(1, d));
+  let sum = 0n;
+  for (let i = 0; i < d; i++) sum += BigInt(carrier[i]);
+  const mean = sum / denom;
+  let sumSq = 0n;
+  for (let i = 0; i < d; i++) {
+    const xc = BigInt(carrier[i]) - mean;
+    sumSq += xc * xc;
+  }
+  const meanSq = sumSq / denom + 64n;
+  let rms = meanSq;
+  if (meanSq >= 2n) {
+    let x = meanSq;
+    let y = (x + 1n) >> 1n;
+    while (y < x) {
+      x = y;
+      y = (x + meanSq / x) >> 1n;
+    }
+    rms = x;
+  }
+  if (rms < 1n) rms = 1n;
+  const invRmsQ24 = (256n << 16n) / rms;
+  let acc = 0n;
+  for (let i = 0; i < d; i++) {
+    const xc = BigInt(carrier[i]) - mean;
+    let xn = (xc * invRmsQ24) >> 16n;
+    if (xn < -2048n) xn = -2048n;
+    if (xn > 2047n) xn = 2047n;
+    acc += xn * BigInt(wS3aQ8[i]);
+  }
+  let z = (acc >> 11n) + BigInt(bS3aQ8 | 0);
+  if (z < -4096n) z = -4096n;
+  if (z > 4096n) z = 4096n;
+  if (z <= 0n) return 0;
+  const dz = 128n + z;
+  const d3 = dz * dz * dz;
+  const t = (268_435_456n + (d3 >> 1n)) / d3;
+  return Number(256n - t);
+}
+
+function stage3aScatterBlendRef(
+  pre: Int32Array,
+  carrier: Int32Array,
+  gQ8: number
+): void {
+  const g = BigInt(gQ8);
+  for (let i = 0; i < carrier.length; i++) {
+    const pv = BigInt(pre[i]);
+    const dv = BigInt(carrier[i]) - pv;
+    const blended = pv + ((dv * g + 128n) >> 8n);
+    carrier[i] = clampI32(blended, -32767, 32767);
+  }
 }
 
 function rmsNormQ8(
@@ -2085,11 +2197,39 @@ export function forwardStepExactUorlV2(
       state.s3bPrevUp.set(state.carrier);
       state.carrier.set(state.s3bScratch);
     }
-    for (let b = s3b.nLow + s3b.nUp; b < model.blocks.length; b++) {
+    const postStart = s3b.nLow + s3b.nUp;
+    if (model.stage3a) {
+      const gQ8 = stage3aGateScoreRef(state.carrier, model.stage3a.wS3aQ8, model.stage3a.bS3aQ8);
+      if (gQ8 > 0) {
+        const pre = state.carrier.slice();
+        for (let b = postStart; b < model.blocks.length; b++) {
+          runBlock(b);
+          runEngramAfter(b);
+        }
+        stage3aScatterBlendRef(pre, state.carrier, gQ8);
+      }
+    } else {
+      for (let b = postStart; b < model.blocks.length; b++) {
+        runBlock(b);
+        runEngramAfter(b);
+      }
+    }
+    state.s3bTokPos += 1;
+  } else if (model.stage3a) {
+    const s3a = model.stage3a;
+    for (let b = 0; b < s3a.splitBlock; b++) {
       runBlock(b);
       runEngramAfter(b);
     }
-    state.s3bTokPos += 1;
+    const gQ8 = stage3aGateScoreRef(state.carrier, s3a.wS3aQ8, s3a.bS3aQ8);
+    if (gQ8 > 0) {
+      const pre = state.carrier.slice();
+      for (let b = s3a.splitBlock; b < model.blocks.length; b++) {
+        runBlock(b);
+        runEngramAfter(b);
+      }
+      stage3aScatterBlendRef(pre, state.carrier, gQ8);
+    }
   } else {
     for (let b = 0; b < model.blocks.length; b++) {
       runBlock(b);

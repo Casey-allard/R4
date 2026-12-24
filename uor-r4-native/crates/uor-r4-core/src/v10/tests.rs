@@ -402,7 +402,7 @@ fn v10_v7_rejects_bad_ext_fields() {
         (1usize, 2u32, "weight_code"),
         (2, 32, "group_size"),
         (3, 16, "gscale_shift"),
-        (4, 1 << 18, "flags"),
+        (4, 1 << 19, "flags"),
     ] {
         let mut b2 = b.clone();
         b2[64 + 4 * word..68 + 4 * word].copy_from_slice(&value.to_le_bytes());
@@ -926,10 +926,41 @@ fn mem_mode_rejects_unknown_misfit_and_half_set_flags() {
     assert_eq!(with(10 << 8), bad(10), "a mode without bit 7");
     assert!(matches!(with(0x80 | 6 << 8), Some(V10Error::ShapeMismatch(_))));
     assert!(matches!(with(0x80), Some(V10Error::ShapeMismatch(_))));
-    assert!(matches!(with(1 << 18), Some(V10Error::BadExtField { field: "flags", .. })));
+    assert!(matches!(with(1 << 19), Some(V10Error::BadExtField { field: "flags", .. })));
     let mut m = mode_fixture(9);
     m.base.mem_mode = 4;
     assert!(matches!(m.to_bytes(), Err(V10Error::ShapeMismatch(_))));
+}
+
+#[test]
+fn stage3a_round_trips_in_v10_and_rejects_bad_trailer() {
+    let mut cfg = small_cfg();
+    cfg.num_blocks = 4;
+    let mut m = fixture(cfg, 7, false, None);
+    m.base.to_v11c(7);
+    m.base.mem_mode = 10;
+    m.mem_mode_recorded = true;
+    let d = m.base.header.d_model as usize;
+    let w_s3a: Vec<i16> = crate::stage3::init_stage3a_w_q8(d);
+    m.base.stage3a = Some(crate::stage3::Stage3AParams {
+        split_block: 2,
+        b_s3a_q8: -512,
+        w_s3a_q8: w_s3a,
+    });
+    let bytes = m.to_bytes().unwrap();
+    assert_ne!(flags_of(&bytes) & V10_FLAG_STAGE3A, 0);
+    let back = UorlV10Model::from_bytes(&bytes).unwrap();
+    assert_eq!(back.base.stage3a, m.base.stage3a);
+    assert_eq!(back.to_bytes().unwrap(), bytes);
+    assert_eq!(back.parity_probe(), m.parity_probe());
+
+    // Tampered w_s3a_q8 bytes fail or change deserialized value cleanly.
+    let mut bad = m.clone();
+    bad.base.stage3a.as_mut().unwrap().split_block = 0;
+    assert!(matches!(bad.to_bytes(), Err(V10Error::ShapeMismatch(_))));
+    let mut bad2 = m.clone();
+    bad2.base.stage3a.as_mut().unwrap().split_block = 4;
+    assert!(matches!(bad2.to_bytes(), Err(V10Error::ShapeMismatch(_))));
 }
 
 #[test]
@@ -1203,7 +1234,7 @@ fn s3_primary_round_trips_in_v10_and_rejects_bad_trailer() {
 
     // Unknown flag bit remains rejected
     let mut bad_flag = bytes.clone();
-    let uf = flags_of(&bad_flag) | (1 << 18);
+    let uf = flags_of(&bad_flag) | (1 << 19);
     bad_flag[80..84].copy_from_slice(&uf.to_le_bytes());
     assert!(matches!(
         UorlV10Model::from_bytes(&bad_flag),

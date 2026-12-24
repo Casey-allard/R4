@@ -143,6 +143,7 @@ export interface WasmFullModelLike {
   vocabRows: WasmBitPlaneMatrixLike;
   vocabBiasQ8: Int16Array;
   v10Experts?: UorlV10ExpertSection;
+  stage3a?: { readonly splitBlock: number; readonly bS3aQ8: number; wS3aQ8: Int16Array };
   stage3b?: WasmStage3BConfigLike;
   s3Primary?: WasmS3PrimaryConfigLike;
   tile4Codebooks?: WasmTile4CodebooksLike;
@@ -449,6 +450,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   const FN_VOCAB_ARGMAX_BATCH4 = 28; // (posPtr, negPtr, scalePtr, biasPtr, roPosBase, roNegBase, roStride, outPredsPtr, vocab, bytesPerRow) -> ()
   const FN_FORWARD_BATCH4 = 29;     // (modelDescPtr, stateDescPtr, batchToksPtr, B, outPredsPtr) -> ()
   const FN_ENGRAM_SITE_STEP = 30;   // (modelDescPtr, stateDescPtr, siteDescPtr) -> ()
+  const FN_STAGE3A_GATE_SCORE = 31; // (carrierPtr, wPtr, bQ8, d) -> i32 (0 = early exit, 1..256 = g_q8)
 
   const mkType = (params: number[], results: number[]) => [
     0x60,
@@ -490,6 +492,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     mkType([I32, I32, I32, I32, I32, I32, I32, I32, I32, I32], []),                                // 28: vocab_argmax_batch4
     mkType([I32, I32, I32, I32, I32], []),                                                         // 29: forward_batch4
     mkType([I32, I32, I32], []),                                                                   // 30: engram_site_step
+    mkType([I32, I32, I32, I32], [I32]),                                                           // 31: stage3a_gate_score
   ];
   const typeSection = wasmSection(1, [types.length, ...types.flat()]);
 
@@ -503,8 +506,8 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   ]);
 
   const funcSection = wasmSection(3, [
-    31, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
-    23, 24, 25, 26, 27, 28, 29, 30,
+    32, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+    23, 24, 25, 26, 27, 28, 29, 30, 31,
   ]);
 
   const exportSection = wasmSection(7, [
@@ -2712,14 +2715,112 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
           0x0b,
         0x0b,
 
-        // 2d. Post R4 blocks nLow+nUp..nb
-        ...localGet(0), ...localGet(1), ...localGet(L_nLow), ...localGet(L_nUp), 0x6a, ...localGet(L_nb),
-        ...callFn(FN_RUN_BLOCK_RANGE),
+        // 2d. Post R4 blocks nLow+nUp..nb (optionally gated by Stage 3A)
+        ...localGet(0), ...i32Load(272),
+        0x04, 0x40,
+          ...localGet(L_carrier),
+          ...localGet(0), ...i32Load(284),
+          ...localGet(0), ...i32Load(280),
+          ...localGet(L_d),
+          ...callFn(FN_STAGE3A_GATE_SCORE),
+          ...localTee(L_tmp),
+          ...i32Const(0), 0x4a, // g_q8 > 0
+          0x04, 0x40,
+            ...localGet(1), ...i32Load(252), ...localSet(L_scratchPtr),
+            // pre[i] = carrier[i]
+            ...i32Const(0), ...localSet(L_i),
+            0x02, 0x40,
+              0x03, 0x40,
+                ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
+                ...localGet(L_scratchPtr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+                ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0),
+                ...i32Store(0),
+                ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+                0x0c, 0,
+              0x0b,
+            0x0b,
+            ...localGet(0), ...localGet(1), ...localGet(L_nLow), ...localGet(L_nUp), 0x6a, ...localGet(L_nb),
+            ...callFn(FN_RUN_BLOCK_RANGE),
+            // carrier[i] = clamp(pre[i] + (((carrier[i] - pre[i]) * g_q8 + 128) >> 8), -32767, 32767)
+            ...localGet(L_tmp), 0xac, ...localSet(L_s64),
+            ...i32Const(0), ...localSet(L_i),
+            0x02, 0x40,
+              0x03, 0x40,
+                ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
+                ...localGet(L_scratchPtr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac, ...localSet(L_sum64),
+                ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+                ...localGet(L_sum64),
+                ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+                ...localGet(L_sum64), 0x7d,
+                ...localGet(L_s64), 0x7e,
+                ...i64Const(128), 0x7c,
+                ...i64Const(8), 0x87,
+                0x7c,
+                ...clampI64ToI32(L_tmp64, -32767, 32767),
+                ...i32Store(0),
+                ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+                0x0c, 0,
+              0x0b,
+            0x0b,
+          0x0b,
+        0x05,
+          ...localGet(0), ...localGet(1), ...localGet(L_nLow), ...localGet(L_nUp), 0x6a, ...localGet(L_nb),
+          ...callFn(FN_RUN_BLOCK_RANGE),
+        0x0b,
 
         // 2e. s3bTokPos += 1
         ...localGet(1), ...i32Load(112), ...localGet(L_tokPos), ...i32Const(1), 0x6a, ...i32Store(0),
       0x05,
-        ...localGet(0), ...localGet(1), ...i32Const(0), ...localGet(L_nb), ...callFn(FN_RUN_BLOCK_RANGE),
+        // Flat backbone or standalone Stage 3A spatial phi-scale early exit
+        ...localGet(0), ...i32Load(272),
+        0x04, 0x40,
+          ...localGet(0), ...i32Load(276), ...localSet(L_nLow), // splitBlock
+          ...localGet(0), ...localGet(1), ...i32Const(0), ...localGet(L_nLow), ...callFn(FN_RUN_BLOCK_RANGE),
+          ...localGet(L_carrier),
+          ...localGet(0), ...i32Load(284),
+          ...localGet(0), ...i32Load(280),
+          ...localGet(L_d),
+          ...callFn(FN_STAGE3A_GATE_SCORE),
+          ...localTee(L_tmp),
+          ...i32Const(0), 0x4a, // g_q8 > 0
+          0x04, 0x40,
+            ...localGet(1), ...i32Load(252), ...localSet(L_scratchPtr),
+            ...i32Const(0), ...localSet(L_i),
+            0x02, 0x40,
+              0x03, 0x40,
+                ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
+                ...localGet(L_scratchPtr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+                ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0),
+                ...i32Store(0),
+                ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+                0x0c, 0,
+              0x0b,
+            0x0b,
+            ...localGet(0), ...localGet(1), ...localGet(L_nLow), ...localGet(L_nb), ...callFn(FN_RUN_BLOCK_RANGE),
+            ...localGet(L_tmp), 0xac, ...localSet(L_s64),
+            ...i32Const(0), ...localSet(L_i),
+            0x02, 0x40,
+              0x03, 0x40,
+                ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
+                ...localGet(L_scratchPtr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac, ...localSet(L_sum64),
+                ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+                ...localGet(L_sum64),
+                ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+                ...localGet(L_sum64), 0x7d,
+                ...localGet(L_s64), 0x7e,
+                ...i64Const(128), 0x7c,
+                ...i64Const(8), 0x87,
+                0x7c,
+                ...clampI64ToI32(L_tmp64, -32767, 32767),
+                ...i32Store(0),
+                ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+                0x0c, 0,
+              0x0b,
+            0x0b,
+          0x0b,
+        0x05,
+          ...localGet(0), ...localGet(1), ...i32Const(0), ...localGet(L_nb), ...callFn(FN_RUN_BLOCK_RANGE),
+        0x0b,
       0x0b,
 
       // Advance Engram token history ring (prevTok2 = prevTok1; prevTok1 = curTok)
@@ -6285,8 +6386,91 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ]);
   })();
 
+  // --------------------------------------------------------------------------
+  // FN 31: stage3a_gate_score(carrierPtr, wPtr, bQ8, d) -> i32 (0 = exit, 1..256 = g_q8)
+  // Bit-exact pure-integer mirror of Rust `stage3a_gate_score_cpu` (zero FP opcodes).
+  // --------------------------------------------------------------------------
+  const fnStage3aGateScore = wrapBody([
+    2,
+    1, I32, // L4=i
+    7, I64, // L5=sum, L6=mean, L7=sumSq, L8=rms/invRmsQ24, L9=acc, L10=tmp, L11=z/dz/d3
+    // sum = 0
+    ...i64Const(0), ...localSet(5),
+    ...i32Const(0), ...localSet(4),
+    0x02, 0x40,
+      0x03, 0x40,
+        ...localGet(4), ...localGet(3), 0x4e, 0x0d, 1,
+        ...localGet(5),
+        ...localGet(0), ...localGet(4), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+        0x7c, ...localSet(5),
+        ...localGet(4), ...i32Const(1), 0x6a, ...localSet(4),
+        0x0c, 0,
+      0x0b,
+    0x0b,
+    // mean = sum / d
+    ...localGet(5), ...localGet(3), 0xac, 0x7f, ...localSet(6),
+    // sumSq = 0
+    ...i64Const(0), ...localSet(7),
+    ...i32Const(0), ...localSet(4),
+    0x02, 0x40,
+      0x03, 0x40,
+        ...localGet(4), ...localGet(3), 0x4e, 0x0d, 1,
+        ...localGet(0), ...localGet(4), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+        ...localGet(6), 0x7d,
+        ...localTee(10), ...localGet(10), 0x7e,
+        ...localGet(7), 0x7c, ...localSet(7),
+        ...localGet(4), ...i32Const(1), 0x6a, ...localSet(4),
+        0x0c, 0,
+      0x0b,
+    0x0b,
+    // rms = max(1, isqrt(sumSq / d + 64)); invRmsQ24 = (256 << 16) / rms
+    ...localGet(7), ...localGet(3), 0xac, 0x7f, ...i64Const(64), 0x7c,
+    ...callFn(FN_ISQRT64),
+    ...localTee(8), ...i64Const(1), 0x53,
+    0x04, 0x40, ...i64Const(1), ...localSet(8), 0x0b,
+    ...i64Const(256 * 65536), ...localGet(8), 0x7f, ...localSet(8),
+    // acc = sum(clamp(((carrier[i] - mean) * invRmsQ24) >> 16, -2048, 2047) * w[i])
+    ...i64Const(0), ...localSet(9),
+    ...i32Const(0), ...localSet(4),
+    0x02, 0x40,
+      0x03, 0x40,
+        ...localGet(4), ...localGet(3), 0x4e, 0x0d, 1,
+        ...localGet(0), ...localGet(4), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+        ...localGet(6), 0x7d,
+        ...localGet(8), 0x7e,
+        ...i64Const(16), 0x87,
+        ...localTee(10), ...i64Const(-2048), 0x53,
+        0x04, 0x40, ...i64Const(-2048), ...localSet(10), 0x0b,
+        ...localGet(10), ...i64Const(2047), 0x55,
+        0x04, 0x40, ...i64Const(2047), ...localSet(10), 0x0b,
+        ...localGet(9),
+        ...localGet(10),
+        ...localGet(1), ...localGet(4), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
+        0x7e, 0x7c, ...localSet(9),
+        ...localGet(4), ...i32Const(1), 0x6a, ...localSet(4),
+        0x0c, 0,
+      0x0b,
+    0x0b,
+    // z = clamp((acc >> 11) + bQ8, -4096, 4096)
+    ...localGet(9), ...i64Const(11), 0x87, ...localGet(2), 0xac, 0x7c, ...localSet(11),
+    ...localGet(11), ...i64Const(-4096), 0x53,
+    0x04, 0x40, ...i64Const(-4096), ...localSet(11), 0x0b,
+    ...localGet(11), ...i64Const(4096), 0x55,
+    0x04, 0x40, ...i64Const(4096), ...localSet(11), 0x0b,
+    // if z <= 0 return 0
+    ...localGet(11), ...i64Const(0), 0x57, // i64.le_s
+    0x04, 0x40, ...i32Const(0), 0x0f, 0x0b,
+    // beta_gate_q8_v11e(z > 0): dz = 128 + z; d3 = dz^3; t = (268435456 + (d3 >> 1)) / d3; return 256 - t
+    ...localGet(11), ...i64Const(128), 0x7c, ...localSet(10),
+    ...localGet(10), ...localGet(10), 0x7e, ...localGet(10), 0x7e, ...localSet(11),
+    ...i64Const(268_435_456), ...localGet(11), ...i64Const(1), 0x88, 0x7c,
+    ...localGet(11), 0x7f, ...localSet(10),
+    ...i64Const(256), ...localGet(10), 0x7d, 0xa7,
+    0x0b,
+  ]);
+
   const codeSection = wasmSection(10, [
-    31,
+    32,
     ...fnIsqrt64,
     ...fnRmsNorm,
     ...fnEncodeInt4,
@@ -6318,6 +6502,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ...fnVocabArgmaxBatch4,
     ...fnForwardBatch4,
     ...fnEngramSiteStep,
+    ...fnStage3aGateScore,
   ]);
 
   return new Uint8Array([
@@ -6571,6 +6756,10 @@ export class WasmSimd128FullUorlEngine {
 
     // Weights: embed + blocks + readout
     alloc(model.embedQ8.byteLength, 16);
+    if (model.stage3a) {
+      alloc(model.stage3a.wS3aQ8.byteLength, 16);
+      alloc(d * 4, 16); // s3aPreCar
+    }
     if (model.stage3b) {
       alloc(model.stage3b.wUpInjQ10.byteLength, 16);
     }
@@ -6786,6 +6975,7 @@ export class WasmSimd128FullUorlEngine {
         : 0);
     const enableBatch4 =
       hasMtp &&
+      !model.stage3a &&
       !model.stage3b &&
       !hasEngram &&
       estBatch4Bytes <= WasmSimd128FullUorlEngine.MAX_BATCH4_ARENA_BYTES;
@@ -6879,6 +7069,10 @@ export class WasmSimd128FullUorlEngine {
 
     const embPlaced = placeI16(model.embedQ8);
     model.embedQ8 = embPlaced.view;
+    const s3aWPlaced = model.stage3a ? placeI16(model.stage3a.wS3aQ8) : null;
+    if (model.stage3a && s3aWPlaced) {
+      model.stage3a.wS3aQ8 = s3aWPlaced.view;
+    }
     const s3bInjPlaced = model.stage3b ? placeI16(model.stage3b.wUpInjQ10) : null;
     if (model.stage3b && s3bInjPlaced) {
       model.stage3b.wUpInjQ10 = s3bInjPlaced.view;
@@ -7202,6 +7396,17 @@ export class WasmSimd128FullUorlEngine {
       i32[md + 66] = 0;
       i32[md + 67] = 0;
     }
+    if (model.stage3a && s3aWPlaced) {
+      i32[md + 68] = 1;
+      i32[md + 69] = model.stage3a.splitBlock;
+      i32[md + 70] = model.stage3a.bS3aQ8 | 0;
+      i32[md + 71] = s3aWPlaced.ptr;
+    } else {
+      i32[md + 68] = 0;
+      i32[md + 69] = 0;
+      i32[md + 70] = 0;
+      i32[md + 71] = 0;
+    }
 
     // Allocate Runtime State Arena & write State Descriptor
     const s3Ptr = alloc(h.numBlocks * 4 * 4, 16);
@@ -7343,6 +7548,11 @@ export class WasmSimd128FullUorlEngine {
       this.engramTokHistView[2] = 0;
     } else {
       this.engramTokHistView = new Int32Array(0);
+    }
+    if (model.stage3a) {
+      i32[sd + 63] = alloc(d * 4, 16);
+    } else {
+      i32[sd + 63] = 0;
     }
     this.decodeOutPtr = alloc(WasmSimd128FullUorlEngine.DECODE_OUT_CAP * 4, 16);
     this.decodeOutView = new Int32Array(buf, this.decodeOutPtr, WasmSimd128FullUorlEngine.DECODE_OUT_CAP);

@@ -621,6 +621,8 @@ pub struct UorlV2Model {
     /// `HEAD_DECAY_Q10_V11D`; same tensors); 9 = V11-E (V11-D with the cubic write gate `beta_gate_q8_v11e`; same
     /// tensors); 10 = V11-F (V11-E with a per-head Q8 gate bias, kept in `w_sh_q[0..num_heads]`). Set by the trainer (`--mem-mode`) and by the probes.
     pub mem_mode: u8,
+    /// Optional Stage 3A spatial `φ`-scale causal threshold early-exit configuration (`V10_FLAG_STAGE3A`).
+    pub stage3a: Option<crate::stage3::Stage3AParams>,
     /// Optional Stage 3B (`R4-on-R4`) temporal chunk-rate configuration + learned `w_up_inj_q10`.
     pub stage3b: Option<crate::stage3::Stage3BParams>,
     /// Optional Pillar 3 `--s3-primary` pure-integer W=64 9-class spherical harmonic + SU(2)/Kuramoto operator.
@@ -775,6 +777,7 @@ impl UorlV2Model {
             vocab_rows,
             vocab_bias_q8,
             mem_mode: 0,
+            stage3a: None,
             stage3b: None,
             s3_primary: None,
             moe_2i2i: None,
@@ -1049,6 +1052,7 @@ impl UorlV2Model {
             vocab_rows,
             vocab_bias_q8,
             mem_mode: 0,
+            stage3a: None,
             stage3b: None,
             s3_primary: None,
             moe_2i2i: None,
@@ -1699,11 +1703,42 @@ pub fn forward_backbone_with<E: RoutedExperts>(
             state.s3b_prev_up[..d].copy_from_slice(&state.carrier[..d]);
             state.carrier[..d].copy_from_slice(&state.s3b_scratch[..d]);
         }
-        for b in (s3b.n_low + s3b.n_up)..model.blocks.len() {
+        let post_start = s3b.n_low + s3b.n_up;
+        if let Some(ref s3a) = model.stage3a {
+            let (_z, active, g_q8, _, _) =
+                crate::stage3::stage3a_gate_score_cpu(&state.carrier[..d], &s3a.w_s3a_q8, s3a.b_s3a_q8);
+            if active {
+                let pre = state.carrier[..d].to_vec();
+                for b in post_start..model.blocks.len() {
+                    last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
+                    run_engram_after(b, state);
+                }
+                let sub = state.carrier[..d].to_vec();
+                crate::stage3::stage3a_scatter_blend_fwd_tok_cpu(&pre, &sub, g_q8, &mut state.carrier[..d]);
+            }
+        } else {
+            for b in post_start..model.blocks.len() {
+                last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
+                run_engram_after(b, state);
+            }
+        }
+        state.s3b_tok_pos += 1;
+    } else if let Some(ref s3a) = model.stage3a {
+        for b in 0..s3a.split_block {
             last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
             run_engram_after(b, state);
         }
-        state.s3b_tok_pos += 1;
+        let (_z, active, g_q8, _, _) =
+            crate::stage3::stage3a_gate_score_cpu(&state.carrier[..d], &s3a.w_s3a_q8, s3a.b_s3a_q8);
+        if active {
+            let pre = state.carrier[..d].to_vec();
+            for b in s3a.split_block..model.blocks.len() {
+                last_hopf = forward_block_step_exact(model, experts, b, state, speaker);
+                run_engram_after(b, state);
+            }
+            let sub = state.carrier[..d].to_vec();
+            crate::stage3::stage3a_scatter_blend_fwd_tok_cpu(&pre, &sub, g_q8, &mut state.carrier[..d]);
+        }
     } else {
         for b in 0..model.blocks.len() {
             last_hopf = forward_block_step_exact(model, experts, b, state, speaker);

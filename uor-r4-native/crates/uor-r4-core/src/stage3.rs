@@ -20,6 +20,68 @@ pub struct Stage3BConfig {
     pub stride: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stage3AParams {
+    pub split_block: usize,
+    pub b_s3a_q8: i32,
+    pub w_s3a_q8: Vec<i16>,
+}
+
+impl Stage3AParams {
+    pub const fn trailer_bytes(d_model: usize) -> usize {
+        8 + 2 * d_model
+    }
+
+    pub fn validate(&self, num_blocks: usize, d_model: usize) -> Result<(), String> {
+        if self.split_block == 0 || self.split_block >= num_blocks {
+            return Err(format!(
+                "Stage 3A requires 1 <= split_block < num_blocks ({num_blocks}), got {}",
+                self.split_block
+            ));
+        }
+        if self.w_s3a_q8.len() != d_model {
+            return Err(format!(
+                "Stage 3A w_s3a_q8 len {} != d_model {d_model}",
+                self.w_s3a_q8.len()
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::trailer_bytes(self.w_s3a_q8.len()));
+        out.extend_from_slice(&(self.split_block as u32).to_le_bytes());
+        out.extend_from_slice(&self.b_s3a_q8.to_le_bytes());
+        for &w in &self.w_s3a_q8 {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8], num_blocks: usize, d_model: usize) -> Result<Self, String> {
+        let need = Self::trailer_bytes(d_model);
+        if bytes.len() != need {
+            return Err(format!(
+                "Stage 3A trailer len {} != expected {need}",
+                bytes.len()
+            ));
+        }
+        let split_block = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+        let b_s3a_q8 = i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        let w_s3a_q8 = bytes[8..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let params = Self {
+            split_block,
+            b_s3a_q8,
+            w_s3a_q8,
+        };
+        params.validate(num_blocks, d_model)?;
+        Ok(params)
+    }
+}
+
 /// Serialized Stage 3B (`R4-on-R4`) parameters stored in UORL v10 checkpoints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stage3BParams {
@@ -628,6 +690,79 @@ mod tests {
                 assert!((p_dc[t * d3b + i] - expected).abs() < 1e-6);
             }
         }
+    }
+
+    #[test]
+    fn test_stage3a_params_roundtrip_and_early_exit() {
+        use crate::model::{forward_step_exact, UorlV2Model, UorlV2State};
+        use crate::{SpeakerPhase, TIER_1_5M};
+        let mut cfg = TIER_1_5M;
+        cfg.num_blocks = 4;
+        cfg.vocab_size = 64;
+        let mut model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0010);
+        model.to_v11c(0x554F_524C_2026_0010);
+        model.mem_mode = 10;
+        let d = cfg.d_model;
+        let w_neg = init_stage3a_w_q8(d);
+        let p = Stage3AParams {
+            split_block: 2,
+            b_s3a_q8: -4096, // forces early exit (active = false)
+            w_s3a_q8: w_neg.clone(),
+        };
+        let bytes = p.to_bytes();
+        assert_eq!(bytes.len(), Stage3AParams::trailer_bytes(d));
+        let back = Stage3AParams::from_bytes(&bytes, cfg.num_blocks, d).unwrap();
+        assert_eq!(back, p);
+        assert!(Stage3AParams::from_bytes(&bytes[..bytes.len() - 1], cfg.num_blocks, d).is_err());
+
+        // Early exit: mutating deep blocks 2..4 must have ZERO effect on output.
+        model.stage3a = Some(p.clone());
+        let mut st_a = UorlV2State::new(&model.header);
+        let out_a = forward_step_exact(&model, &mut st_a, 7, SpeakerPhase::User, false);
+        let mut mutated = model.clone();
+        mutated.blocks[2].w_attn_q.row_scale_q15.fill(0);
+        mutated.blocks[3].w_attn_q.row_scale_q15.fill(0);
+        let mut st_b = UorlV2State::new(&mutated.header);
+        let out_b = forward_step_exact(&mutated, &mut st_b, 7, SpeakerPhase::User, false);
+        assert_eq!(out_a.0, out_b.0);
+        assert_eq!(out_a.1, out_b.1);
+        assert_eq!(st_a.carrier, st_b.carrier);
+
+        // Active path: matches explicit stage3a_scatter_blend_fwd_tok_cpu bit-for-bit.
+        let mut model_on = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0010);
+        model_on.to_v11c(0x554F_524C_2026_0010);
+        model_on.mem_mode = 10;
+        let model_ref = model_on.clone();
+        let p_on = Stage3AParams {
+            split_block: 2,
+            b_s3a_q8: 4096, // forces active = true
+            w_s3a_q8: w_neg,
+        };
+        model_on.stage3a = Some(p_on.clone());
+        let mut st_on = UorlV2State::new(&model_on.header);
+        let _ = crate::model::forward_backbone_with(
+            &model_on,
+            &crate::model::V8RoutedExperts(&model_on),
+            &mut st_on,
+            5,
+            SpeakerPhase::User,
+            false,
+        );
+        let mut st_ref = UorlV2State::new(&model_ref.header);
+        for i in 0..d {
+            st_ref.carrier[i] = model_ref.embed_q8[5 * d + i] as i32;
+        }
+        let _ = crate::model::forward_block_step_exact(&model_ref, &crate::model::V8RoutedExperts(&model_ref), 0, &mut st_ref, SpeakerPhase::User);
+        let _ = crate::model::forward_block_step_exact(&model_ref, &crate::model::V8RoutedExperts(&model_ref), 1, &mut st_ref, SpeakerPhase::User);
+        let pre = st_ref.carrier.clone();
+        let (_z, act, g_q8, _, _) = stage3a_gate_score_cpu(&pre, &p_on.w_s3a_q8, p_on.b_s3a_q8);
+        assert!(act && g_q8 > 0);
+        let _ = crate::model::forward_block_step_exact(&model_ref, &crate::model::V8RoutedExperts(&model_ref), 2, &mut st_ref, SpeakerPhase::User);
+        let _ = crate::model::forward_block_step_exact(&model_ref, &crate::model::V8RoutedExperts(&model_ref), 3, &mut st_ref, SpeakerPhase::User);
+        let sub = st_ref.carrier.clone();
+        let mut expected = vec![0i32; d];
+        stage3a_scatter_blend_fwd_tok_cpu(&pre, &sub, g_q8, &mut expected);
+        assert_eq!(st_on.carrier, expected);
     }
 
     #[test]

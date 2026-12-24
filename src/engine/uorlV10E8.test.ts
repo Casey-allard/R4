@@ -23,6 +23,7 @@ import {
   UORL_V10_FLAG_MTP,
   UORL_V10_FLAG_MEM_MODE,
   UORL_V10_FLAG_S3_PRIMARY,
+  UORL_V10_FLAG_STAGE3A,
   UORL_V10_FLAG_STAGE3B,
   UORL_V10_FLAG_TOKENIZER_EMBEDDED,
   UORL_V10_HAM_GROUP_SIZE,
@@ -1346,10 +1347,10 @@ test('S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 
     /gate_s3_q10/
   );
   expectReject(
-    'unknown flag bit 18',
+    'unknown flag bit 19',
     (c) => {
       const dv = new DataView(c.buffer);
-      dv.setUint32(80, dv.getUint32(80, true) | (1 << 18), true);
+      dv.setUint32(80, dv.getUint32(80, true) | (1 << 19), true);
     },
     /unknown flags/
   );
@@ -2989,4 +2990,111 @@ test('UORL v10 Engram round-trips bit-exact and runs deterministic forward steps
     },
   });
   assert.throws(() => parseUorlV2Model(badS3bEngBytes, { mountWasmSimd: false }), /upper blocks/);
+});
+
+test('Stage 3A round-trips in UORL v10, skips deep blocks on exit, and matches WASM SIMD128 === Scalar BigInt', () => {
+  const baseBytes = buildSyntheticV10ModelBytes({ embedTokenizer: true }).bytes;
+  const baseParsed = parseUorlV2Model(baseBytes, { mountWasmSimd: false });
+  const d = baseParsed.header.dModel;
+  const nb = baseParsed.header.numBlocks;
+  const splitBlock = Math.max(1, Math.min(nb - 1, 1));
+  const wS3aQ8 = new Int16Array(d);
+  for (let i = 0; i < d; i++) wS3aQ8[i] = ((i * 37) % 129) - 64;
+
+  // 1. Mixed threshold (exercises both active=true and active=false) -> WASM SIMD128 === Scalar
+  const mixedBytes = serializeUorlV10Model({
+    ...baseParsed,
+    stage3a: { splitBlock, bS3aQ8: 0, wS3aQ8 },
+  });
+  const mFlag = new DataView(mixedBytes.buffer, mixedBytes.byteOffset, mixedBytes.byteLength).getUint32(80, true);
+  assert.notEqual(mFlag & UORL_V10_FLAG_STAGE3A, 0, 'UORL_V10_FLAG_STAGE3A must be set');
+  const mw = parseUorlV2Model(mixedBytes, { mountWasmSimd: true });
+  const ms = parseUorlV2Model(mixedBytes, { mountWasmSimd: false });
+  assert.ok(mw.fullWasmEngine, 'Stage 3A model must mount full WASM SIMD128 engine');
+  assert.deepEqual(mw.stage3a, ms.stage3a);
+  const sw = new UorlV2RuntimeState(mw.header);
+  const ss = new UorlV2RuntimeState(ms.header);
+  let tw = 3;
+  let ts = 3;
+  for (let i = 0; i < 32; i++) {
+    tw = forwardStepExactUorlV2(mw, sw, tw, (i & 1) === 1, false);
+    ts = forwardStepExactUorlV2(ms, ss, ts, (i & 1) === 1, true);
+    assert.equal(tw, ts, `Stage 3A token mismatch at step ${i}`);
+  }
+  mw.fullWasmEngine!.flushState(sw);
+  assert.deepEqual(Array.from(sw.carrier), Array.from(ss.carrier));
+
+  // 2. Forced early exit (bS3aQ8 = -4096): mutating deep blocks must have ZERO effect
+  const exitBytes = serializeUorlV10Model({
+    ...baseParsed,
+    stage3a: { splitBlock, bS3aQ8: -4096, wS3aQ8 },
+  });
+  const me1 = parseUorlV2Model(exitBytes, { mountWasmSimd: true });
+  const me2 = parseUorlV2Model(exitBytes, { mountWasmSimd: false });
+  me2.blocks[splitBlock].wAttnQ.rowScaleQ15.fill(0);
+  const se1 = new UorlV2RuntimeState(me1.header);
+  const se2 = new UorlV2RuntimeState(me2.header);
+  assert.equal(
+    forwardStepExactUorlV2(me1, se1, 7, false, false),
+    forwardStepExactUorlV2(me2, se2, 7, false, true)
+  );
+  me1.fullWasmEngine!.flushState(se1);
+  assert.deepEqual(Array.from(se1.carrier), Array.from(se2.carrier));
+
+  // 3. Forced active (bS3aQ8 = 4096): WASM === Scalar
+  const actBytes = serializeUorlV10Model({
+    ...baseParsed,
+    stage3a: { splitBlock, bS3aQ8: 4096, wS3aQ8 },
+  });
+  const ma1 = parseUorlV2Model(actBytes, { mountWasmSimd: true });
+  const ma2 = parseUorlV2Model(actBytes, { mountWasmSimd: false });
+  const sa1 = new UorlV2RuntimeState(ma1.header);
+  const sa2 = new UorlV2RuntimeState(ma2.header);
+  for (let i = 0; i < 8; i++) {
+    assert.equal(
+      forwardStepExactUorlV2(ma1, sa1, (i * 5 + 1) % ma1.header.vocabSize, false, false),
+      forwardStepExactUorlV2(ma2, sa2, (i * 5 + 1) % ma2.header.vocabSize, false, true)
+    );
+  }
+  ma1.fullWasmEngine!.flushState(sa1);
+  assert.deepEqual(Array.from(sa1.carrier), Array.from(sa2.carrier));
+
+  // 4. Combined Stage 3B + Stage 3A: WASM === Scalar and mismatched splitBlock rejected
+  const s3bBytes = buildSyntheticV10ModelBytes({ embedTokenizer: true, stage3b: true }).bytes;
+  const s3bParsed = parseUorlV2Model(s3bBytes, { mountWasmSimd: false });
+  const s3abSplit = s3bParsed.stage3b!.nLow + s3bParsed.stage3b!.nUp;
+  if (s3abSplit < s3bParsed.header.numBlocks) {
+    const s3abBytes = serializeUorlV10Model({
+      ...s3bParsed,
+      stage3a: { splitBlock: s3abSplit, bS3aQ8: 0, wS3aQ8 },
+    });
+    const m31 = parseUorlV2Model(s3abBytes, { mountWasmSimd: true });
+    const m32 = parseUorlV2Model(s3abBytes, { mountWasmSimd: false });
+    const s31 = new UorlV2RuntimeState(m31.header);
+    const s32 = new UorlV2RuntimeState(m32.header);
+    for (let i = 0; i < 12; i++) {
+      assert.equal(
+        forwardStepExactUorlV2(m31, s31, (i * 3 + 2) % m31.header.vocabSize, true, false),
+        forwardStepExactUorlV2(m32, s32, (i * 3 + 2) % m32.header.vocabSize, true, true)
+      );
+    }
+    m31.fullWasmEngine!.flushState(s31);
+    assert.deepEqual(Array.from(s31.carrier), Array.from(s32.carrier));
+  }
+  assert.throws(
+    () =>
+      serializeUorlV10Model({
+        ...baseParsed,
+        stage3a: { splitBlock: 0, bS3aQ8: 0, wS3aQ8 },
+      }),
+    /Invalid Stage 3A/
+  );
+  assert.throws(
+    () =>
+      serializeUorlV10Model({
+        ...baseParsed,
+        stage3a: { splitBlock: nb, bS3aQ8: 0, wS3aQ8 },
+      }),
+    /Invalid Stage 3A/
+  );
 });

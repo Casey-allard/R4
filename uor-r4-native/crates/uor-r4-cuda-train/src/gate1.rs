@@ -55,7 +55,7 @@ use uor_r4_core::p3c_mtp_rlvr::{
     MTP_MAX_HEADS, MTP_VERSION,
 };
 use uor_r4_core::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams};
-use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3BParams};
+use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3AParams, Stage3BParams};
 use uor_r4_core::stage3c::{
     addressable_params as s3c_addressable_params, MoE2I2IBlockParams, MoE2I2IParams,
     MOE_2I2I_ACTIVE_K, MOE_2I2I_MICRO_INTER, MOE_2I_SIZE, MOE_ROUTER_BIAS_CLAMP,
@@ -2306,6 +2306,7 @@ fn download_model_from_gpu(
         vocab_rows,
         vocab_bias_q8,
         mem_mode: 0,
+        stage3a: None,
         stage3b: None,
         s3_primary: None,
         moe_2i2i: None,
@@ -4567,8 +4568,8 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     if s3a_active && s3b_active {
         return Err("--stage3a-split-block and --stage3b-layout are mutually exclusive".into());
     }
-    if s3a_active && (gcfg.resume_path.is_some() || gcfg.diag_bigram || gcfg.freeze_blocks) {
-        return Err("Stage 3A requires a fresh run without --resume, --diag-bigram, or --freeze-blocks".into());
+    if s3a_active && (gcfg.diag_bigram || gcfg.freeze_blocks) {
+        return Err("Stage 3A cannot be combined with --diag-bigram or --freeze-blocks".into());
     }
     if s3b_active && (gcfg.diag_bigram || gcfg.freeze_blocks) {
         return Err("Stage 3B cannot be combined with --diag-bigram or --freeze-blocks".into());
@@ -4641,6 +4642,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let mut resume_tile4: Option<(UorAddrTile4Codebooks, Vec<Vec<UorAddrTile4ExpertMatrix>>, Vec<Vec<UorAddrTile4ExpertMatrix>>)> = None;
     let mut resume_moe_2i2i: Option<MoE2I2IParams> = None;
     let mut resume_w_up_inj: Option<Vec<i16>> = None;
+    let mut resume_s3a: Option<Stage3AParams> = None;
     let mut resume_s3_primary: Option<S3PrimaryParams> = None;
     let mut resume_engram: Option<uor_r4_core::prime_router::EngramParams> = None;
     let mut resume_csr: Option<CsrReadoutParams> = None;
@@ -4718,6 +4720,15 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         }
         if let Some(ref ep) = loaded.base.engram {
             resume_engram = Some(ep.clone());
+        }
+        if let Some(ref s3a) = loaded.base.stage3a {
+            if s3a_active && gcfg.stage3a_split_block != s3a.split_block {
+                return Err(format!(
+                    "RESUME: {rpath} has stage3a split_block={}, but CLI requested {}",
+                    s3a.split_block, gcfg.stage3a_split_block
+                ).into());
+            }
+            resume_s3a = Some(s3a.clone());
         }
         match (&loaded.base.s3_primary, gcfg.s3_primary) {
             (Some(s3p), true) => {
@@ -6132,7 +6143,14 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     let s3b_n_up_tok = if s3b_active { gcfg.batch * s3b_t_up } else { 1 };
     let s3a_sz = |n: usize| if s3a_active { n } else { 1 };
     let s3b_sz = |n: usize| if s3b_active { n } else { 1 };
-    let w_s3a_init = if s3a_active && !gcfg.stage3a_random { init_stage3a_w_q8(d) } else { vec![0i16; 1] };
+    let w_s3a_init = if let Some(ref rs) = resume_s3a {
+        rs.w_s3a_q8.clone()
+    } else if s3a_active && !gcfg.stage3a_random {
+        init_stage3a_w_q8(d)
+    } else {
+        vec![0i16; 1]
+    };
+    let b_s3a_init_q8 = resume_s3a.as_ref().map(|r| r.b_s3a_q8).unwrap_or(0i32);
     let w_s3a_shadow_init: Vec<f32> = w_s3a_init.iter().map(|&x| x as f32 / 256.0f32).collect();
     let w_up_inj_init = if let Some(ref w) = resume_w_up_inj {
         w.clone()
@@ -6148,8 +6166,8 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
         s3a_target_frac: gcfg.stage3a_target_frac,
         s3a_target_bps: (gcfg.stage3a_target_frac.clamp(0.0, 1.0) * 10_000.0).round() as i32,
         s3a_random: gcfg.stage3a_random,
-        b_s3a_f: 0.0f32,
-        b_s3a_q8: 0i32,
+        b_s3a_f: b_s3a_init_q8 as f32,
+        b_s3a_q8: b_s3a_init_q8,
         s3a_frac_ema: gcfg.stage3a_target_frac,
         s3a_k_max: 0,
         s3a_total_active: 0,
@@ -10856,7 +10874,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 best_ckpt = Some((step, last_val, cand));
             }
         }
-        if gcfg.save_steps.contains(&step) && !s3a_active && (!gcfg.s3_harmonics_native || gcfg.s3_primary) {
+        if gcfg.save_steps.contains(&step) && (!gcfg.s3_harmonics_native || gcfg.s3_primary) {
             // A multiple of --eval-every (checked at start), so last_val is this step's val pass.
             let sp = format!("{}.step{}.uor-lut", gcfg.out_path.strip_suffix(".uor-lut").unwrap_or(&gcfg.out_path), step);
             let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj)) } else { None };
@@ -10910,6 +10928,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 None,
                 resume_manifest.as_ref(),
                 engram_state.as_mut(),
+                if s3a_active { Some((s3_state.s3a_split, s3_state.b_s3a_q8, &mut s3_state.w_s3a)) } else { None },
             )?;
         }
         if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
@@ -10994,7 +11013,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
     );
 
     if v10_exportable {
-        if s3a_active || (gcfg.s3_harmonics_native && !gcfg.s3_primary) {
+        if gcfg.s3_harmonics_native && !gcfg.s3_primary {
             println!("[STAGE3] Skipping UORL v10 export (custom native topology)");
         } else {
             let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj)) } else { None };
@@ -11043,6 +11062,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 if csr_samp_tgts.is_empty() { None } else { Some((&csr_samp_i8, &csr_samp_tgts)) },
                 resume_manifest.as_ref(),
                 engram_state.as_mut(),
+                if s3a_active { Some((s3_state.s3a_split, s3_state.b_s3a_q8, &mut s3_state.w_s3a)) } else { None },
             )?;
             if mtp_train.is_some() && !gcfg.smoke_test {
                 if let Some(ref dpath) = gcfg.tokens_path {
@@ -11588,6 +11608,7 @@ fn export_v10<'a>(
     csr_samples: Option<(&[i8], &[u32])>,
     preserve_manifest: Option<&V10Manifest>,
     mut engram_export: Option<&mut GpuEngram<'a>>,
+    s3a_export: Option<(usize, i32, &mut DeviceBuf<'_, i16>)>,
 ) -> Result<u64, Box<dyn std::error::Error>> {
     let (d, inter, ne, nb) = (cfg.d_model, cfg.expert_inter, cfg.num_experts, gpu_blocks.len());
     let has_moe = moe_export.is_some();
@@ -12127,11 +12148,22 @@ fn export_v10<'a>(
         },
     )?;
     model.base.header.parity_checksum = chk;
+    // Attach Stage 3A trailer after full-depth GPU==CPU weight parity check;
+    // Stage 3A early-exit forward parity is verified via 3-way WO-04 (Rust == TS == WASM SIMD128).
+    if let Some((split_block, b_s3a_q8, d_w_s3a)) = s3a_export {
+        let w_s3a_q8 = drv.dtoh_copy(d_w_s3a)?;
+        let s3a = Stage3AParams { split_block, b_s3a_q8, w_s3a_q8 };
+        s3a.validate(nb, d)?;
+        model.base.stage3a = Some(s3a);
+    }
     let bytes = model.save_file(out_path)?;
     // The reload gets its mode from the file alone.
     let reloaded = UorlV10Model::load_file(out_path)?;
     if !reloaded.mem_mode_recorded || reloaded.base.mem_mode != gcfg.mem_mode {
         return Err(format!("V10 EXPORT: the file records mem_mode {}, trained {}", reloaded.base.mem_mode, gcfg.mem_mode).into());
+    }
+    if reloaded.base.stage3a != model.base.stage3a {
+        return Err("V10 EXPORT: reloaded Stage 3A config does not match exported model".into());
     }
     if reloaded.base.stage3b != model.base.stage3b {
         return Err("V10 EXPORT: reloaded Stage 3B config does not match exported model".into());
@@ -12152,9 +12184,13 @@ fn export_v10<'a>(
         return Err("V10 EXPORT: reloaded Engram config does not match exported model".into());
     }
     let disk_chk = reloaded.parity_probe();
-    if disk_chk != chk {
+    if model.base.stage3a.is_none() && disk_chk != chk {
         return Err(format!("V10 DISK RELOAD PARITY MISMATCH: disk=0x{disk_chk:016x} vs gpu=0x{chk:016x}").into());
     }
+    let s3a_tag = match &reloaded.base.stage3a {
+        Some(s) => format!(" | stage3a(split={},b={})", s.split_block, s.b_s3a_q8),
+        None => String::new(),
+    };
     let s3b_tag = match &reloaded.base.stage3b {
         Some(s) => format!(" | stage3b=({},{},{})@{}", s.n_low, s.n_up, s.n_post, s.stride),
         None => String::new(),
@@ -12183,9 +12219,9 @@ fn export_v10<'a>(
         None => String::new(),
     };
     println!(
-        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}{}{}{}",
+        "[V10-EXPORT] {} | {} bytes | weight_code={} | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}{}{}{}{}{}",
         out_path, bytes, wc_tag, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
-        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag, moe_tag, csr_tag, mtp_tag, eng_tag
+        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3a_tag, s3b_tag, s3p_tag, moe_tag, csr_tag, mtp_tag, eng_tag
     );
     Ok(chk)
 }

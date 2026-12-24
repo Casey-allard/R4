@@ -30,8 +30,9 @@ Every agent, new conversation, subagent, or automated workflow operating in this
 
 ---
 
-## 3. The 8 Non-Negotiable Operating Laws
+## 3. The 9 Non-Negotiable Operating Laws
 
+0. **Canonical Architecture Lock (`docs/ARCHITECTURE_LOCK.md`):** Read `docs/ARCHITECTURE_LOCK.md` FIRST before any design, plan, build, or run. Enforces: (a) pure multi-tiered spherical harmonic format with **`≤ 128 KB/tok` exact non-cache DRAM read** (`< 1 GB` @ 30B, `< 5 GB` @ 500B–1T, zero FP/softmax); (b) **all-core** `COOP/COEP` `SharedArrayBuffer` WASM SIMD128 single-stream CPU minimum bound (`≥ 5,000 tok/s` floor, `10,000+ tok/s` target); (c) **one-pass tiling instead of gradient** for capacity/knowledge + frozen-bank KL/RLVR healing only on the compact active core; (d) **hard ban** on extending dense `> 1 MB/tok` formats (`UORQ40` frozen as reference/teacher only), blank-trunk toy pretraining (`P4B`/`P6-B8A`), and assumed/hand-waved estimates.
 1. **Anti-Proxy / No-Silent-Kill Law:** NO agent may declare any North Star pillar "closed", "falsified", or "ruled out". Only **Casey** can retire a pillar or lower a target. Every experiment MUST declare `NATIVE` vs `PROXY (CANNOT FALSIFY PILLAR)`. A failed proxy or implementation variant retires ONLY that specific variant — the pillar stays `REQUIRED / OPEN`. *(Note: `stage2b-hopf2i` and `stage2c-lie-holonomy` were PROXY variants only and did NOT falsify Pillars 2, 3, or 5.)*
 2. **Never Assume, Never Rush, Never Guess, Always Check:** Verify exact file paths, line numbers, git commits, and logs before citing or acting; strictly separate `VERIFIED` from `PLANNED`.
 3. **No Name Without the Math Running:** Every named geometric primitive must run its real equations in forward, receive gradient, pass algebraic-law + finite-difference gradcheck, and carry an equal-byte null control.
