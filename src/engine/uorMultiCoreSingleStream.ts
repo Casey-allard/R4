@@ -1262,9 +1262,12 @@ export class UorMultiCoreSingleStreamEngine {
     const disp = this.barrier.master_dispatch;
     const nowNs = timing ? () => process.hrtime.bigint() : () => 0n;
 
-    // 1. Embedding lookup
+    // 1. Embedding lookup (+ Engram curTok register)
     let t0 = nowNs();
     const tid = ((tokenId % vocab) + vocab) % vocab;
+    if (i32[md + 65] !== 0) {
+      i32[(i32[sd + 58] >>> 2) + 2] = tid;
+    }
     const embOff = (embPtr >>> 1) + tid * d;
     const i16 = new Int16Array(this.core.memory.buffer);
     const carOff = carrierPtr >>> 2;
@@ -1329,6 +1332,20 @@ export class UorMultiCoreSingleStreamEngine {
         if (next > 32767) next = 32767;
         else if (next < -32767) next = -32767;
         i32[carOff + i] = next;
+      }
+      // Mechanism 11 / Tier-A Engram (token-rate blocks only)
+      const engramCount = i32[md + 66];
+      if (i32[md + 65] !== 0 && engramCount > 0) {
+        const isUpper = s3bActive && b >= i32[md + 33] && b < i32[md + 33] + i32[md + 34];
+        if (!isUpper) {
+          const engBase = i32[md + 67];
+          for (let s = 0; s < engramCount; s++) {
+            const sPtr = engBase + s * 64;
+            if (i32[sPtr >>> 2] === b) {
+              ex.engram_site_step_wasm(this.core.modelDescPtr, this.core.stateDescPtr, sPtr);
+            }
+          }
+        }
       }
       if (timing) timing.glueNs += Number(nowNs() - ts);
     };
@@ -1397,12 +1414,32 @@ export class UorMultiCoreSingleStreamEngine {
       if (s3aSplit < nb) {
         if (stage3aForceFastBlock !== undefined && stage3aForceFastBlock !== null) {
           earlyExit = true;
-        } else if (ex.stage3a_gate_score_wasm(carrierPtr, s3aW, s3aB, d) === 0) {
-          earlyExit = true;
         } else {
-          for (let b = s3aSplit; b < nb; b++) runBlock(b);
+          const gQ8 = ex.stage3a_gate_score_wasm(carrierPtr, s3aW, s3aB, d);
+          if (gQ8 <= 0) {
+            earlyExit = true;
+          } else {
+            const scrOff = i32[sd + 63] >>> 2;
+            for (let i = 0; i < d; i++) i32[scrOff + i] = i32[carOff + i];
+            for (let b = s3aSplit; b < nb; b++) runBlock(b);
+            const g64 = BigInt(gQ8);
+            for (let i = 0; i < d; i++) {
+              const pre = i32[scrOff + i];
+              let next = pre + Number(((BigInt(i32[carOff + i] - pre) * g64 + 128n) >> 8n));
+              if (next > 32767) next = 32767;
+              else if (next < -32767) next = -32767;
+              i32[carOff + i] = next;
+            }
+          }
         }
       }
+    }
+
+    // Advance Engram token history ring (prevTok2 = prevTok1; prevTok1 = curTok)
+    if (i32[md + 65] !== 0) {
+      const hOff = i32[sd + 58] >>> 2;
+      i32[hOff + 1] = i32[hOff];
+      i32[hOff] = i32[hOff + 2];
     }
 
     // 3. Final norm + readout projection

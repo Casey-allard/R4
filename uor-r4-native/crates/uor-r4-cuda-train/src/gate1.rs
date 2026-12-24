@@ -2110,6 +2110,32 @@ fn fill_batch_from_slice(
     }
 }
 
+fn fill_batch_contiguous(
+    tokens: &[u16],
+    mask: &[u8],
+    start_cursor: usize,
+    b_size: usize,
+    seq_len: usize,
+    out_in: &mut [u16],
+    out_tgt: &mut [u16],
+    out_mask: &mut [u8],
+    out_spk: &mut [u8],
+) {
+    let n_lim = tokens.len().saturating_sub(1).max(1);
+    for b in 0..b_size {
+        let base = start_cursor + b * seq_len;
+        let dst_base = b * seq_len;
+        for t in 0..seq_len {
+            let idx = (base + t) % n_lim;
+            out_in[dst_base + t] = tokens[idx];
+            out_tgt[dst_base + t] = tokens[idx + 1];
+            let m = mask[idx];
+            out_mask[dst_base + t] = m;
+            out_spk[dst_base + t] = if m != 0 { 1 } else { 0 };
+        }
+    }
+}
+
 fn build_synthetic_smoke_dataset(vocab_size: usize, total_len: usize) -> UortDataset {
     let mut tokens = Vec::with_capacity(total_len);
     let mut mask = vec![1u8; total_len];
@@ -6720,21 +6746,40 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 gcfg.batch, gcfg.seq_len, &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk,
             );
         } else {
-            fill_batch_from_slice(
-                train_tokens, train_mask, cursor, gcfg.batch, gcfg.seq_len,
-                &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk,
-            );
-            let wrap_len = train_tokens.len().saturating_sub(gcfg.seq_len + 2).max(1);
-            if let Some(ut) = uord_reader.as_ref().map(|r| r.manifest.total_tokens as usize) {
-                if ut >= n_tok && ut % n_tok == 0 {
-                    let uord_base = gcfg.start_cursor % wrap_len;
-                    let rel = (cursor + wrap_len - uord_base) % wrap_len;
-                    cursor = (uord_base + ((rel + n_tok) % ut)) % wrap_len;
+            let is_contig_uord = uord_reader
+                .as_ref()
+                .map(|r| (r.manifest.flags & 1) != 0)
+                .unwrap_or(false);
+            if is_contig_uord {
+                let lim = train_tokens.len().saturating_sub(n_tok + 1);
+                if cursor > lim {
+                    cursor = 0;
+                    if let Some(ref mut rdr) = uord_reader {
+                        rdr.rewind();
+                    }
+                }
+                fill_batch_contiguous(
+                    train_tokens, train_mask, cursor, gcfg.batch, gcfg.seq_len,
+                    &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk,
+                );
+                cursor += n_tok;
+            } else {
+                fill_batch_from_slice(
+                    train_tokens, train_mask, cursor, gcfg.batch, gcfg.seq_len,
+                    &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk,
+                );
+                let wrap_len = train_tokens.len().saturating_sub(gcfg.seq_len + 2).max(1);
+                if let Some(ut) = uord_reader.as_ref().map(|r| r.manifest.total_tokens as usize) {
+                    if ut >= n_tok && ut % n_tok == 0 {
+                        let uord_base = gcfg.start_cursor % wrap_len;
+                        let rel = (cursor + wrap_len - uord_base) % wrap_len;
+                        cursor = (uord_base + ((rel + n_tok) % ut)) % wrap_len;
+                    } else {
+                        cursor = (cursor + n_tok) % wrap_len;
+                    }
                 } else {
                     cursor = (cursor + n_tok) % wrap_len;
                 }
-            } else {
-                cursor = (cursor + n_tok) % wrap_len;
             }
         }
         let active_tokens = h_msk.iter().filter(|&&m| m != 0).count().max(1);
@@ -12925,6 +12970,12 @@ struct UordShardReader {
 }
 
 impl UordShardReader {
+    pub fn rewind(&mut self) {
+        self.cur_shard = 0;
+        self.pos_in_shard = 0;
+        self.pkt = None;
+    }
+
     pub fn open(manifest_path: &Path, expected_vocab: usize) -> Result<Self, String> {
         let manifest = parse_uord_manifest(manifest_path)?;
         if manifest.vocab_size as usize != expected_vocab {

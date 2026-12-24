@@ -512,7 +512,7 @@ export function buildFullUorlSimd128Wasm(sharedMaxPages?: number): Uint8Array<Ar
   ]);
 
   const exportSection = wasmSection(7, [
-    21,
+    22,
     ...encStr('forward_step_full'),
     0x00,
     FN_FORWARD_STEP,
@@ -576,6 +576,9 @@ export function buildFullUorlSimd128Wasm(sharedMaxPages?: number): Uint8Array<Ar
     ...encStr('stage3a_gate_score_wasm'),
     0x00,
     FN_STAGE3A_GATE_SCORE,
+    ...encStr('engram_site_step_wasm'),
+    0x00,
+    FN_ENGRAM_SITE_STEP,
   ]);
 
   const wrapBody = (code: number[]) => [...uleb(code.length), ...code];
@@ -6680,6 +6683,7 @@ interface FullUorlWasmExports {
   matvec_uint4_accum_wasm(posPtr: number, negPtr: number, scalePtr: number, actPosPtr: number, outPtr: number, rows: number, bytesPerRow: number, shift: number, wQ15: number): void;
   csr_argmax_vocab_wasm(modelDescPtr: number, stateDescPtr: number, vPos: number, vNeg: number, vScale: number, vBias: number, roPos: number, roNeg: number, vocab: number, roBytes: number, penaltyPtr: number): number;
   stage3a_gate_score_wasm(carrierPtr: number, wPtr: number, bQ8: number, d: number): number;
+  engram_site_step_wasm(modelDescPtr: number, stateDescPtr: number, siteDescPtr: number): void;
 }
 
 const HEAD_DECAY_Q8_V6 = [128, 176, 208, 224, 236, 244, 250, 254];

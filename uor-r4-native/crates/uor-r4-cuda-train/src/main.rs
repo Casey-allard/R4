@@ -599,6 +599,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut verify_p2c = false;
     let mut verify_p2d = false;
     let mut populate_uort = false;
+    let mut prep_qwen4_uord = false;
+    let mut uork_inputs: Option<String> = None;
+    let mut q40_tokenizer: Option<String> = None;
+    let mut populate_engram_onepass = false;
+    let mut prime_out: Option<String> = None;
     let mut pop_model_path: Option<String> = None;
     let mut pop_out_dir: Option<String> = None;
     let mut pop_domains: u32 = 10;
@@ -670,6 +675,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match args[i].as_str() {
             "--gate1" => {
                 is_gate1 = true;
+                i += 1;
+            }
+            "--uorlh-canonical" => {
+                weight_code = 7;
+                tile4_l2_scale = true;
+                moe_2i2i = true;
+                moe_2i2i_delta_start = 300;
+                moe_2i2i_delta_ramp = 300;
+                moe_2i2i_lr_mult = 1.4;
+                mem_mode = 10;
+                carrier_exact_bwd = true;
+                tc_trunk = true;
+                s3_primary = true;
+                s3_harmonics_native = true;
+                s3_bandlimit = 8;
+                s3_grow_steps = [400, 900, 1400];
+                s3_sobolev = true;
+                build_csr_topk = Some(2);
+                train_csr_centroids = true;
+                mtp_heads = 4;
+                engram_on = false;
+                println!("[UORLH-CANONICAL] Pure multi-tiered S^3 spherical harmonic preset active (L=1->2->4->8 + Sobolev + SO(2) 2I x 2I + Tile4 + V11-F + CSR2 + MTP4; Engram OFF)");
                 i += 1;
             }
             "--smoke-test" => {
@@ -1069,6 +1096,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 populate_uort = true;
                 i += 1;
             }
+            "--prep-qwen4-uord" => {
+                prep_qwen4_uord = true;
+                i += 1;
+            }
+            "--uork-inputs" if i + 1 < args.len() => {
+                uork_inputs = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--q40-tokenizer" if i + 1 < args.len() => {
+                q40_tokenizer = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--populate-engram-onepass" => {
+                populate_engram_onepass = true;
+                i += 1;
+            }
+            "--prime-out" if i + 1 < args.len() => {
+                prime_out = Some(args[i + 1].clone());
+                i += 2;
+            }
             "--model" if i + 1 < args.len() => {
                 pop_model_path = Some(args[i + 1].clone());
                 i += 2;
@@ -1430,6 +1477,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pop_seed,
             pop_v1_shard.as_deref(),
         );
+    }
+    if prep_qwen4_uord {
+        let inputs_s = uork_inputs.as_deref().ok_or("--prep-qwen4-uord requires --uork-inputs <comma_paths>")?;
+        let tok_p = q40_tokenizer.as_deref().ok_or("--prep-qwen4-uord requires --q40-tokenizer <uorq40_tokenizer.bin>")?;
+        let odir = pop_out_dir.as_deref().ok_or("--prep-qwen4-uord requires --out-dir <dir>")?;
+        let paths_owned: Vec<&Path> = inputs_s.split(',').map(|s| Path::new(s.trim())).collect();
+        let st = uor_r4_core::uorlh_prep::prep_qwen4_uord(
+            &paths_owned,
+            Path::new(tok_p),
+            Path::new(odir),
+            16,
+            524_288,
+        )?;
+        println!(
+            "[PREP-QWEN4-UORD] total_seqs={} train_seqs={} val_seqs={} seq_len={} out_topk={} train_tokens={} val_tokens={} exact_1to1_coverage_pct={:.4} teacher_top1_in_32k_pct={:.4} shard_count={} manifest_sha256={}",
+            st.total_seqs, st.train_seqs, st.val_seqs, st.seq_len, st.out_topk,
+            st.train_tokens, st.val_tokens, st.exact_1to1_coverage_pct,
+            st.teacher_top1_in_32k_pct, st.shard_count, st.manifest_sha256
+        );
+        return Ok(());
+    }
+    if populate_engram_onepass {
+        let mpath = pop_model_path.as_deref().ok_or("--populate-engram-onepass requires --model <in.uor-lut>")?;
+        let tpath = tokens_path.as_deref().ok_or("--populate-engram-onepass requires --tokens-path <train.tokens.u16>")?;
+        let opath = out_path.as_deref().ok_or("--populate-engram-onepass requires --out <out.uor-lut>")?;
+        let st = uor_r4_core::uorlh_prep::populate_engram_onepass(
+            Path::new(mpath),
+            Path::new(tpath),
+            Path::new(opath),
+            prime_out.as_deref().map(Path::new),
+            max_tokens,
+        )?;
+        println!(
+            "[POPULATE-ENGRAM-ONEPASS] tokens_scanned={} sites={} active_rows={}/{} ({:.2}%) prime_store_bytes={} prime_store_kappa={}",
+            st.tokens_scanned,
+            st.sites_populated,
+            st.active_rows,
+            st.total_rows,
+            100.0 * (st.active_rows as f64) / (st.total_rows.max(1) as f64),
+            st.prime_store_bytes,
+            st.prime_store_kappa.as_deref().unwrap_or("none")
+        );
+        return Ok(());
     }
     if grad_check {
         return gradcheck::run_grad_check(cfg);

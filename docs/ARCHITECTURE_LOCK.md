@@ -19,7 +19,8 @@ ALL shipping R4 models use ONE unified, pure-integer, zero-float, zero-softmax, 
   - **Upper R4 (`Stage 3B`):** Chunk-rate planner (`S = 8..16`, causal `c - 1` shift, `ℓ = 2..8`, `Cl(0,6)` multi-frame reuse).
 - **Nested `S³`-in-`S³` Capacity & Sub-1-Bit Packing:** `2T(24) → 2I(120) → 2I×2I(14,400) → 2I³(1.73M)` product-key micro-experts (`2×120` routing scores) composed as Shared Base + `2I`-Rotated Deltas over canonical `UOR-ADDR` symmetry tiles (`.uort` v2, OPFS-streamed `< 4 GB` active RAM).
 - **2-Stage Readout & MTP:** `256`-cell `E8/2I` CSR readout (`256` centroids + top-`k` cells) + `MTP-4` (`γ = 4..8` drafter/verifier).
-- **Prime Router (`UORPK01`):** Tier-A Engram prime-modulus N-gram tables + Tier-C generative `2I` semantic IDs (`<addr> c₁ c₂ c₃ </addr>`, BLAKE3 `κ` + sorted-prime-factor `gcd`/containment store).
+- **Canonical Trainer Preset (`--uorlh-canonical`, Engram OFF):** ALL native R4 training and evaluation MUST start from `--uorlh-canonical` in `uor-r4-cuda-train`: full 9-class `S³ ≅ SU(2)` spherical harmonics (`--s3-primary --s3-bandlimit 8 --s3-grow-steps 400,900,1400 --s3-sobolev`) + multi-tiered `Stage 3B` `R4-on-R4` + `SO(2)` `2I→2I×2I` (`--moe-2i2i --moe-2i2i-delta-start 300 --moe-2i2i-delta-ramp 300 --moe-2i2i-lr-mult 1.4`) + `uor-addr-tile4` (`--tile4-l2-scale`) + `V11-F` (`mem_mode=10`) + `256`-cell CSR (`topk=2`) + `MTP-4`, **with Engram OFF**. Prime Router / Tier-A Engram is strictly a late-stage optional external memory attachment, NEVER a substitute for or distraction ahead of the core spherical harmonic stack.
+- **Prime Router (`UORPK01`, Optional Late Attachment):** Tier-A Engram prime-modulus N-gram tables + Tier-C generative `2I` semantic IDs (`<addr> c₁ c₂ c₃ </addr>`, BLAKE3 `κ` + sorted-prime-factor `gcd`/containment store).
 
 ## 2. Hard Size & Per-Token DRAM Read Budget
 
@@ -55,3 +56,4 @@ ALL shipping R4 models use ONE unified, pure-integer, zero-float, zero-softmax, 
 3. **BANNED — Assumed / Hand-Waved Calculations:** Zero "initial calculations assumed..." ever. Every byte count, op count, and `tok/s` claim MUST come from an exact tensor-shape formula or a measured hardware receipt (with hardware, threads, load avg, and SHA-256).
 4. **BANNED — Reporting Multi-Stream Throughput as Single-Stream Speed:** Always report single-stream intra-token `tok/s` separately from concurrent multi-stream throughput.
 5. **BANNED — Metal/WebGPU-First Detours Before CPU Minimum Spec:** Always verify CPU-only multi-core WASM SIMD128 first.
+6. **BANNED — Engram-First Detours & `L=1`-Throttled Spherical Harmonic Runs:** Do NOT center experiments around Tier-A Engram hash tables or throttle `S³` spherical harmonics to `L_max=1`. All native R4 training/evaluation MUST start from `--uorlh-canonical` (full `L=1→2→4→8 + Sobolev` + multi-tiered `R4-on-R4` + `SO(2)` `2I×2I`, Engram OFF), progressing directly to non-abelian Wigner-D `D^j_{m,m'}` and `Cl(0,6)` 64-frame multi-tier reuse.

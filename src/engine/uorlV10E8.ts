@@ -4238,8 +4238,8 @@ export function parseMtpTrailer(
     throw new Error(`mtp d_model=${dHdr} mismatch (expected positive multiple of 64 == ${dModel})`);
   }
   const need = mtpTrailerBytes(numHeads, roDim, dModel);
-  if (avail !== need) {
-    throw new Error(`mtp trailer length mismatch: got ${avail}, expected ${need}`);
+  if (avail < need) {
+    throw new Error(`mtp trailer length mismatch: got ${avail}, expected >= ${need}`);
   }
   const wpr = dModel / 64;
   const totalU32 = roDim * wpr * 2;
