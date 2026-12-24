@@ -1,0 +1,39 @@
+=== TG0-C LIVE EVAL label=t7_codechat ckpt=t7_codechat_best.bin ===
+[PROMPT] "The quick brown fox" -> " is a very small, small, and the other part of the world is a very small, and the more common. The most common sense of the world is the mos" | tok=48 bi_uniq=0.596 rep=19 tps=196.8
+[PROMPT] "What is the capital of France?" -> "\nA. What is the most important to know about the fact that the government is the most important thing to do.\nThe most important thing to kno" | tok=48 bi_uniq=0.638 rep=17 tps=238.4
+[PROMPT] "In mathematics, a prime number is" -> " a natural number. The number is defined as a number greater than 1 that has no positive divisors other than 1 and itself. For example, 11 i" | tok=48 bi_uniq=0.809 rep=9 tps=244.9
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "    # Check if the input string is a palindrome\n    # Convert the string to lowercase\n    # Remove spaces and convert to lowercase\n    clean" | tok=48 bi_uniq=0.851 rep=7 tps=240.2
+[PROMPT] "function sumEven(arr) {\n" -> "    sumOf(arr) {\n        sumOfEvenNumbers = 0;\n        return sum;\n    }\n}\n\nfn main() {\n    let mut sum = 0;\n    for (int i" | tok=48 bi_uniq=0.787 rep=10 tps=231.8
+[PROSE-SUMMARY] label=t7_codechat collapsed=0/5 avg_bi_uniq=0.736
+[TASK] py_ho_max2 (python) -> FAIL | tps=221.9 | gen="    if len(lst) == 1:\n        return lst\n    elif lst[0] < lst[1"
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=230.8 | gen="    \"\"\"\n    Finds the maximum number of digits in a given sequen"
+[TASK] py_ho_title_case (python) -> FAIL | tps=234.3 | gen="    \"\"\"\n    Finds the longest word in a given sentence.\n\n    Arg"
+[TASK] py_ho_min_idx (python) -> FAIL | tps=231.6 | gen="    if len(lst) == 0:\n        return lst[0]\n    elif lst[0] < ls"
+[TASK] py_ho_intersect (python) -> FAIL | tps=234.5 | gen="    \"\"\"\n    Given a matrix `a = [1, 2, 3]` and returns a list of"
+[TASK] py_ho_max_sub (python) -> FAIL | tps=228.9 | gen="    if len(sub_list) == 0:\n        return 0\n    for i in range(l"
+[TASK] py_ho_is_even (python) -> FAIL | tps=229.3 | gen="    if n is not None:\n        return 0\n    if n == 1:\n        re"
+[TASK] py_ho_fib_list (python) -> FAIL | tps=230.8 | gen="    \"\"\"\n    Returns the k-th smallest element in the list.\n    \""
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=233.2 | gen="    if not isinstance(d, dict):\n        return []\n    for d in d"
+[TASK] py_ho_zip_add (python) -> FAIL | tps=234.1 | gen="    \"\"\"\n    Returns the sum of a and b.\n    \"\"\"\n    return a + b"
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=224.4 | gen="    if i < 0 {\n        return 0;\n    }\n}\n```\n\nThe function `find"
+[TASK] rs_ho_square (rustc) -> FAIL | tps=227.5 | gen="    if (x > 0) {\n        return 0;\n    } else if (x > 0) {\n     "
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=225.3 | gen="    if i % 3 == 0 {\n        return 0;\n    }\n}\n\nfn main() {\n    l"
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=226.3 | gen="    if i % 3 == 0 {\n        return 0;\n    }\n}\n```\n\nThe `sumOfEve"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=227.8 | gen="    if (a == 0) {\n        return 0;\n    }\n}\n```\n\nThe `is_prime` "
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=228.3 | gen="    if (x > 0) {\n        return false;\n    }\n}\n\nfn main() {\n    "
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=224.4 | gen="    let mut rng = 0;\n    let mut rng = 0;\n    let mut rng = 0;\n "
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=223.3 | gen="    // 2\n   .x = 0\n    while i < n..i64 {\n        if i % 4 == 0 "
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=222.6 | gen="    if n < 0 {\n        return 0;\n    }\n}\n\nfn main() {\n    let in"
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=221.5 | gen="    if (0x > 0) {\n        return 0;\n    }\n}\n\nfn main() {\n    let"
+[TASK] js_ho_sub (node) -> FAIL | tps=232.0 | gen="  return a;\n  return a + b;\n}\n\n// Function to get the greatest c"
+[TASK] js_ho_square (node) -> FAIL | tps=231.9 | gen="    return (\n        0x100000000,\n        x000000,\n        x0000"
+[TASK] js_ho_sum (node) -> FAIL | tps=231.1 | gen="  \\begin{array}{a}\n  \\end{array}\n\\end{array}\n\\end{array}\n\\end{ar"
+[TASK] js_ho_max2 (node) -> FAIL | tps=232.1 | gen="  return a, b, a + b\n  a = b, a + b\n  a = b, a + b\n  b = b, a + "
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=227.5 | gen="+\\left(a+\\frac{\\d{n+1}{n+1}+\\frac{n}{n+1}+\\frac{n}{n+1}+\\frac{n}"
+[TASK] js_ho_count_pos (node) -> FAIL | tps=230.4 | gen="  return (\n    (\n        <div>\n        <div>\n            <div cl"
+[TASK] js_ho_neg_all (node) -> FAIL | tps=228.6 | gen="  return {\n    0x0 = 0;\n    const set = 0;\n    if (x > 0) {\n    "
+[TASK] js_ho_double_all (node) -> FAIL | tps=230.5 | gen="  return (\n    0, 0, 0);\n  }\n\n  return (\n  0 => 0,\n 0,\n  0,\n 0, "
+[TASK] js_ho_is_zero (node) -> FAIL | tps=230.5 | gen="  return x;\n}\n\n// Function to get the number of ways to get the "
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=226.3 | gen="  {\n    const set = set();\n    if (a) {\n      return 0;\n    }\n  "
+[PASS1] label=t7_codechat pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===

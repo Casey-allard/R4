@@ -1,0 +1,39 @@
+=== TG0-C LIVE EVAL label=t7_rlvr ckpt=t7_rlvr_best.bin ===
+[PROMPT] "The quick brown fox" -> " is a very small, small, and the other part of the world is the most common sense of the world.\nThe most common sense of the world is the mo" | tok=48 bi_uniq=0.532 rep=22 tps=234.0
+[PROMPT] "What is the capital of France?" -> "\nA. What is the most important to know about the people of the world?\nWhat is the most important thing to know about the world?\nWhat is the " | tok=48 bi_uniq=0.553 rep=21 tps=271.8
+[PROMPT] "In mathematics, a prime number is" -> " a natural number. The number is defined as a number greater than 1 that has no positive divisors other than 1 and itself. For example, 11 i" | tok=48 bi_uniq=0.809 rep=9 tps=273.0
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "    # Check if the input string is a palindrome\n    # Convert the string to lowercase\n    return s == s[::-1]\n\n# Example usage:\n# print(isPa" | tok=48 bi_uniq=0.936 rep=3 tps=266.5
+[PROMPT] "function sumEven(arr) {\n" -> "    sumOf(arr) {\n        sumOfEvenNumbers = 0;\n        for (int i = 0; i < 1000) {\n            sum = 0;\n        }\n       " | tok=48 bi_uniq=0.702 rep=14 tps=267.3
+[PROSE-SUMMARY] label=t7_rlvr collapsed=0/5 avg_bi_uniq=0.706
+[TASK] py_ho_max2 (python) -> FAIL | tps=256.6 | gen="    if len(lst) == 1:\n        return lst\n    elif lst[0] < lst[1"
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=255.2 | gen="    \"\"\"\n    Finds the maximum number of digits in a given sequen"
+[TASK] py_ho_title_case (python) -> FAIL | tps=258.3 | gen="    \"\"\"\n    Finds the longest word in a given sentence.\n\n    Arg"
+[TASK] py_ho_min_idx (python) -> FAIL | tps=256.2 | gen="    if len(lst) == 0:\n        return lst[0]\n    elif lst[0] < ls"
+[TASK] py_ho_intersect (python) -> FAIL | tps=257.7 | gen="    \"\"\"\n    Given a matrix, return the product of the two matric"
+[TASK] py_ho_max_sub (python) -> FAIL | tps=257.5 | gen="    if len(sub_list) == 0:\n        return 0\n    for i in range(l"
+[TASK] py_ho_is_even (python) -> FAIL | tps=256.0 | gen="    if n is not None:\n        return 0\n    if n == 1:\n        re"
+[TASK] py_ho_fib_list (python) -> FAIL | tps=257.0 | gen="    \"\"\"\n    Given a list of integers, return the list of the top"
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=257.1 | gen="    if not isinstance(d, (int, int):\n        raise ValueError(\"I"
+[TASK] py_ho_zip_add (python) -> FAIL | tps=258.2 | gen="    \"\"\"\n    Returns the sum of a and b.\n    \"\"\"\n    return a + b"
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=250.8 | gen="    if i < 200 {\n        return 4;\n    }\n}\n```\n\nThe `is_prime` f"
+[TASK] rs_ho_square (rustc) -> FAIL | tps=252.3 | gen="    if (x > 0) {\n        return 0;\n    } else if (x > 0) {\n     "
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=250.8 | gen="    if i % 3 == 0 {\n        return 4;\n    }\n}\n\nfn main() {\n    l"
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=251.4 | gen="    if i % 3 == 0 {\n        return 0;\n    }\n}\n```\n\nThe `sumOfEve"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=252.8 | gen="    if (a == 0) {\n        return 0;\n    }\n}\n```\n\nThe `is_prime` "
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=252.6 | gen="    if (x > 0) {\n        return false;\n    }\n}\n\nfn main() {\n    "
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=253.4 | gen="    if i < 0 {\n        std::cerr << \"Error: \" << f << f << std::"
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=248.4 | gen="    // 2\n   .x = 0\n   .x = 0\n    while i < len(x.len(x) < 0.0.0\n"
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=252.7 | gen="    if !len() {\n        return 0;\n    }\n}\n\nfn main() {\n    let m"
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=250.4 | gen="    if (0x > 0) {\n        return 0;\n    }\n}\n\nfn main() {\n    let"
+[TASK] js_ho_sub (node) -> FAIL | tps=259.7 | gen="  return a, b, a + b\n  return a + b\n```\n\nThe function should ret"
+[TASK] js_ho_square (node) -> FAIL | tps=257.3 | gen="    return (x, y)\n\n\ndef is_square(x, y):\n    if x == 0:\n        "
+[TASK] js_ho_sum (node) -> FAIL | tps=254.5 | gen="  \\begin{aligned}\n\\begin{aligned}\n\\end{aligned}\n\\end{aligned}\n\\e"
+[TASK] js_ho_max2 (node) -> FAIL | tps=256.1 | gen="+\\frac{a}{a+b}=\\frac{b}{a+b}+\\frac{b}{a+b}+\\frac{b}{a+b}+\\frac{b"
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=254.9 | gen="    return (x, y)\n\ndef get_nth_prime(n(n: int) -> int:\n    if n "
+[TASK] js_ho_count_pos (node) -> FAIL | tps=254.9 | gen="  return (\n    (\n        <div>\n        <div>\n            <div cl"
+[TASK] js_ho_neg_all (node) -> FAIL | tps=256.2 | gen="  return {\n    0x0 = 0;\n    const set = 0;\n    if (x > 0) {\n    "
+[TASK] js_ho_double_all (node) -> FAIL | tps=258.4 | gen="  return (\n    0, 0, 0);\n  }\n}\n\n  return 0;\n\n// Function to chec"
+[TASK] js_ho_is_zero (node) -> FAIL | tps=259.5 | gen="  return x;\n}\n\n// Function to get the number of ways to get the "
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=256.3 | gen="  {\n    const b = 0;\n    if (a) {\n      return 0;\n    }\n  }\n  re"
+[PASS1] label=t7_rlvr pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===

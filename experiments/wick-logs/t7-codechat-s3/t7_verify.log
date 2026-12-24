@@ -1,0 +1,11 @@
+=== T7 VERIFY: UNFREEZE-READOUT CENTRAL-FD GRADCHECK ===
+[2P-QUANT-REPEAT] PASS (bit-exact)
+  [PASS] ro.P_ro[max]     ana=-2.36954e-02 fd=-2.36953e-02 rel=5.262e-06
+  [PASS] ro.W_ro[max]     ana=-8.77199e-02 fd=-8.77194e-02 rel=5.303e-06
+  [PASS] ro.b_vocab[max]  ana=-5.30558e-03 fd=-5.30570e-03 rel=2.283e-05
+  [PASS] b0.g_s3[max]     ana=+9.79905e-01 fd=+9.79336e-01 rel=5.805e-04
+  [PASS] m4.U[max]        ana=-1.11926e-03 fd=-1.12824e-03 rel=7.963e-03
+  [PASS] m4.V[max]        ana=-4.04464e-04 fd=-4.05998e-04 rel=3.778e-03
+  [PASS] w_up_inj[max]    ana=+6.04573e-03 fd=+6.05157e-03 rel=9.642e-04
+[T7-FD] 7/7 PASS
+=== T7_VERIFY_PASS ===

@@ -1,0 +1,18 @@
+=== TG1-B PURE-INTEGER .uorlh2 EXPORTER (act_planes=4, rms_mult=5) ===
+  b_vocab max_abs=12.5663 -> using Q10 int16
+  packing emb_2p (32768x2048)...
+  packing readout P_ro/W_ro...
+  wrote t7_tiled_int5.uorlh2 = 78405520 B (74.77 MiB, 0.0730 GiB << 1.000 GiB)
+  fnv_2i=0x036333726ab24309 fnv_cl06=0xb51522f411ed931d fnv_sig=0xe3a00017e4677529
+  exact non-cache DRAM/tok (worst-case): up_S16=16465 + lo=65860 + PQ_M128=33024 + emb=1026 = 116375 B (113.65 KiB/tok <= 128.00 KiB)
+=== TG1B_EXPORT_OK ===
+=== TG1-B UNQUANTIZED Q12 VAL EVAL (t7_tiled_int5.uorlh2, seqs=13) ===
+[Q12-UNQUANT-VAL] n=4424 t=29.3s | dense_2P=3.5580 top1=38.09% top5=59.40%
+  (FP32 STE ref TG1-canonical-4k: dense_2P=4.3490 pq_hyb=4.6203 top1=31.06% top5=48.76%)
+=== TG1-B PURE-INTEGER VAL EVAL (t7_tiled_int5.uorlh2, act_planes=4, rms_mult=5, seqs=13) ===
+[PURE-INT-VAL] AP=4 RM=5 n=4424 t=30.9s | dense_2P=3.9646 pq_hyb=4.1797 top1=33.05% top5=54.41% top1_in_M128=99.50%
+  (FP32 STE ref TG1-canonical-4k: dense_2P=4.3490 pq_hyb=4.6203 top1=31.06% top5=48.76%)
+=== TG1-B GPU == CPU PURE-INTEGER PARITY CHECK (t7_tiled_int5.uorlh2, prompt=8, gen=32) ===
+  GPU==CPU mismatches=0 / 40 steps | gen_head=15,15,15,15,15,15,15,15,15,15,15,15
+  wrote golden parity -> t7_golden_int5.json
+=== TG1B_PARITY_GPU_CPU_PASS ===

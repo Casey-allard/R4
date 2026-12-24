@@ -1,0 +1,4 @@
+[RLVR-REFS] 42/42 passed real compilers
+[RLVR-STUDENT] 1/42 passed real compilers
+[RLVR-SAVED] 43 passing sequences -> logs/t7_rlvr_rollouts.jsonl
+=== T7_RLVR_GEN_OK ===

@@ -1,0 +1,14 @@
+[DENYLIST] loaded 30 held-out tasks -> 30 exact sigs, 30 name regexes
+[READ] opencode_pass.jsonl...
+  after opencode: codeDocs=7478 (1650153 tok), qaDocs=4347 (1650096 tok)
+[READ] magicoder data-oss_instruct-decontaminated.jsonl...
+  after magicoder: codeDocs=14575 (3000055 tok), qaDocs=7684 (3000299 tok)
+[READ] cosmopedia_sample.jsonl...
+  after cosmo: proseDocs=3344 (1500345 tok)
+[SUMMARY] wrote /mnt/nvme2tb/claude/uor-native/runs/t7-codechat/t7_codechat.tokens.u16
+  total_tokens=7500699 train_tokens=6755679 val_tokens=745020 (val_code_off=6755679)
+  mix: raw_code=3000055 (40.0%), qa=3000299 (40.0%), prose=1500345 (20.0%)
+  docs: train=23044 val=2559
+  heldout_filtered_count=15 heldout_leaks=0
+  file_bytes=15001462 out_of_range=0
+=== T7_BUILD_U16_OK ===

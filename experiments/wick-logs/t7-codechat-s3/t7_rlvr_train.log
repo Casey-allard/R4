@@ -1,0 +1,15 @@
+=== T7 VERIFIED-ROLLOUT POLISH (passing_seqs=43 steps=200 lr=1.00e-04->1.00e-05 replay=0.30) ===
+[EVAL-RLVR] step=   0 | CODE d2P=2.2808 top1=51.02% | PROSE d2P=3.4926 top1=39.72%
+[RLVR] step=  25 t=  4.4s mode=sft nv=2251 loss=0.1796 gnorm=0.77 lr=9.98e-05
+[RLVR] step=  50 t=  8.7s mode=sft nv=2043 loss=0.0239 gnorm=0.37 lr=9.40e-05
+[EVAL-RLVR] step=  50 | CODE d2P=2.3071 top1=51.28% | PROSE d2P=3.5278 top1=39.06%
+[RLVR] step=  75 t= 18.3s mode=sft nv=2138 loss=0.0102 gnorm=0.16 lr=8.08e-05
+[RLVR] step= 100 t= 22.6s mode=sft nv=2175 loss=0.0059 gnorm=0.12 lr=6.28e-05
+[EVAL-RLVR] step= 100 | CODE d2P=2.2977 top1=51.35% | PROSE d2P=3.5191 top1=39.40%
+[RLVR] step= 125 t= 31.9s mode=rep nv=4061 loss=2.8264 gnorm=0.62 lr=4.34e-05
+[RLVR] step= 150 t= 36.3s mode=rep nv=4070 loss=3.3338 gnorm=0.73 lr=2.61e-05
+[EVAL-RLVR] step= 150 | CODE d2P=2.2943 top1=52.24% | PROSE d2P=3.5052 top1=39.87%
+[RLVR] step= 175 t= 45.4s mode=rep nv=4073 loss=2.1212 gnorm=0.67 lr=1.42e-05
+[RLVR] step= 200 t= 49.7s mode=rep nv=4067 loss=2.1517 gnorm=1.01 lr=1.00e-05
+[EVAL-RLVR] step= 200 | CODE d2P=2.2924 top1=51.16% | PROSE d2P=3.5094 top1=39.78%
+=== T7_RLVR_DONE ===
