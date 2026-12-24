@@ -1,0 +1,37 @@
+=== TG0-B1: ONE-PASS HIDDEN-STATE-ALIGNED GEOMETRIC TRUNK & STAGE 3B PROBE ===
+[Part0] exact seq match: cal=16484 (39 seqs), val=4424 (13 seqs)
+[Part0] Cl+(0,6) 64-frame table built & exact inverse self-check PASS
+[B1-VERIFY] teacher H^(40) locked TG0-A3: dense=3.2641 hyb=3.4708 top1_rec=99.57% top1=39.20% top5=63.31% (ref=3.4694)
+
+--- PART 1: TEACHER 11-BOUNDARY TRAJECTORY ([B1-TRAJ]) ---
+[B1-TRAJ] L= 0 | step_dR=0.0000 cos_prev=1.0000 | dir_hyb=9.5332 | ridge->40: cal_mse=0.3134 val_mse=0.5466 hyb=7.2545 top1=13.11%
+[B1-TRAJ] L= 4 | step_dR=49.6450 cos_prev=0.0909 | dir_hyb=9.5318 | ridge->40: cal_mse=0.2262 val_mse=0.3777 hyb=6.1544 top1=16.73%
+[B1-TRAJ] L= 8 | step_dR=1.4020 cos_prev=0.3710 | dir_hyb=9.3424 | ridge->40: cal_mse=0.2121 val_mse=0.3740 hyb=6.1743 top1=17.00%
+[B1-TRAJ] L=12 | step_dR=0.9098 cos_prev=0.5446 | dir_hyb=9.4419 | ridge->40: cal_mse=0.2228 val_mse=0.3957 hyb=6.4230 top1=15.39%
+[B1-TRAJ] L=16 | step_dR=0.8694 cos_prev=0.6448 | dir_hyb=9.3155 | ridge->40: cal_mse=0.2242 val_mse=0.3961 hyb=6.3785 top1=14.85%
+[B1-TRAJ] L=20 | step_dR=0.9527 cos_prev=0.6060 | dir_hyb=9.3648 | ridge->40: cal_mse=0.2226 val_mse=0.4120 hyb=6.4793 top1=14.17%
+[B1-TRAJ] L=24 | step_dR=0.6935 cos_prev=0.7237 | dir_hyb=9.3971 | ridge->40: cal_mse=0.2092 val_mse=0.3940 hyb=6.3356 top1=15.62%
+[B1-TRAJ] L=28 | step_dR=1.0835 cos_prev=0.6373 | dir_hyb=9.0483 | ridge->40: cal_mse=0.1733 val_mse=0.3190 hyb=5.5751 top1=20.16%
+[B1-TRAJ] L=32 | step_dR=0.8229 cos_prev=0.6498 | dir_hyb=8.8505 | ridge->40: cal_mse=0.1434 val_mse=0.2553 hyb=4.9885 top1=24.50%
+[B1-TRAJ] L=36 | step_dR=1.0957 cos_prev=0.5652 | dir_hyb=7.9111 | ridge->40: cal_mse=0.0998 val_mse=0.1725 hyb=4.3479 top1=29.72%
+[B1-TRAJ] L=40 | step_dR=3.7114 cos_prev=0.3648 | dir_hyb=3.4708 | ridge->40: cal_mse=0.0000 val_mse=0.0000 hyb=3.4708 top1=39.20%
+
+--- PART 2: CASCADED ONE-PASS MACRO-BLOCKS (M1, M2-null, M2, M3) ---
+[B1-SUMMARY] M1-lin-FP32            | cal_mse=0.3401 val_mse=0.4915 ratio=1.44 | dense=6.9104 hyb=7.1420 top1_rec=99.93% top1=12.39% top5=25.93% | hot=160.00MiB dram=32.3KiB
+[B1-SUMMARY] M1-lin-INT4-2P         | cal_mse=0.3407 val_mse=0.4944 ratio=1.45 | dense=6.8688 hyb=7.0639 top1_rec=99.98% top1=12.03% top5=25.47% | hot=20.00MiB dram=32.3KiB
+[B1-SUMMARY] M1-lin-INT4-1P         | cal_mse=0.3826 val_mse=0.5119 ratio=1.34 | dense=6.8513 hyb=6.9969 top1_rec=99.95% top1=11.08% top5=24.57% | hot=10.00MiB dram=32.3KiB
+[B1-SUMMARY] M2-null-FFN-2P         | cal_mse=0.3474 val_mse=0.4702 ratio=1.35 | dense=6.8316 hyb=7.0210 top1_rec=99.98% top1=11.42% top5=25.47% | hot=9.00MiB dram=32.3KiB
+[B1-SUMMARY] M2-S3+V11F-2P          | cal_mse=0.2697 val_mse=0.4585 ratio=1.70 | dense=6.6680 hyb=6.9044 top1_rec=99.82% top1=11.93% top5=26.24% | hot=18.50MiB dram=32.3KiB
+[B1-SUMMARY] M2-S3+V11F-1P          | cal_mse=0.3083 val_mse=0.4864 ratio=1.58 | dense=6.6910 hyb=6.9058 top1_rec=99.95% top1=10.56% top5=25.25% | hot=9.25MiB dram=32.3KiB
+[B1-SUMMARY] M3-M2+Tile4-2P         | cal_mse=0.2400 val_mse=0.4468 ratio=1.86 | dense=6.6154 hyb=6.8672 top1_rec=99.91% top1=12.66% top5=26.47% | hot=18.50MiB dram=212.3KiB
+
+--- PART 3: STAGE 3B R4-ON-R4 + Cl+(0,6) WEIGHT REUSE (M4) ---
+[B1-SUMMARY] M4-lower-only(L=8)     | cal_mse=0.7109 val_mse=0.9487 ratio=1.33 | dense=9.6809 hyb=9.5121 top1_rec=100.00% top1= 1.90% top5= 7.44% | hot=3.70MiB dram=32.3KiB
+[B1-SUMMARY] M4-s3b-S4-p0           | cal_mse=0.3064 val_mse=0.4498 ratio=1.47 | dense=6.6489 hyb=6.8616 top1_rec=99.98% top1=10.35% top5=24.30% | hot=18.50MiB dram=320.3KiB
+[B1-SUMMARY] M4-s3b-S4-p1           | cal_mse=0.2840 val_mse=0.4426 ratio=1.56 | dense=6.6842 hyb=6.9422 top1_rec=99.84% top1=10.90% top5=25.47% | hot=20.30MiB dram=320.3KiB
+[B1-SUMMARY] M4-s3b-S8-p0           | cal_mse=0.3021 val_mse=0.4461 ratio=1.48 | dense=6.7682 hyb=7.0267 top1_rec=100.00% top1=10.26% top5=24.48% | hot=18.50MiB dram=176.3KiB
+[B1-SUMMARY] M4-s3b-S8-p1           | cal_mse=0.2841 val_mse=0.4447 ratio=1.57 | dense=6.7367 hyb=7.0103 top1_rec=99.89% top1=10.74% top5=24.84% | hot=20.30MiB dram=176.3KiB
+[B1-SUMMARY] M4-s3b-S16-p0          | cal_mse=0.3069 val_mse=0.4479 ratio=1.46 | dense=6.7135 hyb=6.9392 top1_rec=100.00% top1= 9.88% top5=24.14% | hot=18.50MiB dram=104.3KiB
+[B1-SUMMARY] M4-s3b-S16-p1          | cal_mse=0.3019 val_mse=0.4446 ratio=1.47 | dense=6.7016 hyb=6.9076 top1_rec=99.98% top1= 9.79% top5=24.10% | hot=20.30MiB dram=104.3KiB
+[B1-SUMMARY] M4-s3b-S16-cl06-p1     | cal_mse=0.3111 val_mse=0.4768 ratio=1.53 | dense=7.0150 hyb=7.2672 top1_rec=100.00% top1= 9.27% top5=22.60% | hot=8.66MiB dram=104.2KiB
+=== TG0B1_DONE ===
