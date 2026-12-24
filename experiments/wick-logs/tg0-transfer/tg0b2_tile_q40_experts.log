@@ -1,0 +1,25 @@
+=== TG0-B2 v2: FULL-RANK (r=512, 0.0000 EXTRA ERR) NATIVE BW16/E8 BANK ===
+[cfg] model_dir=/mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e5_polish512_step256
+[cfg] out=/mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/tg0b2_q40_native_bank.bin
+[LAYER 03] slot=0 kind=17 (E8  ) | exp_B=405504 | layer_B=103809024 (99.00 MiB) | kept_e2=100.00% | extra_err=0.0000
+[SELF-CHECK] L03 E0 (E8) fused k_native_moe_fwd vs UORQ40 ref: max_abs=4.503e-05 (<5e-4) ref_rms=0.0331
+[LAYER 08] slot=1 kind=13 (BW16) | exp_B=307200 | layer_B=78643200 (75.00 MiB) | kept_e2=100.00% | extra_err=0.0000
+[SELF-CHECK] L08 E0 (BW16) fused k_native_moe_fwd vs UORQ40 ref: max_abs=3.469e-05 (<5e-4) ref_rms=0.0298
+[LAYER 13] slot=2 kind=13 (BW16) | exp_B=307200 | layer_B=78643200 (75.00 MiB) | kept_e2=100.00% | extra_err=0.0000
+[LAYER 18] slot=3 kind=13 (BW16) | exp_B=307200 | layer_B=78643200 (75.00 MiB) | kept_e2=100.00% | extra_err=0.0000
+[LAYER 23] slot=4 kind=13 (BW16) | exp_B=307200 | layer_B=78643200 (75.00 MiB) | kept_e2=100.00% | extra_err=0.0000
+[LAYER 28] slot=5 kind=13 (BW16) | exp_B=307200 | layer_B=78643200 (75.00 MiB) | kept_e2=100.00% | extra_err=0.0000
+[LAYER 33] slot=6 kind=17 (E8  ) | exp_B=405504 | layer_B=103809024 (99.00 MiB) | kept_e2=100.00% | extra_err=0.0000
+[LAYER 38] slot=7 kind=17 (E8  ) | exp_B=405504 | layer_B=103809024 (99.00 MiB) | kept_e2=100.00% | extra_err=0.0000
+[SELF-CHECK] V32 emb_f16 (INT4_BP_G256 -> FWHT_2048): nnan=0 max_abs=0.0869 (<10.0)
+
+--- EXACT SERVE BUDGET (LAW 0, FULL-RANK r=512, 0.0000 EXTRA ERROR) ---
+  Bank (8 full layers, 2,048 exp, 6.44B frozen params): 704643072 B (672.00 MiB)
+  Routers (init-only FP16): 8388608 B (8.00 MiB) | Emb V32 FP16: 134217728 B (128.00 MiB; 2P serve = 33619968 B, 32.06 MiB)
+  Readout packed (P_ro 2P + W_ro 2P + PQ codes/cent + bias): 11154688 B (10.64 MiB)
+  Hot core 1P (5 blk=9284160 B + 4 rtr 1P=336896 B + misc=49152 B): 9670208 B (9.22 MiB)
+  Hot working set (core 1P + P_ro 2P + PQ + bias): 12370752 B (11.80 MiB < 12.00 MiB)
+  DRAM/tok (worst-case): UpperR4_S16=89088 + PQ_M128=33024 + emb=1026 = 123138 B (120.25 KiB/tok <= 128.00 KiB)
+  Serve package (bank + 2P emb + PQ/2P readout + 1P hot core): 759087936 B (723.92 MiB, 0.707 GiB < 1.000 GiB)
+[SAVED] /mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/tg0b2_q40_native_bank.bin (847249712 B, 808.00 MiB) in 1.46s
+=== TG0B2_DONE ===

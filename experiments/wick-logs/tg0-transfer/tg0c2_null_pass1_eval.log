@@ -1,0 +1,39 @@
+=== TG0-C LIVE EVAL label=tg0c2_null_1k ckpt=/mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/tg0c2_null_best.bin ===
+[PROMPT] "The quick brown fox" -> ", and the 1000, 10, 1000000000000000000000000000000000" | tok=48 bi_uniq=0.170 rep=39 tps=308.2
+[PROMPT] "What is the capital of France?" -> "\n\nThe 11100000000000000000000000000000000000000000" | tok=48 bi_uniq=0.149 rep=40 tps=410.1
+[PROMPT] "In mathematics, a prime number is" -> " a 100000000, 10000000000000000000000000000000000" | tok=48 bi_uniq=0.128 rep=41 tps=421.2
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "- `input()` and you're not not not not not not not not not not not not not not not a `n` that you to be a `n` that is a `n` that you to be a" | tok=48 bi_uniq=0.426 rep=27 tps=407.8
+[PROMPT] "function sumEven(arr) {\n" -> "- 1000000000000000000000000000000000000000000000" | tok=48 bi_uniq=0.085 rep=43 tps=421.4
+[PROSE-SUMMARY] label=tg0c2_null_1k collapsed=5/5 avg_bi_uniq=0.191
+[TASK] py_ho_max2 (python) -> FAIL | tps=389.5 | gen="\n\n\n\n\n\n\n\nI't be a 10.\n\n\nYou are a 10.\n\n\nI’`\n\nAssistant:\n\nTo be a "
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=393.8 | gen="    \"The  100000000000000000000000000000000000000000000000000000"
+[TASK] py_ho_title_case (python) -> FAIL | tps=394.2 | gen="    if the following, \"The following is a 1000000000000000000000"
+[TASK] py_ho_min_idx (python) -> FAIL | tps=391.9 | gen="    \"\"\"\n    \"\"\"\n    if a list of the following the first number "
+[TASK] py_ho_intersect (python) -> FAIL | tps=393.6 | gen="    return the following the following the following the first n"
+[TASK] py_ho_max_sub (python) -> FAIL | tps=387.4 | gen="    \"\"\"\n    \"\"\"\n    \"\"\"\n    return True\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+[TASK] py_ho_is_even (python) -> FAIL | tps=395.5 | gen="    \"\"\"\n    \"\"\"\n    if a 1\n    \"\"\"\n    if a list of the first st"
+[TASK] py_ho_fib_list (python) -> FAIL | tps=391.8 | gen="    print(self)\n    if the first number of the first number of t"
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=385.4 | gen="    \"\"\"\n    \"\"\"\n    \"\"\"\n    A string to find the following the f"
+[TASK] py_ho_zip_add (python) -> FAIL | tps=384.5 | gen="    return a 1\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nAssistant:\nTo\nTo "
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=379.5 | gen="-15.\n- 10. 100. 100.\n- 1000. 10000000000000000000000000000000000"
+[TASK] rs_ho_square (rustc) -> FAIL | tps=384.6 | gen="-10)\n\n\n\n\n\n\n\n\nThe 1000000.\n\n\nI’s 10000000000000000000000000000000"
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=379.6 | gen="-10)\n\n\n\nThe 1000000000000000000000000000000000000000000000000000"
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=384.1 | gen="-10000.100000000000000000000000000000000000000000000000000000000"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=381.4 | gen="\nI have not be a number of the first, and the following, and the"
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=377.2 | gen="\n\n\n\nI've also the 1000000.\n\n\nI have a 10.\n\n\nI’ll be 1.\n\n\nI’ll be"
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=380.8 | gen="-10)\n\n\nThe following the following the 1000000000000000000000000"
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=378.5 | gen="\n\nI will be not be not the first,\n- 10.\n\nI will be been a 100000"
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=378.2 | gen="\nI will be not be not the first, and the 10000000000000000000000"
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=379.8 | gen="\n\n\nI have not be a 100.\nI have a 10.\n\nI have a 10000000000000000"
+[TASK] js_ho_sub (node) -> FAIL | tps=383.9 | gen="\nThe 1.**\n- **The 1.**\n\n- **The 1\n- **The 1\n- **The 2.**\n- **The"
+[TASK] js_ho_square (node) -> FAIL | tps=394.3 | gen="\n\nI will be been been been been been to be been been been been b"
+[TASK] js_ho_sum (node) -> FAIL | tps=394.1 | gen="\n\nThe A 10000000000000000000000000000000000000000000000000000000"
+[TASK] js_ho_max2 (node) -> FAIL | tps=383.1 | gen="\nThe 1.\n\n\nThe \n\nThe 100000.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nI’s 11111111111100000."
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=382.3 | gen="\nThe 10.**\n\n**S.**\n\n**I’s the 2.**\n\n**\n**\n**\n**\n**\n**\n**S.**\n**\n"
+[TASK] js_ho_count_pos (node) -> FAIL | tps=392.6 | gen="\nThe 10000000000000000000000000000000000000000000000000000000000"
+[TASK] js_ho_neg_all (node) -> FAIL | tps=390.9 | gen="\n\nI will be been been been been been been to be been been been b"
+[TASK] js_ho_double_all (node) -> FAIL | tps=383.6 | gen="\nThe 10.\n\nI’ll have a 100.\n\n\nI’s 2.\n\n\n**I’s \n\n**I also a 2.\n\n**\n"
+[TASK] js_ho_is_zero (node) -> FAIL | tps=382.0 | gen="\nThe A 10.\n\nThe 1000.\n- **The 10.\n\n\n\n\nThe \n\n\n\n\n\nThe 1\n\n\n\n\n\n\n\n\n**"
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=382.2 | gen="\n\nThe A 10.\n\n\n\n\n\n\n\n\n\n\nThe A 10\n\n\nThe 10\n\n\n\nThe \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n*"
+[PASS1] label=tg0c2_null_1k pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===

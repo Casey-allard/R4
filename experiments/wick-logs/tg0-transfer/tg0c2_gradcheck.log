@@ -1,0 +1,30 @@
+=== TG0-C CENTRAL-FD GRADCHECK (eps=1e-3, smooth FP32 mode) ===
+  [DBG] initial loss=9.16457
+  [PASS] b0.c_s3[max]           ana=-3.96966e-01 fd=-3.96649e-01 rel=7.989e-04
+  [PASS] b0.g_v11f[max]         ana=+3.56420e-03 fd=+3.56973e-03 rel=1.550e-03
+  [PASS] b0.wo[max]             ana=-7.10976e-02 fd=-7.10467e-02 rel=7.162e-04
+  [PASS] b0.wd[max]             ana=-9.25723e-02 fd=-9.25535e-02 rel=2.038e-04
+  [PASS] b1.c_s3[max]           ana=+6.73237e-01 fd=+6.69061e-01 rel=6.203e-03
+  [PASS] b1.g_v11f[max]         ana=-1.58181e-04 fd=-1.58053e-04 rel=8.119e-04
+  [PASS] b2.wg[max]             ana=+8.65506e-02 fd=+8.65053e-02 rel=5.243e-04
+  [PASS] b3.wq[max]             ana=+2.40458e-02 fd=+2.40358e-02 rel=4.144e-04
+  [PASS] b4.wv[max]             ana=+1.10350e-02 fd=+1.09890e-02 rel=4.173e-03
+  [PASS] w_up_inj[max]          ana=-1.31406e-02 fd=-1.31508e-02 rel=7.726e-04
+  [PASS] alpha_up0[max]         ana=-8.25951e-03 fd=-8.28182e-03 rel=2.694e-03
+  [PASS] alpha_up1[max]         ana=+3.64967e-03 fd=+3.64964e-03 rel=9.035e-06
+  [PASS] sc_out[max]            ana=-8.37513e-03 fd=-8.38023e-03 rel=6.077e-04
+  [PASS] b_out[max]             ana=+8.15755e-03 fd=+8.13037e-03 rel=3.332e-03
+  [PASS] r0.Wr[e0,max](E8)      ana=+3.58735e-04 fd=+3.60402e-04 rel=4.627e-03
+  [PASS] r0.Pr[max](E8)         ana=-1.75975e-04 fd=-1.75818e-04 rel=8.912e-04
+  [PASS] r1.Wr[e1,max](BW)      ana=-1.76096e-04 fd=-1.76390e-04 rel=1.665e-03
+  [PASS] r1.Pr[max](BW)         ana=+5.92605e-05 fd=+6.05620e-05 rel=2.149e-02
+  [PASS] moe_E8  _dslot_w         ana=-2.51475e-01 fd=-2.51480e-01 rel=1.713e-05
+  [PASS] moe_E8  _dx(cos16)      cos=0.999999 (>0.999)
+  [PASS] moe_BW16_dslot_w         ana=-6.44829e-01 fd=-6.44818e-01 rel=1.565e-05
+  [PASS] moe_BW16_dx(cos16)      cos=0.999998 (>0.999)
+  [PASS] align_b0.wo[max]       ana=+1.11672e+01 fd=+1.11738e+01 rel=5.893e-04
+  [PASS] align_b1.wg[max]       ana=-3.43584e+01 fd=-3.43585e+01 rel=2.265e-06
+  [PASS] align_alpha_up0[max]   ana=+5.58023e-01 fd=+5.57600e-01 rel=7.582e-04
+  [PASS] align_r0.Pr[max]       ana=+3.55513e-02 fd=+3.55236e-02 rel=7.814e-04
+[GRADCHECK-SUMMARY] passed=26/26
+=== TG0C_GRADCHECK_PASS ===

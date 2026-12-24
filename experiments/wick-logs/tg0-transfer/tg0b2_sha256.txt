@@ -1,0 +1,3 @@
+fb3e4900289c93503e5730655610d3a16aae441d1d9f9485cf48cb2e838751bd  scripts/lane2/uor_tg0b2_tile_q40_experts.cu
+e88c07e450e3c59aae3ab16f65e74164617863b2090176b121421ebdc4576c1e  /mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/uor_tg0b2_tile_q40_experts
+110238d918901f5fafe112151915ec5a8e4134d1382dc46095caabaf87472a0e  /mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/tg0b2_q40_native_bank.bin

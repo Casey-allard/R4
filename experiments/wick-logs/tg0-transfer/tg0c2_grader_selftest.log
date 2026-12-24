@@ -1,0 +1,8 @@
+[PASS] rustc_planted_defect_rs_ho_max2 (got ok=false, expected=false) | err=thread 'main' (1542339) panicked at /tmp/tg0c_eval_3MA5vW/t.rs:2:12: assertion `left == right` failed   left: 10  right: 9 note: run with `R
+[PASS] rustc_positive_rs_ho_max2 (got ok=true, expected=true)
+[PASS] python_planted_defect_second_max (got ok=false, expected=false) | err=Traceback (most recent call last):   File "/tmp/tg0c_eval_njfGlX/t.py", line 4, in <module>     assert second_max([3,1,4,4,2]) == 3 and seco
+[PASS] python_positive_second_max (got ok=true, expected=true)
+[PASS] node_planted_defect_sub (got ok=false, expected=false)
+[PASS] node_positive_sub (got ok=true, expected=true)
+[GRADER-SELFTEST] passed=6/6
+=== TG0C_GRADER_SELFTEST_PASS ===

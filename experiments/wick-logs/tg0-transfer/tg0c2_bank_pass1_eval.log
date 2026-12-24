@@ -1,0 +1,39 @@
+=== TG0-C LIVE EVAL label=tg0c2_bank_1k ckpt=/mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/tg0c2_bank_best.bin ===
+[PROMPT] "The quick brown fox" -> ", the 1199999922220, 1200, 19000, 20, 20000, 2000, " | tok=48 bi_uniq=0.319 rep=32 tps=109.4
+[PROMPT] "What is the capital of France?" -> "\n\nThe first of the U.\n\nThe  1 1, 220, 20 10 20 2 20000, 10, 20," | tok=48 bi_uniq=0.468 rep=25 tps=116.9
+[PROMPT] "In mathematics, a prime number is" -> " the number of the number of.\n\nThe first of the number of the number of the number of the number of factors.\n\nThe first of the number of the" | tok=48 bi_uniq=0.319 rep=32 tps=121.1
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "    \"\"\"\n    Calculate the following:\n    def __init__(self, amount):\n        \"\"\"\n        Calculate the first of the account.\n        :param " | tok=48 bi_uniq=0.766 rep=11 tps=115.6
+[PROMPT] "function sumEven(arr) {\n" -> "\n\nThe first of the 100000, 100000000000000000000000000000000" | tok=48 bi_uniq=0.234 rep=36 tps=118.3
+[PROSE-SUMMARY] label=tg0c2_bank_1k collapsed=4/5 avg_bi_uniq=0.421
+[TASK] py_ho_max2 (python) -> FAIL | tps=115.4 | gen="    :param n (n) of the first of the 10 to 1000.\n    - 1 1 10000"
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=116.7 | gen="    The first of the 1 of 10. The first of the first of the 10 o"
+[TASK] py_ho_title_case (python) -> FAIL | tps=115.5 | gen="    - The 10. The 10 10 10. The 10 1 1 10 10 10 10 1 10 of 1 10 "
+[TASK] py_ho_min_idx (python) -> FAIL | tps=115.3 | gen="    The first of the 1 of the 1, 10 of 10 of 100, 10 of 1, 10 of"
+[TASK] py_ho_intersect (python) -> FAIL | tps=115.5 | gen="    :param nth of the 1: The nth of the 10 of the 10 of 1.\n    :"
+[TASK] py_ho_max_sub (python) -> FAIL | tps=115.1 | gen="    :param n (n) of the first of the first of the 1.\n    :return"
+[TASK] py_ho_is_even (python) -> FAIL | tps=115.6 | gen="    :return of the first of the 10 of 10 of the 10 of 10.\n    - "
+[TASK] py_ho_fib_list (python) -> FAIL | tps=115.1 | gen="    :param n (n) of the 10: 1000.\n    - The first of the 10.\n   "
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=115.5 | gen="    - The first of the first of the 1, 10 of 10 of 1, 1, 10, 10,"
+[TASK] py_ho_zip_add (python) -> FAIL | tps=114.7 | gen="    :param n (n) of the first of the first of the first of the f"
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=114.9 | gen="\n\nThe first of 10, 10000000000000000.00.\n- 10. 1000.0.\n\n\n**Ex 1."
+[TASK] rs_ho_square (rustc) -> FAIL | tps=115.6 | gen="\nThe first of 1000, 100000000. 100000000000000000000000000000000"
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=113.5 | gen="\n\nThe first of 10, 100000000000000000000000000000000000000000000"
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=113.8 | gen="\n| **The 1000000000000000000000000000000000000000000000000000000"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=114.1 | gen="    \"The 1999999999999999999999999999999999999999999999999999999"
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=113.9 | gen="    \"The 1000.\n    \"The 10 20 2 200000.\n    \"The 10 10 200 20 10"
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=112.5 | gen="\n\n\n|Output:\n\n\n\n\n\n###############################################"
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=113.9 | gen="\n| **The 1990000000000000000000000000000000000000000000000000000"
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=112.2 | gen="\n\n\n\n\n\n##########################################################"
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=113.3 | gen="\n|\n\n|Output:\n\n|Explementing the 1000000000.200000000000000.0.00."
+[TASK] js_ho_sub (node) -> FAIL | tps=115.0 | gen="\nThe first of the 10, 100000000000000000000000000000000000000000"
+[TASK] js_ho_square (node) -> FAIL | tps=115.1 | gen="\nThe first of the U.\nThe 1, 100, 10, 100, 10, 10, 100, 100, 100,"
+[TASK] js_ho_sum (node) -> FAIL | tps=115.1 | gen="\nThe first of the U.\n\nThe  1, 10, 100, 100, 100 100. 10. 10 1000"
+[TASK] js_ho_max2 (node) -> FAIL | tps=114.6 | gen="\nThe first of the 10, 100, 200000000. 10. 10, 100000000000000000"
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=115.0 | gen="\nThe first of the first of the 10, 1000, 1000, 100000, 100000000"
+[TASK] js_ho_count_pos (node) -> FAIL | tps=114.9 | gen="The first of the first of the 1, 1, 100000, 1000000000.\n\nThe fir"
+[TASK] js_ho_neg_all (node) -> FAIL | tps=114.9 | gen="\nThe first of the 10, 100000000000000000. 10000000.200000.\n\nThe "
+[TASK] js_ho_double_all (node) -> FAIL | tps=114.8 | gen="The first of the first of the 10, 10, 100000, 1000, 1000000, 100"
+[TASK] js_ho_is_zero (node) -> FAIL | tps=115.1 | gen="\nThe first of the 10, 1000000, 1000000.\n\nThe first of the 100000"
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=114.9 | gen="\nThe 100000000. 1. 100, 10000000000000000000000000000000000000.\n"
+[PASS1] label=tg0c2_bank_1k pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===
