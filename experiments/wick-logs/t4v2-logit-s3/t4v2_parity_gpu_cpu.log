@@ -1,0 +1,4 @@
+=== TG1-B GPU == CPU PURE-INTEGER PARITY CHECK (t4v2_logit_s3_int5.uorlh2, prompt=8, gen=32) ===
+  GPU==CPU mismatches=0 / 40 steps | gen_head=220,220,11,11,11,11,11,11,321,321,1220,310
+  wrote golden parity -> t4v2_golden_parity_int5.json
+=== TG1B_PARITY_GPU_CPU_PASS ===

@@ -1,0 +1,704 @@
+uor_q40_qat_train.cu(737): warning #177-D: variable "c" was declared but never referenced
+      int t = tc / HC, c = tc % HC;
+                       ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+
+uor_q40_qat_train.cu(870): warning #550-D: variable "xr" was set but never used
+      const float* xr = x + (size_t(t) * QKV_C + size_t(h) * D);
+                   ^
+
+uor_t4v2_logit_s3_proj.cu(492): warning #550-D: variable "tv" was set but never used
+          float tv = 0.0f;
+                ^
+
+uor_t4v2_logit_s3_proj.cu(493): warning #550-D: variable "ce" was set but never used
+          double ce = double(lses) - double(lt[tgt[t]] * 0.0f);
+                 ^
+
+ptxas info    : 0 bytes gmem, 20204 bytes cmem[3]
+ptxas info    : Compiling entry function '_ZN4t4v219k_v2_router_topk_smEPKfPiPfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v219k_v2_router_topk_smEPKfPiPfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 64 bytes smem, 388 bytes cmem[0]
+ptxas info    : Compile time = 14.807 ms
+ptxas info    : Compiling entry function '_ZN4t4v221k_v2_native_moe_accumEPKhimmPKfPKiS3_iS3_S3_Pfi' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v221k_v2_native_moe_accumEPKhimmPKfPKiS3_iS3_S3_Pfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 47 registers, used 1 barriers, 10240 bytes smem, 444 bytes cmem[0], 16 bytes cmem[2]
+ptxas info    : Compile time = 40.943 ms
+ptxas info    : Compiling entry function '_ZN4t4v217k_v2_affine_statsEPKfS1_PKiPdS4_S4_S4_Pii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v217k_v2_affine_statsEPKfS1_PKiPdS4_S4_S4_Pii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 420 bytes cmem[0]
+ptxas info    : Compile time = 7.408 ms
+ptxas info    : Compiling entry function '_ZN4t4v220k_v2_scale_dh_to_rawEPKfS1_S1_S1_PKiPffi' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v220k_v2_scale_dh_to_rawEPKfS1_S1_S1_PKiPffi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 38 registers, used 1 barriers, 1024 bytes smem, 408 bytes cmem[0]
+ptxas info    : Compile time = 12.819 ms
+ptxas info    : Compiling entry function '_ZN4t4v224k_v2_kl_ce_full32k_exactEPfPKfPKiS4_fPdS5_Pii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v224k_v2_kl_ce_full32k_exactEPfPKfPKiS4_fPdS5_Pii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 1 barriers, 3088 bytes smem, 420 bytes cmem[0], 88 bytes cmem[2]
+ptxas info    : Compile time = 16.694 ms
+ptxas info    : Compiling entry function '_ZN4t4v218k_v2_kl_ce_full32kEPfPKfPKiS4_fPdS5_Pii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v218k_v2_kl_ce_full32kEPfPKfPKiS4_fPdS5_Pii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 3072 bytes smem, 420 bytes cmem[0], 88 bytes cmem[2]
+ptxas info    : Compile time = 15.777 ms
+ptxas info    : Compiling entry function '_ZN4t4v214k_v2_dot2_colsEPKfS1_PKiPdS4_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v214k_v2_dot2_colsEPKfS1_PKiPdS4_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 28 registers, used 1 barriers, 4096 bytes smem, 400 bytes cmem[0]
+ptxas info    : Compile time = 5.157 ms
+ptxas info    : Compiling entry function '_ZN4t4v225k_v2_accum_alpha_logit512EPKfS1_S1_S1_S1_PKiS3_S1_S3_PfS4_Pii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v225k_v2_accum_alpha_logit512EPKfS1_S1_S1_S1_PKiS3_S1_S3_PfS4_Pii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 10368 bytes smem, 452 bytes cmem[0]
+ptxas info    : Compile time = 11.036 ms
+ptxas info    : Compiling entry function '_ZN4t4v220k_v2_compute_gram_vzEPKfPf' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v220k_v2_compute_gram_vzEPKfPf
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 2048 bytes smem, 368 bytes cmem[0]
+ptxas info    : Compile time = 4.946 ms
+ptxas info    : Compiling entry function '_ZN4t4v218k_v2_accum_v_statsEPKfS1_S1_S1_PKiS3_S1_S3_PfS4_Piii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v218k_v2_accum_v_statsEPKfS1_S1_S1_PKiS3_S1_S3_PfS4_Piii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 127 registers, used 1 barriers, 8320 bytes smem, 448 bytes cmem[0]
+ptxas info    : Compile time = 13.104 ms
+ptxas info    : Compiling entry function '_ZN4t4v213k_v2_accum_muEPKfS1_PKiS1_S3_Pfi' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v213k_v2_accum_muEPKfS1_PKiS1_S3_Pfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 44 registers, used 1 barriers, 128 bytes smem, 404 bytes cmem[0]
+ptxas info    : Compile time = 4.410 ms
+ptxas info    : Compiling entry function '_ZN4t4v223k_v2_quant_act_split_pkEPKfPfiif' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v223k_v2_quant_act_split_pkEPKfPfiif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 21 registers, used 1 barriers, 16 bytes smem, 380 bytes cmem[0]
+ptxas info    : Compile time = 4.866 ms
+ptxas info    : Compiling entry function '_ZN4t4v218k_v2_quant_act_deqEPKfPfiiif' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v218k_v2_quant_act_deqEPKfPfiiif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 19 registers, used 1 barriers, 1024 bytes smem, 384 bytes cmem[0]
+ptxas info    : Compile time = 5.487 ms
+ptxas info    : Compiling entry function '_ZN4t4v219k_v2_batched_chol32EPKfS1_Pfiff' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v219k_v2_batched_chol32EPKfS1_Pfiff
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 4352 bytes smem, 388 bytes cmem[0]
+ptxas info    : Compile time = 16.807 ms
+ptxas info    : Compiling entry function '_ZN4t4v226k_v2_accum_s3_harmonic_9x9EPKhPKfS1_S3_S3_S3_PKiS5_PfS6_i' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v226k_v2_accum_s3_harmonic_9x9EPKhPKfS1_S3_S3_S3_PKiS5_PfS6_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 46 registers, used 1 barriers, 5072 bytes smem, 436 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 20.479 ms
+ptxas info    : Compiling entry function '_ZN4t4v214k_v2_inj_statsEPKfS1_S1_PKiS3_PdS4_i' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v214k_v2_inj_statsEPKfS1_S1_PKiS3_PdS4_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 33 registers, used 0 barriers, 412 bytes cmem[0]
+ptxas info    : Compile time = 5.106 ms
+ptxas info    : Compiling entry function '_ZN4t4v222k_v2_chunk_pool_maskedEPKfPKiPfPii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v222k_v2_chunk_pool_maskedEPKfPKiPfPii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 6.686 ms
+ptxas info    : Compiling entry function '_ZN4t4v217k_v2_mse_cos_colsEPKfS1_PKiPdS4_S4_S4_Piii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v217k_v2_mse_cos_colsEPKfS1_PKiPdS4_S4_S4_Piii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 34 registers, used 1 barriers, 9216 bytes smem, 424 bytes cmem[0]
+ptxas info    : Compile time = 7.635 ms
+ptxas info    : Compiling entry function '_ZN4t4v215k_v2_causal_ctxEPKfPKiPfiif' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v215k_v2_causal_ctxEPKfPKiPfiif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 19 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 8.564 ms
+ptxas info    : Compiling entry function '_ZN4t4v214k_v2_norm_rowsEPfii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v214k_v2_norm_rowsEPfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 14 registers, used 1 barriers, 1024 bytes smem, 368 bytes cmem[0]
+ptxas info    : Compile time = 2.047 ms
+ptxas info    : Compiling entry function '_ZN4t4v214k_v2_mask_rowsEPfPKiii' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v214k_v2_mask_rowsEPfPKiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 2.487 ms
+ptxas info    : Compiling entry function '_ZN4t4v215k_v2_add_scaledEPKfS1_Pffm' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v215k_v2_add_scaledEPKfS1_Pffm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 0.656 ms
+ptxas info    : Compiling entry function '_ZN4t4v29k_v2_axpyEPfPKffm' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v29k_v2_axpyEPfPKffm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 0.611 ms
+ptxas info    : Compiling entry function '_ZN4t4v28k_v2_subEPKfS1_Pfm' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v28k_v2_subEPKfS1_Pfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 0.616 ms
+ptxas info    : Compiling entry function '_ZN4t4v215k_v2_f16_to_f32EPK6__halfPfm' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v215k_v2_f16_to_f32EPK6__halfPfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.579 ms
+ptxas info    : Compiling entry function '_ZN4t4v215k_v2_f32_to_f16EPKfP6__halfm' for 'sm_89'
+ptxas info    : Function properties for _ZN4t4v215k_v2_f32_to_f16EPKfP6__halfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.578 ms
+ptxas info    : Compiling entry function '_ZN3tg110k_sum_sq_dEPKfmPd' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg110k_sum_sq_dEPKfmPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 15 registers, used 1 barriers, 2048 bytes smem, 376 bytes cmem[0]
+ptxas info    : Compile time = 1.769 ms
+ptxas info    : Compiling entry function '_ZN3tg111k_adamw_vecEPfS0_S0_PKfmfffff' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg111k_adamw_vecEPfS0_S0_PKfmfffff
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers, 412 bytes cmem[0]
+ptxas info    : Compile time = 4.141 ms
+ptxas info    : Compiling entry function '_ZN3tg114k_pq_score_allEPKaPKfPKhS3_Pfiiii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg114k_pq_score_allEPKaPKfPKhS3_Pfiiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 408 bytes cmem[0]
+ptxas info    : Compile time = 5.005 ms
+ptxas info    : Compiling entry function '_ZN3tg114k_quant_lut_i8EPKfPaPfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg114k_quant_lut_i8EPKfPaPfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 19 registers, used 1 barriers, 1024 bytes smem, 384 bytes cmem[0]
+ptxas info    : Compile time = 4.669 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_quant_int8_symEPKfPfi' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_quant_int8_symEPKfPfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 17 registers, used 1 barriers, 1024 bytes smem, 372 bytes cmem[0]
+ptxas info    : Compile time = 4.261 ms
+ptxas info    : Compiling entry function '_ZN3tg113k_extract_subEPKfPfiiii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg113k_extract_subEPKfPfiiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 2.674 ms
+ptxas info    : Compiling entry function '_ZN3tg113k_ce_only_bwdEPfPKiS2_fPdi' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg113k_ce_only_bwdEPfPKiS2_fPdi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 26 registers, used 1 barriers, 3072 bytes smem, 396 bytes cmem[0], 88 bytes cmem[2]
+ptxas info    : Compile time = 5.236 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_uord_kl_ce_bwdEPfPKiS2_PKjPKsiffPdS7_i' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_uord_kl_ce_bwdEPfPKiS2_PKjPKsiffPdS7_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 37 registers, used 1 barriers, 3200 bytes smem, 428 bytes cmem[0], 176 bytes cmem[2]
+ptxas info    : Compile time = 17.078 ms
+ptxas info    : Compiling entry function '_ZN3tg113k_mtp_res_bwdEPKfS1_S1_PfS2_S2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg113k_mtp_res_bwdEPKfS1_S1_PfS2_S2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 408 bytes cmem[0]
+ptxas info    : Compile time = 2.643 ms
+ptxas info    : Compiling entry function '_ZN3tg113k_mtp_res_fwdEPKfS1_S1_Pfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg113k_mtp_res_fwdEPKfS1_S1_Pfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 2.425 ms
+ptxas info    : Compiling entry function '_ZN3tg112k_affine_bwdEPKfS1_S1_PfS2_S2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg112k_affine_bwdEPKfS1_S1_PfS2_S2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 408 bytes cmem[0]
+ptxas info    : Compile time = 2.519 ms
+ptxas info    : Compiling entry function '_ZN3tg112k_affine_fwdEPKfS1_S1_Pfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg112k_affine_fwdEPKfS1_S1_Pfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 2.370 ms
+ptxas info    : Compiling entry function '_ZN3tg119k_causal_inject_bwdEPKfS1_S1_PKiPfS4_S4_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg119k_causal_inject_bwdEPKfS1_S1_PKiPfS4_S4_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 416 bytes cmem[0]
+ptxas info    : Compile time = 3.013 ms
+ptxas info    : Compiling entry function '_ZN3tg119k_causal_inject_fwdEPKfS1_S1_PKiPfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg119k_causal_inject_fwdEPKfS1_S1_PKiPfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 2.980 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_chunk_pool_bwdEPKfPfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_chunk_pool_bwdEPKfPfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 2.574 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_chunk_pool_fwdEPKfPfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_chunk_pool_fwdEPKfPfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 3.260 ms
+ptxas info    : Compiling entry function '_ZN3tg110k_v11f_bwdEPKfS1_S1_S1_S1_PK6__halfPKiS6_PfS7_S7_S7_i' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg110k_v11f_bwdEPKfS1_S1_S1_S1_PK6__halfPKiS6_PfS7_S7_S7_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 127 registers, used 1 barriers, 256 bytes smem, 452 bytes cmem[0]
+ptxas info    : Compile time = 52.500 ms
+ptxas info    : Compiling entry function '_ZN3tg110k_v11f_fwdEPKfS1_S1_S1_PKiS3_PfP6__halfi' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg110k_v11f_fwdEPKfS1_S1_S1_PKiS3_PfP6__halfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 122 registers, used 0 barriers, 420 bytes cmem[0]
+ptxas info    : Compile time = 21.151 ms
+ptxas info    : Compiling entry function '_ZN3tg18k_s3_bwdEPKfS1_S1_S1_PKhS1_S3_S1_S1_S1_S1_S1_PKiPfS6_S6_S6_i' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg18k_s3_bwdEPKfS1_S1_S1_PKhS1_S3_S1_S1_S1_S1_S1_PKiPfS6_S6_S6_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 46 registers, used 1 barriers, 640 bytes smem, 492 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 26.046 ms
+ptxas info    : Compiling entry function '_ZN3tg18k_s3_fwdEPKhPKfS1_S3_S3_S3_PKiPfS6_S6_S6_i' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg18k_s3_fwdEPKhPKfS1_S3_S3_S3_PKiPfS6_S6_S6_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 768 bytes smem, 444 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 7.310 ms
+ptxas info    : Compiling entry function '_ZN3tg111k_encode_2iEPKfPhPfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg111k_encode_2iEPKfPhPfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 37 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 3.229 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_relu2_gate_bwdEPKfS1_S1_PfS2_m' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_relu2_gate_bwdEPKfS1_S1_PfS2_m
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 0.840 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_relu2_gate_fwdEPKfS1_Pfm' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_relu2_gate_fwdEPKfS1_Pfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 0.670 ms
+ptxas info    : Compiling entry function '_ZN3tg111k_relu2_bwdEPKfS1_Pfm' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg111k_relu2_bwdEPKfS1_Pfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 0.766 ms
+ptxas info    : Compiling entry function '_ZN3tg111k_relu2_fwdEPKfPfm' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg111k_relu2_fwdEPKfPfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.610 ms
+ptxas info    : Compiling entry function '_ZN3tg113k_rmsnorm_bwdEPKfS1_S1_S1_PfS2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg113k_rmsnorm_bwdEPKfS1_S1_S1_PfS2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 1 barriers, 1024 bytes smem, 408 bytes cmem[0]
+ptxas info    : Compile time = 5.087 ms
+ptxas info    : Compiling entry function '_ZN3tg113k_rmsnorm_fwdEPKfS1_PfS2_iif' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg113k_rmsnorm_fwdEPKfS1_PfS2_iif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 1 barriers, 1024 bytes smem, 396 bytes cmem[0]
+ptxas info    : Compile time = 4.468 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_quant_act_int4EPKfPfS2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_quant_act_int4EPKfPfS2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 19 registers, used 1 barriers, 1024 bytes smem, 384 bytes cmem[0]
+ptxas info    : Compile time = 5.583 ms
+ptxas info    : Compiling entry function '_ZN3tg119k_quant_2p_rows_deqEPKfPfS2_S2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg119k_quant_2p_rows_deqEPKfPfS2_S2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 25 registers, used 1 barriers, 1024 bytes smem, 392 bytes cmem[0]
+ptxas info    : Compile time = 11.407 ms
+ptxas info    : Compiling entry function '_ZN3tg119k_quant_1p_rows_deqEPKfPfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg119k_quant_1p_rows_deqEPKfPfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 23 registers, used 1 barriers, 1024 bytes smem, 376 bytes cmem[0]
+ptxas info    : Compile time = 7.871 ms
+ptxas info    : Compiling entry function '_ZN3tg118k_embed_gather_f32EPKfPKiPfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg118k_embed_gather_f32EPKfPKiPfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 2.732 ms
+ptxas info    : Compiling entry function '_ZN3tg117k_apply_rc_scalesEPfPKfS2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg117k_apply_rc_scalesEPfPKfS2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 2.610 ms
+ptxas info    : Compiling entry function '_ZN3tg119k_row_scale_inplaceEPfPKfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg119k_row_scale_inplaceEPfPKfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 2.372 ms
+ptxas info    : Compiling entry function '_ZN3tg114k_add_vec_rowsEPfPKfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg114k_add_vec_rowsEPfPKfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 2.323 ms
+ptxas info    : Compiling entry function '_ZN3tg114k_sub_vec_rowsEPKfS1_Pfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg114k_sub_vec_rowsEPKfS1_Pfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 2.401 ms
+ptxas info    : Compiling entry function '_ZN3tg113k_add_inplaceEPfPKfm' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg113k_add_inplaceEPfPKfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.619 ms
+ptxas info    : Compiling entry function '_ZN3tg15k_addEPKfS1_Pfm' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg15k_addEPKfS1_Pfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 0.632 ms
+ptxas info    : Compiling entry function '_ZN3tg112k_f16_to_f32EPK6__halfPfm' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg112k_f16_to_f32EPK6__halfPfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.585 ms
+ptxas info    : Compiling entry function '_ZN3tg118k_moe_sum_gate_bwdEPKfS1_S1_PfS2_S2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg118k_moe_sum_gate_bwdEPKfS1_S1_PfS2_S2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers, 408 bytes cmem[0]
+ptxas info    : Compile time = 2.918 ms
+ptxas info    : Compiling entry function '_ZN3tg118k_moe_sum_gate_fwdEPKfS1_S1_Pfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg118k_moe_sum_gate_fwdEPKfS1_S1_Pfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 2.817 ms
+ptxas info    : Compiling entry function '_ZN3tg114k_moe_2i2i_bwdEPKfS1_S1_S1_S1_PKiS3_S1_S1_S1_PfS4_S4_S4_S4_i' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg114k_moe_2i2i_bwdEPKfS1_S1_S1_S1_PKiS3_S1_S1_S1_PfS4_S4_S4_S4_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 39 registers, used 1 barriers, 16768 bytes smem, 476 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 14.993 ms
+ptxas info    : Compiling entry function '_ZN3tg114k_moe_2i2i_fwdEPKfS1_S1_S1_PKiS3_S1_PfS4_S4_i' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg114k_moe_2i2i_fwdEPKfS1_S1_S1_PKiS3_S1_PfS4_S4_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 47 registers, used 1 barriers, 8320 bytes smem, 436 bytes cmem[0]
+ptxas info    : Compile time = 6.855 ms
+ptxas info    : Compiling entry function '_ZN3tg119k_pk_2i2i_route_bwdEPKfS1_PKiS3_PfS4_i' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg119k_pk_2i2i_route_bwdEPKfS1_PKiS3_PfS4_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 26 registers, used 0 barriers, 404 bytes cmem[0]
+ptxas info    : Compile time = 0.992 ms
+ptxas info    : Compiling entry function '_ZN3tg119k_pk_2i2i_route_fwdEPKfS1_S1_S1_PiS2_PfS2_S2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg119k_pk_2i2i_route_fwdEPKfS1_S1_S1_PiS2_PfS2_S2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 34 registers, used 0 barriers, 64 bytes smem, 432 bytes cmem[0]
+ptxas info    : Compile time = 18.991 ms
+ptxas info    : Compiling entry function '_ZN3tg117k_update_bias_balEPfPKiiif' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg117k_update_bias_balEPfPKiiif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 380 bytes cmem[0]
+ptxas info    : Compile time = 3.291 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_cl06_blend_bwdEPKfS1_S1_S1_PfS2_S2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_cl06_blend_bwdEPKfS1_S1_S1_PfS2_S2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 26 registers, used 1 barriers, 1024 bytes smem, 416 bytes cmem[0]
+ptxas info    : Compile time = 2.388 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_cl06_blend_fwdEPKfS1_S1_Pfii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_cl06_blend_fwdEPKfS1_S1_Pfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 2.876 ms
+ptxas info    : Compiling entry function '_ZN3tg119k_cl06_apply_staticEPKfPfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg119k_cl06_apply_staticEPKfPfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 380 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 2.904 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_cl06_apply_dynEPKfPKiPfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_cl06_apply_dynEPKfPKiPfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 388 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 3.025 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_cl06_route_bwdEPKfS1_PKiPfi' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_cl06_route_bwdEPKfS1_PKiPfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 14 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 0.730 ms
+ptxas info    : Compiling entry function '_ZN3tg116k_cl06_route_fwdEPKfS1_PiPfS2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg116k_cl06_route_fwdEPKfS1_PiPfS2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 80 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 12.341 ms
+ptxas info    : Compiling entry function '_ZN3tg117k_rotor_apply_bwdEPKfS1_S1_PfS2_i' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg117k_rotor_apply_bwdEPKfS1_S1_PfS2_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers, 396 bytes cmem[0]
+ptxas info    : Compile time = 1.564 ms
+ptxas info    : Compiling entry function '_ZN3tg117k_rotor_apply_fwdEPKfS1_Pfi' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg117k_rotor_apply_fwdEPKfS1_Pfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers, 380 bytes cmem[0]
+ptxas info    : Compile time = 1.106 ms
+ptxas info    : Compiling entry function '_ZN3tg120k_rotor_kuramoto_bwdEPKfS1_S1_S1_S1_PKiS3_PfS4_i' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg120k_rotor_kuramoto_bwdEPKfS1_S1_S1_S1_PKiS3_PfS4_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 384 bytes smem, 428 bytes cmem[0]
+ptxas info    : Compile time = 5.586 ms
+ptxas info    : Compiling entry function '_ZN3tg120k_rotor_kuramoto_fwdEPKfS1_PKiS3_PfS4_i' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg120k_rotor_kuramoto_fwdEPKfS1_PKiS3_PfS4_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 38 registers, used 1 barriers, 256 bytes smem, 404 bytes cmem[0]
+ptxas info    : Compile time = 3.163 ms
+ptxas info    : Compiling entry function '_ZN3tg123k_s3_class_to_gains_bwdEPKfS1_Pfif' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg123k_s3_class_to_gains_bwdEPKfS1_Pfif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 27 registers, used 0 barriers, 384 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 1.170 ms
+ptxas info    : Compiling entry function '_ZN3tg119k_s3_gains_to_classEPKfPfi' for 'sm_89'
+ptxas info    : Function properties for _ZN3tg119k_s3_gains_to_classEPKfPfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 37 registers, used 0 barriers, 372 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 2.786 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_logits_chunk_lossEPKfiiiS1_S1_PKiPKjPK6__halfiPdS9_' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_logits_chunk_lossEPKfiiiS1_S1_PKiPKjPK6__halfiPdS9_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers, 440 bytes cmem[0], 80 bytes cmem[2]
+ptxas info    : Compile time = 5.795 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_logits_chunk_gradEPfiiiPKfS2_PKiPKjPK6__halfifffPdSA_' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_logits_chunk_gradEPfiiiPKfS2_PKiPKjPK6__halfifffPdSA_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 31 registers, used 1 barriers, 448 bytes cmem[0]
+ptxas info    : Compile time = 7.458 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e20k_logits_chunk_statsEPKfiiPfS2_' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e20k_logits_chunk_statsEPKfiiPfS2_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 1 barriers, 3072 bytes smem, 384 bytes cmem[0], 88 bytes cmem[2]
+ptxas info    : Compile time = 4.011 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e15k_ste_int4_g256EPKfS1_Pfii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e15k_ste_int4_g256EPKfS1_Pfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 29 registers, used 1 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 12.456 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e16k_shexp_gate_bwdEPKfS1_S1_PfS2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e16k_shexp_gate_bwdEPKfS1_S1_PfS2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 24 registers, used 1 barriers, 2048 bytes smem, 400 bytes cmem[0]
+ptxas info    : Compile time = 2.170 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e20k_shexp_gate_add_fwdEPKfS1_PfS2_ii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e20k_shexp_gate_add_fwdEPKfS1_PfS2_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 15 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 2.591 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e15k_moe_accum_bwdEPKfS1_S1_PfS2_PKiiiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e15k_moe_accum_bwdEPKfS1_S1_PfS2_PKiiiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 1088 bytes smem, 416 bytes cmem[0]
+ptxas info    : Compile time = 5.995 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e15k_moe_accum_fwdEPKfS1_Pfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e15k_moe_accum_fwdEPKfS1_Pfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 4.542 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_swiglu_bwdEPKfS1_S1_PfS2_i' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_swiglu_bwdEPKfS1_S1_PfS2_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers, 396 bytes cmem[0]
+ptxas info    : Compile time = 2.030 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_swiglu_fwdEPKfS1_Pfi' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_swiglu_fwdEPKfS1_Pfi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 15 registers, used 0 barriers, 380 bytes cmem[0]
+ptxas info    : Compile time = 1.852 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e17k_router_topk_fwdEPKfPiS2_Pfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e17k_router_topk_fwdEPKfPiS2_Pfiii
+    128 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers, 128 bytes cumulative stack size, 396 bytes cmem[0]
+ptxas info    : Compile time = 12.760 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_scatter_pred_rowsEPKfPfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_scatter_pred_rowsEPKfPfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 380 bytes cmem[0]
+ptxas info    : Compile time = 3.375 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_compact_pred_rowsEPKfPfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_compact_pred_rowsEPKfPfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 380 bytes cmem[0]
+ptxas info    : Compile time = 3.011 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_dw_to_dscaleEPKfPK6__halfS1_Pflii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_dw_to_dscaleEPKfPK6__halfS1_Pflii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 25 registers, used 1 barriers, 2048 bytes smem, 400 bytes cmem[0]
+ptxas info    : Compile time = 4.992 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e17k_scatter_add_f32EPKfPKiS3_iiiPf' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e17k_scatter_add_f32EPKfPKiS3_iiiPf
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 1.466 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e13k_scatter_f32EPKfPKiiiPf' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e13k_scatter_f32EPKfPKiiiPf
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 0.827 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_gather_f32_to_f16EPKfPKiS3_iiiP6__half' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_gather_f32_to_f16EPKfPKiS3_iiiP6__half
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 1.095 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e21k_dequant_moe_mat_f16EPKhimmPKflPKiiiP6__half' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e21k_dequant_moe_mat_f16EPKhimmPKflPKiiiP6__half
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 424 bytes cmem[0], 16 bytes cmem[2]
+ptxas info    : Compile time = 9.919 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_qsa_ratpoly16_bwdEPKfS1_S1_S1_S1_PKhS1_S3_S1_S1_S1_PfS4_iiiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_qsa_ratpoly16_bwdEPKfS1_S1_S1_S1_PKhS1_S3_S1_S1_S1_PfS4_iiiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 1 barriers, 512 bytes smem, 476 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 28.123 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_qsa_ratpoly16_fwdEPKfS1_S1_S1_PKhS1_S3_S1_S1_PfS4_S4_iiiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_qsa_ratpoly16_fwdEPKfS1_S1_S1_PKhS1_S3_S1_S1_PfS4_S4_iiiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 512 bytes smem, 468 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 27.049 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_qsa_norm_rope_fwdEPKfS1_S1_S1_S1_S1_PfS2_S2_S2_S2_PhS2_S3_S2_iiiiiif' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_qsa_norm_rope_fwdEPKfS1_S1_S1_S1_S1_PfS2_S2_S2_S2_PhS2_S3_S2_iiiiiif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 2048 bytes smem, 500 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 13.253 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_deltanet_bwdEPKfS1_S1_S1_S1_S1_S1_S1_S1_PK6__halfS1_PfS5_S5_S5_S5_S5_iiiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_deltanet_bwdEPKfS1_S1_S1_S1_S1_S1_S1_S1_PK6__halfS1_PfS5_S5_S5_S5_S5_iiiii
+    512 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 62 registers, used 1 barriers, 512 bytes cumulative stack size, 508 bytes cmem[0]
+ptxas info    : Compile time = 42.095 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_deltanet_fwdEPKfS1_S1_S1_S1_S1_S1_S1_P6__halfPfS4_iiiiif' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_deltanet_fwdEPKfS1_S1_S1_S1_S1_S1_S1_P6__halfPfS4_iiiiif
+    512 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 512 bytes cumulative stack size, 464 bytes cmem[0]
+ptxas info    : Compile time = 24.972 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e20k_l2norm_strided_bwdEPKfS1_iS1_Pfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e20k_l2norm_strided_bwdEPKfS1_iS1_Pfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 1 barriers, 1024 bytes smem, 404 bytes cmem[0]
+ptxas info    : Compile time = 2.887 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e20k_l2norm_strided_fwdEPKfiPfS2_iiif' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e20k_l2norm_strided_fwdEPKfiPfS2_iiif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 1 barriers, 1024 bytes smem, 400 bytes cmem[0]
+ptxas info    : Compile time = 2.862 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_l2norm_fwdEPKfPfS2_iiif' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_l2norm_fwdEPKfPfS2_iiif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 4 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 0.207 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ssm_conv_bwdEPKfS1_S1_Pfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ssm_conv_bwdEPKfS1_S1_Pfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 25 registers, used 0 barriers, 396 bytes cmem[0]
+ptxas info    : Compile time = 6.073 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ssm_conv_fwdEPKfS1_PfS2_iiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ssm_conv_fwdEPKfS1_PfS2_iiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 6.437 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ple_conv_bwdEPKfS1_S1_S1_PfS2_iiiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ple_conv_bwdEPKfS1_S1_S1_PfS2_iiiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 31 registers, used 0 barriers, 420 bytes cmem[0]
+ptxas info    : Compile time = 7.330 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ple_conv_fwdEPKfS1_PfS2_iiiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ple_conv_fwdEPKfS1_PfS2_iiiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers, 404 bytes cmem[0]
+ptxas info    : Compile time = 6.849 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ple_gate_bwdEPKfS1_S1_S1_S1_S1_PfS2_S2_iii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ple_gate_bwdEPKfS1_S1_S1_S1_S1_PfS2_S2_iii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 24 registers, used 1 barriers, 2048 bytes smem, 436 bytes cmem[0]
+ptxas info    : Compile time = 3.484 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ple_gate_fwdEPKfS1_S1_PfS2_S2_iii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_ple_gate_fwdEPKfS1_S1_PfS2_S2_iii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 1 barriers, 2048 bytes smem, 412 bytes cmem[0]
+ptxas info    : Compile time = 5.247 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e16k_hc_combine_bwdEPKfS1_S1_PfS2_iii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e16k_hc_combine_bwdEPKfS1_S1_PfS2_iii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 28 registers, used 1 barriers, 2048 bytes smem, 404 bytes cmem[0]
+ptxas info    : Compile time = 4.254 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e16k_hc_combine_fwdEPfPKfS2_iii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e16k_hc_combine_fwdEPfPKfS2_iii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 17 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 3.838 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e18k_hc_gate_mean_bwdEPKfS1_S1_PfS2_iii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e18k_hc_gate_mean_bwdEPKfS1_S1_PfS2_iii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 404 bytes cmem[0]
+ptxas info    : Compile time = 5.117 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e18k_hc_gate_mean_fwdEPKfS1_Pfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e18k_hc_gate_mean_fwdEPKfS1_Pfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 45 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 10.011 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e21k_silu_div_scalar_bwdEPKfS1_Pfii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e21k_silu_div_scalar_bwdEPKfS1_Pfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 15 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 2.180 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e21k_silu_div_scalar_fwdEPKfPfii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e21k_silu_div_scalar_fwdEPKfPfii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 3.757 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e17k_silu_div_hc_bwdEPKfS1_S1_Pfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e17k_silu_div_hc_bwdEPKfS1_S1_Pfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers, 396 bytes cmem[0]
+ptxas info    : Compile time = 3.067 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e17k_silu_div_hc_fwdEPKfPfS2_iii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e17k_silu_div_hc_fwdEPKfPfS2_iii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 4.544 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e13k_rmsnorm_bwdEPKfS1_S1_S1_PfS2_iiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e13k_rmsnorm_bwdEPKfS1_S1_S1_PfS2_iiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 29 registers, used 1 barriers, 2048 bytes smem, 416 bytes cmem[0]
+ptxas info    : Compile time = 6.215 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e13k_rmsnorm_fwdEPKfS1_PfS2_iiif' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e13k_rmsnorm_fwdEPKfS1_PfS2_iiif
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 27 registers, used 1 barriers, 2048 bytes smem, 400 bytes cmem[0]
+ptxas info    : Compile time = 5.216 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e22k_decode_int4_g256_f16EPKhiiPKfP6__half' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e22k_decode_int4_g256_f16EPKhiiPKfP6__half
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 5.572 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_replicate_hcEPKfPfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e14k_replicate_hcEPKfPfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 0 barriers, 380 bytes cmem[0]
+ptxas info    : Compile time = 3.882 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_decode_emb_tokensEPKhiPKiiiPf' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e19k_decode_emb_tokensEPKhiPKiiiPf
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 4.919 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e25k_decode_hybrid_out_chunkEPKhiiiiPKfP6__half' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e25k_decode_hybrid_out_chunkEPKhiiiiPKfP6__half
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 392 bytes cmem[0], 8 bytes cmem[2]
+ptxas info    : Compile time = 6.912 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_fwht_batchEPKfS1_Pfiii' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_fwht_batchEPKfS1_Pfiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 18 registers, used 1 barriers, 388 bytes cmem[0]
+ptxas info    : Compile time = 2.924 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e8k_sum_sqEPKfiPd' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e8k_sum_sqEPKfiPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 1 barriers, 2048 bytes smem, 376 bytes cmem[0]
+ptxas info    : Compile time = 1.619 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e7k_adamwEPfS0_S0_PKfifffffffiPK6__halfff' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e7k_adamwEPfS0_S0_PKfifffffffiPK6__halfff
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 440 bytes cmem[0]
+ptxas info    : Compile time = 4.937 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e7k_clampEPfiff' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e7k_clampEPfiff
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 8 registers, used 0 barriers, 372 bytes cmem[0]
+ptxas info    : Compile time = 0.580 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e13k_add_inplaceEPfPKfm' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e13k_add_inplaceEPfPKfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.638 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e6k_zeroEPfm' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e6k_zeroEPfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 8 registers, used 0 barriers, 368 bytes cmem[0]
+ptxas info    : Compile time = 0.507 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_f16_to_f32EPK6__halfPfm' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_f16_to_f32EPK6__halfPfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.581 ms
+ptxas info    : Compiling entry function '_ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_f32_to_f16EPKfP6__halfm' for 'sm_89'
+ptxas info    : Function properties for _ZN58_GLOBAL__N__f6e7655b_25_uor_t4v2_logit_s3_proj_cu_2cc0b70e12k_f32_to_f16EPKfP6__halfm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 0.587 ms

@@ -1,0 +1,39 @@
+=== TG0-C LIVE EVAL label=t4v2_logit_s3_int4 ckpt=/mnt/nvme2tb/claude/uor-native/runs/t4v2-logit-s3/t4v2_logit_s3_int4.bin ===
+[PROMPT] "The quick brown fox" -> " of the the is of the the of the the of the the of the the of the the of the the of the the of the of the the of the the of the of the the o" | tok=48 bi_uniq=0.106 rep=42 tps=190.1
+[PROMPT] "What is the capital of France?" -> "\n\nThe is the the of the the of the the the of the the the of the the of the the of the the of the the of the the of the the of the the of th" | tok=48 bi_uniq=0.149 rep=40 tps=245.6
+[PROMPT] "In mathematics, a prime number is" -> " of the of the, the of the the the of the the of the the the of the the the of the the of the of the of the of the of the the of the the of " | tok=48 bi_uniq=0.106 rep=42 tps=239.5
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "  1\n 11 111\n  11:1\n  1 11101 11011 1000000000000" | tok=48 bi_uniq=0.234 rep=36 tps=230.8
+[PROMPT] "function sumEven(arr) {\n" -> "\n  1  111   1\n 111111111  1100001000000000000000" | tok=48 bi_uniq=0.191 rep=38 tps=258.3
+[PROSE-SUMMARY] label=t4v2_logit_s3_int4 collapsed=5/5 avg_bi_uniq=0.157
+[TASK] py_ho_max2 (python) -> FAIL | tps=228.1 | gen="  11 11,\n 11100000000000 000000000000000000000000000000000000000"
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=232.4 | gen="   111  1111110110\n 1111 000000000000000000000000000000000000000"
+[TASK] py_ho_title_case (python) -> FAIL | tps=235.5 | gen="  111 111 11111111000000000000000000.000000000000000000000000000"
+[TASK] py_ho_min_idx (python) -> FAIL | tps=237.8 | gen="  111 10 1000000000000000000000000000000000000000000000000000000"
+[TASK] py_ho_intersect (python) -> FAIL | tps=246.0 | gen="   1111000000000000000000000000000000000000000000000000000000000"
+[TASK] py_ho_max_sub (python) -> FAIL | tps=248.6 | gen="  11 1110 0\n 111100000000000000000000000000000000000000000000000"
+[TASK] py_ho_is_even (python) -> FAIL | tps=251.8 | gen="  111 \n 111100 200000000 0000000000000 0000000000000000000000000"
+[TASK] py_ho_fib_list (python) -> FAIL | tps=251.3 | gen="   1100 01000000000000000000000000000000000000000000000000000000"
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=256.3 | gen="  111111  100000000000000000000000000000000000000000000000000000"
+[TASK] py_ho_zip_add (python) -> FAIL | tps=254.3 | gen="  11000000000000000000000000000000000000000000000000000000000000"
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=245.8 | gen="     1\n      1111111\n  111 1111111100000000000000000000000000000"
+[TASK] rs_ho_square (rustc) -> FAIL | tps=246.9 | gen=" \n  2  1   1 1112 2000000000001000000000000000000000000000000000"
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=238.9 | gen="\n      111\n   11110000000000000000000000000000000000000000000000"
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=238.3 | gen=" \n  1 1 1 11 1112000 1200000000000000000000000000000000000000000"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=237.9 | gen="  1  1\n 1111 111120 111000 1100000000.00.\n   1101100000000000000"
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=229.2 | gen="  11\n   11 10 00000 10000000100000000000000000000000000000000000"
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=226.6 | gen="   1 1\n  112 22 11220 121000000000000000000000000000000000000000"
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=226.3 | gen=" \n  1 1  112  1111110000000000 100000000000000000000000000000000"
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=231.1 | gen="   1\n  2 11111 12200 2000000000000000000000000000000000000.00000"
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=229.4 | gen="   11 111 112011011000000\n   2 110000000 00000000000000000001000"
+[TASK] js_ho_sub (node) -> FAIL | tps=237.9 | gen="  11  111   1  1111 11100001000000000000000000000000000000000000"
+[TASK] js_ho_square (node) -> FAIL | tps=240.3 | gen="   11   1 1 1 11111111200000000000000000000000000000000000000000"
+[TASK] js_ho_sum (node) -> FAIL | tps=236.0 | gen="  1 11   1  1 11111111 12000000000000000000000000000000000000000"
+[TASK] js_ho_max2 (node) -> FAIL | tps=228.6 | gen="  11  11 1 1 1 11 111111000000, 10000000000000000000000000000000"
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=228.9 | gen="   11    1 1111  11111200000000000000000000000000000000000000000"
+[TASK] js_ho_count_pos (node) -> FAIL | tps=231.6 | gen="  1 11    11 11  11111210000000000000000000000000000000000000000"
+[TASK] js_ho_neg_all (node) -> FAIL | tps=235.0 | gen="  1  11   11 11 1 1111100001000000000000000000000000000000000000"
+[TASK] js_ho_double_all (node) -> FAIL | tps=241.4 | gen="  1 11   11 1 1 1 1111111000000100000000000000000000000000000000"
+[TASK] js_ho_is_zero (node) -> FAIL | tps=239.5 | gen="   1 1   11  11111111120 110000000000000000000000000000000000000"
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=244.8 | gen="  111   1 11 111 11111100100000000000000000000000000000000000000"
+[PASS1] label=t4v2_logit_s3_int4 pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===
