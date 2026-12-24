@@ -1,0 +1,8 @@
+=== UORL-H GATE 1 EVAL label=2c2_cl06_shuf bytes=56266752 ===
+[PROMPT] "The quick brown fox" -> ":\n    \"\"\"\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return 1\n    return " | tok=48 bi_uniq=0.170 rep=39 tps=1827.8
+[PROMPT] "What is the capital of France?" -> "\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-\n-" | tok=48 bi_uniq=0.043 rep=45 tps=2159.1
+[PROMPT] "In mathematics, a prime number is" -> " to the `n` and `n` and `n` class should be a list of the `n` and `n` and `n` and `n` class should be a list of the `n` and `n" | tok=48 bi_uniq=0.277 rep=34 tps=2131.0
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "    return 1\n                                           " | tok=48 bi_uniq=0.128 rep=41 tps=2198.8
+[PROMPT] "function sumEven(arr) {\n" -> "                                                " | tok=48 bi_uniq=0.021 rep=46 tps=2216.9
+[PROSE-SUMMARY] label=2c2_cl06_shuf collapsed=5/5 avg_bi_uniq=0.128
+[PASS1] label=2c2_cl06_shuf pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}

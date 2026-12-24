@@ -1,0 +1,85 @@
+=== LIVE WO-04 / PARITY CHECK: 2c1_cl06_only.uor-lut ===
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/uorlh-v1-gate2c-cl06-ctrl/2c1_cl06_only.uor-lut | 56266752 bytes | weight_code=tile4 | steps=3000 val_nll=5.6811 val_bpb=2.1552 | GPU==CPU parity=0xdab768edf0d21068 | disk reload parity=0xdab768edf0d21068 | overflow_groups=0 | trainer_commit=02950bff871e3f24dab6caf866637e943665c0d4 | mem_mode=10 (from the file) | stage3b=(1,6,1)@8 | s3_primary(W=64,L=8,k=1024) | stage3b_cl06(frames=64,bytes=1024) | moe_2i2i(cb=23170,cd=23170) | csr_readout(cells=256,topk=2) | mtp(gamma=5)
+TAP version 13
+# Subtest: Test 1: shared-memory WASM barrier & core modules have ZERO FP opcodes
+ok 1 - Test 1: shared-memory WASM barrier & core modules have ZERO FP opcodes
+  ---
+  duration_ms: 30.59109
+  type: 'test'
+  ...
+# Subtest: Test 1: planted-defect FP opcode detector catches injected f32.const
+ok 2 - Test 1: planted-defect FP opcode detector catches injected f32.const
+  ---
+  duration_ms: 2.041958
+  type: 'test'
+  ...
+# Subtest: Test 1: live shared-memory single-stream multi-core parity (W=1 vs W=2 vs W=4)
+ok 3 - Test 1: live shared-memory single-stream multi-core parity (W=1 vs W=2 vs W=4)
+  ---
+  duration_ms: 843.018259
+  type: 'test'
+  ...
+# Subtest: Wigner-D tables match locked FNV-1a checksums and align with S3PrimaryTables
+ok 4 - Wigner-D tables match locked FNV-1a checksums and align with S3PrimaryTables
+  ---
+  duration_ms: 19.543339
+  type: 'test'
+  ...
+# Subtest: Planted defect: flipped d1_q15 byte is caught by checksum verifier
+ok 5 - Planted defect: flipped d1_q15 byte is caught by checksum verifier
+  ---
+  duration_ms: 7.002509
+  type: 'test'
+  ...
+# Subtest: Cl+(0,6) group satisfies closure, g^3 == g^-1, norm preservation, and roundtrip
+ok 6 - Cl+(0,6) group satisfies closure, g^3 == g^-1, norm preservation, and roundtrip
+  ---
+  duration_ms: 4.642493
+  type: 'test'
+  ...
+# Subtest: Zero Wigner-D and zero Cl(0,6) match legacy 9-class / no-Cl(0,6) bit-for-bit
+ok 7 - Zero Wigner-D and zero Cl(0,6) match legacy 9-class / no-Cl(0,6) bit-for-bit
+  ---
+  duration_ms: 90.73473
+  type: 'test'
+  ...
+# Subtest: Non-zero chiral Wigner-D matches standalone WASM (tbl_stride=120) and breaks symmetry
+ok 8 - Non-zero chiral Wigner-D matches standalone WASM (tbl_stride=120) and breaks symmetry
+  ---
+  duration_ms: 8.809388
+  type: 'test'
+  ...
+# Subtest: Non-zero Wigner-D + Cl(0,6) joint roundtrip, JS==WASM==MultiCore(W=1), zero-FP, and DRAM accounting
+ok 9 - Non-zero Wigner-D + Cl(0,6) joint roundtrip, JS==WASM==MultiCore(W=1), zero-FP, and DRAM accounting
+  ---
+  duration_ms: 135.490172
+  type: 'test'
+  ...
+# Subtest: Prerequisite checks and planted trailer defects are rejected
+ok 10 - Prerequisite checks and planted trailer defects are rejected
+  ---
+  duration_ms: 11.023414
+  type: 'test'
+  ...
+1..10
+# tests 10
+# suites 0
+# pass 10
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 968.641644
+FLAGS { wignerD: false, stage3bCl06: true, nzCl: 1013 }
+BYTES {"modelShape":{"numBlocks":8,"dModel":512,"numHeads":8,"shModes":16,"sharedInter":384,"expertInter":64,"numExperts":240,"roDim":192,"vocabSize":32768,"weightCode":4,"csrTopK":2,"stage3aSplitBlock":null,"stage3b":{"nLow":1,"nUp":6,"nPost":1,"stride":8},"engramSites":0,"wignerD":false,"stage3bCl06":true},"totalWeightBytes":56293896,"l2L3HotCoreBytes":3406344,"s3CayleyLutBytes":14400,"wignerDGroupTableBytes":0,"stage3bCl06Bytes":2112,"routedBytesPerBlock":110592,"csrCentroidsBytes":13824,"csrStage2AvgBytes":13824,"engramLookupBytesPerToken":0,"dramReadBytesFullDepth":317952,"dramReadBytesStage3AFast":317952,"dramReadBytesAtEarlyExit80":317952,"meets128KiBAt80":false,"meets128KiBFullDepth":false,"denseReadoutBytes":1638400}
+TOK_PARITY {
+  promptLen: 16,
+  nGen: 24,
+  eq_js_wasm: true,
+  mc_eq_wasm: { W1: true, W4: true, W8: true },
+  tokW: [
+    116, 108, 70,  0, 22, 17, 98, 20,
+     25,  10, 13, 13, 13, 13, 13, 13,
+     13,  13, 13, 13, 13, 13, 13, 13
+  ]
+}

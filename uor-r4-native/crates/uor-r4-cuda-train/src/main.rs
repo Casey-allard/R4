@@ -964,7 +964,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 stage3b_cl06_null = match args[i + 1].as_str() {
                     "none" => 0,
                     "fixed" => 1,
-                    other => panic!("--stage3b-cl06-null takes none or fixed (got {other})"),
+                    "shuf" => 2,
+                    other => panic!("--stage3b-cl06-null takes none, fixed, or shuf (got {other})"),
                 };
                 stage3b_cl06 = true;
                 i += 2;

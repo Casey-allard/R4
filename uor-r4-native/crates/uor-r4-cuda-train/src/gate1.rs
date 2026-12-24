@@ -1869,6 +1869,164 @@ struct Stage3BCl06Gpu<'a> {
     inv_temp: f32,
 }
 
+const STAGE3B_CL06_SHUF_SEED: u64 = 0x434C_3036_5348_5546;
+
+fn stage3b_cl06_null_label(null_mode: i32) -> &'static str {
+    match null_mode {
+        0 => "none",
+        1 => "fixed",
+        2 => "shuf",
+        _ => "unknown",
+    }
+}
+
+fn build_shuf_b8_frames(seed: u64) -> (Vec<u8>, Vec<i8>, Vec<u8>) {
+    use std::collections::HashSet;
+
+    fn splitmix64(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn invert_signed_perm(p: [u8; 8], s: [i8; 8]) -> ([u8; 8], [i8; 8]) {
+        let mut p_inv = [0u8; 8];
+        let mut s_inv = [1i8; 8];
+        for c in 0..8 {
+            let dst = p[c] as usize;
+            p_inv[dst] = c as u8;
+            s_inv[dst] = s[c];
+        }
+        (p_inv, s_inv)
+    }
+
+    let grp = Cl06Group::get();
+    let mut cl06_set: HashSet<([u8; 8], [i8; 8])> = HashSet::with_capacity(STAGE3B_CL06_FRAMES);
+    for f in 0..STAGE3B_CL06_FRAMES {
+        cl06_set.insert((grp.perm[f], grp.sign[f]));
+    }
+
+    let mut perms = [[0u8; 8]; STAGE3B_CL06_FRAMES];
+    let mut signs = [[1i8; 8]; STAGE3B_CL06_FRAMES];
+    let mut inv = vec![0u8; STAGE3B_CL06_FRAMES];
+    let id_p = [0u8, 1, 2, 3, 4, 5, 6, 7];
+    let id_s = [1i8; 8];
+    perms[0] = id_p;
+    signs[0] = id_s;
+    inv[0] = 0;
+
+    let mut used: HashSet<([u8; 8], [i8; 8])> = HashSet::with_capacity(STAGE3B_CL06_FRAMES);
+    used.insert((id_p, id_s));
+    let mut rng = seed;
+
+    // 31 distinct non-involution inverse pairs: (1,2), (3,4), ..., (61,62).
+    for k in 0..31usize {
+        let f_a = 1 + 2 * k;
+        let f_b = f_a + 1;
+        loop {
+            let mut p = id_p;
+            for i in (1..8).rev() {
+                let j = (splitmix64(&mut rng) as usize) % (i + 1);
+                p.swap(i, j);
+            }
+            let bits = splitmix64(&mut rng);
+            let mut s = [1i8; 8];
+            for i in 0..8 {
+                s[i] = if ((bits >> i) & 1) == 0 { 1 } else { -1 };
+            }
+            let (pi, si) = invert_signed_perm(p, s);
+            if (p, s) == (pi, si) {
+                continue;
+            }
+            if cl06_set.contains(&(p, s)) || cl06_set.contains(&(pi, si)) {
+                continue;
+            }
+            if used.contains(&(p, s)) || used.contains(&(pi, si)) {
+                continue;
+            }
+            perms[f_a] = p;
+            signs[f_a] = s;
+            perms[f_b] = pi;
+            signs[f_b] = si;
+            inv[f_a] = f_b as u8;
+            inv[f_b] = f_a as u8;
+            used.insert((p, s));
+            used.insert((pi, si));
+            break;
+        }
+    }
+
+    // Frame 63: single involution in B_8 \ Cl+(0,6) so inv[63] == 63.
+    loop {
+        let mut ord = id_p;
+        for i in (1..8).rev() {
+            let j = (splitmix64(&mut rng) as usize) % (i + 1);
+            ord.swap(i, j);
+        }
+        let bits = splitmix64(&mut rng);
+        let mut p = id_p;
+        let mut s = [1i8; 8];
+        for pair in 0..4 {
+            let a = ord[2 * pair] as usize;
+            let b = ord[2 * pair + 1] as usize;
+            let sp = if ((bits >> pair) & 1) == 0 { 1i8 } else { -1i8 };
+            p[a] = b as u8;
+            p[b] = a as u8;
+            s[a] = sp;
+            s[b] = sp;
+        }
+        let (pi, si) = invert_signed_perm(p, s);
+        assert_eq!((p, s), (pi, si));
+        if cl06_set.contains(&(p, s)) || used.contains(&(p, s)) {
+            continue;
+        }
+        perms[63] = p;
+        signs[63] = s;
+        inv[63] = 63;
+        used.insert((p, s));
+        break;
+    }
+
+    assert_eq!(used.len(), STAGE3B_CL06_FRAMES, "shuf B_8 frames must be 64 distinct operators");
+    for f in 1..STAGE3B_CL06_FRAMES {
+        assert!(!cl06_set.contains(&(perms[f], signs[f])), "non-identity shuf frame {f} must lie outside Cl+(0,6)");
+    }
+    let probe = [1i32, 2, 3, 4, 5, 6, 7, 8];
+    for f in 0..STAGE3B_CL06_FRAMES {
+        let fi = inv[f] as usize;
+        let mut y = [0i32; 8];
+        for c in 0..8 {
+            y[c] = (signs[f][c] as i32) * probe[perms[f][c] as usize];
+        }
+        let mut z = [0i32; 8];
+        for c in 0..8 {
+            z[c] = (signs[fi][c] as i32) * y[perms[fi][c] as usize];
+        }
+        assert_eq!(z, probe, "shuf B_8 frame {f} inverse check failed");
+    }
+
+    let mut perm_flat = Vec::with_capacity(STAGE3B_CL06_FRAMES * 8);
+    let mut sign_flat = Vec::with_capacity(STAGE3B_CL06_FRAMES * 8);
+    for f in 0..STAGE3B_CL06_FRAMES {
+        perm_flat.extend_from_slice(&perms[f]);
+        sign_flat.extend_from_slice(&signs[f]);
+    }
+    (perm_flat, sign_flat, inv)
+}
+
+fn canonical_cl06_tables_flat() -> (Vec<u8>, Vec<i8>, Vec<u8>) {
+    let grp = Cl06Group::get();
+    let mut perm_flat = Vec::with_capacity(STAGE3B_CL06_FRAMES * 8);
+    let mut sign_flat = Vec::with_capacity(STAGE3B_CL06_FRAMES * 8);
+    for f in 0..STAGE3B_CL06_FRAMES {
+        perm_flat.extend_from_slice(&grp.perm[f]);
+        sign_flat.extend_from_slice(&grp.sign[f]);
+    }
+    (perm_flat, sign_flat, grp.inverse.to_vec())
+}
+
 impl<'a> Stage3BCl06Gpu<'a> {
     fn new(
         drv: &'a CudaDriver,
@@ -1877,15 +2035,13 @@ impl<'a> Stage3BCl06Gpu<'a> {
         init_sel: Option<&Stage3BCl06FrameSelector>,
         null_mode: i32,
     ) -> Result<Self, String> {
-        let grp = Cl06Group::get();
-        let mut perm_flat = Vec::with_capacity(STAGE3B_CL06_FRAMES * 8);
-        let mut sign_flat = Vec::with_capacity(STAGE3B_CL06_FRAMES * 8);
-        for f in 0..STAGE3B_CL06_FRAMES {
-            perm_flat.extend_from_slice(&grp.perm[f]);
-            sign_flat.extend_from_slice(&grp.sign[f]);
-        }
+        let (perm_flat, sign_flat, inv_flat) = if null_mode == 2 {
+            build_shuf_b8_frames(STAGE3B_CL06_SHUF_SEED)
+        } else {
+            canonical_cl06_tables_flat()
+        };
         let w_q8_init: Vec<i8> = match init_sel {
-            Some(s) if null_mode == 0 => s.w_frame_q8.to_vec(),
+            Some(s) if null_mode != 1 => s.w_frame_q8.to_vec(),
             _ => vec![0i8; STAGE3B_CL06_BYTES],
         };
         let w_sh_init: Vec<f32> = w_q8_init.iter().map(|&q| (q as f32) / 256.0).collect();
@@ -1893,7 +2049,7 @@ impl<'a> Stage3BCl06Gpu<'a> {
         Ok(Self {
             cl06_perm: drv.htod_copy(&perm_flat)?,
             cl06_sign: drv.htod_copy(&sign_flat)?,
-            cl06_inv: drv.htod_copy(&grp.inverse)?,
+            cl06_inv: drv.htod_copy(&inv_flat)?,
             w_frame_q8: drv.htod_copy(&w_q8_init)?,
             w_frame_shadow: drv.htod_copy(&w_sh_init)?,
             w_frame_m: drv.alloc_zeros::<f32>(STAGE3B_CL06_BYTES)?,
@@ -1905,6 +2061,32 @@ impl<'a> Stage3BCl06Gpu<'a> {
             null_mode,
             inv_temp: 1.0,
         })
+    }
+
+    fn swap_tables_for_canonical_parity(
+        &mut self,
+        drv: &'a CudaDriver,
+    ) -> Result<Option<(DeviceBuf<'a, u8>, DeviceBuf<'a, i8>, DeviceBuf<'a, u8>)>, String> {
+        if self.null_mode != 2 {
+            return Ok(None);
+        }
+        let (perm_flat, sign_flat, inv_flat) = canonical_cl06_tables_flat();
+        let mut p = drv.htod_copy(&perm_flat)?;
+        let mut s = drv.htod_copy(&sign_flat)?;
+        let mut inv = drv.htod_copy(&inv_flat)?;
+        std::mem::swap(&mut self.cl06_perm, &mut p);
+        std::mem::swap(&mut self.cl06_sign, &mut s);
+        std::mem::swap(&mut self.cl06_inv, &mut inv);
+        Ok(Some((p, s, inv)))
+    }
+
+    fn restore_tables(
+        &mut self,
+        saved: (DeviceBuf<'a, u8>, DeviceBuf<'a, i8>, DeviceBuf<'a, u8>),
+    ) {
+        self.cl06_perm = saved.0;
+        self.cl06_sign = saved.1;
+        self.cl06_inv = saved.2;
     }
 
     fn export_selector(&self, drv: &CudaDriver) -> Result<Stage3BCl06FrameSelector, String> {
@@ -1924,7 +2106,7 @@ impl<'a> Stage3BCl06Gpu<'a> {
     ) -> Result<(), String> {
         let mut tc_i = total_chunks as i32;
         let mut d_i = d_model as i32;
-        let mut nm_i = self.null_mode;
+        let mut nm_i = if self.null_mode == 1 { 1 } else { 0 };
         let mut it_f = self.inv_temp;
         let mut params = [
             up_car.as_param(),
@@ -1995,7 +2177,7 @@ impl<'a> Stage3BCl06Gpu<'a> {
     ) -> Result<(), String> {
         let mut tc_i = total_chunks as i32;
         let mut d_i = d_model as i32;
-        let mut nm_i = self.null_mode;
+        let mut nm_i = if self.null_mode == 1 { 1 } else { 0 };
         let mut it_f = self.inv_temp;
         let mut params = [
             up_dc.as_param(),
@@ -2025,7 +2207,7 @@ impl<'a> Stage3BCl06Gpu<'a> {
         bc1_inv: f32,
         bc2_inv: f32,
     ) -> Result<(), String> {
-        let mut nm_i = self.null_mode;
+        let mut nm_i = if self.null_mode == 1 { 1 } else { 0 };
         let mut lr_a = lr;
         let mut it_a = inv_tok;
         let mut wd_a = wd;
@@ -6540,8 +6722,9 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                 gcfg.stage3b_cl06_null,
             )?;
             println!(
-                "[STAGE3B-CL06] 64-frame Cl+(0,6) Upper-R4 gauge ON | null={} | chunks={} ({}x{}) | d={} | resumed={}",
-                if gcfg.stage3b_cl06_null != 0 { "fixed" } else { "none" },
+                "[STAGE3B-CL06] 64-frame {} Upper-R4 gauge ON | null={} | chunks={} ({}x{}) | d={} | resumed={}",
+                if gcfg.stage3b_cl06_null == 2 { "B_8\\Cl+(0,6) shuf" } else { "Cl+(0,6)" },
+                stage3b_cl06_null_label(gcfg.stage3b_cl06_null),
                 s3b_n_up_tok, gcfg.batch, s3b_t_up, d, resume_stage3b_cl06.is_some()
             );
             Some(sel)
@@ -10969,7 +11152,7 @@ fn run_gate1_inner(mut gcfg: Gate1Config, mut grad_dump: Option<&mut Vec<(String
                         let norm_ent = ent / (STAGE3B_CL06_FRAMES as f64).ln();
                         println!(
                             "[STAGE3B-CL06 step={:4}] null={} | grad_cl06_frame={:.3e} w_cl06_rms={:.5} frame_ent={:.4} uniq_frames={}/64",
-                            step, if cl06.null_mode != 0 { "fixed" } else { "none" },
+                            step, stage3b_cl06_null_label(cl06.null_mode),
                             grad_cl06_l2, wf_rms, norm_ent, uniq
                         );
                     }
@@ -12601,8 +12784,17 @@ fn export_v10<'a>(
     if let Some(eng) = engram_export.as_deref() {
         model.base.engram = Some(eng.export_params(drv)?);
     }
-    let s3b_parity_ref = match s3b_export {
-        Some((_, _, buf, cl06_opt)) => model.base.stage3b.as_ref().map(|p| (p, buf, cl06_opt)),
+    let mut cl06_null_saved: Option<(DeviceBuf<'_, u8>, DeviceBuf<'_, i8>, DeviceBuf<'_, u8>)> = None;
+    if let Some((_, _, _, ref mut cl06_opt)) = s3b_export.as_mut() {
+        if let Some(cl06) = cl06_opt.as_deref_mut() {
+            if let Some(saved) = cl06.swap_tables_for_canonical_parity(drv)? {
+                println!("[STAGE3B-CL06-NULL] parity check uses canonical Cl06Group (train/eval used null=shuf)");
+                cl06_null_saved = Some(saved);
+            }
+        }
+    }
+    let s3b_parity_ref = match s3b_export.as_mut() {
+        Some((_, _, buf, cl06_opt)) => model.base.stage3b.as_ref().map(|p| (p, &mut **buf, cl06_opt.as_deref_mut())),
         None => None,
     };
     let s3p_parity_ref = match (s3p_export.as_mut(), model.base.s3_primary.as_ref()) {
@@ -12646,6 +12838,11 @@ fn export_v10<'a>(
             _ => None,
         },
     )?;
+    if let (Some(saved), Some((_, _, _, ref mut cl06_opt))) = (cl06_null_saved, s3b_export.as_mut()) {
+        if let Some(cl06) = cl06_opt.as_deref_mut() {
+            cl06.restore_tables(saved);
+        }
+    }
     if let (Some(_), Some((pk_wd, ref mut tbl, ref mut s3_blks))) = (wigner_null_saved, s3p_export.as_mut()) {
         for sb in s3_blks.iter_mut() {
             unsafe {
