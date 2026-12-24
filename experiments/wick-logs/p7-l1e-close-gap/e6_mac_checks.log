@@ -1,0 +1,19 @@
+
+> react-example@0.0.0 lint
+> tsc --noEmit
+
+✔ uorQ40Wasm passes static zero-float bytecode audit and catches planted f32.add (1.3085ms)
+✔ uorQ40Wasm matches exact BigInt popcnt across 7 signed bit-planes (0.389791ms)
+✔ uorQ40Wasm matches exact Q16 LUTs, isqrt128, and cubic-rational sum==Q16_ONE (0.152208ms)
+✔ uorQ40Wasm RatPoly16 is shift-invariant, non-negative, and sums near Q16_ONE (0.114292ms)
+✔ uorQ40Wasm Pillar 3 2I quantizer and S^3 9-class score are exact and sign-symmetric (0.288833ms)
+✔ uorQ40Wasm supports E8_240_G512, BW16_4096_G512, and PLE_VQ1B exact integer math (0.7125ms)
+✔ uorQ40Wasm KIND_PLE_HYBRID_SIGN1 matches exact popcnt-rank sign1, vq1b, and zero cold fallback (0.448292ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 107.089375

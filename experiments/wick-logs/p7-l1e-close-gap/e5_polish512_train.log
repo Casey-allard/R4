@@ -1,0 +1,27 @@
+[qat] loaded PLE_HYBRID_SIGN1 n_rows=160003584 n_hot=10300000 has_vq1b=1
+[qat] loaded 40L model: trainable_params=299 total_moe_scales=62914560 (251.7 MB)
+[qat-train] n_seqs=2048 seq_len=256 topk=32 batch=4 total_steps=512 ste=1 w_kl=1.000 w_ce=0.000 anchor_wd=2.00e-03 unfreeze_qsa_o=1 unfreeze_ssm_o=1 tf32=1 save_every=256
+[timing step=1] fwd_ms=1394.2 head_ms=30.8 bwd_ms=2067.2
+[grad-groups step=1] moe_scale=2.0362e-02 shexp=7.8594e-01 router=3.7647e-01 ple=5.6913e-02 hc_ffn_norm=1.0000e-02 out_hc_norm=4.2361e-03 out_hc_mat=7.7371e-02 s3_class=1.0866e-02 qsa_o=2.6730e-01 ssm_o=4.1922e-01
+[timing step=1] opt_ms=49.6
+[qat-train] step    1/512 tok/s=288.6 ce=2.3298 kl=0.6816 gnorm=1.008 lr_m=0.040 elapsed=3.5s
+[qat-train] step   16/512 tok/s=298.5 ce=2.0250 kl=0.6791 gnorm=0.947 lr_m=0.640 elapsed=54.9s
+[qat-train] step   32/512 tok/s=299.7 ce=1.9773 kl=0.5493 gnorm=0.672 lr_m=1.000 elapsed=109.3s
+[qat-train] step   64/512 tok/s=299.6 ce=1.8605 kl=0.5814 gnorm=1.187 lr_m=0.986 elapsed=218.7s
+[qat-train] step   96/512 tok/s=299.9 ce=1.8957 kl=0.5876 gnorm=0.829 lr_m=0.954 elapsed=327.8s
+[qat-train] step  128/512 tok/s=299.9 ce=1.9835 kl=0.6224 gnorm=1.197 lr_m=0.904 elapsed=437.0s
+[qat-train] step  160/512 tok/s=299.8 ce=1.9297 kl=0.6492 gnorm=1.393 lr_m=0.840 elapsed=546.4s
+[qat-train] step  192/512 tok/s=299.8 ce=1.8195 kl=0.5665 gnorm=0.972 lr_m=0.763 elapsed=655.9s
+[qat-train] step  224/512 tok/s=299.6 ce=1.8476 kl=0.5995 gnorm=1.177 lr_m=0.677 elapsed=765.6s
+[qat-train] step  256/512 tok/s=299.6 ce=1.8818 kl=0.5756 gnorm=1.272 lr_m=0.586 elapsed=874.9s
+[qat-train] saving checkpoint at step 256/512 -> /mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e5_polish512_step256
+[qat] saved updated hot_core + 40 scale-calibrated MoE shards (+symlinks) -> /mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e5_polish512_step256
+[qat-train] step  288/512 tok/s=297.5 ce=1.7986 kl=0.5783 gnorm=1.094 lr_m=0.494 elapsed=991.5s
+[qat-train] step  320/512 tok/s=297.5 ce=2.0196 kl=0.6532 gnorm=0.976 lr_m=0.403 elapsed=1101.5s
+[qat-train] step  352/512 tok/s=297.6 ce=2.0096 kl=0.6356 gnorm=1.660 lr_m=0.319 elapsed=1211.4s
+[qat-train] step  384/512 tok/s=297.8 ce=1.9296 kl=0.5901 gnorm=0.870 lr_m=0.245 elapsed=1320.5s
+[qat-train] step  416/512 tok/s=297.8 ce=1.9443 kl=0.6475 gnorm=1.181 lr_m=0.184 elapsed=1430.5s
+[qat-train] step  448/512 tok/s=298.0 ce=1.7971 kl=0.5758 gnorm=1.128 lr_m=0.138 elapsed=1539.4s
+[qat-train] step  480/512 tok/s=298.1 ce=1.9254 kl=0.6346 gnorm=1.258 lr_m=0.110 elapsed=1648.7s
+[qat-train] step  512/512 tok/s=298.1 ce=2.0980 kl=0.7044 gnorm=1.190 lr_m=0.100 elapsed=1758.6s
+[qat] saved updated hot_core + 40 scale-calibrated MoE shards (+symlinks) -> /mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e5_polish512

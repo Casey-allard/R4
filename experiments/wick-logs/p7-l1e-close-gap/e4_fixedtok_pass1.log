@@ -1,0 +1,34 @@
+[q40] loaded hot_core (769 tensors) + 40 MoE + PLE in 0.56s
+[q40-cuda] uploaded hot_core + 40 MoE shards to RTX 4090 VRAM in 1.36s
+[serve-stdio] ready mode=RatPoly16
+[FAIL] py_ho_max2           256tok 61.4t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_oasQX1/t.py", line 10, in <module>     assert second_max([3,1,4,4,2]) == 3 and second_max([5,1]) == 1            ^^^^^^
+[FAIL] py_ho_digit_sum      256tok 61.6t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_jXoaLO/t.py", line 14, in <module>     assert digit_sum(1234) == 10 and digit_sum(0) == 0 and digit_sum(-95) == 14     
+[FAIL] py_ho_title_case     256tok 61.6t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_UxPH2H/t.py", line 7, in <module>     assert title_words('hello world') == 'Hello World'            ^^^^^^^^^^^^^^^^^^^
+[FAIL] py_ho_min_idx        256tok 61.6t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_9rHCqS/t.py", line 15, in <module>     assert argmin([5,2,8,2,1]) == 4 and argmin([9]) == 0            ^^^^^^^^^^^^^^^^
+[FAIL] py_ho_intersect      256tok 61.3t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_HCUw49/t.py", line 7, in <module>     assert intersect([1,2,2,3], [2,3,4]) == [2,3]            ^^^^^^^^^^^^^^^^^^^^^^^^
+[FAIL] py_ho_max_sub        256tok 61.6t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_xNAeOb/t.py", line 4, in <module>     assert max_sub([-2,1,-3,4,-1,2,1,-5,4]) == 6 and max_sub([-5,-2]) == -2          
+[PASS] py_ho_is_even        256tok 61.6t/s 
+[PASS] py_ho_fib_list       169tok 61.6t/s 
+[PASS] py_ho_invert_dict    256tok 61.9t/s 
+[FAIL] py_ho_zip_add        256tok 61.1t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_wYZ2BN/t.py", line 11, in <module>     assert zip_add([1,2,3], [10,20,30]) == [11,22,33]            ^^^^^^^^^^^^^^^^^^^
+[PASS] rs_ho_sub            256tok 58.3t/s 
+[PASS] rs_ho_square         256tok 59.5t/s 
+[PASS] rs_ho_max2           256tok 58.1t/s 
+[FAIL] rs_ho_sum_odd        256tok 59.2t/s | error[E0369]: cannot calculate the remainder of `&&i64` divided by `{integer}`  --> /tmp/uor_q40_eval_HNvFCX/t.rs:2:28   | 2 |     xs.iter().filter(|x| x % 2 == 1).fold(0, |acc, x|
+[FAIL] rs_ho_count_pos      256tok 59.6t/s | error[E0308]: mismatched types  --> /tmp/uor_q40_eval_PWG7rX/t.rs:2:31   | 2 |     xs.iter().filter(|x| *x > 0).count()   |                               ^ expected `&i64`, found i
+[PASS] rs_ho_is_zero        256tok 59.8t/s 
+[PASS] rs_ho_sum_vec        256tok 59.1t/s 
+[PASS] rs_ho_first_last     256tok 59.2t/s 
+[PASS] rs_ho_neg_all        256tok 58.7t/s 
+[PASS] rs_ho_double_all     256tok 58.8t/s 
+[FAIL] js_ho_sub            256tok 60.7t/s | 
+[FAIL] js_ho_square         256tok 61.1t/s | /tmp/uor_q40_eval_dc2zms/sol.cjs:1 exports.square = (x) => Math.pow(Math.pow(Math.pow(Math.pow(Math.pow(Math.pow(Math.pow(Math.pow(Math.pow(Math.pow(Math.pow(Math.pow(Math.pow(Math
+[PASS] js_ho_sum            256tok 61.1t/s 
+[PASS] js_ho_max2           256tok 60.5t/s 
+[FAIL] js_ho_digit_sum      256tok 60.7t/s | 
+[PASS] js_ho_count_pos      256tok 61.0t/s 
+[PASS] js_ho_neg_all        256tok 60.9t/s 
+[PASS] js_ho_double_all     256tok 61.0t/s 
+[PASS] js_ho_is_zero        256tok 60.9t/s 
+[PASS] js_ho_sum_odd        256tok 61.0t/s 
+[Q40-PASS1] label=e4_full2560_fixedtok mode=ratpoly16 pass=18/30 (60.0%) elapsed=128.6s by_lang={"python":{"pass":3,"total":10},"rustc":{"pass":8,"total":10},"node":{"pass":7,"total":10}}

@@ -1,0 +1,4 @@
+[q40] loaded hot_core (769 tensors) + 40 MoE + PLE in 0.59s
+[q40-cuda] uploaded hot_core + 40 MoE shards to RTX 4090 VRAM in 1.46s
+[prof] n_tok=10 total=16.775 ms/tok (59.61 tok/s) | emb=0.00 ple=0.09 hc=5.41 ssm_qsa=5.06 moe=4.01 shexp=1.22 head=0.82 d2h=0.16
+[profile-wall] 10 tok wall=0.179s (55.84 tok/s)

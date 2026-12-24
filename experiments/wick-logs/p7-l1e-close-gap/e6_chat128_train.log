@@ -1,0 +1,15 @@
+[qat] loaded PLE_HYBRID_SIGN1 n_rows=160003584 n_hot=10300000 has_vq1b=1
+[qat] loaded 40L model: trainable_params=299 total_moe_scales=62914560 (251.7 MB)
+[qat-train] n_seqs=512 seq_len=256 topk=32 batch=4 total_steps=128 ste=1 w_kl=1.000 w_ce=0.000 anchor_wd=3.00e-03 unfreeze_qsa_o=1 unfreeze_ssm_o=1 tf32=1 save_every=64
+[timing step=1] fwd_ms=1395.4 head_ms=30.7 bwd_ms=2061.1
+[grad-groups step=1] moe_scale=2.6825e-02 shexp=8.7950e-01 router=5.3701e-01 ple=9.2165e-02 hc_ffn_norm=1.3054e-02 out_hc_norm=4.2298e-03 out_hc_mat=1.0007e-01 s3_class=1.6251e-02 qsa_o=3.9800e-01 ssm_o=4.5877e-01
+[timing step=1] opt_ms=49.6
+[qat-train] step    1/128 tok/s=289.0 ce=1.7456 kl=0.5569 gnorm=1.204 lr_m=0.167 elapsed=3.5s
+[qat-train] step   16/128 tok/s=302.5 ce=1.7000 kl=0.5153 gnorm=1.154 lr_m=0.985 elapsed=54.2s
+[qat-train] step   32/128 tok/s=300.2 ce=2.0425 kl=0.6629 gnorm=1.548 lr_m=0.903 elapsed=109.1s
+[qat-train] step   64/128 tok/s=300.9 ce=1.8612 kl=0.5606 gnorm=0.957 lr_m=0.585 elapsed=217.8s
+[qat-train] saving checkpoint at step 64/128 -> /mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e6_chat128_step64
+[qat] saved updated hot_core + 40 scale-calibrated MoE shards (+symlinks) -> /mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e6_chat128_step64
+[qat-train] step   96/128 tok/s=294.2 ce=1.8974 kl=0.6057 gnorm=1.008 lr_m=0.244 elapsed=334.2s
+[qat-train] step  128/128 tok/s=295.9 ce=1.8907 kl=0.5869 gnorm=0.808 lr_m=0.100 elapsed=443.0s
+[qat] saved updated hot_core + 40 scale-calibrated MoE shards (+symlinks) -> /mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e6_chat128

@@ -1,0 +1,9 @@
+[qat] loaded PLE_HYBRID_SIGN1 n_rows=160003584 n_hot=10300000 has_vq1b=1
+[qat] loaded 40L model: trainable_params=299 total_moe_scales=62914560 (251.7 MB)
+[qat-train] n_seqs=10240 seq_len=256 topk=32 batch=4 total_steps=2 ste=1 w_kl=1.000 w_ce=0.000 anchor_wd=1.00e-03 unfreeze_qsa_o=1 unfreeze_ssm_o=1 tf32=1 save_every=0
+[timing step=1] fwd_ms=1422.9 head_ms=30.9 bwd_ms=2135.4
+[grad-groups step=1] moe_scale=3.4864e-02 shexp=1.4171e+00 router=5.0287e-01 ple=3.0974e-01 hc_ffn_norm=2.3161e-02 out_hc_norm=7.8144e-03 out_hc_mat=1.4956e-01 s3_class=2.2599e-02 qsa_o=6.2088e-01 ssm_o=8.2330e-01
+[timing step=1] opt_ms=49.6
+[qat-train] step    1/2 tok/s=281.0 ce=2.4458 kl=1.2484 gnorm=1.856 lr_m=1.000 elapsed=3.6s
+[qat-train] step    2/2 tok/s=288.8 ce=3.4847 kl=2.1962 gnorm=2.863 lr_m=0.100 elapsed=7.1s
+[qat] saved updated hot_core + 40 scale-calibrated MoE shards (+symlinks) -> /mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e2_vram_probe

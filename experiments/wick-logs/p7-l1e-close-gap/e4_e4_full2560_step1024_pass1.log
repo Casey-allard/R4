@@ -1,0 +1,34 @@
+[q40] loaded hot_core (769 tensors) + 40 MoE + PLE in 0.57s
+[q40-cuda] uploaded hot_core + 40 MoE shards to RTX 4090 VRAM in 1.41s
+[serve-stdio] ready mode=RatPoly16
+[FAIL] py_ho_max2           256tok 60.7t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_yIeoUP/t.py", line 10, in <module>     assert second_max([3,1,4,4,2]) == 3 and second_max([5,1]) == 1            ^^^^^^
+[FAIL] py_ho_digit_sum      256tok 60.9t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_RFidOV/t.py", line 15, in <module>     assert digit_sum(1234) == 10 and digit_sum(0) == 0 and digit_sum(-95) == 14     
+[PASS] py_ho_title_case     256tok 60.8t/s 
+[FAIL] py_ho_min_idx        256tok 61.1t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_oJR9wq/t.py", line 15, in <module>     assert argmin([5,2,8,2,1]) == 4 and argmin([9]) == 0            ^^^^^^^^^^^^^^^^
+[FAIL] py_ho_intersect      256tok 60.9t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_wxgIGk/t.py", line 7, in <module>     assert intersect([1,2,2,3], [2,3,4]) == [2,3]            ^^^^^^^^^^^^^^^^^^^^^^^^
+[FAIL] py_ho_max_sub        256tok 60.9t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_1SZY9E/t.py", line 4, in <module>     assert max_sub([-2,1,-3,4,-1,2,1,-5,4]) == 6 and max_sub([-5,-2]) == -2          
+[PASS] py_ho_is_even        256tok 61.0t/s 
+[FAIL] py_ho_fib_list       256tok 60.9t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_luwRp8/t.py", line 17, in <module>     assert fib_list(5) == [0,1,1,2,3] and fib_list(0) == []            ~~~~~~~~^^^  
+[FAIL] py_ho_invert_dict    256tok 61.4t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_Hm9y1w/t.py", line 5, in <module>     assert invert({'a':1,'b':2}) == {1:'a',2:'b'}            ^^^^^^^^^^^^^^^^^^^^^^^^
+[FAIL] py_ho_zip_add        256tok 60.4t/s | Traceback (most recent call last):   File "/tmp/uor_q40_eval_8rhfVD/t.py", line 7, in <module>     assert zip_add([1,2,3], [10,20,30]) == [11,22,33]            ^^^^^^^^^^^^^^^^^^^^
+[PASS] rs_ho_sub            256tok 57.5t/s 
+[PASS] rs_ho_square         256tok 58.7t/s 
+[PASS] rs_ho_max2           256tok 57.3t/s 
+[PASS] rs_ho_sum_odd        256tok 57.5t/s 
+[FAIL] rs_ho_count_pos      256tok 57.9t/s | error[E0308]: mismatched types  --> /tmp/uor_q40_eval_RoVC0h/t.rs:4:16   | 4 |         if x > 0 {   |                ^ expected `&i64`, found integer   | help: consider dereferenci
+[PASS] rs_ho_is_zero        256tok 58.7t/s 
+[PASS] rs_ho_sum_vec        256tok 57.4t/s 
+[PASS] rs_ho_first_last     256tok 57.5t/s 
+[PASS] rs_ho_neg_all        256tok 56.9t/s 
+[PASS] rs_ho_double_all     256tok 56.9t/s 
+[FAIL] js_ho_sub            256tok 59.5t/s | /tmp/uor_q40_eval_q8WvsD/sol.cjs:1 exports.sub = (a, b) => if a > b:                         ^^  SyntaxError: Unexpected token 'if'     at wrapSafe (node:internal/modules/cjs/loade
+[FAIL] js_ho_square         256tok 60.0t/s | /tmp/uor_q40_eval_AWHB2l/sol.cjs:2    SyntaxError: Unexpected end of input     at wrapSafe (node:internal/modules/cjs/loader:1713:18)     at Module._compile (node:internal/modules/
+[FAIL] js_ho_sum            256tok 60.0t/s | /tmp/uor_q40_eval_6a6dq3/sol.cjs:1 exports.sum = (xs) => 10.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.
+[FAIL] js_ho_max2           256tok 59.4t/s | /tmp/uor_q40_eval_tCX7yw/sol.cjs:2    SyntaxError: Unexpected end of input     at wrapSafe (node:internal/modules/cjs/loader:1713:18)     at Module._compile (node:internal/modules/
+[FAIL] js_ho_digit_sum      256tok 59.8t/s | /tmp/uor_q40_eval_WZ5IHA/sol.cjs:1 exports.digitSum = (n) => const digits = n.toString().split('');                           ^^^^^  SyntaxError: Unexpected token 'const'     at wr
+[FAIL] js_ho_count_pos      256tok 59.8t/s | 
+[FAIL] js_ho_neg_all        256tok 59.8t/s | /tmp/uor_q40_eval_jbK8T8/sol.cjs:1 exports.negAll = (xs) => if (xs.length == 0) return []                          ^^  SyntaxError: Unexpected token 'if'     at wrapSafe (node:inte
+[FAIL] js_ho_double_all     256tok 59.8t/s | 
+[FAIL] js_ho_is_zero        256tok 59.8t/s | /tmp/uor_q40_eval_qQulAL/sol.cjs:1 exports.isZero = (x) => 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1. 1
+[FAIL] js_ho_sum_odd        256tok 59.8t/s | 
+[Q40-PASS1] label=e4_full2560_step1024 mode=ratpoly16 pass=11/30 (36.7%) elapsed=132.5s by_lang={"python":{"pass":2,"total":10},"rustc":{"pass":9,"total":10},"node":{"pass":0,"total":10}}

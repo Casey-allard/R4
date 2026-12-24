@@ -1,0 +1,15 @@
+[gradcheck] Running central-FD gradcheck (eps=1e-3) on all trainable groups...
+  [PASS] moe_e8_scale[1]        analytic=+1.027143e-01 fd=+1.027365e-01 rel=2.165e-04
+  [PASS] moe_e8_dx[7]           analytic=+1.596191e+00 fd=+1.596105e+00 rel=5.437e-05
+  [PASS] moe_bw16_scale[1]      analytic=+1.374141e+00 fd=+1.374331e+00 rel=1.384e-04
+  [PASS] moe_bw16_dx[7]         analytic=-3.354492e-01 fd=-3.354130e-01 rel=1.080e-04
+  [PASS] rmsnorm_dw[3]          analytic=+6.520995e-02 fd=+6.520831e-02 rel=2.513e-05
+  [PASS] rmsnorm_dx[3]          analytic=-3.911230e-01 fd=-3.912384e-01 rel=2.950e-04
+  [PASS] ple_gate_dval[5]       analytic=-3.194609e-01 fd=-3.194642e-01 rel=1.036e-05
+  [PASS] ple_gate_dkn[5]        analytic=-1.439716e-02 fd=-1.441254e-02 rel=1.067e-03
+  [PASS] swiglu_dg[4]           analytic=-8.165525e-02 fd=-8.165386e-02 rel=1.698e-05
+  [PASS] s3_9class_dc[best]     analytic=-6.089745e-02 fd=-6.150303e-02 rel=9.846e-03
+  [PASS] deltanet_dv[3]         analytic=-1.142117e-01 fd=-1.141705e-01 rel=3.610e-04
+  [PASS] deltanet_dba[0]        analytic=+7.869796e-02 fd=+7.846743e-02 rel=2.929e-03
+  [PASS] ssm_out_dw[3]          analytic=+9.611807e-02 fd=+9.611408e-02 rel=4.151e-05
+[gradcheck] RESULT 13/13 passed
