@@ -1,0 +1,27 @@
+=== TEST 1: SINGLE-STREAM INTRA-TOKEN MULTI-CORE WASM SIMD128 ===
+host=wick cpus=32 model=AMD Ryzen 9 9950X 16-Core Processor
+loadavg=1.04,1.20,1.72
+file=/mnt/nvme2tb/claude/uor-native/runs/uorlh-v1-scale-200m/uorlh_6m_200m.uor-lut bytes=56270848 gen_tokens=64
+EXACT_BYTES_FULL_MODEL={"modelShape":{"numBlocks":8,"dModel":512,"numHeads":8,"shModes":16,"sharedInter":384,"expertInter":64,"numExperts":240,"roDim":192,"vocabSize":32768,"weightCode":4,"csrTopK":2,"stage3aSplitBlock":null,"stage3b":{"nLow":1,"nUp":6,"nPost":1,"stride":8},"engramSites":0,"wignerD":true,"stage3bCl06":true},"totalWeightBytes":56308104,"l2L3HotCoreBytes":3420552,"s3CayleyLutBytes":14400,"wignerDGroupTableBytes":15360,"stage3bCl06Bytes":2112,"routedBytesPerBlock":110592,"csrCentroidsBytes":13824,"csrStage2AvgBytes":13824,"engramLookupBytesPerToken":0,"dramReadBytesFullDepth":317952,"dramReadBytesStage3AFast":317952,"dramReadBytesAtEarlyExit80":317952,"meets128KiBAt80":false,"meets128KiBFullDepth":false,"denseReadoutBytes":1638400}
+REF_SINGLE_THREAD_NONSHARED tok_s=2052.89 us_tok=487.1 wall_ms=31.18 tokens_head=198,285,460,220,15,198,262,745
+
+--- TEST 1A: FULL 12-BLOCK SINGLE-STREAM SCALING ---
+FULL W= 1 exact=true tok_s=1791.78 us_tok=558.1 barrier_us=0.00 dense_us=125.5 moe_us=243.8 csr_us=13.7 glue_us=118.2 fp_core=0 fp_bar=0 dram_B=317952
+FULL W= 2 exact=true tok_s=2570.18 us_tok=389.1 barrier_us=0.13 dense_us=68.6 moe_us=139.1 csr_us=14.7 glue_us=116.8 fp_core=0 fp_bar=0 dram_B=317952
+FULL W= 4 exact=true tok_s=2889.77 us_tok=346.0 barrier_us=0.52 dense_us=56.6 moe_us=100.8 csr_us=12.1 glue_us=117.8 fp_core=0 fp_bar=0 dram_B=317952
+FULL W= 8 exact=true tok_s=3059.32 us_tok=326.9 barrier_us=0.57 dense_us=48.5 moe_us=83.4 csr_us=13.4 glue_us=120.3 fp_core=0 fp_bar=0 dram_B=317952
+
+--- TEST 1B: STAGE 3A FAST PATH (split_block=2, 0/2..12) SINGLE-STREAM SCALING ---
+EXACT_BYTES_STAGE3A_S2_CSR4={"l2L3HotCoreBytes":3420552,"s3CayleyLutBytes":14400,"routedBytesPerBlock":110592,"csrCentroidsBytes":13824,"csrStage2AvgBytes":27648,"dramReadBytesStage3AFast":152064,"dramReadBytesFullDepth":331776,"dramReadBytesAtEarlyExit80":188006,"meets128KiBAt80":false}
+FAST_S2_CSR4 W= 1 raw_tok_s=1897.57 us_tok=527.0 dense_us=123.4 moe_us=244.3 csr_us=18.4 glue_us=104.0 dram_fast_B=152064 ref_mtp123=2334 ref_mtp214=4066
+FAST_S2_CSR4 W= 2 raw_tok_s=3067.86 us_tok=326.0 dense_us=69.8 moe_us=137.4 csr_us=9.1 glue_us=96.7 dram_fast_B=152064 ref_mtp123=3773 ref_mtp214=6574
+FAST_S2_CSR4 W= 4 raw_tok_s=3412.57 us_tok=293.0 dense_us=55.0 moe_us=108.0 csr_us=10.4 glue_us=105.9 dram_fast_B=152064 ref_mtp123=4197 ref_mtp214=7313
+FAST_S2_CSR4 W= 8 raw_tok_s=3867.14 us_tok=258.6 dense_us=45.8 moe_us=75.6 csr_us=10.1 glue_us=112.7 dram_fast_B=152064 ref_mtp123=4757 ref_mtp214=8287
+
+--- TEST 1C: STAGE 3A <= 128 KiB/tok PATH (split_block=1, csr_topk=2) ---
+EXACT_BYTES_STAGE3A_S1_CSR2={"l2L3HotCoreBytes":3420552,"s3CayleyLutBytes":14400,"routedBytesPerBlock":110592,"csrCentroidsBytes":13824,"csrStage2AvgBytes":13824,"dramReadBytesStage3AFast":124416,"meets128KiBFast":true,"dramReadBytesFullDepth":317952,"dramReadBytesAtEarlyExit80":163123,"meets128KiBAt80":false}
+FAST_S1_CSR2 W= 1 raw_tok_s=5255.67 us_tok=190.3 dense_us=48.6 moe_us=88.8 csr_us=7.4 glue_us=44.3 dram_fast_B=124416 ref_mtp123=6464 ref_mtp214=11263
+FAST_S1_CSR2 W= 2 raw_tok_s=7558.37 us_tok=132.3 dense_us=28.4 moe_us=51.7 csr_us=5.2 glue_us=45.5 dram_fast_B=124416 ref_mtp123=9297 ref_mtp214=16198
+FAST_S1_CSR2 W= 4 raw_tok_s=9787.19 us_tok=102.2 dense_us=16.7 moe_us=36.5 csr_us=4.8 glue_us=42.8 dram_fast_B=124416 ref_mtp123=12038 ref_mtp214=20974
+FAST_S1_CSR2 W= 8 raw_tok_s=9644.02 us_tok=103.7 dense_us=14.2 moe_us=29.0 csr_us=4.5 glue_us=54.3 dram_fast_B=124416 ref_mtp123=11862 ref_mtp214=20667
+END_LOADAVG=1.04,1.20,1.72

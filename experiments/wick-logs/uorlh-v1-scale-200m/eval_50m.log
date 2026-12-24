@@ -1,0 +1,9 @@
+[P4C-EVAL] model=uorlh_6m_200m.step24000.uor-lut parity=0xe9582d43f72775e7 pass@1=0/30 (0%) | collapse=4/5 | 2.9s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> ", the 1999, 1999, and 1999, and 1999, and the 1999, and the 1999, and the 1" (rep=3, bi=0.176)
+  [PROSE COLLAPSE] "What is the capital of France?" -> " The 1999, 1999, and 1999, and 1999, and 1999, and the 1999, and the 199" (rep=3, bi=0.2)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> " The 199999, 1999, 1999, 1999, 1999, 1999, 1999, 19" (rep=5, bi=0.163)
+  [PROSE OK] "Write a short poem about the sea." -> " The 1999, and is a few years of the 1999, and the 1999, and the 1999, and the 1999, and t" (rep=3, bi=0.326)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " that the number of the number of the number of the number of the number of the number of " (rep=1, bi=0.076)

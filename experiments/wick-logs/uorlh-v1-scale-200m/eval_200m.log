@@ -1,0 +1,9 @@
+[P4C-EVAL] model=uorlh_6m_200m.uor-lut parity=0xb86a45e31c9f7a0a pass@1=0/30 (0%) | collapse=2/5 | 2.47s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE OK] "The quick brown fox" -> ". The first time of the most important part of the most important is a new way to be a few" (rep=1, bi=0.291)
+  [PROSE OK] "What is the capital of France?" -> "\nThe first is a part of the world’s is a new and that the most important thing is that the" (rep=1, bi=0.273)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> "\nThe following the following:\nThe following the `pets:\nThe first of the `n` is a 100000000" (rep=22, bi=0.422)
+  [PROSE OK] "Write a short poem about the sea." -> " The first time of the first time, the first of the first, the first is a new year. The fi" (rep=3, bi=0.275)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " a few years of the most important aspect of the most important aspect of the most importa" (rep=1, bi=0.237)

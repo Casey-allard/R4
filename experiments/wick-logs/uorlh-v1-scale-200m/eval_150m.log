@@ -1,0 +1,9 @@
+[P4C-EVAL] model=uorlh_6m_200m.step72000.uor-lut parity=0xb8d19e58265f0948 pass@1=0/30 (0%) | collapse=3/5 | 2.51s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE COLLAPSE] "The quick brown fox" -> "icisticisticists and the most common case of the most common case of the most common types" (rep=2, bi=0.218)
+  [PROSE OK] "What is the capital of France?" -> "\nThe first time in the United States and the United States of 1999 and 1999 and the United" (rep=3, bi=0.258)
+  [PROSE OK] "Explain the Hopf fibration." -> "\nAlice: What is a lot of the most common case of the most common case of the most common t" (rep=2, bi=0.3)
+  [PROSE COLLAPSE] "Write a short poem about the sea." -> " It is a very good for the most common case of the most common case of the most common cas" (rep=2, bi=0.2)
+  [PROSE COLLAPSE] "In mathematics, a prime number is" -> " not only to find the most common case of the most common case of the most common cases of" (rep=2, bi=0.231)

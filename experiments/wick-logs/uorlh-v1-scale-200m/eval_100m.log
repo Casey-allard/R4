@@ -1,0 +1,9 @@
+[P4C-EVAL] model=uorlh_6m_200m.step48000.uor-lut parity=0x269761e6f2427fcc pass@1=0/30 (0%) | collapse=1/5 | 2.78s
+  lang=node  : 0/10
+  lang=python: 0/10
+  lang=rustc : 0/10
+  [PROSE OK] "The quick brown fox" -> "icans, the first time of the National Institute of Mental Health, the National Institute o" (rep=1, bi=0.322)
+  [PROSE OK] "What is the capital of France?" -> "\nIn the case of the United States, the United States, the United States, the United States" (rep=1, bi=0.316)
+  [PROSE COLLAPSE] "Explain the Hopf fibration." -> "\n4000:100000000000000000000000000000000000000000" (rep=41, bi=0.109)
+  [PROSE OK] "Write a short poem about the sea." -> "\nA few years, the time of the world, the book was published in the United States, the book" (rep=2, bi=0.353)
+  [PROSE OK] "In mathematics, a prime number is" -> " available to the first time, the first time, the new year, the book is used to use the fo" (rep=2, bi=0.37)
