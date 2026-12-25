@@ -118,6 +118,8 @@ interface ModelsViewProps {
   onNativeUorlLoaded?: (session: NativeUorlLoadedSession, openInChat?: boolean) => void;
   harnessTarget?: HarnessTarget;
   onSelectHarnessTarget?: (target: HarnessTarget) => void;
+  uorlh2Stage3AFast?: boolean;
+  onToggleUorlh2Stage3AFast?: () => void;
   // Retained optional props for call-site compatibility
   uorq40Loaded?: UorQ40LoadedInfo | null;
   uorq40Cache?: UorQ40CacheInfo | null;
@@ -162,6 +164,8 @@ export function ModelsView({
   onNativeUorlLoaded,
   harnessTarget,
   onSelectHarnessTarget,
+  uorlh2Stage3AFast = true,
+  onToggleUorlh2Stage3AFast,
 }: ModelsViewProps) {
   const [sectionTab, setSectionTab] = useState<ModelsSectionTab>('models');
   const [numPlanes, setNumPlanes] = useState<TernaryPlaneMode>(3);
@@ -365,6 +369,10 @@ export function ModelsView({
       ]);
       if (tokText) {
         setCustomTokenizerJsonText(tokText);
+      } else {
+        setOpfsStatusMsg(
+          'Warning: companion tokenizer32k.json could not be fetched; using byte fallback until you attach it manually.'
+        );
       }
       await loadUorlBytes(bytes, preset.filename, {
         openInChat: true,
@@ -845,6 +853,44 @@ export function ModelsView({
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {onToggleUorlh2Stage3AFast && (
+                        <div
+                          className="inline-flex items-center rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-0.5 font-mono text-[10.5px]"
+                          role="group"
+                          aria-label="UORL-H v2 execution tier"
+                        >
+                          <button
+                            type="button"
+                            data-testid="uorlh2-mode-stage3a"
+                            aria-pressed={uorlh2Stage3AFast}
+                            onClick={() => {
+                              if (!uorlh2Stage3AFast) onToggleUorlh2Stage3AFast();
+                            }}
+                            className={`cursor-pointer rounded-md px-2 py-1 transition-colors whitespace-nowrap ${
+                              uorlh2Stage3AFast
+                                ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
+                                : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
+                            }`}
+                          >
+                            Stage 3A Fast
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="uorlh2-mode-full"
+                            aria-pressed={!uorlh2Stage3AFast}
+                            onClick={() => {
+                              if (uorlh2Stage3AFast) onToggleUorlh2Stage3AFast();
+                            }}
+                            className={`cursor-pointer rounded-md px-2 py-1 transition-colors whitespace-nowrap ${
+                              !uorlh2Stage3AFast
+                                ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                                : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
+                            }`}
+                          >
+                            Full Deep
+                          </button>
+                        </div>
+                      )}
                       {t7Active ? (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--studio-success-soft)] px-3 py-1 font-mono text-[11px] font-medium text-[var(--studio-success-text)]">
                           <Check className="h-3.5 w-3.5" />
@@ -866,7 +912,7 @@ export function ModelsView({
                           onClick={() => void handleDownloadUorlh2Preset(t7Preset)}
                           className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-cta-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
                         >
-                          {downloadingPresetId === t7Preset.id || uorlLoading ? (
+                          {downloadingPresetId === t7Preset.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
                             <CloudDownload className="h-3.5 w-3.5" />
@@ -874,9 +920,7 @@ export function ModelsView({
                           <span>
                             {downloadingPresetId === t7Preset.id
                               ? 'Downloading…'
-                              : uorlLoading
-                                ? 'Loading…'
-                                : 'Download & Load'}
+                              : 'Download & Load'}
                           </span>
                         </button>
                       )}
@@ -979,10 +1023,23 @@ export function ModelsView({
                     <div className="truncate font-mono text-xs font-medium text-[var(--studio-text-primary)]">
                       Loaded: {latestNativeSession.filename}
                     </div>
-                    <div className="mt-0.5 font-mono text-[11px] text-[var(--studio-text-muted)]">
-                      {(latestNativeSession.fileBytes / (1024 * 1024)).toFixed(2)} MiB ·{' '}
-                      {latestNativeSession.wasmSimdEnabled ? 'WASM SIMD128' : 'Integer'} ·{' '}
-                      Tokenizer: {uorlTokenizerName ?? (latestNativeSession.tokenizer ? 'loaded' : 'byte fallback')}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--studio-text-muted)]">
+                      <span>
+                        {(latestNativeSession.fileBytes / (1024 * 1024)).toFixed(2)} MiB ·{' '}
+                        {latestNativeSession.wasmSimdEnabled ? 'WASM SIMD128' : 'Integer'} ·{' '}
+                        Tokenizer: {uorlTokenizerName ?? (latestNativeSession.tokenizer ? 'loaded' : 'byte fallback')}
+                      </span>
+                      <span
+                        data-testid="native-active-workers-badge"
+                        className="rounded-md bg-[var(--studio-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--studio-accent-text)]"
+                      >
+                        W={latestNativeSession.activeWorkers ?? 1} core{(latestNativeSession.activeWorkers ?? 1) > 1 ? 's' : ''}
+                      </span>
+                      {latestNativeSession.crossOriginIsolated === false && (
+                        <span className="rounded-md bg-[var(--studio-warning-soft)] px-1.5 py-0.5 text-[10px] text-[var(--studio-warning-text)]">
+                          COOP/COEP off — reload tab for multi-core
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

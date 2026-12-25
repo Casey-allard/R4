@@ -58,12 +58,16 @@ export interface UorNativeWorkerCoreOptions {
   readonly postMessage: (msg: NativeUorlWorkerResponse) => void;
   readonly opfsBackend?: OpfsBackendAdapter;
   readonly maxHotBytes?: number;
+  readonly allowExternalSlicePool?: boolean;
 }
 
 export class UorNativeWorkerCore {
   private readonly postRes: (msg: NativeUorlWorkerResponse) => void;
   private readonly opfsBackend?: OpfsBackendAdapter;
   private readonly pager: OpfsChunkPager;
+  private readonly allowExternalSlicePool: boolean;
+  private nextPoolReqId = 1;
+  private readonly pendingPoolResolvers = new Map<number, (activeWorkers: number) => void>();
 
   private activeSession: NativeUorlLoadedSession | null = null;
   private activeRawBytes: Uint8Array | null = null;
@@ -79,11 +83,46 @@ export class UorNativeWorkerCore {
   constructor(opts: UorNativeWorkerCoreOptions) {
     this.postRes = opts.postMessage;
     this.opfsBackend = opts.opfsBackend;
+    this.allowExternalSlicePool = Boolean(opts.allowExternalSlicePool);
     this.pager = new OpfsChunkPager({
       backend: opts.opfsBackend,
       maxHotBytes: opts.maxHotBytes ?? DEFAULT_HOT_CACHE_BUDGET_BYTES,
       verifyHashes: true,
     });
+  }
+
+  private async initUorlh2PoolWithFallback(engine: Uorlh2WasmEngine): Promise<number> {
+    let activeW = await engine.initWorkerPool();
+    if (activeW === 1 && this.allowExternalSlicePool) {
+      const spec = engine.getExternalPoolInitSpec();
+      if (spec && spec.numWorkers > 1) {
+        const poolReqId = this.nextPoolReqId++;
+        const extW = await new Promise<number>((resolve) => {
+          const timer = setTimeout(() => {
+            this.pendingPoolResolvers.delete(poolReqId);
+            resolve(1);
+          }, 6000);
+          this.pendingPoolResolvers.set(poolReqId, (w) => {
+            clearTimeout(timer);
+            resolve(w);
+          });
+          this.postRes({
+            type: 'SPAWN_SLICE_POOL',
+            poolReqId,
+            sab: spec.sab,
+            sharedMem: spec.sharedMem,
+            wasmBytes: spec.wasmBytes,
+            numWorkers: spec.numWorkers,
+            initGen: spec.initGen,
+          });
+        });
+        if (extW > 1) {
+          engine.attachExternalWorkerPool(extW, spec.initGen);
+          activeW = extW;
+        }
+      }
+    }
+    return activeW;
   }
 
   getPager(): OpfsChunkPager {
@@ -167,6 +206,9 @@ export class UorNativeWorkerCore {
       const dramKib = (engine.exactDramBytesPerTok(false) / 1024).toFixed(2);
       const archSummary = `UORL-H v2 · Pure S³ INT${engine.header.actPlanes + 1} · ${dramKib} KiB/tok · Zero-FP WASM SIMD128`;
       prevEngine?.dispose();
+      if (prevEngine) {
+        this.postRes({ type: 'DISPOSE_SLICE_POOL' });
+      }
       this.activeRawBytes = rawBytes;
       this.activeSession = {
         id,
@@ -251,6 +293,9 @@ export class UorNativeWorkerCore {
         v9Runner: runner,
       };
       prevEngine?.dispose();
+      if (prevEngine) {
+        this.postRes({ type: 'DISPOSE_SLICE_POOL' });
+      }
       this.activeRawBytes = rawBytes;
 
       return {
@@ -383,10 +428,18 @@ export class UorNativeWorkerCore {
           req.opfsPackageId
         );
         if (this.activeSession?.uorlh2Engine) {
-          const activeW = await this.activeSession.uorlh2Engine.initWorkerPool();
+          const activeW = await this.initUorlh2PoolWithFallback(this.activeSession.uorlh2Engine);
           const updatedArch = `${meta.archSummary} (W=${activeW})`;
-          this.activeSession = { ...this.activeSession, archSummary: updatedArch };
-          this.postRes({ type: 'LOADED', reqId: req.reqId, meta: { ...meta, archSummary: updatedArch } });
+          this.activeSession = {
+            ...this.activeSession,
+            archSummary: updatedArch,
+            activeWorkers: activeW,
+          };
+          this.postRes({
+            type: 'LOADED',
+            reqId: req.reqId,
+            meta: { ...meta, archSummary: updatedArch, activeWorkers: activeW },
+          });
           return;
         }
         this.postRes({ type: 'LOADED', reqId: req.reqId, meta });
@@ -422,10 +475,18 @@ export class UorNativeWorkerCore {
           pkg.id
         );
         if (this.activeSession?.uorlh2Engine) {
-          const activeW = await this.activeSession.uorlh2Engine.initWorkerPool();
+          const activeW = await this.initUorlh2PoolWithFallback(this.activeSession.uorlh2Engine);
           const updatedArch = `${meta.archSummary} (W=${activeW})`;
-          this.activeSession = { ...this.activeSession, archSummary: updatedArch };
-          this.postRes({ type: 'LOADED', reqId: req.reqId, meta: { ...meta, archSummary: updatedArch } });
+          this.activeSession = {
+            ...this.activeSession,
+            archSummary: updatedArch,
+            activeWorkers: activeW,
+          };
+          this.postRes({
+            type: 'LOADED',
+            reqId: req.reqId,
+            meta: { ...meta, archSummary: updatedArch, activeWorkers: activeW },
+          });
           return;
         }
         this.postRes({ type: 'LOADED', reqId: req.reqId, meta });
@@ -594,13 +655,25 @@ export class UorNativeWorkerCore {
         return;
       }
 
+      if (req.type === 'SLICE_POOL_READY') {
+        const resolver = this.pendingPoolResolvers.get(req.poolReqId);
+        if (resolver) {
+          this.pendingPoolResolvers.delete(req.poolReqId);
+          resolver(req.activeWorkers);
+        }
+        return;
+      }
+
       if (req.type === 'ABORT') {
         this.abortControllers.get(req.reqId)?.abort();
         return;
       }
 
       if (req.type === 'UNLOAD') {
-        this.activeSession?.uorlh2Engine?.dispose();
+        if (this.activeSession?.uorlh2Engine) {
+          this.activeSession.uorlh2Engine.dispose();
+          this.postRes({ type: 'DISPOSE_SLICE_POOL' });
+        }
         this.activeSession = null;
         this.activeRawBytes = null;
         this.postRes({ type: 'OK', reqId: req.reqId });
@@ -637,6 +710,7 @@ export class UorNativeWorkerCore {
             chatTemplate: req.chatTemplate,
             stopSequences: req.stopSequences,
             decodeBatchSize,
+            fastExitStage3A: Boolean(req.fastExitStage3A),
             signal: ac.signal,
             yieldEveryTokens: 16,
             yieldMinMs: 16,

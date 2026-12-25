@@ -81,6 +81,7 @@ export interface NativeUorlWorkerLoadedMetadata {
   readonly fullWasmEnabled: boolean;
   readonly crossOriginIsolated: boolean;
   readonly hardwareConcurrency: number;
+  readonly activeWorkers?: number;
   readonly dModel: number;
   readonly vocabSize: number;
   readonly numBlocks: number;
@@ -190,11 +191,18 @@ export type NativeUorlWorkerRequest =
       chatTemplate?: string;
       stopSequences?: readonly string[];
       decodeBatchSize?: number;
+      fastExitStage3A?: boolean;
     }
   | {
       type: 'BENCHMARK';
       reqId: number;
       numTokens: number;
+    }
+  | {
+      type: 'SLICE_POOL_READY';
+      reqId: number;
+      poolReqId: number;
+      activeWorkers: number;
     }
   | {
       type: 'ABORT';
@@ -210,6 +218,18 @@ export type NativeUorlWorkerResponse =
       type: 'LOADED';
       reqId: number;
       meta: NativeUorlWorkerLoadedMetadata;
+    }
+  | {
+      type: 'SPAWN_SLICE_POOL';
+      poolReqId: number;
+      sab: SharedArrayBuffer;
+      sharedMem: WebAssembly.Memory;
+      wasmBytes: Uint8Array;
+      numWorkers: number;
+      initGen: number;
+    }
+  | {
+      type: 'DISPOSE_SLICE_POOL';
     }
   | {
       type: 'TILE_BANK_LOADED';

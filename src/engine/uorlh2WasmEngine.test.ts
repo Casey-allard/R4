@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import {
   buildUorlh2WasmModule,
   computeExactUorlh2DramBytes,
+  computeOptimalUorlh2Workers,
   countFpOpcodes,
   isUorlh2Buffer,
   Uorlh2WasmEngine,
@@ -34,7 +35,13 @@ assert.equal(isUorlh2Buffer(new Uint8Array(16)), false);
 assert.equal(isUorlh2Buffer(new Uint8Array(512)), false);
 assert.equal(computeExactUorlh2DramBytes(false), 116375);
 assert.equal(computeExactUorlh2DramBytes(true), 34050);
-console.log('[PASS] uorlh2 WASM validation (shared=false/true), fp_opcodes=0, DRAM=116375/34050');
+assert.equal(computeOptimalUorlh2Workers(1), 1);
+assert.equal(computeOptimalUorlh2Workers(4), 4);
+assert.equal(computeOptimalUorlh2Workers(8), 4);
+assert.equal(computeOptimalUorlh2Workers(10), 6);
+assert.equal(computeOptimalUorlh2Workers(16), 12);
+assert.equal(computeOptimalUorlh2Workers(32), 12);
+console.log('[PASS] uorlh2 WASM validation (shared=false/true), fp_opcodes=0, DRAM=116375/34050, worker sizing OK');
 
 // 2. If local scratch T7 model + golden exist, prove 0/32 bit-exact parity + WorkerCore e2e
 const SCRATCH_MODEL =
@@ -52,6 +59,7 @@ if (fs.existsSync(SCRATCH_MODEL) && fs.existsSync(SCRATCH_GOLDEN)) {
   assert.equal(engine.exactDramBytesPerTok(false), 116375);
   assert.equal(engine.exactDramBytesPerTok(true), 34050);
 
+  engine.wakeWorkers();
   engine.reset();
   let lastTok = 1;
   for (const p of golden.prompt_ids) {
@@ -69,6 +77,7 @@ if (fs.existsSync(SCRATCH_MODEL) && fs.existsSync(SCRATCH_GOLDEN)) {
     if (!ok) mism++;
     lastTok = tr.bestT;
   }
+  engine.parkWorkers();
   assert.equal(mism, 0, `expected 0/${golden.gen_ids.length} parity mismatches, got ${mism}`);
   engine.dispose();
   console.log(`[PASS] Browser TS Uorlh2WasmEngine parity: mismatches=0/${golden.gen_ids.length} (GPU == CPU == Browser TS)`);
@@ -83,7 +92,7 @@ if (fs.existsSync(SCRATCH_MODEL) && fs.existsSync(SCRATCH_GOLDEN)) {
     filename: 't7_tiled_int5.uorlh2',
     bytes: raw.slice().buffer,
   });
-  const loaded = msgs.find((m) => m.reqId === 1);
+  const loaded = msgs.find((m) => 'reqId' in m && m.reqId === 1);
   assert.equal(loaded?.type, 'LOADED');
   if (loaded?.type === 'LOADED') {
     assert.equal(loaded.meta.version, 2);
@@ -92,7 +101,7 @@ if (fs.existsSync(SCRATCH_MODEL) && fs.existsSync(SCRATCH_GOLDEN)) {
   }
 
   await core.handleRequest({ type: 'BENCHMARK', reqId: 2, numTokens: 16 });
-  const bench = msgs.find((m) => m.reqId === 2);
+  const bench = msgs.find((m) => 'reqId' in m && m.reqId === 2);
   assert.equal(bench?.type, 'BENCHMARK_DONE');
   if (bench?.type === 'BENCHMARK_DONE') {
     assert.equal(bench.receipt.parityValid, true);
@@ -109,15 +118,40 @@ if (fs.existsSync(SCRATCH_MODEL) && fs.existsSync(SCRATCH_GOLDEN)) {
     repPenaltyQ8: 0,
     repWindow: 24,
     decodeBatchSize: 4,
+    fastExitStage3A: false,
   });
-  const gen = msgs.find((m) => m.reqId === 3 && m.type === 'GENERATE_DONE');
+  const gen = msgs.find((m) => m.type === 'GENERATE_DONE' && m.reqId === 3);
   assert.equal(gen?.type, 'GENERATE_DONE');
   if (gen?.type === 'GENERATE_DONE') {
     assert.equal(gen.result.trace.floatOps, 0);
     assert.equal(gen.result.trace.matmulOps, 0);
     assert.equal(gen.result.trace.softmaxOps, 0);
+    assert.ok(gen.result.backendLabel.includes('Full'), `expected Full label, got ${gen.result.backendLabel}`);
     console.log(
-      `[PASS] UorNativeWorkerCore GENERATE: ${gen.result.completionTokens} tok @ ${gen.result.tokensPerSec} tok/s | ${gen.result.backendLabel}`
+      `[PASS] UorNativeWorkerCore GENERATE (Full): ${gen.result.completionTokens} tok @ ${gen.result.tokensPerSec} tok/s | ${gen.result.backendLabel}`
+    );
+  }
+
+  await core.handleRequest({
+    type: 'GENERATE',
+    reqId: 30,
+    prompt: 'def add(a, b):',
+    maxNewTokens: 12,
+    repPenaltyQ8: 0,
+    repWindow: 24,
+    decodeBatchSize: 4,
+    fastExitStage3A: true,
+  });
+  const genFast = msgs.find((m) => m.type === 'GENERATE_DONE' && m.reqId === 30);
+  assert.equal(genFast?.type, 'GENERATE_DONE');
+  if (genFast?.type === 'GENERATE_DONE') {
+    assert.equal(genFast.result.trace.floatOps, 0);
+    assert.ok(
+      genFast.result.backendLabel.includes('Stage 3A Fast'),
+      `expected Stage 3A Fast label, got ${genFast.result.backendLabel}`
+    );
+    console.log(
+      `[PASS] UorNativeWorkerCore GENERATE (Stage 3A Fast): ${genFast.result.completionTokens} tok @ ${genFast.result.tokensPerSec} tok/s | ${genFast.result.backendLabel}`
     );
   }
 
@@ -128,7 +162,7 @@ if (fs.existsSync(SCRATCH_MODEL) && fs.existsSync(SCRATCH_GOLDEN)) {
   assert.throws(() => new Uorlh2WasmEngine(tampered, { allowShared: false }), /checksum mismatch/);
 
   await core.handleRequest({ type: 'UNLOAD', reqId: 4 });
-  const unl = msgs.find((m) => m.reqId === 4);
+  const unl = msgs.find((m) => 'reqId' in m && m.reqId === 4);
   assert.equal(unl?.type, 'OK');
   console.log('[PASS] UorNativeWorkerCore UNLOAD clean + truncation/checksum negative checks');
 } else {

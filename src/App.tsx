@@ -697,6 +697,24 @@ export default function App() {
   const [checkpointDragOver, setCheckpointDragOver] = useState(false);
 
   const [harnessTarget, setHarnessTarget] = useState<HarnessTarget>({ kind: 'hopf-local' });
+  const [uorlh2Stage3AFast, setUorlh2Stage3AFast] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('uor_r4_uorlh2_stage3a_fast') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const handleToggleUorlh2Stage3AFast = useCallback(() => {
+    setUorlh2Stage3AFast((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('uor_r4_uorlh2_stage3a_fast', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [endpointProfiles, setEndpointProfiles] = useState<EndpointProfile[]>(() =>
     loadInitialEndpointProfiles()
   );
@@ -5596,6 +5614,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             const roundResult = await generateNativeUorlReply(activeNativeUorl, roundPrompt, {
               maxNewTokens: maxTokensNum,
               rawPrompt: round > 0 || nativeToolCapable,
+              fastExitStage3A: uorlh2Stage3AFast,
               signal: abortController.signal,
               onToken: (piece, stats) => {
                 streamedText += piece;
@@ -9597,6 +9616,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             if (activeNativeUorl && model !== 'uor-r4-d11') {
               const res = await generateNativeUorlReply(activeNativeUorl, lastPrompt, {
                 maxNewTokens: Math.min(256, maxTokens ?? 160),
+                fastExitStage3A: uorlh2Stage3AFast,
                 onToken: (piece) => onToken?.(piece),
               });
               return { text: res.text, model: `uorl-v${activeNativeUorl.version}` };
@@ -10890,6 +10910,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         onRunBenchmark={handleRunBenchmark}
         activeNativeUorl={activeNativeUorl}
         onNativeUorlLoaded={handleNativeUorlLoaded}
+        uorlh2Stage3AFast={uorlh2Stage3AFast}
+        onToggleUorlh2Stage3AFast={handleToggleUorlh2Stage3AFast}
         uorq40Loaded={uorq40Loaded}
         uorq40Cache={uorq40Cache}
         uorq40Progress={uorq40Progress}

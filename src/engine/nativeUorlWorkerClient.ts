@@ -30,9 +30,93 @@ interface PendingCall<T> {
 
 export class NativeUorlWorkerClient {
   private worker: Worker;
+  private sliceWorkers: Worker[] = [];
   private nextReqId = 1;
   private readonly pending = new Map<number, PendingCall<unknown>>();
   private disposed = false;
+
+  private disposeSliceWorkers(): void {
+    for (const w of this.sliceWorkers) {
+      try {
+        w.terminate();
+      } catch {
+        // ignore termination errors
+      }
+    }
+    this.sliceWorkers = [];
+  }
+
+  private async handleSpawnSlicePool(
+    req: Extract<NativeUorlWorkerResponse, { type: 'SPAWN_SLICE_POOL' }>
+  ): Promise<void> {
+    this.disposeSliceWorkers();
+    const spawned: Worker[] = [];
+    let ok = false;
+    try {
+      const readyPromises: Promise<void>[] = [];
+      for (let wid = 1; wid < req.numWorkers; wid++) {
+        const w = new Worker(new URL('./uorlh2SliceWorker.ts', import.meta.url), {
+          type: 'module',
+        });
+        spawned.push(w);
+        readyPromises.push(
+          new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              reject(new Error(`Main-thread slice worker ${wid} READY timed out`));
+            }, 5000);
+            w.onmessage = (ev: MessageEvent<{ type?: string; error?: string }>) => {
+              if (ev.data?.type === 'READY') {
+                clearTimeout(timer);
+                resolve();
+              } else {
+                clearTimeout(timer);
+                reject(new Error(ev.data?.error || `Main-thread slice worker ${wid} failed`));
+              }
+            };
+            w.onerror = (err) => {
+              clearTimeout(timer);
+              reject(new Error(err?.message || `Main-thread slice worker ${wid} error`));
+            };
+            w.onmessageerror = () => {
+              clearTimeout(timer);
+              reject(new Error(`Main-thread slice worker ${wid} messageerror`));
+            };
+          })
+        );
+        w.postMessage({
+          sab: req.sab,
+          sharedMem: req.sharedMem,
+          wasmBytes: req.wasmBytes,
+          wid,
+          numWorkers: req.numWorkers,
+          initGen: req.initGen,
+        });
+      }
+      await Promise.all(readyPromises);
+      if (!this.disposed) {
+        this.sliceWorkers = spawned;
+        ok = true;
+      } else {
+        for (const w of spawned) {
+          try { w.terminate(); } catch { /* ignore */ }
+        }
+      }
+    } catch {
+      for (const w of spawned) {
+        try { w.terminate(); } catch { /* ignore */ }
+      }
+      this.sliceWorkers = [];
+      ok = false;
+    }
+    if (!this.disposed) {
+      this.worker.postMessage({
+        type: 'SLICE_POOL_READY',
+        reqId: 0,
+        poolReqId: req.poolReqId,
+        activeWorkers: ok ? req.numWorkers : 1,
+      } satisfies NativeUorlWorkerRequest);
+    }
+  }
 
   constructor() {
     if (!canUseNativeUorlWorker()) {
@@ -76,6 +160,14 @@ export class NativeUorlWorkerClient {
   }
 
   private handleMessage(res: NativeUorlWorkerResponse): void {
+    if (res.type === 'SPAWN_SLICE_POOL') {
+      void this.handleSpawnSlicePool(res);
+      return;
+    }
+    if (res.type === 'DISPOSE_SLICE_POOL') {
+      this.disposeSliceWorkers();
+      return;
+    }
     const entry = this.pending.get(res.reqId);
     if (!entry) return;
     if (res.type === 'TOKEN_BATCH') {
@@ -302,6 +394,7 @@ export class NativeUorlWorkerClient {
       chatTemplate?: string;
       stopSequences?: readonly string[];
       decodeBatchSize?: number;
+      fastExitStage3A?: boolean;
       signal?: AbortSignal;
     },
     onBatch?: (batch: NativeUorlWorkerTokenBatch) => void
@@ -318,6 +411,7 @@ export class NativeUorlWorkerClient {
         chatTemplate: opts.chatTemplate,
         stopSequences: opts.stopSequences,
         ...(opts.decodeBatchSize !== undefined ? { decodeBatchSize: opts.decodeBatchSize } : {}),
+        ...(opts.fastExitStage3A !== undefined ? { fastExitStage3A: opts.fastExitStage3A } : {}),
       }),
       {
         onBatch,
@@ -352,6 +446,7 @@ export class NativeUorlWorkerClient {
       entry.reject(new Error('NativeUorlWorkerClient disposed.'));
     }
     this.pending.clear();
+    this.disposeSliceWorkers();
     this.worker.terminate();
   }
 }

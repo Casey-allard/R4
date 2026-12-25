@@ -235,6 +235,7 @@ function workerMetaToSession(
     fullWasmEnabled: meta.fullWasmEnabled,
     crossOriginIsolated: meta.crossOriginIsolated,
     hardwareConcurrency: meta.hardwareConcurrency,
+    ...(meta.activeWorkers !== undefined ? { activeWorkers: meta.activeWorkers } : {}),
     dModel: meta.dModel,
     vocabSize: meta.vocabSize,
     ...(meta.opfsPackageId ? { opfsPackageId: meta.opfsPackageId } : {}),

@@ -13,6 +13,7 @@ import { UorNativeWorkerCore } from './uorNativeWorkerCore.ts';
 
 const workerCore = new UorNativeWorkerCore({
   postMessage: (msg) => self.postMessage(msg),
+  allowExternalSlicePool: true,
 });
 
 self.onmessage = async (event: MessageEvent<NativeUorlWorkerRequest>) => {

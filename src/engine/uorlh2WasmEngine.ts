@@ -1946,7 +1946,21 @@ export const CMD_EXIT = 0, CMD_BAR = 1, CMD_MATVEC_1P = 2, CMD_MATVEC_2P = 3,
       CMD_QKV = 4, CMD_WGU = 5, CMD_ATTN = 6, CMD_MOE_V = 7,
       CMD_PQ_S1 = 8, CMD_PQ_S2 = 9, CMD_MOE_U = 10,
       CMD_MATVEC_1P_B4 = 11, CMD_MATVEC_2P_B4 = 12, CMD_QKV_B4 = 13, CMD_WGU_B4 = 14,
-      CMD_ATTN_B4 = 15, CMD_PQ_S1_B4 = 16, CMD_PQ_S2_B4 = 17, CMD_MTP_A = 18, CMD_MTP_B = 19;
+      CMD_ATTN_B4 = 15, CMD_PQ_S1_B4 = 16, CMD_PQ_S2_B4 = 17, CMD_MTP_A = 18, CMD_MTP_B = 19,
+      CMD_SLEEP = 100, CMD_WAKE = 101;
+
+/**
+ * Selects optimal intra-token slice worker count avoiding E-core straggler stalls
+ * on Apple Silicon (8c -> W=4 P-cores) while scaling up on desktop CPUs (16c -> W=12).
+ */
+export function computeOptimalUorlh2Workers(hardwareConcurrency: number): number {
+  const hc = Math.max(1, Math.floor(hardwareConcurrency || 1));
+  if (hc <= 1) return 1;
+  if (hc <= 4) return hc;
+  if (hc <= 8) return 4;
+  if (hc <= 12) return 6;
+  return Math.min(12, Math.floor(hc * 0.75));
+}
 
 // Shared slice dispatcher used by BOTH workers (wid=1..W-1) and main thread (wid=0)
 function splitRange(wid: number, numWorkers: number, n: number): [number, number] {
@@ -2206,6 +2220,8 @@ export class Uorlh2WasmEngine {
   private readonly genObj = { g: 0 };
   private workers: Worker[] = [];
   private numWorkers = 1;
+  private workersAwake = false;
+  private externalWorkers = false;
   private pos = 0;
   private hasUp = false;
   lastCl06Frame = 0;
@@ -2286,18 +2302,25 @@ export class Uorlh2WasmEngine {
   async initWorkerPool(requestedWorkers?: number): Promise<number> {
     if (!this.sharedMemoryEnabled || typeof Worker === 'undefined') {
       this.numWorkers = 1;
+      this.workersAwake = false;
+      this.externalWorkers = false;
       return 1;
     }
     const hc =
       typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
         ? navigator.hardwareConcurrency
         : 1;
-    const targetW = Math.max(1, Math.min(16, Math.round(requestedWorkers ?? Math.min(12, hc))));
+    const targetW = Math.max(
+      1,
+      Math.min(16, Math.round(requestedWorkers ?? computeOptimalUorlh2Workers(hc)))
+    );
     if (targetW <= 1) {
       this.numWorkers = 1;
+      this.workersAwake = false;
+      this.externalWorkers = false;
       return 1;
     }
-    if (this.workers.length > 0) {
+    if (this.workers.length > 0 || this.externalWorkers) {
       this.dispose();
     }
     const spawned: Worker[] = [];
@@ -2347,6 +2370,8 @@ export class Uorlh2WasmEngine {
       this.workers = spawned;
       this.numWorkers = targetW;
       this.genObj.g = initGen;
+      this.workersAwake = false;
+      this.externalWorkers = false;
       return this.numWorkers;
     } catch {
       for (const w of spawned) {
@@ -2354,16 +2379,85 @@ export class Uorlh2WasmEngine {
       }
       this.workers = [];
       this.numWorkers = 1;
+      this.workersAwake = false;
+      this.externalWorkers = false;
       return 1;
     }
   }
 
+  getExternalPoolInitSpec(requestedWorkers?: number): {
+    sab: SharedArrayBuffer;
+    sharedMem: WebAssembly.Memory;
+    wasmBytes: Uint8Array;
+    numWorkers: number;
+    initGen: number;
+  } | null {
+    if (!this.sharedMemoryEnabled) return null;
+    const hc =
+      typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
+        ? navigator.hardwareConcurrency
+        : 1;
+    const targetW = Math.max(
+      1,
+      Math.min(16, Math.round(requestedWorkers ?? computeOptimalUorlh2Workers(hc)))
+    );
+    if (targetW <= 1) return null;
+    Atomics.store(this.ctrl, 1, 99);
+    const initGen = Atomics.load(this.ctrl, 0);
+    return {
+      sab: this.sab as SharedArrayBuffer,
+      sharedMem: this.sharedMem,
+      wasmBytes: this.wasmBytes,
+      numWorkers: targetW,
+      initGen,
+    };
+  }
+
+  attachExternalWorkerPool(numWorkers: number, initGen: number): void {
+    const safeW = Math.max(1, Math.min(16, Math.round(numWorkers)));
+    this.numWorkers = safeW;
+    this.genObj.g = initGen;
+    this.externalWorkers = safeW > 1;
+    this.workersAwake = false;
+  }
+
+  wakeWorkers(): void {
+    const W = this.numWorkers;
+    if (W <= 1 || this.workersAwake) return;
+    const gen = ++this.genObj.g;
+    Atomics.store(this.ctrl, 1, CMD_WAKE);
+    Atomics.store(this.ctrl, 0, gen);
+    Atomics.notify(this.ctrl, 0, W);
+    for (let wid = 1; wid < W; wid++) {
+      while (Atomics.load(this.done, wid * 16) !== gen) {
+        // wait for slice worker to enter active spin loop
+      }
+    }
+    this.workersAwake = true;
+  }
+
+  parkWorkers(): void {
+    const W = this.numWorkers;
+    if (W <= 1 || !this.workersAwake) return;
+    const gen = ++this.genObj.g;
+    Atomics.store(this.ctrl, 1, CMD_SLEEP);
+    Atomics.store(this.ctrl, 0, gen);
+    Atomics.notify(this.ctrl, 0, W);
+    for (let wid = 1; wid < W; wid++) {
+      while (Atomics.load(this.done, wid * 16) !== gen) {
+        // wait for slice worker to acknowledge sleep transition
+      }
+    }
+    this.workersAwake = false;
+  }
+
   dispose(): void {
-    if (this.workers.length > 0) {
+    if (this.workers.length > 0 || this.externalWorkers) {
       try {
         const gen = ++this.genObj.g;
         Atomics.store(this.ctrl, 1, CMD_EXIT);
         Atomics.store(this.ctrl, 0, gen);
+        Atomics.notify(this.ctrl, 0, Math.max(1, this.numWorkers));
       } catch {
         // ignore if SAB unavailable
       }
@@ -2373,6 +2467,8 @@ export class Uorlh2WasmEngine {
       this.workers = [];
     }
     this.numWorkers = 1;
+    this.workersAwake = false;
+    this.externalWorkers = false;
   }
 
   reset(): void {
@@ -2394,6 +2490,9 @@ export class Uorlh2WasmEngine {
     if (W === 1) {
       execUorlh2Slice(this.ex, 0, 1, cmd, a, this.i32, this.wHsz);
       return;
+    }
+    if (!this.workersAwake) {
+      this.wakeWorkers();
     }
     const gen = ++this.genObj.g;
     for (let i = 0; i < a.length; i++) Atomics.store(this.ctrl, 2 + i, a[i]);
@@ -2567,14 +2666,20 @@ export class Uorlh2WasmEngine {
   benchmark(steps = 64, warmup = 16, fastExitStage3A = false): Uorlh2BenchResult {
     this.reset();
     let lt = 1;
-    for (let i = 0; i < warmup; i++) {
-      lt = this.stepToken(lt, { fastExitStage3A }).bestT;
+    this.wakeWorkers();
+    let usPerTok = 0;
+    try {
+      for (let i = 0; i < warmup; i++) {
+        lt = this.stepToken(lt, { fastExitStage3A }).bestT;
+      }
+      const t0 = performance.now();
+      for (let i = 0; i < steps; i++) {
+        lt = this.stepToken(lt, { fastExitStage3A }).bestT;
+      }
+      usPerTok = ((performance.now() - t0) * 1000) / Math.max(1, steps);
+    } finally {
+      this.parkWorkers();
     }
-    const t0 = performance.now();
-    for (let i = 0; i < steps; i++) {
-      lt = this.stepToken(lt, { fastExitStage3A }).bestT;
-    }
-    const usPerTok = ((performance.now() - t0) * 1000) / Math.max(1, steps);
     return {
       tokPerSec: Number((1e6 / Math.max(0.01, usPerTok)).toFixed(1)),
       usPerTok: Number(usPerTok.toFixed(1)),

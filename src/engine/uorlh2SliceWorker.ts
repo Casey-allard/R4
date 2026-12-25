@@ -10,6 +10,8 @@
 import {
   CMD_BAR,
   CMD_EXIT,
+  CMD_SLEEP,
+  CMD_WAKE,
   OFF_DONE,
   OFF_SYNC,
   OFF_W_HSZ,
@@ -55,16 +57,33 @@ self.onmessage = (event: MessageEvent<SliceWorkerInitMsg>) => {
 
   const wArgs = new Int32Array(12);
   let seen = initGen;
+  let sleeping = true;
   while (true) {
     let g: number;
-    while ((g = Atomics.load(ctrl, 0)) === seen) {
-      // Pure spin barrier for sub-microsecond intra-token latency
+    if (sleeping) {
+      while ((g = Atomics.load(ctrl, 0)) === seen) {
+        Atomics.wait(ctrl, 0, seen);
+      }
+    } else {
+      while ((g = Atomics.load(ctrl, 0)) === seen) {
+        // Sub-microsecond intra-token barrier spin during active burst
+      }
     }
     seen = g;
     const cmd = Atomics.load(ctrl, 1);
     if (cmd === CMD_EXIT) {
       Atomics.store(done, wid * 16, g);
       break;
+    }
+    if (cmd === CMD_SLEEP) {
+      sleeping = true;
+      Atomics.store(done, wid * 16, g);
+      continue;
+    }
+    if (cmd === CMD_WAKE) {
+      sleeping = false;
+      Atomics.store(done, wid * 16, g);
+      continue;
     }
     if (cmd === CMD_BAR) {
       Atomics.store(done, wid * 16, g);

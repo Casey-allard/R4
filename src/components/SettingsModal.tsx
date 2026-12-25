@@ -183,6 +183,8 @@ interface SettingsModalProps {
   onRunBenchmark: (tokenCount: number) => void;
   activeNativeUorl?: NativeUorlLoadedSession | null;
   onNativeUorlLoaded?: (session: NativeUorlLoadedSession, openInChat?: boolean) => void;
+  uorlh2Stage3AFast?: boolean;
+  onToggleUorlh2Stage3AFast?: () => void;
   uorq40Loaded?: UorQ40LoadedInfo | null;
   uorq40Cache?: UorQ40CacheInfo | null;
   uorq40Progress?: UorQ40DownloadProgress | null;
@@ -340,6 +342,8 @@ export function SettingsModal({
   onRunBenchmark,
   activeNativeUorl,
   onNativeUorlLoaded,
+  uorlh2Stage3AFast,
+  onToggleUorlh2Stage3AFast,
   uorq40Loaded,
   uorq40Cache,
   uorq40Progress,
@@ -1711,6 +1715,8 @@ export function SettingsModal({
                   onRunBenchmark={onRunBenchmark}
                   activeNativeUorl={activeNativeUorl}
                   onNativeUorlLoaded={onNativeUorlLoaded}
+                  uorlh2Stage3AFast={uorlh2Stage3AFast}
+                  onToggleUorlh2Stage3AFast={onToggleUorlh2Stage3AFast}
                   uorq40Loaded={uorq40Loaded}
                   uorq40Cache={uorq40Cache}
                   uorq40Progress={uorq40Progress}
