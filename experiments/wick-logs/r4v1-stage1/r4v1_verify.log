@@ -1,0 +1,36 @@
+=== R4-V1 STAGE-1 VERIFY: BUDGET + INT PARITY + 15-PARAM FD + B=4/B=8 BENCH ===
+
+--- EXACT SERVE BUDGET (LAW 0, R4-V1 STAGE-1 CANONICAL, ENGRAM OFF) ---
+  Emb 2P=33619968 B (32.06 MiB) | Readout PQ+2P=11154688 B (10.64 MiB)
+  8 phys 1P blk (R_ATTN=1024 HD=64 S_INTER=512/1024 + Wigner-D)=28797184 B (27.46 MiB)
+  16 Cl+(0,6) rtr=528384 B | Shared K=16384 INT8 Codebook=1048576 B (1.00 MiB)
+  4x up UOR-ADDR MoE(r=48,K=2,0.50bpw)=9093376 B (8.67 MiB) | 2x lo UOR-ADDR MoE(r=32,K=2)=3102848 B (2.96 MiB)
+  MTP-4=1600512 B | misc=16384 B
+  Total serve package=88961920 B (84.84 MiB, 0.083 GiB << 1.000 GiB)
+  DRAM/tok (UOR-ADDR 4B/tile, worst-case): up_S8=12338 + lo=32904 + PQ=33024 + emb=1026 = 79292 B (77.43 KiB/tok <= 128.00 KiB)
+  (Ref: if MoE were 1P 2bpw instead of UOR-ADDR: up_S8=49394 + lo=131720 + PQ+emb = 210.12 KiB/tok)
+[WIGNER-D] rel_idx_lut vs c_2i_rel alignment: 14400/14400 exact (id=0, null=0)
+[MODEL] trainable_params=256956416 (256.96 M)
+[CB INIT] active=16384/16384 (100.0%) mean_R2=0.2397 mean_cos=0.4896
+[INT-PARITY WIGNER-D Q10] GPU_int==CPU_int mism=0/1920 | W1=W2=0 0-bit-diff mism=0/1920
+[INT-PARITY UOR-ADDR Cl06 8x8] GPU_int==CPU_int mism=0/2048
+  [PASS] b0.g_s3      ana=+7.33635e+00 fd=+7.39954e+00 rel=8.541e-03
+  [PASS] b0.w1_wd     ana=+8.30308e-01 fd=+8.26607e-01 rel=4.458e-03
+  [PASS] b0.w2_wd     ana=-1.06847e-01 fd=-1.07192e-01 rel=3.225e-03
+  [PASS] b0.g_v11f    ana=-2.41606e-03 fd=-2.40989e-03 rel=2.554e-03
+  [PASS] b0.wq        ana=-9.42121e-02 fd=-9.35454e-02 rel=7.076e-03
+  [PASS] b4.wg        ana=+4.22484e-02 fd=+4.22635e-02 rel=3.586e-04
+  [PASS] clm0.W       ana=-3.01833e-02 fd=-3.01886e-02 rel=1.752e-04
+  [PASS] cb.C         ana=+7.57830e+00 fd=+7.57839e+00 rel=1.224e-05
+  [PASS] mu0.ts       ana=-2.59993e-02 fd=-2.61255e-02 rel=4.828e-03
+  [PASS] mu0.U.W      ana=+3.07658e-01 fd=+3.07658e-01 rel=4.604e-08 (STE+commit)
+  [PASS] mu0.alpha    ana=+1.09530e-01 fd=+1.09873e-01 rel=3.127e-03
+  [PASS] ml1.ts       ana=-1.74664e-03 fd=-1.74634e-03 rel=1.734e-04
+  [PASS] ro.P_ro      ana=+4.88002e-02 fd=+4.88000e-02 rel=3.181e-06
+  [PASS] ro.W_ro      ana=-4.70920e-01 fd=-4.70919e-01 rel=1.881e-06
+  [PASS] ro.b_vocab   ana=-2.87339e-02 fd=-2.87346e-02 rel=2.294e-05
+[R4V1-FD] 15/15 PASS
+[BENCH B=4 T=2048] 181.04 ms/step | 11312.1 tok/s | VRAM=11.40 GiB / 23.52 GiB
+[BENCH REASSIGN] 173.13 ms (amortized /25 steps = 6.93 ms/step)
+[BENCH B=8 T=4096] 283.06 ms/step | 14470.5 tok/s | VRAM=16.17 GiB / 23.52 GiB
+=== R4V1_VERIFY_PASS ===

@@ -1,0 +1,40 @@
+=== TG0-C LIVE EVAL label=r4v1_stage1 ckpt=r4v1_stage1_best.bin ===
+[WIGNER-D] rel_idx_lut vs c_2i_rel alignment: 14400/14400 exact (id=0, null=0)
+[PROMPT] "The quick brown fox" -> ", a small, and a small, beautiful, beautiful, and beautiful. The sun is a beautiful, beautiful, and a beautiful, beautiful, beautiful, and b" | tok=48 bi_uniq=0.298 rep=33 tps=119.0
+[PROMPT] "What is the capital of France?" -> "\nA. The 19th century\nB. The Great Wall of China\nThe Great Wall of China\nThe Great Wall of China\nThe Great Wall of China\nThe Great Wall of Ch" | tok=48 bi_uniq=0.383 rep=29 tps=128.4
+[PROMPT] "In mathematics, a prime number is" -> " a prime number that is a prime number. The prime number is 1000000000000000000000000000000000" | tok=48 bi_uniq=0.277 rep=34 tps=127.6
+[PROMPT] "def is_palindrome(s: str) -> bool:\n" -> "   # Check if the string is a palindrome\n   # Check if the string is a palindrome\n  # Check if the string is a palindrome\n  # Check if the s" | tok=48 bi_uniq=0.298 rep=33 tps=124.5
+[PROMPT] "function sumEven(arr) {\n" -> "   // 1. 1.2\n  // 1.2\n // 1.2\n 1. 1.2\n 1. 1.2\n 1. 1.2\n" | tok=48 bi_uniq=0.234 rep=36 tps=127.5
+[PROSE-SUMMARY] label=r4v1_stage1 collapsed=5/5 avg_bi_uniq=0.298
+[TASK] py_ho_max2 (python) -> FAIL | tps=119.0 | gen="   A = [1, 2, 2, 3, 3, 1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,"
+[TASK] py_ho_digit_sum (python) -> FAIL | tps=118.7 | gen="   n = n + 1\n  n = n\n  n = n\n  n = n\n  n = n\n  n = n\n  n = n\n  n"
+[TASK] py_ho_title_case (python) -> FAIL | tps=118.2 | gen="   # 1. ** 1. ** 1.**\n  ** 2. **** 1.**\n  ** 1. ** 1.** 1.**\n  *"
+[TASK] py_ho_min_idx (python) -> FAIL | tps=119.3 | gen="   #     #######################################################"
+[TASK] py_ho_intersect (python) -> FAIL | tps=118.5 | gen="   a = a + b + c\n  a = a + b\n  a = a + b\n  a = b + b\n  a = b\n  a"
+[TASK] py_ho_max_sub (python) -> FAIL | tps=118.2 | gen="   # 1. 1\n  # 1\n 1 1\n 1 1 1\n 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+[TASK] py_ho_is_even (python) -> FAIL | tps=118.7 | gen="   # 1. 1\n  n = 1\n  n = 1\n n = 1\n n = 1\nn = 1\nn = 1\nn = 1\nn = 1\n"
+[TASK] py_ho_fib_list (python) -> FAIL | tps=118.5 | gen="   # 1. 1\n  n = 1\n  n = 1\n n = 1\n n = 1\nn = 1\nn = 1\nn = 1\nn = 1\n"
+[TASK] py_ho_invert_dict (python) -> FAIL | tps=119.6 | gen="   Alice:\nAlice: I'm not sure to be a doctor.\nBob: I'm not sure "
+[TASK] py_ho_zip_add (python) -> FAIL | tps=117.4 | gen="   a = b\n  a = b\n  a = b\n  a = b\n  a = b\n  a = b\n  a = b\n  a = b"
+[TASK] rs_ho_sub (rustc) -> FAIL | tps=113.6 | gen="   a) -> u32 {\n       a)\n  a.a\n  a\n  a\n  a\n  a\n  a\n  a\n  a\n  a\n "
+[TASK] rs_ho_square (rustc) -> FAIL | tps=116.0 | gen="   x = 0;\n  let y = 0;\n let y = 0;\n let y = 0;\nlet y = 0;\nlet y "
+[TASK] rs_ho_max2 (rustc) -> FAIL | tps=113.4 | gen="   a) -> u32 {\n       a = 12a\n  a = 12a\n  a = 12a\n  a = 12a\n  a "
+[TASK] rs_ho_sum_odd (rustc) -> FAIL | tps=115.0 | gen="   let mut sum = 0;\n   let sum = 0;\n  let sum = 0;\n let sum = 0;"
+[TASK] rs_ho_count_pos (rustc) -> FAIL | tps=115.3 | gen="   let mut s = Vec::new();\n   let mut s = Vec::new();\n   let s ="
+[TASK] rs_ho_is_zero (rustc) -> FAIL | tps=116.1 | gen="   // Your code here\n}\n```\n\nThe `get_value` function takes a `x`"
+[TASK] rs_ho_sum_vec (rustc) -> FAIL | tps=114.7 | gen="   let mut vec = vec![0.0, 0.0, 0.0]\n   let mut vec![0.0, 0.0, 0"
+[TASK] rs_ho_first_last (rustc) -> FAIL | tps=115.1 | gen="   let i = 0;\nlet i = 0;\nlet i = 0;\nlet i = 0;\nlet i = 0;\nlet i "
+[TASK] rs_ho_neg_all (rustc) -> FAIL | tps=113.9 | gen="   let mut i = 0;\n   let i = 0;\n  let i = 0;\n let i = 0;\nlet i ="
+[TASK] rs_ho_double_all (rustc) -> FAIL | tps=113.9 | gen="   let mut mut vec = Vec::new();\n   let mut vec = Vec::new();\n  "
+[TASK] js_ho_sub (node) -> FAIL | tps=117.7 | gen="a = a + b + b + c = a + b + c + c = a + b + c + c + c + c = c + "
+[TASK] js_ho_square (node) -> FAIL | tps=117.3 | gen="y = (x - y)^2\ny = (y - y)^2\ny = (y - y)^2\ny = (y - y)^2\ny = (y -"
+[TASK] js_ho_sum (node) -> FAIL | tps=117.8 | gen="   (a, b) => {\n     a = b;\n  }\n  a = b;\n  a = b;\n  a = b;\n a = b"
+[TASK] js_ho_max2 (node) -> FAIL | tps=117.1 | gen="  a = b;\n  a = b;\n  a = b;\n a = b;\n a = b;\n a = b;\na = b;\na = b;"
+[TASK] js_ho_digit_sum (node) -> FAIL | tps=117.5 | gen="\\[\n   (n,n) => n,\n  (n, n)\n}\n\n# Test the function with the given"
+[TASK] js_ho_count_pos (node) -> FAIL | tps=118.5 | gen="  const [1, 2, 2, 3, 3, 4, 3, 4, 3, 4, 6, 1, 4, 6, 1, 1, 1, 1, 1"
+[TASK] js_ho_neg_all (node) -> FAIL | tps=117.8 | gen="   {\n     \"name\": \"Alice\",\n     \"age\": 10000\n}\n```\n\nThe `create`"
+[TASK] js_ho_double_all (node) -> FAIL | tps=117.4 | gen="           {\n                           \"name\": \"Alice\",\n       "
+[TASK] js_ho_is_zero (node) -> FAIL | tps=117.7 | gen="y = (x - y)^2 - y;\ny = y - y;\ny = y - y;\ny = y - y;\ny = y;\ny = y"
+[TASK] js_ho_sum_odd (node) -> FAIL | tps=117.9 | gen="  const {\n   const {\n     const {\n     name: String,\n     descri"
+[PASS1] label=r4v1_stage1 pass=0/30 (0.0%) by_lang={"python":{"pass":0,"total":10},"rustc":{"pass":0,"total":10},"node":{"pass":0,"total":10}}
+=== TG0C_EVAL_DONE ===

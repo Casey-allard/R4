@@ -1,0 +1,36 @@
+=== PILLAR:code ===
+[DIAG CLEAN]        CODE d2P=2.4914 pq=2.6202 top1=46.66% top5=74.77% | PROSE d2P=4.2413 pq=4.4496 top1=30.74%
+[DIAG SHUF-TILE-ID] CODE d2P=2.4913 (delta=-0.0002) top1=46.84%
+[DIAG SHUF-EXPERT]  CODE d2P=2.4926 (delta=+0.0012) top1=46.68%
+[DIAG WIGNER-ZERO]  CODE d2P=2.4916 (delta=+0.0002) top1=46.89%
+[CB FINAL] active=16301/16384 (99.5%) mean_R2=0.9983 mean_cos=0.9991
+=== PILLAR:reason ===
+[DIAG CLEAN]        CODE d2P=1.5586 pq=1.5992 top1=62.07% top5=85.30% | PROSE d2P=4.2413 pq=4.4496 top1=30.74%
+[DIAG SHUF-TILE-ID] CODE d2P=1.5582 (delta=-0.0004) top1=62.02%
+[DIAG SHUF-EXPERT]  CODE d2P=1.5574 (delta=-0.0012) top1=62.02%
+[DIAG WIGNER-ZERO]  CODE d2P=1.5601 (delta=+0.0015) top1=61.78%
+[CB FINAL] active=16301/16384 (99.5%) mean_R2=0.9983 mean_cos=0.9991
+=== PILLAR:agent ===
+[DIAG CLEAN]        CODE d2P=2.3502 pq=2.4652 top1=50.78% top5=74.04% | PROSE d2P=4.2413 pq=4.4496 top1=30.74%
+[DIAG SHUF-TILE-ID] CODE d2P=2.3493 (delta=-0.0009) top1=51.03%
+[DIAG SHUF-EXPERT]  CODE d2P=2.3505 (delta=+0.0003) top1=51.05%
+[DIAG WIGNER-ZERO]  CODE d2P=2.3511 (delta=+0.0009) top1=50.83%
+[CB FINAL] active=16301/16384 (99.5%) mean_R2=0.9983 mean_cos=0.9991
+=== PILLAR:chat ===
+[DIAG CLEAN]        CODE d2P=3.3587 pq=3.5511 top1=40.51% top5=60.98% | PROSE d2P=4.2413 pq=4.4496 top1=30.74%
+[DIAG SHUF-TILE-ID] CODE d2P=3.3597 (delta=+0.0010) top1=40.33%
+[DIAG SHUF-EXPERT]  CODE d2P=3.3601 (delta=+0.0013) top1=40.29%
+[DIAG WIGNER-ZERO]  CODE d2P=3.3590 (delta=+0.0003) top1=40.31%
+[CB FINAL] active=16301/16384 (99.5%) mean_R2=0.9983 mean_cos=0.9991
+=== PILLAR:stem ===
+[DIAG CLEAN]        CODE d2P=4.2970 pq=4.5323 top1=27.90% top5=46.72% | PROSE d2P=4.2413 pq=4.4496 top1=30.74%
+[DIAG SHUF-TILE-ID] CODE d2P=4.2963 (delta=-0.0007) top1=27.93%
+[DIAG SHUF-EXPERT]  CODE d2P=4.2979 (delta=+0.0009) top1=27.82%
+[DIAG WIGNER-ZERO]  CODE d2P=4.2977 (delta=+0.0008) top1=27.90%
+[CB FINAL] active=16301/16384 (99.5%) mean_R2=0.9983 mean_cos=0.9991
+=== PILLAR:recall ===
+[DIAG CLEAN]        CODE d2P=0.8148 pq=0.8098 top1=73.99% top5=88.36% | PROSE d2P=4.2413 pq=4.4496 top1=30.74%
+[DIAG SHUF-TILE-ID] CODE d2P=0.8147 (delta=-0.0001) top1=73.95%
+[DIAG SHUF-EXPERT]  CODE d2P=0.8140 (delta=-0.0008) top1=74.01%
+[DIAG WIGNER-ZERO]  CODE d2P=0.8159 (delta=+0.0012) top1=74.17%
+[CB FINAL] active=16301/16384 (99.5%) mean_R2=0.9983 mean_cos=0.9991

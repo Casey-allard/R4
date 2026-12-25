@@ -1,0 +1,18 @@
+=== R4-V1 DIAGNOSTIC AUDIT (ckpt=r4v1_moe_wake.bin wigner_null=0) ===
+
+--- EXACT SERVE BUDGET (LAW 0, R4-V1 STAGE-1 CANONICAL, ENGRAM OFF) ---
+  Emb 2P=33619968 B (32.06 MiB) | Readout PQ+2P=11154688 B (10.64 MiB)
+  8 phys 1P blk (R_ATTN=1024 HD=64 S_INTER=512/1024 + Wigner-D)=28797184 B (27.46 MiB)
+  16 Cl+(0,6) rtr=528384 B | Shared K=16384 INT8 Codebook=1048576 B (1.00 MiB)
+  4x up UOR-ADDR MoE(r=48,K=2,0.50bpw)=9093376 B (8.67 MiB) | 2x lo UOR-ADDR MoE(r=32,K=2)=3102848 B (2.96 MiB)
+  MTP-4=1600512 B | misc=16384 B
+  Total serve package=88961920 B (84.84 MiB, 0.083 GiB << 1.000 GiB)
+  DRAM/tok (UOR-ADDR 4B/tile, worst-case): up_S8=12338 + lo=32904 + PQ=33024 + emb=1026 = 79292 B (77.43 KiB/tok <= 128.00 KiB)
+  (Ref: if MoE were 1P 2bpw instead of UOR-ADDR: up_S8=49394 + lo=131720 + PQ+emb = 210.12 KiB/tok)
+[WIGNER-D] rel_idx_lut vs c_2i_rel alignment: 14400/14400 exact (id=0, null=0)
+[DIAG CLEAN]        CODE d2P=3.6631 pq=3.8403 top1=35.36% top5=59.27% | PROSE d2P=4.5803 pq=4.7602 top1=29.16%
+[DIAG SHUF-TILE-ID] CODE d2P=3.6634 (delta=+0.0003) top1=35.33%
+[DIAG SHUF-EXPERT]  CODE d2P=3.6655 (delta=+0.0024) top1=35.60%
+[DIAG WIGNER-ZERO]  CODE d2P=3.6649 (delta=+0.0018) top1=35.31%
+[CB FINAL] active=16377/16384 (100.0%) mean_R2=0.9608 mean_cos=0.9800
+=== R4V1_DIAG_DONE ===

@@ -1,0 +1,58 @@
+# `R4-Corpus-v1`: Frontier Intelligence Curriculum & Recurring Audit Spec
+
+> **Status:** Locked 2026-12-24 at Casey's explicit mandate: *"make sure the material that you are training the model on is relevant to the eventual intelligence capabilities we want the model to have — it may mean carefully designing a custom corpus... keep revisiting if we are doing the same thing throughout the training."*
+> **Rule:** NO multi-hour training run (`≥ 50M` tokens) may loop on toy snippet shards (`uord_multilang`) or uncurated web crawl. Every training milestone must draw from `R4-Corpus-v1` (or its audited successor) and pass the **Recurring Mid-Training Corpus Audit Gate** below before scaling to the next token block.
+
+---
+
+## 1. The 6-Pillar Capability Mix (`R4-Corpus-v1`)
+
+All tokens are packed with the locked `qwen4_prefix32k` (`32,768`-token) byte-level BPE tokenizer (`<|bos|>=32764`, `<|eos|>=32765`).
+
+| Pillar | Target Share | `50M` Block Target | Material & Verified Sources | Target Capability |
+|---|---:|---:|---|---|
+| **A. Coding, Debugging & Repo Edits** | **30%** | `15.0M` tok | Multi-language (`Python`, `TS/JS`, `Rust`, `C++/CUDA`, `SQL`, `Bash`): `OpenCodeInstruct`, `Magicoder OSS-Instruct`, unified diffs, compiler-error → root-cause → fix loops, test-writing | Real software engineering, multi-language syntax, iterative debugging |
+| **B. Deep Reasoning, Math & Formal Logic** | **20%** | `10.0M` tok | Answer-verified `<think>...</think>` → final answer traces (`NuminaMath-CoT`, `OpenMathReasoning`, deterministic algorithmic/logic/complexity proofs) | Multi-step deductive reasoning instead of surface pattern matching |
+| **C. Agentic Tool-Use & Planning** | **20%** | `10.0M` tok | Multi-turn JSON-schema-validated tool calls (`<tool_call>...</tool_call>`, `<tool_response>...</tool_response>`, error recovery, asking vs. refusing): `Hermes-Function-Calling-v1`, `xLAM-60k` / `Glaive`, `Muse-1.5` synthetic trajectories | Reliable multi-step tool execution and recovery |
+| **D. Clean Multi-Turn Chat & Instruction Following** | **15%** | `7.5M` tok | Clean instruction-following & constraint-adherence dialogues (`OpenHermes-2.5` / `Tulu-3` / `deepseek_clean_chat`, zero filler/slop) | Coherent conversation, formatting, instruction fidelity |
+| **E. High-Density STEM & CS Textbooks** | **10%** | `5.0M` tok | Filtered `Cosmopedia-v2` (CS/math/science/engineering only) + `FineWeb-Edu` (`score ≥ 4` only) | High information density per token |
+| **F. Long-Context State & Recall** | **5%** | `2.5M` tok | Multi-hop variable-state tracking, cross-file symbol lookup, and key-value needle recall across `512 → 2048 → 8192` token windows | Directly exercises `V11-F 64×64` associative memory & `Stage 3B` Upper-R4 |
+
+---
+
+## 2. 3-Phase Curriculum Ordering (Not Random Shuffling)
+
+1. **Phase 1 — Foundation (`60%` of total token budget):** Heavy Pillars A, B, E, F + clean D, distilled via top-16 teacher logprobs (`UORD`, `Qwen4-35B-A3B`) for `10×–30×` token efficiency per step.
+2. **Phase 2 — Capability Mid-Training (`30%` of total token budget):** Heavy Pillar C (multi-turn tool-use + error recovery), Pillar A (diffs + compiler-error repair), Pillar B (`<think>` verified reasoning), and Pillar D (strict instruction adherence), with exact turn/format structure.
+3. **Phase 3 — Compiler-Verified Agentic RLVR (`10%` compute):** Live `python3` / `rustc` / `node` + VFS sandbox execution grading via GRPO on the compact active core (`Muse-1.5` synthetic prompts + held-out harnesses).
+
+---
+
+## 3. Data Hygiene & Zero-Python Build Contract (Law 8)
+
+- All corpus builders, deduplicators, JSON-schema validators, and contamination auditors are written in **TypeScript/Node ESM or Rust** — zero `.py` tooling scripts.
+- **Deduplication:** Exact SHA-256 document-level dedup across train and all 6 val sets.
+- **Structural Validation:**
+  - Pillar B: verify non-empty reasoning + explicit final answer marker (`####`, `\boxed{}`, or `Answer:`).
+  - Pillar C: `JSON.parse()` validate every `<tool_call>` block (`name` + `arguments` object). Drop malformed records immediately.
+  - Pillar F: deterministically verify every gold recall answer matches the generated state trace before emitting.
+- **Contamination Audit:** Both pre-write text filtering AND post-write decoded token-stream audit against all 30 tasks in `heldout_tasks_p5_32k.jsonl` — MUST report **`0` leaks**.
+- **6 Disjoint Held-Out Validation Sets (`≥ 100K` tokens each):** `val_code.u16`, `val_reason.u16`, `val_agent.u16`, `val_chat.u16`, `val_stem.u16`, `val_recall.u16`.
+
+---
+
+## 4. Mandatory Recurring Mid-Training Corpus Audit Gate
+
+At **every** training milestone (**`50M` → `250M` → `1B` → `2B–5B`**), training MUST pause for a recorded corpus audit before launching the next block:
+
+1. **6-Pillar Held-Out NLL & Top-1 Table:** Evaluate the checkpoint across all 6 disjoint val files (`val_code`, `val_reason`, `val_agent`, `val_chat`, `val_stem`, `val_recall`). Flag any pillar whose NLL improvement lags the median by `> 25%`.
+2. **Repetition / Epoch Check:** Confirm effective epochs per pillar stay **`< 1.1×`** on unique corpora (flag any pillar that looped, e.g., Rust/JS shortages).
+3. **Live Qualitative Capability Probes:** Sample real greedy outputs on (a) multi-language function/debug prompt, (b) multi-step math/logic prompt, (c) JSON `<tool_call>` prompt, (d) multi-turn chat instruction, (e) long-context variable recall — not loss numbers alone!
+4. **Curriculum Re-Weighting Decision:** Record explicit pillar % adjustments (or fresh `Muse-1.5`/`Qwen4` synthetic data targets) in `REPORT.md` before starting the next token block.
+
+---
+
+## 5. Historical Note: Retired Toy/Draft Shards (Audit Findings, 2026-12-24)
+
+- `uord_multilang` (`11.88M` tokens): `34%` Python, `22%` Rust, `22%` JS/TS, `22%` Cosmopedia — useful ONLY for architecture smoke tests (Stage-1A Wigner-D vs null ablation); **retired from `≥ 50M` runs** due to `4×` looping and zero reasoning, tool-use, chat, or long-context recall data.
+- `corpus_p5_clean` (`656M` tokens): `46.3%` general web/textbook prose (`fineweb-edu` `29.1%` + `cosmopedia-v2` `17.2%`), `28.5%` `deepseek_clean_chat`, `25.2%` standalone code (`opencode` `18.4%` + `magicoder` `6.8%`), `0.00%` `teacher_seed` (`12K` tok) — lacks tool-calling, diffs/debugging, verified `<think>` math/logic, and long-context state tracking.

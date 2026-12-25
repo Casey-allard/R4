@@ -1,0 +1,4 @@
+095db1100bb1b61dd61ca5fe8205b4436a24969ba6a72f2c604ec8e7cbd52b0a  /mnt/nvme2tb/claude/uor-native/runs/r4v1-stage1/uor_r4v1_native
+94002761c12bb99aeb1d3a6243b70a85ae4431bd9a8dc65e51bb27d00bef6dd6  /mnt/nvme2tb/claude/uor-native/runs/r4v1-stage1/r4v1_stage1_best.bin
+8350aa08b95b2a03800e1960e43de3dfd60f1194b605bf760347551802fd258e  /mnt/nvme2tb/claude/uor-native/runs/r4v1-stage1/r4v1_stage1_readout.bin
+fc05639ba59e0e012dec1348a6bc45fb284b5e8bcca054b12cc9b76deb3b24a5  /mnt/nvme2tb/claude/uor-native/data/r4_corpus_v1/r4_corpus_v1_50m.tokens.u16

@@ -1,0 +1,35 @@
+=== R4-V1 STAGE-1 TRAIN (B=8 ga=1 steps=1000 lr=5.00e-04->2.00e-04 ro_mult=0.25 moe_mult=2.00 unfreeze_ro=1 replay=0.20 wigner_null=0 lc=1.0e-05 lcb=1.0e-04) ===
+
+--- EXACT SERVE BUDGET (LAW 0, R4-V1 STAGE-1 CANONICAL, ENGRAM OFF) ---
+  Emb 2P=33619968 B (32.06 MiB) | Readout PQ+2P=11154688 B (10.64 MiB)
+  8 phys 1P blk (R_ATTN=1024 HD=64 S_INTER=512/1024 + Wigner-D)=28797184 B (27.46 MiB)
+  16 Cl+(0,6) rtr=528384 B | Shared K=16384 INT8 Codebook=1048576 B (1.00 MiB)
+  4x up UOR-ADDR MoE(r=48,K=2,0.50bpw)=9093376 B (8.67 MiB) | 2x lo UOR-ADDR MoE(r=32,K=2)=3102848 B (2.96 MiB)
+  MTP-4=1600512 B | misc=16384 B
+  Total serve package=88961920 B (84.84 MiB, 0.083 GiB << 1.000 GiB)
+  DRAM/tok (UOR-ADDR 4B/tile, worst-case): up_S8=12338 + lo=32904 + PQ=33024 + emb=1026 = 79292 B (77.43 KiB/tok <= 128.00 KiB)
+  (Ref: if MoE were 1P 2bpw instead of UOR-ADDR: up_S8=49394 + lo=131720 + PQ+emb = 210.12 KiB/tok)
+[WIGNER-D] rel_idx_lut vs c_2i_rel alignment: 14400/14400 exact (id=0, null=0)
+[MODEL] trainable_params=256956416 (256.96 M) | main_shards=24 replay_shards=488
+[CB START] active=16384/16384 (100.0%) mean_R2=0.2397 mean_cos=0.4896
+[VAL] prose=13 seqs | code=15 seqs (off=12137626)
+[EVAL] t=    0s step=    0 tok=        0 tps=    0.0 | CODE d2P=9.7874 pq=9.5667 top1= 1.98% top5= 5.93% mtp=1.6/1.5/1.6% | PROSE d2P=9.8612 pq=9.5338 top1= 1.88%
+[CB step=0] active=16384/16384 (100.0%) mean_R2=0.2397 mean_cos=0.4896
+[TRAIN] step=  100 L=1 t=  28.8s tok=   404969 (code=311343 rep=93626) tps=14065.3 | loss=6.9466 ce=7.2702 mtp=2.2614 gnorm=7.39 lr=2.00e-04
+[TRAIN] step=  200 L=1 t=  57.9s tok=   809805 (code=622581 rep=187224) tps=13977.6 | loss=5.4919 ce=5.8440 mtp=2.0380 gnorm=4.97 lr=4.00e-04
+[TRAIN] step=  300 L=1 t=  87.2s tok=  1214700 (code=937911 rep=276789) tps=13923.8 | loss=4.8511 ce=5.2094 mtp=1.9117 gnorm=3.09 lr=4.97e-04
+[TRAIN] step=  400 L=2 t= 116.8s tok=  1619531 (code=1257306 rep=362225) tps=13862.8 | loss=4.3765 ce=4.7407 mtp=1.8050 gnorm=3.07 lr=4.71e-04
+[TRAIN] step=  500 L=2 t= 146.2s tok=  2024232 (code=1592769 rep=431463) tps=13843.8 | loss=4.0180 ce=4.3661 mtp=1.7099 gnorm=3.46 lr=4.25e-04
+[EVAL] t=  146s step=  500 tok=  2024232 tps=13843.8 | CODE d2P=4.2320 pq=4.7415 top1=28.89% top5=50.91% mtp=21.8/15.4/12.3% | PROSE d2P=5.0832 pq=5.4185 top1=23.40%
+[CB step=500] active=16383/16384 (100.0%) mean_R2=0.8589 mean_cos=0.9250
+[CKPT] saved best score=5.5028 -> r4v1_moe_wake.bin + r4v1_moe_wake_ro.bin
+[TRAIN] step=  600 L=2 t= 183.9s tok=  2428917 (code=1920129 rep=508788) tps=13209.3 | loss=3.8304 ce=4.2084 mtp=1.6704 gnorm=2.40 lr=3.66e-04
+[TRAIN] step=  700 L=2 t= 213.1s tok=  2833728 (code=2231322 rep=602406) tps=13298.4 | loss=3.7399 ce=4.1309 mtp=1.6576 gnorm=3.07 lr=3.04e-04
+[TRAIN] step=  800 L=2 t= 242.2s tok=  3238560 (code=2542565 rep=695995) tps=13372.2 | loss=3.5868 ce=3.9704 mtp=1.6160 gnorm=2.28 lr=2.50e-04
+[TRAIN] step=  900 L=4 t= 271.3s tok=  3643357 (code=2861883 rep=781474) tps=13429.9 | loss=3.4815 ce=3.8689 mtp=1.5900 gnorm=2.71 lr=2.13e-04
+[TRAIN] step= 1000 L=4 t= 300.4s tok=  4048199 (code=3181255 rep=866944) tps=13476.2 | loss=3.4231 ce=3.8192 mtp=1.5737 gnorm=2.87 lr=2.00e-04
+[EVAL] t=  300s step= 1000 tok=  4048199 tps=13476.2 | CODE d2P=3.6631 pq=3.9030 top1=35.36% top5=59.27% mtp=28.1/21.5/16.7% | PROSE d2P=4.5803 pq=4.8142 top1=29.16%
+[CB step=1000] active=16377/16384 (100.0%) mean_R2=0.9608 mean_cos=0.9800
+[CKPT] saved best score=4.8082 -> r4v1_moe_wake.bin + r4v1_moe_wake_ro.bin
+[DONE] best_score=4.8082 out_ckpt=r4v1_moe_wake.bin out_ro=r4v1_moe_wake_ro.bin
+=== R4V1_TRAIN_DONE ===

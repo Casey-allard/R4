@@ -1,0 +1,121 @@
+=== R4-V1 STAGE-1 TRAIN (B=8 ga=1 steps=12200 lr=5.00e-04->4.00e-05 ro_mult=0.25 moe_mult=2.00 unfreeze_ro=1 replay=0.00 wigner_null=0 lc=1.0e-05 lcb=1.0e-04) ===
+
+--- EXACT SERVE BUDGET (LAW 0, R4-V1 STAGE-1 CANONICAL, ENGRAM OFF) ---
+  Emb 2P=33619968 B (32.06 MiB) | Readout PQ+2P=11154688 B (10.64 MiB)
+  8 phys 1P blk (R_ATTN=1024 HD=64 S_INTER=512/1024 + Wigner-D)=28797184 B (27.46 MiB)
+  16 Cl+(0,6) rtr=528384 B | Shared K=16384 INT8 Codebook=1048576 B (1.00 MiB)
+  4x up UOR-ADDR MoE(r=48,K=2,0.50bpw)=9093376 B (8.67 MiB) | 2x lo UOR-ADDR MoE(r=32,K=2)=3102848 B (2.96 MiB)
+  MTP-4=1600512 B | misc=16384 B
+  Total serve package=88961920 B (84.84 MiB, 0.083 GiB << 1.000 GiB)
+  DRAM/tok (UOR-ADDR 4B/tile, worst-case): up_S8=12338 + lo=32904 + PQ=33024 + emb=1026 = 79292 B (77.43 KiB/tok <= 128.00 KiB)
+  (Ref: if MoE were 1P 2bpw instead of UOR-ADDR: up_S8=49394 + lo=131720 + PQ+emb = 210.12 KiB/tok)
+[WIGNER-D] rel_idx_lut vs c_2i_rel alignment: 14400/14400 exact (id=0, null=0)
+[MODEL] trainable_params=256956416 (256.96 M) | main_shards=98 replay_shards=488
+[CB START] active=16384/16384 (100.0%) mean_R2=0.2397 mean_cos=0.4896
+[VAL] prose=13 seqs | code=15 seqs (off=12137626)
+[EVAL] t=    0s step=    0 tok=        0 tps=    0.0 | CODE d2P=9.7874 pq=9.5667 top1= 1.98% top5= 5.93% mtp=1.6/1.5/1.6% | PROSE d2P=9.8612 pq=9.5338 top1= 1.88%
+[CB step=0] active=16384/16384 (100.0%) mean_R2=0.2397 mean_cos=0.4896
+[TRAIN] step=  200 L=1 t=  58.0s tok=   812363 (code=812363 rep=0) tps=13996.9 | loss=5.9208 ce=6.2622 mtp=2.0749 gnorm=6.16 lr=4.00e-04
+[TRAIN] step=  400 L=2 t= 117.1s tok=  1624756 (code=1624756 rep=0) tps=13879.9 | loss=4.3520 ce=4.6967 mtp=1.7736 gnorm=3.30 lr=5.00e-04
+[TRAIN] step=  600 L=2 t= 175.7s tok=  2437352 (code=2437352 rep=0) tps=13872.1 | loss=3.8457 ce=4.1954 mtp=1.6512 gnorm=2.72 lr=4.99e-04
+[TRAIN] step=  800 L=2 t= 233.6s tok=  3249861 (code=3249861 rep=0) tps=13912.0 | loss=3.5394 ce=3.8990 mtp=1.5749 gnorm=2.73 lr=4.98e-04
+[TRAIN] step= 1000 L=4 t= 290.7s tok=  4062370 (code=4062370 rep=0) tps=13974.0 | loss=3.3835 ce=3.7451 mtp=1.5444 gnorm=2.52 lr=4.96e-04
+[EVAL] t=  290s step= 1000 tok=  4062370 tps=13974.0 | CODE d2P=4.5104 pq=5.2016 top1=25.22% top5=46.67% mtp=16.4/10.6/8.0% | PROSE d2P=5.3508 pq=5.7722 top1=20.07%
+[CB step=1000] active=16370/16384 (99.9%) mean_R2=0.9776 mean_cos=0.9887
+[CKPT] saved best score=5.8481 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step= 1200 L=4 t= 355.7s tok=  4874878 (code=4874878 rep=0) tps=13705.0 | loss=3.2294 ce=3.5954 mtp=1.5087 gnorm=3.02 lr=4.93e-04
+[TRAIN] step= 1400 L=8 t= 412.3s tok=  5687472 (code=5687472 rep=0) tps=13793.4 | loss=3.1669 ce=3.5312 mtp=1.4969 gnorm=2.24 lr=4.90e-04
+[TRAIN] step= 1600 L=8 t= 468.8s tok=  6499918 (code=6499918 rep=0) tps=13866.0 | loss=3.0888 ce=3.4570 mtp=1.4794 gnorm=2.28 lr=4.86e-04
+[TRAIN] step= 1800 L=8 t= 525.1s tok=  7312493 (code=7312493 rep=0) tps=13926.4 | loss=3.0369 ce=3.4104 mtp=1.4710 gnorm=2.21 lr=4.81e-04
+[TRAIN] step= 2000 L=8 t= 581.1s tok=  8124743 (code=8124743 rep=0) tps=13980.7 | loss=2.9178 ce=3.2900 mtp=1.4357 gnorm=2.31 lr=4.76e-04
+[EVAL] t=  581s step= 2000 tok=  8124743 tps=13980.7 | CODE d2P=4.0727 pq=4.4587 top1=29.60% top5=51.80% mtp=19.1/12.8/9.1% | PROSE d2P=4.9794 pq=5.2940 top1=23.44%
+[CB step=2000] active=16364/16384 (99.9%) mean_R2=0.9923 mean_cos=0.9961
+[CKPT] saved best score=5.3175 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step= 2200 L=8 t= 645.2s tok=  8937200 (code=8937200 rep=0) tps=13852.0 | loss=2.8793 ce=3.2572 mtp=1.4308 gnorm=2.09 lr=4.70e-04
+[TRAIN] step= 2400 L=8 t= 701.0s tok=  9749577 (code=9749577 rep=0) tps=13908.3 | loss=2.8280 ce=3.2062 mtp=1.4192 gnorm=2.28 lr=4.64e-04
+[EVAL] t=  729s step= 2500 tok= 10155860 tps=13930.2 | CODE d2P=3.9664 pq=4.2479 top1=29.78% top5=53.13% mtp=20.4/13.6/10.0% | PROSE d2P=4.8867 pq=5.1470 top1=23.51%
+[CB step=2500] active=16362/16384 (99.9%) mean_R2=0.9931 mean_cos=0.9966
+[CKPT] saved best score=5.1881 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step= 2600 L=8 t= 765.5s tok= 10562070 (code=10562070 rep=0) tps=13797.9 | loss=2.7962 ce=3.1759 mtp=1.4126 gnorm=2.44 lr=4.57e-04
+[TRAIN] step= 2800 L=8 t= 821.4s tok= 11374529 (code=11374529 rep=0) tps=13847.9 | loss=2.7735 ce=3.1562 mtp=1.4109 gnorm=2.13 lr=4.50e-04
+[TRAIN] step= 3000 L=8 t= 877.3s tok= 12186939 (code=12186939 rep=0) tps=13892.0 | loss=2.7075 ce=3.0810 mtp=1.3898 gnorm=2.30 lr=4.42e-04
+[EVAL] t=  877s step= 3000 tok= 12186939 tps=13892.0 | CODE d2P=3.8363 pq=4.0865 top1=31.00% top5=54.98% mtp=20.8/12.8/9.0% | PROSE d2P=4.8544 pq=5.0657 top1=22.74%
+[CB step=3000] active=16359/16384 (99.8%) mean_R2=0.9941 mean_cos=0.9971
+[CKPT] saved best score=5.0500 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step= 3200 L=8 t= 941.3s tok= 12999575 (code=12999575 rep=0) tps=13810.4 | loss=2.6893 ce=3.0677 mtp=1.3866 gnorm=1.77 lr=4.34e-04
+[TRAIN] step= 3400 L=8 t= 996.8s tok= 13811996 (code=13811996 rep=0) tps=13855.8 | loss=2.6270 ce=3.0079 mtp=1.3698 gnorm=2.23 lr=4.26e-04
+[TRAIN] step= 3600 L=8 t=1052.2s tok= 14624267 (code=14624267 rep=0) tps=13898.6 | loss=2.6192 ce=3.0032 mtp=1.3723 gnorm=2.04 lr=4.16e-04
+[TRAIN] step= 3800 L=8 t=1107.6s tok= 15436839 (code=15436839 rep=0) tps=13937.7 | loss=2.6016 ce=2.9857 mtp=1.3706 gnorm=2.12 lr=4.07e-04
+[TRAIN] step= 4000 L=8 t=1162.9s tok= 16249282 (code=16249282 rep=0) tps=13973.3 | loss=2.5976 ce=2.9895 mtp=1.3749 gnorm=2.44 lr=3.97e-04
+[EVAL] t= 1162s step= 4000 tok= 16249282 tps=13973.3 | CODE d2P=3.6142 pq=3.8664 top1=33.29% top5=58.02% mtp=22.7/15.1/10.7% | PROSE d2P=4.7549 pq=5.0106 top1=25.29%
+[CB step=4000] active=16352/16384 (99.8%) mean_R2=0.9946 mean_cos=0.9973
+[CKPT] saved best score=4.8029 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step= 4200 L=8 t=1226.4s tok= 17061680 (code=17061680 rep=0) tps=13911.5 | loss=2.5839 ce=2.9800 mtp=1.3740 gnorm=2.08 lr=3.87e-04
+[TRAIN] step= 4400 L=8 t=1281.3s tok= 17874047 (code=17874047 rep=0) tps=13949.5 | loss=2.5425 ce=2.9258 mtp=1.3549 gnorm=1.90 lr=3.76e-04
+[TRAIN] step= 4600 L=8 t=1336.1s tok= 18686421 (code=18686421 rep=0) tps=13985.8 | loss=2.5279 ce=2.9210 mtp=1.3556 gnorm=1.91 lr=3.65e-04
+[TRAIN] step= 4800 L=8 t=1390.8s tok= 19498782 (code=19498782 rep=0) tps=14019.4 | loss=2.4677 ce=2.8555 mtp=1.3333 gnorm=2.04 lr=3.54e-04
+[TRAIN] step= 5000 L=8 t=1445.8s tok= 20311068 (code=20311068 rep=0) tps=14048.3 | loss=2.4363 ce=2.8248 mtp=1.3250 gnorm=1.95 lr=3.43e-04
+[EVAL] t= 1445s step= 5000 tok= 20311068 tps=14048.3 | CODE d2P=3.5199 pq=3.7276 top1=33.87% top5=59.78% mtp=22.7/14.7/11.0% | PROSE d2P=4.6296 pq=4.8657 top1=26.63%
+[CB step=5000] active=16338/16384 (99.7%) mean_R2=0.9954 mean_cos=0.9977
+[CKPT] saved best score=4.6773 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step= 5200 L=8 t=1509.2s tok= 21123475 (code=21123475 rep=0) tps=13996.7 | loss=2.4355 ce=2.8185 mtp=1.3232 gnorm=2.01 lr=3.31e-04
+[TRAIN] step= 5400 L=8 t=1564.2s tok= 21935919 (code=21935919 rep=0) tps=14023.5 | loss=2.4108 ce=2.7913 mtp=1.3143 gnorm=2.04 lr=3.19e-04
+[TRAIN] step= 5600 L=8 t=1619.5s tok= 22748288 (code=22748288 rep=0) tps=14046.9 | loss=2.4240 ce=2.8183 mtp=1.3289 gnorm=2.09 lr=3.08e-04
+[TRAIN] step= 5800 L=8 t=1674.6s tok= 23560755 (code=23560755 rep=0) tps=14069.2 | loss=2.3737 ce=2.7633 mtp=1.3146 gnorm=2.19 lr=2.96e-04
+[TRAIN] step= 6000 L=8 t=1729.9s tok= 24373080 (code=24373080 rep=0) tps=14089.6 | loss=2.3565 ce=2.7458 mtp=1.2988 gnorm=1.94 lr=2.84e-04
+[EVAL] t= 1729s step= 6000 tok= 24373080 tps=14089.6 | CODE d2P=3.3693 pq=3.5594 top1=36.33% top5=61.82% mtp=24.7/16.6/11.1% | PROSE d2P=4.5354 pq=4.7487 top1=27.71%
+[CB step=6000] active=16331/16384 (99.7%) mean_R2=0.9957 mean_cos=0.9979
+[CKPT] saved best score=4.5031 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step= 6200 L=8 t=1793.7s tok= 25185560 (code=25185560 rep=0) tps=14041.5 | loss=2.3202 ce=2.7082 mtp=1.2979 gnorm=1.73 lr=2.72e-04
+[TRAIN] step= 6400 L=8 t=1849.0s tok= 25998165 (code=25998165 rep=0) tps=14060.9 | loss=2.3428 ce=2.7360 mtp=1.3103 gnorm=2.04 lr=2.59e-04
+[TRAIN] step= 6600 L=8 t=1904.3s tok= 26810689 (code=26810689 rep=0) tps=14078.8 | loss=2.3154 ce=2.7079 mtp=1.2938 gnorm=2.34 lr=2.47e-04
+[TRAIN] step= 6800 L=8 t=1959.6s tok= 27623089 (code=27623089 rep=0) tps=14096.4 | loss=2.2999 ce=2.6850 mtp=1.2879 gnorm=1.86 lr=2.35e-04
+[TRAIN] step= 7000 L=8 t=2014.8s tok= 28435540 (code=28435540 rep=0) tps=14113.2 | loss=2.2920 ce=2.6910 mtp=1.2946 gnorm=1.84 lr=2.23e-04
+[EVAL] t= 2014s step= 7000 tok= 28435540 tps=14113.2 | CODE d2P=3.3349 pq=3.5195 top1=36.04% top5=61.96% mtp=25.2/16.5/11.2% | PROSE d2P=4.4320 pq=4.6587 top1=28.03%
+[CB step=7000] active=16323/16384 (99.6%) mean_R2=0.9958 mean_cos=0.9979
+[CKPT] saved best score=4.4429 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step= 7200 L=8 t=2078.5s tok= 29247979 (code=29247979 rep=0) tps=14071.5 | loss=2.2717 ce=2.6643 mtp=1.2813 gnorm=1.86 lr=2.12e-04
+[TRAIN] step= 7400 L=8 t=2133.6s tok= 30060534 (code=30060534 rep=0) tps=14089.0 | loss=2.2658 ce=2.6574 mtp=1.2842 gnorm=2.14 lr=2.00e-04
+[TRAIN] step= 7600 L=8 t=2188.6s tok= 30872982 (code=30872982 rep=0) tps=14106.0 | loss=2.2294 ce=2.6196 mtp=1.2697 gnorm=2.16 lr=1.89e-04
+[TRAIN] step= 7800 L=8 t=2243.6s tok= 31685461 (code=31685461 rep=0) tps=14122.4 | loss=2.2726 ce=2.6717 mtp=1.2934 gnorm=2.07 lr=1.77e-04
+[TRAIN] step= 8000 L=8 t=2298.6s tok= 32497898 (code=32497898 rep=0) tps=14138.2 | loss=2.2628 ce=2.6700 mtp=1.2898 gnorm=1.94 lr=1.67e-04
+[EVAL] t= 2298s step= 8000 tok= 32497898 tps=14138.2 | CODE d2P=3.2092 pq=3.3961 top1=38.44% top5=63.71% mtp=26.5/17.2/12.0% | PROSE d2P=4.4102 pq=4.6244 top1=28.59%
+[CB step=8000] active=16318/16384 (99.6%) mean_R2=0.9962 mean_cos=0.9981
+[CKPT] saved best score=4.3117 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step= 8200 L=8 t=2362.1s tok= 33310317 (code=33310317 rep=0) tps=14102.2 | loss=2.2123 ce=2.6130 mtp=1.2729 gnorm=2.12 lr=1.56e-04
+[TRAIN] step= 8400 L=8 t=2417.0s tok= 34122797 (code=34122797 rep=0) tps=14118.1 | loss=2.2261 ce=2.6255 mtp=1.2758 gnorm=1.81 lr=1.46e-04
+[TRAIN] step= 8600 L=8 t=2471.8s tok= 34935346 (code=34935346 rep=0) tps=14133.8 | loss=2.2030 ce=2.6030 mtp=1.2701 gnorm=2.29 lr=1.36e-04
+[TRAIN] step= 8800 L=8 t=2526.5s tok= 35747787 (code=35747787 rep=0) tps=14149.2 | loss=2.1899 ce=2.5883 mtp=1.2641 gnorm=1.85 lr=1.26e-04
+[TRAIN] step= 9000 L=8 t=2581.2s tok= 36560225 (code=36560225 rep=0) tps=14163.8 | loss=2.1718 ce=2.5721 mtp=1.2568 gnorm=2.02 lr=1.17e-04
+[EVAL] t= 2581s step= 9000 tok= 36560225 tps=14163.8 | CODE d2P=3.1721 pq=3.3401 top1=38.00% top5=64.29% mtp=26.5/17.7/12.6% | PROSE d2P=4.3546 pq=4.5983 top1=29.41%
+[CB step=9000] active=16310/16384 (99.5%) mean_R2=0.9968 mean_cos=0.9984
+[CKPT] saved best score=4.2607 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step= 9200 L=8 t=2644.4s tok= 37372762 (code=37372762 rep=0) tps=14132.5 | loss=2.1758 ce=2.5706 mtp=1.2617 gnorm=2.33 lr=1.08e-04
+[TRAIN] step= 9400 L=8 t=2699.1s tok= 38185215 (code=38185215 rep=0) tps=14147.2 | loss=2.1801 ce=2.5737 mtp=1.2562 gnorm=1.99 lr=9.95e-05
+[TRAIN] step= 9600 L=8 t=2753.8s tok= 38997637 (code=38997637 rep=0) tps=14161.5 | loss=2.1434 ce=2.5481 mtp=1.2522 gnorm=2.01 lr=9.17e-05
+[TRAIN] step= 9800 L=8 t=2808.4s tok= 39810246 (code=39810246 rep=0) tps=14175.3 | loss=2.1657 ce=2.5608 mtp=1.2569 gnorm=1.69 lr=8.43e-05
+[TRAIN] step=10000 L=8 t=2863.1s tok= 40622751 (code=40622751 rep=0) tps=14188.6 | loss=2.1254 ce=2.5220 mtp=1.2464 gnorm=1.88 lr=7.74e-05
+[EVAL] t= 2863s step=10000 tok= 40622751 tps=14188.6 | CODE d2P=3.0810 pq=3.2481 top1=39.31% top5=65.31% mtp=28.1/18.6/13.3% | PROSE d2P=4.3033 pq=4.5301 top1=30.42%
+[CB step=10000] active=16302/16384 (99.5%) mean_R2=0.9975 mean_cos=0.9987
+[CKPT] saved best score=4.1568 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step=10200 L=8 t=2926.2s tok= 41435199 (code=41435199 rep=0) tps=14159.9 | loss=2.1082 ce=2.5089 mtp=1.2376 gnorm=2.21 lr=7.11e-05
+[TRAIN] step=10400 L=8 t=2980.9s tok= 42247601 (code=42247601 rep=0) tps=14172.8 | loss=2.1141 ce=2.5150 mtp=1.2438 gnorm=1.72 lr=6.53e-05
+[TRAIN] step=10600 L=8 t=3035.6s tok= 43059904 (code=43059904 rep=0) tps=14185.1 | loss=2.1059 ce=2.5116 mtp=1.2407 gnorm=2.01 lr=6.00e-05
+[TRAIN] step=10800 L=8 t=3090.2s tok= 43872267 (code=43872267 rep=0) tps=14197.3 | loss=2.0917 ce=2.4919 mtp=1.2332 gnorm=1.54 lr=5.54e-05
+[TRAIN] step=11000 L=8 t=3144.8s tok= 44684748 (code=44684748 rep=0) tps=14209.1 | loss=2.1057 ce=2.5059 mtp=1.2412 gnorm=1.90 lr=5.14e-05
+[EVAL] t= 3144s step=11000 tok= 44684748 tps=14209.1 | CODE d2P=3.0638 pq=3.2100 top1=39.62% top5=65.58% mtp=27.3/18.9/13.1% | PROSE d2P=4.2682 pq=4.5003 top1=30.72%
+[CB step=11000] active=16301/16384 (99.5%) mean_R2=0.9980 mean_cos=0.9990
+[CKPT] saved best score=4.1309 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step=11200 L=8 t=3208.0s tok= 45497301 (code=45497301 rep=0) tps=14182.5 | loss=2.0795 ce=2.4845 mtp=1.2334 gnorm=2.06 lr=4.79e-05
+[TRAIN] step=11400 L=8 t=3262.6s tok= 46309559 (code=46309559 rep=0) tps=14193.9 | loss=2.0792 ce=2.4783 mtp=1.2254 gnorm=1.89 lr=4.51e-05
+[TRAIN] step=11600 L=8 t=3317.3s tok= 47122175 (code=47122175 rep=0) tps=14205.0 | loss=2.0998 ce=2.5036 mtp=1.2428 gnorm=1.79 lr=4.29e-05
+[TRAIN] step=11800 L=8 t=3371.9s tok= 47934633 (code=47934633 rep=0) tps=14215.7 | loss=2.0933 ce=2.4970 mtp=1.2398 gnorm=2.03 lr=4.13e-05
+[TRAIN] step=12000 L=8 t=3426.6s tok= 48747150 (code=48747150 rep=0) tps=14226.1 | loss=2.0732 ce=2.4768 mtp=1.2260 gnorm=1.62 lr=4.03e-05
+[EVAL] t= 3426s step=12000 tok= 48747150 tps=14226.1 | CODE d2P=3.0214 pq=3.1772 top1=40.27% top5=66.56% mtp=28.0/19.2/13.4% | PROSE d2P=4.2413 pq=4.4693 top1=30.74%
+[CB step=12000] active=16301/16384 (99.5%) mean_R2=0.9983 mean_cos=0.9991
+[CKPT] saved best score=4.0817 -> r4v1_stage1_best.bin + r4v1_stage1_readout.bin
+[TRAIN] step=12200 L=8 t=3489.7s tok= 49559665 (code=49559665 rep=0) tps=14201.8 | loss=2.0725 ce=2.4775 mtp=1.2334 gnorm=1.64 lr=4.00e-05
+[EVAL] t= 3489s step=12200 tok= 49559665 tps=14201.8 | CODE d2P=3.0216 pq=3.1557 top1=39.93% top5=66.58% mtp=28.0/19.0/13.8% | PROSE d2P=4.2644 pq=4.4781 top1=30.31%
+[CB step=12200] active=16301/16384 (99.5%) mean_R2=0.9983 mean_cos=0.9992
+[DONE] best_score=4.0817 out_ckpt=r4v1_stage1_best.bin out_ro=r4v1_stage1_readout.bin
+=== R4V1_TRAIN_DONE ===

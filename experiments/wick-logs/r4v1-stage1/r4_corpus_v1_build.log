@@ -1,0 +1,24 @@
+[R4-CORPUS-V1] Building targetTotal=50000000 tok, valPerPillar=131072 tok
+[DENYLIST] 30 held-out tasks loaded
+[A] Loading Magicoder + OpenCodeInstruct...
+[B] Loading MetaMathQA-395K...
+[C] Loading Hermes FC + Glaive v2 (strict JSON tool_call validation)...
+[D] Loading OpenHermes-2.5...
+[E] Loading STEM/CS filtered Cosmopedia...
+[F] Generating deterministic long-context state & recall docs...
+[PILLAR CODE] docs=25280 trainTok=15000203/15000000 valTok=131477 dedup=0 invalid=77 contam=10
+[PILLAR REASON] docs=35791 trainTok=10000189/10000000 valTok=131308 dedup=118 invalid=47 contam=0
+[PILLAR AGENT] docs=14974 trainTok=10000981/10000000 valTok=131371 dedup=220 invalid=25004 contam=5
+[PILLAR CHAT] docs=21135 trainTok=7500043/7500000 valTok=131470 dedup=0 invalid=634 contam=0
+[PILLAR STEM] docs=6540 trainTok=5000407/5000000 valTok=131098 dedup=1629 invalid=561 contam=0
+[PILLAR RECALL] docs=2774 trainTok=2500484/2500000 valTok=131733 dedup=0 invalid=49 contam=0
+[AUDIT] Scanning decoded 50M train stream for held-out leaks...
+[AUDIT] post_write_leaks=0
+[DONE] wrote /mnt/nvme2tb/claude/uor-native/data/r4_corpus_v1/r4_corpus_v1_50m.tokens.u16 (50000000 tokens, sha256=e403b1a787c5f975dba0385906650bdfbcf8022cf4812aeb7f3d6bb93ca999e7)
+[MANIFEST] /mnt/nvme2tb/claude/uor-native/data/r4_corpus_v1/manifest.json
+  code    emitted=15000203 (30%) unique=15000203 wraps=0
+  reason  emitted=9999766 (20%) unique=10000189 wraps=0
+  agent   emitted=9999737 (20%) unique=10000981 wraps=0
+  chat    emitted=7500043 (15%) unique=7500043 wraps=0
+  stem    emitted=4999741 (10%) unique=5000407 wraps=0
+  recall  emitted=2500484 (5%) unique=2500484 wraps=0
