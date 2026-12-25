@@ -739,7 +739,7 @@ export function ModelsView({
           ref={uorLutInputRef}
           type="file"
           data-testid="uor-lut-file-input"
-          accept=".uor-lut,.uort"
+          accept=".uor-lut,.uort,.uorlh2"
           className="hidden"
           onChange={handleUorLutFileChange}
         />

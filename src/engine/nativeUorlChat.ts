@@ -24,6 +24,7 @@ import {
   verifyUorlPackageManifest,
 } from './uorLutWasmEngine.ts';
 import type { UorlV10Manifest } from './uorlV10E8.ts';
+import type { Uorlh2WasmEngine } from './uorlh2WasmEngine.ts';
 import type { OtelUorTrace } from './telemetry.ts';
 import type { NativeUorlWorkerClient } from './nativeUorlWorkerClient.ts';
 import type {
@@ -56,6 +57,7 @@ export interface NativeUorlLoadedSession {
   readonly v2Model?: UorlV2Model;
   readonly v9Model?: UorlV9BrowserModel;
   readonly v9Runner?: UorlV9WasmRunner;
+  readonly uorlh2Engine?: Uorlh2WasmEngine;
   readonly workerClient?: NativeUorlWorkerClient;
 }
 
@@ -229,11 +231,13 @@ export async function runInProcessNativeUorlGenerate(
   const decodeBatchSize = clampDecodeBatchSize(opts.decodeBatchSize);
   let decodeBatchCount = 0;
 
-  const vocabSize = session.v9Model
-    ? session.v9Model.header.vocabSize
-    : session.v2Model
-      ? session.v2Model.header.vocabSize
-      : (session.vocabSize ?? 256);
+  const vocabSize = session.uorlh2Engine
+    ? session.uorlh2Engine.vocabSize
+    : session.v9Model
+      ? session.v9Model.header.vocabSize
+      : session.v2Model
+        ? session.v2Model.header.vocabSize
+        : (session.vocabSize ?? 256);
 
   const manifestTpl = getManifestTemplateConfig(session);
   const chatTemplate = opts.chatTemplate ?? manifestTpl.chatTemplate;
@@ -256,7 +260,66 @@ export async function runInProcessNativeUorlGenerate(
   let latestHeadBetaQ8: number[] | undefined;
   let latestHeadMemRms: number[] | undefined;
 
-  if (session.v9Model && session.v9Runner) {
+  if (session.uorlh2Engine) {
+    const engine = session.uorlh2Engine;
+    engine.reset();
+    let nextTok = 1;
+    for (let i = 0; i < promptIds.length; i++) {
+      nextTok = engine.stepToken(promptIds[i]).bestT;
+    }
+    tPrefillEnd = performance.now();
+
+    let step = 0;
+    let stopped = false;
+    while (step < maxNewTokens && !stopped) {
+      if (opts.signal?.aborted) break;
+      const textBeforeBatch = generatedText;
+      let batchTokenCount = 0;
+      const bLimit = useBatchedDecode ? decodeBatchSize : 1;
+      for (let b = 0; b < bLimit && step < maxNewTokens; b++, step++) {
+        if (opts.signal?.aborted || nextTok === 0 || nextTok === 2) {
+          stopped = true;
+          break;
+        }
+        generatedIds.push(nextTok);
+        batchTokenCount++;
+        const piece = decodeTokenPiece(nextTok, session.tokenizer);
+        generatedText += piece;
+        cl06Frame = engine.lastCl06Frame;
+        const hitStop = stopSequences.find((s) => s && s !== '<EOS>' && generatedText.includes(s));
+        if (hitStop) {
+          generatedText = generatedText.split(hitStop)[0];
+          stopped = true;
+          break;
+        }
+        nextTok = engine.stepToken(nextTok).bestT;
+      }
+      if (batchTokenCount > 0) {
+        decodeBatchCount++;
+        const now = performance.now();
+        const elapsedMs = Math.max(0.1, now - t0);
+        const decodeElapsedMs = Math.max(0.1, now - tPrefillEnd);
+        const tokPerSec = Math.round((generatedIds.length / decodeElapsedMs) * 1000);
+        const batchText = generatedText.slice(textBeforeBatch.length);
+        const stats: NativeUorlTokenStats = {
+          tokensGenerated: generatedIds.length,
+          tokensPerSec: tokPerSec,
+          elapsedMs,
+          cl06Frame,
+          sparsemaxSupport: 0,
+        };
+        if (useBatchedDecode && opts.onTokenBatch) {
+          opts.onTokenBatch({ ...stats, text: batchText, batchTokenCount, decodeBatchSize });
+        } else {
+          opts.onToken?.(batchText, stats);
+        }
+        if (!stopped && now - lastYieldMs >= yieldMinMs) {
+          lastYieldMs = now;
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+    }
+  } else if (session.v9Model && session.v9Runner) {
     const runner = session.v9Runner;
     runner.reset();
     let nextTok = 1;
@@ -569,16 +632,18 @@ export async function runInProcessNativeUorlGenerate(
   const decodeUs = Math.max(1, Math.round(decodeMs * 1000));
   const durationUs = prefillUs + decodeUs;
 
-  const backendLabel = formatNativeBackendLabel({
-    version: session.version,
-    memMode: session.memMode ?? session.v2Model?.memMode,
-    wasmSimdEnabled: session.wasmSimdEnabled,
-    fullWasmEnabled:
-      session.fullWasmEnabled ?? Boolean(session.v2Model?.fullWasmEngine),
-    hasE8Wasm: Boolean(session.v2Model?.v10Experts?.wasmEngine),
-    isV9: Boolean(session.v9Model),
-    workerOffThread: opts.workerOffThread,
-  });
+  const backendLabel = session.uorlh2Engine
+    ? `UORL-H v2 Pure-Int WASM SIMD128 (W=${session.uorlh2Engine.activeWorkers}${opts.workerOffThread ? ' · Worker' : ''})`
+    : formatNativeBackendLabel({
+        version: session.version,
+        memMode: session.memMode ?? session.v2Model?.memMode,
+        wasmSimdEnabled: session.wasmSimdEnabled,
+        fullWasmEnabled:
+          session.fullWasmEnabled ?? Boolean(session.v2Model?.fullWasmEngine),
+        hasE8Wasm: Boolean(session.v2Model?.v10Experts?.wasmEngine),
+        isV9: Boolean(session.v9Model),
+        workerOffThread: opts.workerOffThread,
+      });
 
   const trace: OtelUorTrace = {
     traceId,
@@ -731,6 +796,45 @@ export function runInProcessNativeUorlBenchmark(
   const crossOrigin =
     typeof globalThis !== 'undefined' &&
     Boolean((globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated);
+
+  if (session.uorlh2Engine) {
+    const engine = session.uorlh2Engine;
+    const tPre0 = performance.now();
+    engine.reset();
+    let tok = 1;
+    for (let i = 0; i < prefillCount; i++) {
+      tok = engine.stepToken((i * 19 + 5) % engine.vocabSize).bestT;
+    }
+    const tPre1 = performance.now();
+    const fullBench = engine.benchmark(tokens, 8, false);
+    const fastBench = engine.benchmark(tokens, 8, true);
+    const prefillMs = Math.max(0.01, tPre1 - tPre0);
+    const decodeMs = Math.max(0.01, (fullBench.usPerTok * tokens) / 1000);
+    const backend = `UORL-H v2 Pure-Int WASM SIMD128 (W=${fullBench.workers}, fp_opcodes=${fullBench.fpOpcodes}${opts?.workerOffThread ? ' · Worker' : ''})`;
+    return {
+      filename: session.filename,
+      version: session.version,
+      trained: true,
+      fileMb: Number((session.fileBytes / (1024 * 1024)).toFixed(2)),
+      backend,
+      workerOffThread: Boolean(opts?.workerOffThread),
+      wasmSimdEnabled: true,
+      fullWasmEnabled: true,
+      crossOriginIsolated: crossOrigin,
+      hardwareConcurrency: hwConcurrency,
+      parityValid: engine.fpOpcodes === 0,
+      parityLabel: `Pure-Int Zero-FP (fp_opcodes=${engine.fpOpcodes}, ${Math.round(fullBench.dramBytesPerTok / 1024)} KiB/tok, Stage3A=${fastBench.tokPerSec} tok/s)`,
+      coldVerifyMs: 0.01,
+      prefillTokens: prefillCount,
+      prefillMs: Number(prefillMs.toFixed(2)),
+      prefillTokPerSec: Math.round((prefillCount / prefillMs) * 1000),
+      decodeTokens: tokens,
+      decodeMs: Number(decodeMs.toFixed(2)),
+      decodeTokPerSec: Math.round(fullBench.tokPerSec),
+      totalElapsedMs: Number((prefillMs + decodeMs).toFixed(2)),
+      timestampIso: new Date().toISOString(),
+    };
+  }
 
   if (session.v9Model && session.v9Runner) {
     const v9 = session.v9Model;

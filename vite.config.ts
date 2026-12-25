@@ -59,6 +59,7 @@ export default defineConfig(() => {
             if (id.includes('/node_modules/@xterm/')) return 'vendor-xterm';
             if (
               id.includes('/src/engine/uorlWasmSimd128Full') ||
+              id.includes('/src/engine/uorlh2WasmEngine') ||
               id.includes('/src/engine/uorlV10E8') ||
               id.includes('/src/engine/uorHopf2IWasm') ||
               id.includes('/src/engine/uorHopf2IWebGpu') ||
@@ -106,11 +107,21 @@ export default defineConfig(() => {
       },
     },
     server: {
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'credentialless',
+      },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+    },
+    preview: {
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'credentialless',
+      },
     },
   };
 });

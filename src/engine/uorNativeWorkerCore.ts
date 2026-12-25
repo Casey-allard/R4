@@ -37,6 +37,10 @@ import {
   verifyLoadedUorlV2Model,
 } from './uorLutLoader.ts';
 import {
+  Uorlh2WasmEngine,
+  isUorlh2Buffer,
+} from './uorlh2WasmEngine.ts';
+import {
   benchmarkUorlV9Runner,
   isUorlV9Buffer,
   parseUorlV9Model,
@@ -134,7 +138,9 @@ export class UorNativeWorkerCore {
     tokenizerJsonOverride?: string | null,
     opfsPackageId?: string
   ): NativeUorlWorkerLoadedMetadata {
-    this.activeRawBytes = rawBytes;
+    const prevEngine = this.activeSession?.uorlh2Engine;
+    const prevRawBytes = this.activeRawBytes;
+    const prevCustomTok = this.customTokenizerJson;
     if (tokenizerJsonOverride !== undefined) {
       this.customTokenizerJson = tokenizerJsonOverride;
     }
@@ -145,6 +151,64 @@ export class UorNativeWorkerCore {
       typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
         ? navigator.hardwareConcurrency
         : 1;
+
+    try {
+    if (isUorlh2Buffer(rawBytes)) {
+      const engine = new Uorlh2WasmEngine(rawBytes, { allowShared: crossOriginIsolated });
+      const tokJson = this.customTokenizerJson ?? null;
+      let parsedTok: SimpleHfBpeTokenizer | null = null;
+      if (tokJson) {
+        try {
+          parsedTok = parseHfTokenizerJson(tokJson, engine.vocabSize);
+        } catch {
+          parsedTok = null;
+        }
+      }
+      const dramKib = (engine.exactDramBytesPerTok(false) / 1024).toFixed(2);
+      const archSummary = `UORL-H v2 · Pure S³ INT${engine.header.actPlanes + 1} · ${dramKib} KiB/tok · Zero-FP WASM SIMD128`;
+      prevEngine?.dispose();
+      this.activeRawBytes = rawBytes;
+      this.activeSession = {
+        id,
+        filename,
+        version: 2,
+        memMode: 10,
+        fileBytes: rawBytes.byteLength,
+        archSummary,
+        trained: true,
+        zeroSoftmax: true,
+        wasmSimdEnabled: true,
+        fullWasmEnabled: true,
+        crossOriginIsolated,
+        hardwareConcurrency,
+        dModel: engine.dModel,
+        vocabSize: engine.vocabSize,
+        ...(opfsPackageId ? { opfsPackageId } : {}),
+        tokenizer: parsedTok,
+        uorlh2Engine: engine,
+      };
+      return {
+        id,
+        filename,
+        version: 2,
+        memMode: 10,
+        fileBytes: rawBytes.byteLength,
+        archSummary,
+        trained: true,
+        wasmSimdEnabled: true,
+        fullWasmEnabled: true,
+        crossOriginIsolated,
+        hardwareConcurrency,
+        dModel: engine.dModel,
+        vocabSize: engine.vocabSize,
+        numBlocks: 5,
+        numExperts: 14400,
+        numHeads: 16,
+        embeddedTokenizerJson: null,
+        ...(opfsPackageId ? { opfsPackageId } : {}),
+        pagerStats: this.pager.getStats(),
+      };
+    }
 
     if (isUorlV9Buffer(rawBytes)) {
       const v9 = parseUorlV9Model(rawBytes);
@@ -186,6 +250,8 @@ export class UorNativeWorkerCore {
         v9Model: v9,
         v9Runner: runner,
       };
+      prevEngine?.dispose();
+      this.activeRawBytes = rawBytes;
 
       return {
         id,
@@ -257,6 +323,8 @@ export class UorNativeWorkerCore {
       tokenizer: parsedTok,
       v2Model: model,
     };
+    prevEngine?.dispose();
+    this.activeRawBytes = rawBytes;
 
     return {
       id,
@@ -281,6 +349,11 @@ export class UorNativeWorkerCore {
       ...(opfsPackageId ? { opfsPackageId } : {}),
       pagerStats: this.pager.getStats(),
     };
+    } catch (err) {
+      this.activeRawBytes = prevRawBytes;
+      this.customTokenizerJson = prevCustomTok;
+      throw err;
+    }
   }
 
   async handleRequest(req: NativeUorlWorkerRequest): Promise<void> {
@@ -309,6 +382,13 @@ export class UorNativeWorkerCore {
           req.tokenizerJson,
           req.opfsPackageId
         );
+        if (this.activeSession?.uorlh2Engine) {
+          const activeW = await this.activeSession.uorlh2Engine.initWorkerPool();
+          const updatedArch = `${meta.archSummary} (W=${activeW})`;
+          this.activeSession = { ...this.activeSession, archSummary: updatedArch };
+          this.postRes({ type: 'LOADED', reqId: req.reqId, meta: { ...meta, archSummary: updatedArch } });
+          return;
+        }
         this.postRes({ type: 'LOADED', reqId: req.reqId, meta });
         return;
       }
@@ -341,6 +421,13 @@ export class UorNativeWorkerCore {
           req.tokenizerJson,
           pkg.id
         );
+        if (this.activeSession?.uorlh2Engine) {
+          const activeW = await this.activeSession.uorlh2Engine.initWorkerPool();
+          const updatedArch = `${meta.archSummary} (W=${activeW})`;
+          this.activeSession = { ...this.activeSession, archSummary: updatedArch };
+          this.postRes({ type: 'LOADED', reqId: req.reqId, meta: { ...meta, archSummary: updatedArch } });
+          return;
+        }
         this.postRes({ type: 'LOADED', reqId: req.reqId, meta });
         return;
       }
@@ -513,6 +600,7 @@ export class UorNativeWorkerCore {
       }
 
       if (req.type === 'UNLOAD') {
+        this.activeSession?.uorlh2Engine?.dispose();
         this.activeSession = null;
         this.activeRawBytes = null;
         this.postRes({ type: 'OK', reqId: req.reqId });

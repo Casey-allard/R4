@@ -6,6 +6,11 @@ import {
   verifyLoadedUorlV2Model,
 } from './uorLutLoader.ts';
 import {
+  type Uorlh2WasmEngine,
+  Uorlh2WasmEngine as Uorlh2EngineCtor,
+  isUorlh2Buffer,
+} from './uorlh2WasmEngine.ts';
+import {
   type UorlPackageIntegrityReport,
   type UorlV9BenchmarkResult,
   benchmarkUorlV9Runner,
@@ -109,6 +114,28 @@ export function parseNativeUorlBinaryToSession(
   fallbackTokenizer: SimpleHfBpeTokenizer | null = null
 ): NativeUorlLoadedSession {
   const rawBytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (isUorlh2Buffer(rawBytes)) {
+    const engine: Uorlh2WasmEngine = new Uorlh2EngineCtor(rawBytes);
+    const dramKib = (engine.exactDramBytesPerTok(false) / 1024).toFixed(2);
+    return {
+      id: `uorlh2:${sourceLabel}:${Date.now().toString(36)}`,
+      filename: sourceLabel,
+      version: 2,
+      memMode: 10,
+      fileBytes: rawBytes.byteLength,
+      archSummary: `UORL-H v2 · Pure S³ INT${engine.header.actPlanes + 1} · ${dramKib} KiB/tok · Zero-FP WASM SIMD128`,
+      trained: true,
+      zeroSoftmax: true,
+      wasmSimdEnabled: true,
+      fullWasmEnabled: true,
+      crossOriginIsolated: engine.sharedMemoryEnabled,
+      dModel: engine.dModel,
+      vocabSize: engine.vocabSize,
+      rawBytes,
+      tokenizer: fallbackTokenizer,
+      uorlh2Engine: engine,
+    };
+  }
   if (isUorlV9Buffer(rawBytes)) {
     const v9 = parseUorlV9Model(rawBytes);
     const integrity = verifyUorlPackageManifest(rawBytes, v9);
