@@ -11074,7 +11074,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             });
           }
           const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
-            (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
+            (m) => m.id === 'caseyallard-qwen25-coder-15b-uor-r4'
           );
           if (!convertedStatus.loaded && convertedStatus.savedOffline) {
             actions.push({
@@ -11088,8 +11088,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           } else if (!convertedStatus.loaded && qwenPreset) {
             actions.push({
               id: 'load-qwen',
-              label: `Load Qwen2.5-1.5B (${qwenPreset.sizeLabel})`,
-              detail: 'Stream pre-converted 4D UOR-R4 model directly into WebGPU',
+              label: `Load Qwen2.5-Coder-1.5B (${qwenPreset.sizeLabel})`,
+              detail: 'Stream pre-converted 3-Plane Z/256Z model directly into WebGPU',
               run: () => void handleImportConvertedUrl(qwenPreset.url),
             });
           }

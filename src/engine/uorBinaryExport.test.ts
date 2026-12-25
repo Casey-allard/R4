@@ -172,38 +172,33 @@ test('buildVerifiedExportBlobFromCheckpoint emits valid multi-chunk UOR4 Blob wi
   assert.deepEqual(bytes, expected);
 });
 
-test('normalizeAndValidateHfBinaryUrl and normalizeAndValidateHfDraftUrl accept hosted Gemma-4 & Qwen presets while blocking unsafe hosts', () => {
-  const gemma = PREBUILT_UOR_R4_MODELS.find((m) => m.id === 'caseyallard-gemma4-e4b-uor-r4-kl');
-  const qwen = PREBUILT_UOR_R4_MODELS.find((m) => m.id === 'caseyallard-qwen25-15b-uor-r4');
-  assert.ok(gemma, 'Expected Gemma-4 E4B KL hosted preset');
-  assert.ok(qwen, 'Expected Qwen2.5-1.5B hosted preset');
-  assert.equal(normalizeAndValidateHfBinaryUrl(gemma.url), gemma.url);
-  assert.equal(normalizeAndValidateHfBinaryUrl(qwen.url), qwen.url);
-  assert.equal(gemma.modelId, 'google/gemma-4-E4B-it-uor-r4-kl-step800');
-  assert.equal(gemma.sizeBytes, 2_818_639_632);
-  assert.ok(gemma.draftUrl);
-  assert.equal(normalizeAndValidateHfDraftUrl(gemma.draftUrl), gemma.draftUrl);
+test('normalizeAndValidateHfBinaryUrl and normalizeAndValidateHfDraftUrl accept hosted Qwen2.5-Coder preset while blocking unsafe hosts', () => {
+  const coder = PREBUILT_UOR_R4_MODELS.find((m) => m.id === 'caseyallard-qwen25-coder-15b-uor-r4');
+  assert.ok(coder, 'Expected Qwen2.5-Coder-1.5B hosted preset');
+  assert.equal(normalizeAndValidateHfBinaryUrl(coder.url), coder.url);
+  assert.equal(coder.modelId, 'Qwen/Qwen2.5-Coder-1.5B-Instruct');
+  assert.equal(coder.sizeBytes, 970_125_364);
 
   // Auto-converts /blob/ page URLs to /resolve/ download URLs
   assert.equal(
     normalizeAndValidateHfBinaryUrl(
-      'https://huggingface.co/caseyallard/Qwen2.5-1.5B-Instruct-uor-r4/blob/main/Qwen_Qwen2.5-1.5B-Instruct.uor-r4.bin'
+      'https://huggingface.co/caseyallard/Qwen2.5-Coder-1.5B-Instruct-uor-r4/blob/main/Qwen_Qwen2.5-Coder-1.5B-Instruct.uor-r4.bin'
     ),
-    qwen.url
+    coder.url
   );
   assert.equal(
     normalizeAndValidateHfDraftUrl(
       'https://huggingface.co/caseyallard/gemma-4-E4B-it-uor-r4-kl/blob/main/gemma4-e4b-kl-d11-draft.json'
     ),
-    gemma.draftUrl
+    'https://huggingface.co/caseyallard/gemma-4-E4B-it-uor-r4-kl/resolve/main/gemma4-e4b-kl-d11-draft.json'
   );
 
   // Accepts hf.co shorthand and owner/repo/file shorthand
   assert.equal(
     normalizeAndValidateHfBinaryUrl(
-      'caseyallard/Qwen2.5-1.5B-Instruct-uor-r4/Qwen_Qwen2.5-1.5B-Instruct.uor-r4.bin'
+      'caseyallard/Qwen2.5-Coder-1.5B-Instruct-uor-r4/Qwen_Qwen2.5-Coder-1.5B-Instruct.uor-r4.bin'
     ),
-    qwen.url
+    coder.url
   );
 
   // Rejects non-HuggingFace hosts, HTTP, credentials, traversal, and non-binary/non-json extensions

@@ -2283,10 +2283,43 @@ export async function checkBrowserStorageQuota(
   };
 }
 
+export interface PrebuiltUorlh2Model {
+  readonly id: string;
+  readonly label: string;
+  readonly repoId: string;
+  readonly repoUrl: string;
+  readonly filename: string;
+  readonly url: string;
+  readonly tokenizerUrl: string;
+  readonly sizeBytes: number;
+  readonly sizeLabel: string;
+  readonly dramLabel: string;
+  readonly speedLabel: string;
+  readonly qualityNote: string;
+}
+
+export const PREBUILT_UORLH2_MODELS: readonly PrebuiltUorlh2Model[] = [
+  {
+    id: 'caseyallard-uor-r4-t7-s3-uorlh2',
+    label: 'UOR-R4 T7 Pure-S³',
+    repoId: 'caseyallard/uor-r4-t7-s3-uorlh2',
+    repoUrl: 'https://huggingface.co/caseyallard/uor-r4-t7-s3-uorlh2',
+    filename: 't7_tiled_int5.uorlh2',
+    url: 'https://huggingface.co/caseyallard/uor-r4-t7-s3-uorlh2/resolve/main/t7_tiled_int5.uorlh2',
+    tokenizerUrl:
+      'https://huggingface.co/caseyallard/uor-r4-t7-s3-uorlh2/resolve/main/tokenizer32k.json',
+    sizeBytes: 78_405_520,
+    sizeLabel: '74.8 MiB',
+    dramLabel: '113.65 KiB/tok',
+    speedLabel: '3,165 tok/s M1 · 5,466 tok/s 16c',
+    qualityNote: 'Early preview (200M tok · 0/30 coding) — architecture & CPU speed proof',
+  },
+];
+
 /**
- * Stream a single-file `.uor-lut` package directly from HuggingFace (or any CORS URL)
+ * Stream a single-file `.uor-lut` or `.uorlh2` package directly from HuggingFace (or any CORS URL)
  * with pre-flight storage quota verification, stall-timeout error reporting, magic-byte
- * validation on the first chunk, and IndexedDB caching.
+ * validation on the first 4 bytes, and IndexedDB caching.
  */
 export async function fetchUorlPackageFromUrl(
   urlOrHf: string,
@@ -2348,6 +2381,8 @@ export async function fetchUorlPackageFromUrl(
   const chunks: Uint8Array[] = [];
   let loadedBytes = 0;
   let checkedMagic = false;
+  const magicBuf = new Uint8Array(4);
+  let magicLen = 0;
   const t0 = performance.now();
 
   while (true) {
@@ -2371,12 +2406,29 @@ export async function fetchUorlPackageFromUrl(
     const { done, value } = nextChunk;
     if (done) break;
     if (value && value.byteLength > 0) {
-      if (!checkedMagic && value.byteLength >= 4) {
-        if (value[0] !== 0x55 || value[1] !== 0x4f || value[2] !== 0x52 || value[3] !== 0x4c) {
-          reader.cancel().catch(() => {});
-          throw new Error('Downloaded file does not begin with valid "UORL" `.uor-lut` magic bytes');
+      if (!checkedMagic) {
+        const take = Math.min(4 - magicLen, value.byteLength);
+        magicBuf.set(value.subarray(0, take), magicLen);
+        magicLen += take;
+        if (magicLen === 4) {
+          const isUorl =
+            magicBuf[0] === 0x55 &&
+            magicBuf[1] === 0x4f &&
+            magicBuf[2] === 0x52 &&
+            magicBuf[3] === 0x4c;
+          const isUlh2 =
+            magicBuf[0] === 0x55 &&
+            magicBuf[1] === 0x4c &&
+            magicBuf[2] === 0x48 &&
+            magicBuf[3] === 0x32;
+          if (!isUorl && !isUlh2) {
+            reader.cancel().catch(() => {});
+            throw new Error(
+              'Downloaded file does not begin with valid "UORL" (.uor-lut) or "ULH2" (.uorlh2) magic bytes'
+            );
+          }
+          checkedMagic = true;
         }
-        checkedMagic = true;
       }
       chunks.push(value);
       loadedBytes += value.byteLength;

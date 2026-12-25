@@ -91,7 +91,6 @@ import {
 } from '../engine/projectRulesAndWorkflows';
 import { cleanReasoningPreviewLine, extractMermaidCodeFromMarkdown, parseMarkdownBlocks } from '../engine/markdownBlocks';
 import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
-import { PREBUILT_UORQ40_MODELS } from '../engine/uorQ40Client';
 import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
 import { HtmlSandboxPreviewCard, MermaidDiagramCard } from './ArtifactVisualRenderer';
 import { VisualLightboxModal } from './VisualLightboxModal';
@@ -1785,7 +1784,7 @@ export function CursorChatPanel({
                 </h1>
                 {(() => {
                   const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
-                    (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
+                    (m) => m.id === 'caseyallard-qwen25-coder-15b-uor-r4'
                   );
                   const showRestoring =
                     harnessTarget.kind === 'hopf-local' &&
@@ -1843,7 +1842,7 @@ export function CursorChatPanel({
                             disabled={isConvertingModel}
                             className="font-medium text-[var(--studio-accent-text)] transition-colors hover:text-[var(--studio-text-primary)] disabled:opacity-50 cursor-pointer"
                           >
-                            Load Qwen2.5-1.5B ({qwenPreset.sizeLabel}) →
+                            Load Qwen2.5-Coder-1.5B ({qwenPreset.sizeLabel}) →
                           </button>
                         </>
                       )}
@@ -2962,36 +2961,10 @@ export function CursorChatPanel({
                     );
                   })}
 
-                  {!uorq40Model && onQuickLoadUorQ40 && (() => {
-                    const p40 = PREBUILT_UORQ40_MODELS[0];
-                    if (!p40) return null;
-                    return (
-                      <button
-                        type="button"
-                        data-testid="chat-quick-load-uorq40"
-                        onClick={() => {
-                          setShowModelPopover(false);
-                          onQuickLoadUorQ40(p40.manifestUrl);
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg bg-[var(--studio-accent-soft)] px-2.5 py-1.5 text-left text-[var(--studio-text-primary)] transition-colors hover:brightness-110 cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-[var(--studio-accent-text)]">
-                            {p40.label}
-                          </div>
-                          <div className="text-[11px] text-[var(--studio-text-muted)]">
-                            21/30 Coding · WASM SIMD128 + OPFS
-                          </div>
-                        </div>
-                        <Download className="h-3.5 w-3.5 shrink-0 text-[var(--studio-accent)]" />
-                      </button>
-                    );
-                  })()}
-
                   {!convertedStatus.loaded &&
                     (() => {
                       const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
-                        (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
+                        (m) => m.id === 'caseyallard-qwen25-coder-15b-uor-r4'
                       );
                       if (convertedStatus.savedOffline && onRestoreOfflineModel) {
                         return (

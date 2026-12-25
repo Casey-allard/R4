@@ -3,19 +3,17 @@ import {
   Check,
   ChevronRight,
   CloudDownload,
-  Copy,
   Cpu,
   Download,
-  HardDrive,
+  ExternalLink,
   Link2,
   Loader2,
   Play,
-  ShieldCheck,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import qatGemma4ScriptRaw from '../../scripts/qat_gemma4_uor_r4.py?raw';
+import type { HarnessTarget } from './CursorChatPanel';
 import { ConvertedModelStatus } from '../engine/convertedModelClient';
 import { isStaticDeployment } from '../engine/runtimeEnv';
 import { D11BenchmarkResult } from '../engine/d11Runtime';
@@ -26,17 +24,11 @@ import {
 } from '../engine/safetensorsConverter';
 import { TernaryPlaneMode } from '../engine/ternaryBitPlaneKernel';
 import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
-import {
-  PREBUILT_UORQ40_MODELS,
-  type UorQ40CacheInfo,
-  type UorQ40DownloadProgress,
-  type UorQ40LoadedInfo,
+import type {
+  UorQ40CacheInfo,
+  UorQ40DownloadProgress,
+  UorQ40LoadedInfo,
 } from '../engine/uorQ40Client';
-import {
-  runUorQ40MicroWebGpuParity,
-  runUorQ40WebGpuSelfTest,
-  type UorQ40WebGpuSelfTestResult,
-} from '../engine/uorQ40WebGpu';
 import {
   Gate0MultiCoreBenchmarkReport,
   runNativeHopfGate0MultiCoreBenchmark,
@@ -45,13 +37,14 @@ import {
   SimpleHfBpeTokenizer,
   UorlLocalGenResult,
   UorlV2Model,
-  UorlV2VerificationReport,
   encodeTextGreedyHfBpe,
   generateWithUorlV2Model,
   parseHfTokenizerJson,
 } from '../engine/uorLutLoader';
 import {
   HfDownloadProgress,
+  PREBUILT_UORLH2_MODELS,
+  PrebuiltUorlh2Model,
   UorlPackageIntegrityReport,
   UorlV9BenchmarkResult,
   createDeterministicUorlV9Package,
@@ -66,27 +59,19 @@ import {
 import {
   type Stage15VerificationReport,
   loadNativeUorlBytesWithWorker,
-  loadNativeUorlFromOpfsWithWorker,
   loadTileBankBytesWithWorker,
-  loadTileBankFromOpfsWithWorker,
   runStage15VerificationSuite,
   runStage3CTileBankSelfTestInWorker,
 } from '../engine/loadNativeUorlFile';
 import { isUorAddrTileBankBuffer } from '../engine/uorAddrCodebook';
 import {
-  type OpfsRuntimeTelemetrySnapshot,
   type OpfsStorageStats,
   type OpfsStoredPackage,
   deleteOpfsPackage,
-  getLatestOpfsRuntimeTelemetry,
   getOpfsStorageStats,
   isOpfsSupported,
   listOpfsPackages,
-  publishOpfsRuntimeTelemetry,
-  savePackageToOpfs,
-  subscribeOpfsRuntimeTelemetry,
 } from '../engine/uorOpfsStore';
-
 import {
   DEFAULT_GENERATION_SETTINGS,
   GenerationSettings,
@@ -131,6 +116,9 @@ interface ModelsViewProps {
   onRunBenchmark: (tokenCount: number) => void;
   activeNativeUorl?: NativeUorlLoadedSession | null;
   onNativeUorlLoaded?: (session: NativeUorlLoadedSession, openInChat?: boolean) => void;
+  harnessTarget?: HarnessTarget;
+  onSelectHarnessTarget?: (target: HarnessTarget) => void;
+  // Retained optional props for call-site compatibility
   uorq40Loaded?: UorQ40LoadedInfo | null;
   uorq40Cache?: UorQ40CacheInfo | null;
   uorq40Progress?: UorQ40DownloadProgress | null;
@@ -142,7 +130,7 @@ interface ModelsViewProps {
   onClearUorQ40Cache?: (modelId: string) => void;
 }
 
-type ModelsSectionTab = 'native' | 'bridge' | 'generation';
+type ModelsSectionTab = 'models' | 'generation';
 
 export function ModelsView({
   status,
@@ -172,80 +160,51 @@ export function ModelsView({
   onRunBenchmark,
   activeNativeUorl,
   onNativeUorlLoaded,
-  uorq40Loaded,
-  uorq40Cache,
-  uorq40Progress,
-  uorq40Loading,
-  uorq40Error,
-  onDownloadLoadUorQ40,
-  onAbortUorQ40,
-  onUnloadUorQ40,
-  onClearUorQ40Cache,
+  harnessTarget,
+  onSelectHarnessTarget,
 }: ModelsViewProps) {
-  const [customUorQ40Url, setCustomUorQ40Url] = useState('');
-  const [webGpuSelfTest, setWebGpuSelfTest] = useState<UorQ40WebGpuSelfTestResult | null>(null);
-  const [webGpuMicroStatus, setWebGpuMicroStatus] = useState<string | null>(null);
-  const [webGpuTesting, setWebGpuTesting] = useState(false);
-  const [sectionTab, setSectionTab] = useState<ModelsSectionTab>('native');
+  const [sectionTab, setSectionTab] = useState<ModelsSectionTab>('models');
   const [numPlanes, setNumPlanes] = useState<TernaryPlaneMode>(3);
   const [isDragging, setIsDragging] = useState(false);
   const [customHfUrl, setCustomHfUrl] = useState('');
+  const [hfUorlUrl, setHfUorlUrl] = useState('');
   const [customTokenInput, setCustomTokenInput] = useState<string>(
     typeof maxOutputTokens === 'number' ? String(maxOutputTokens) : ''
   );
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const draftFileInputRef = useRef<HTMLInputElement | null>(null);
   const uorLutInputRef = useRef<HTMLInputElement | null>(null);
   const uorTokInputRef = useRef<HTMLInputElement | null>(null);
-  const [gate0Reports, setGate0Reports] = useState<Gate0MultiCoreBenchmarkReport[]>([]);
-  const [runningGate0, setRunningGate0] = useState(false);
+
   const [uorlModel, setUorlModel] = useState<UorlV2Model | null>(null);
-  const [uorlReport, setUorlReport] = useState<UorlV2VerificationReport | null>(null);
-  const [uorlError, setUorlError] = useState<string | null>(null);
   const [uorlTokenizer, setUorlTokenizer] = useState<SimpleHfBpeTokenizer | null>(null);
   const [uorlTokenizerName, setUorlTokenizerName] = useState<string | null>(null);
-  const [uorlPrompt, setUorlPrompt] = useState('The capital of France is');
-  const [uorlRepPenalty, setUorlRepPenalty] = useState<number>(48);
-  const [uorlGenResult, setUorlGenResult] = useState<UorlLocalGenResult | null>(null);
-  const [uorlGeneratingLocal, setUorlGeneratingLocal] = useState(false);
-  const [uorlV9Bench, setUorlV9Bench] = useState<UorlV9BenchmarkResult | null>(null);
-  const [uorlV9SourceLabel, setUorlV9SourceLabel] = useState<string | null>(null);
-  const [hfUorlUrl, setHfUorlUrl] = useState('');
+  const [customTokenizerJsonText, setCustomTokenizerJsonText] = useState<string | null>(null);
+  const [uorlError, setUorlError] = useState<string | null>(null);
+  const [uorlLoading, setUorlLoading] = useState(false);
   const [hfProgress, setHfProgress] = useState<HfDownloadProgress | null>(null);
   const [hfDownloading, setHfDownloading] = useState(false);
-  const [uorlLoading, setUorlLoading] = useState(false);
+  const [downloadingPresetId, setDownloadingPresetId] = useState<string | null>(null);
+  const [uorlV9Bench, setUorlV9Bench] = useState<UorlV9BenchmarkResult | null>(null);
+  const [uorlV9Integrity, setUorlV9Integrity] = useState<UorlPackageIntegrityReport | null>(null);
+  const [uorlPrompt, setUorlPrompt] = useState('The capital of France is');
+  const [uorlGenResult, setUorlGenResult] = useState<UorlLocalGenResult | null>(null);
+  const [uorlGeneratingLocal, setUorlGeneratingLocal] = useState(false);
 
   const [latestNativeSession, setLatestNativeSession] = useState<NativeUorlLoadedSession | null>(
     activeNativeUorl ?? null
   );
-  const latestRawBytesRef = useRef<Uint8Array | null>(null);
-  const [customTokenizerJsonText, setCustomTokenizerJsonText] = useState<string | null>(null);
   const [benchmarkReceipt, setBenchmarkReceipt] = useState<NativeUorlBenchmarkReceipt | null>(null);
   const [benchmarkRunning, setBenchmarkRunning] = useState(false);
-  const [copiedReceipt, setCopiedReceipt] = useState(false);
   const [stage15Running, setStage15Running] = useState(false);
   const [stage15Report, setStage15Report] = useState<Stage15VerificationReport | null>(null);
-  const [copiedStage15, setCopiedStage15] = useState(false);
+  const [gate0Reports, setGate0Reports] = useState<Gate0MultiCoreBenchmarkReport[]>([]);
+  const [runningGate0, setRunningGate0] = useState(false);
   const [opfsPackages, setOpfsPackages] = useState<OpfsStoredPackage[]>([]);
   const [opfsStats, setOpfsStats] = useState<OpfsStorageStats | null>(null);
   const [opfsBusy, setOpfsBusy] = useState(false);
   const [opfsStatusMsg, setOpfsStatusMsg] = useState<string | null>(null);
-  const [opfsTelemetry, setOpfsTelemetry] = useState<OpfsRuntimeTelemetrySnapshot>(() =>
-    getLatestOpfsRuntimeTelemetry()
-  );
-  const [workerDecodeBatchSize, setWorkerDecodeBatchSize] = useState<4 | 6 | 8>(() => {
-    try {
-      const saved =
-        typeof localStorage !== 'undefined'
-          ? Number(localStorage.getItem('uor_r4_worker_decode_batch_size'))
-          : 6;
-      if (saved === 4 || saved === 6 || saved === 8) return saved;
-    } catch {
-      // Ignore storage restrictions
-    }
-    return 6;
-  });
-  const [uorlV9Integrity, setUorlV9Integrity] = useState<UorlPackageIntegrityReport | null>(null);
   const [webGpuInfo, setWebGpuInfo] = useState<{
     readonly status: 'checking' | 'ready' | 'unavailable';
     readonly maxBufferMb: number | null;
@@ -258,35 +217,17 @@ export function ModelsView({
       setOpfsPackages(pkgs);
       setOpfsStats(stats);
     } catch {
-      // Non-fatal if OPFS is restricted in private browsing
+      // Non-fatal in private browsing
     }
   };
 
   useEffect(() => {
     void refreshOpfsCatalog();
-    return subscribeOpfsRuntimeTelemetry((snap) => {
-      setOpfsTelemetry(snap);
-    });
   }, []);
-
-  const handleChangeWorkerDecodeBatchSize = (size: 4 | 6 | 8) => {
-    setWorkerDecodeBatchSize(size);
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('uor_r4_worker_decode_batch_size', String(size));
-      }
-    } catch {
-      // Ignore storage restrictions
-    }
-    publishOpfsRuntimeTelemetry({ decodeBatchSize: size });
-  };
 
   useEffect(() => {
     if (activeNativeUorl && activeNativeUorl.id !== latestNativeSession?.id) {
       setLatestNativeSession(activeNativeUorl);
-      if (activeNativeUorl.v2Report) {
-        setUorlReport(activeNativeUorl.v2Report);
-      }
     }
   }, [activeNativeUorl, latestNativeSession?.id]);
 
@@ -329,19 +270,24 @@ export function ModelsView({
 
   const applyLoadedDetailedResult = (
     detailed: Awaited<ReturnType<typeof loadNativeUorlBytesWithWorker>>,
-    sourceLabel: string,
-    rawBytes: Uint8Array | null
+    openInChat: boolean,
+    overrideTokenizer?: { tok: SimpleHfBpeTokenizer; label: string }
   ) => {
-    latestRawBytesRef.current = rawBytes;
     setBenchmarkReceipt(null);
+    setStage15Report(null);
     setOpfsStatusMsg(null);
-    const { session, embeddedTokenizerJson, v2Report, v9Bench, v9Integrity } = detailed;
+    const { session, embeddedTokenizerJson, v9Bench, v9Integrity } = detailed;
 
-    if (embeddedTokenizerJson && !customTokenizerJsonText) {
+    let finalSession = session;
+    if (overrideTokenizer) {
+      setUorlTokenizer(overrideTokenizer.tok);
+      setUorlTokenizerName(overrideTokenizer.label);
+      finalSession = { ...session, tokenizer: overrideTokenizer.tok };
+    } else if (embeddedTokenizerJson && !customTokenizerJsonText) {
       try {
         const parsedTok = parseHfTokenizerJson(embeddedTokenizerJson, session.vocabSize);
         setUorlTokenizer(parsedTok);
-        setUorlTokenizerName(`embedded inside .uor-lut v${session.version} (SHA-256 verified)`);
+        setUorlTokenizerName(`embedded inside .uor-lut v${session.version}`);
       } catch {
         // Ignore malformed optional embedded tokenizer
       }
@@ -350,22 +296,22 @@ export function ModelsView({
     if (session.version === 9 && v9Bench) {
       setUorlV9Bench(v9Bench);
       setUorlV9Integrity(v9Integrity ?? null);
-      setUorlV9SourceLabel(sourceLabel);
       setUorlModel(null);
-      setUorlReport(null);
     } else {
       setUorlV9Bench(null);
       setUorlV9Integrity(null);
-      setUorlV9SourceLabel(null);
-      setUorlModel(session.v2Model ?? null);
-      setUorlReport(v2Report ?? session.v2Report ?? null);
+      setUorlModel(finalSession.v2Model ?? null);
     }
 
-    setLatestNativeSession(session);
-    onNativeUorlLoaded?.(session, false);
+    setLatestNativeSession(finalSession);
+    onNativeUorlLoaded?.(finalSession, openInChat);
   };
 
-  const loadUorlBytes = async (buf: ArrayBuffer | Uint8Array, sourceLabel: string) => {
+  const loadUorlBytes = async (
+    buf: ArrayBuffer | Uint8Array,
+    sourceLabel: string,
+    opts?: { openInChat?: boolean; tokenizerJson?: string | null; tokenizerLabel?: string }
+  ) => {
     setUorlError(null);
     setUorlGenResult(null);
     setUorlLoading(true);
@@ -381,49 +327,55 @@ export function ModelsView({
         );
         return;
       }
+      const tokText = opts?.tokenizerJson ?? customTokenizerJsonText;
       const detailed = await loadNativeUorlBytesWithWorker(rawBytes, sourceLabel, {
         fallbackTokenizer: uorlTokenizer,
-        customTokenizerJson: customTokenizerJsonText,
+        customTokenizerJson: tokText,
         preferWorker: true,
       });
-      applyLoadedDetailedResult(detailed, sourceLabel, rawBytes);
+      let overrideTok: { tok: SimpleHfBpeTokenizer; label: string } | undefined;
+      if (opts?.tokenizerJson) {
+        try {
+          overrideTok = {
+            tok: parseHfTokenizerJson(opts.tokenizerJson, detailed.session.vocabSize),
+            label: opts.tokenizerLabel ?? 'companion tokenizer.json',
+          };
+        } catch {
+          // Non-fatal if companion tokenizer fails to parse
+        }
+      }
+      applyLoadedDetailedResult(detailed, Boolean(opts?.openInChat), overrideTok);
     } finally {
       setUorlLoading(false);
     }
   };
 
-  const handleUorLutFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const buf = await file.arrayBuffer();
-      await loadUorlBytes(buf, file.name);
-    } catch (err) {
-      setUorlModel(null);
-      setUorlReport(null);
-      setUorlV9Bench(null);
-      setUorlError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleBootUorlV9WasmSimd = async () => {
+  const handleDownloadUorlh2Preset = async (preset: PrebuiltUorlh2Model) => {
+    setDownloadingPresetId(preset.id);
+    setHfDownloading(true);
     setUorlError(null);
+    setHfProgress(null);
     try {
-      const { bytes } = createDeterministicUorlV9Package({
-        numBlocks: 2,
-        dModel: 128,
-        numHeads: 4,
-        numExperts: 8,
-        expertInter: 64,
-        sharedInter: 64,
-        vocabSize: 256,
-        roDim: 64,
-        windowSlots: 32,
+      const tokPromise = fetch(preset.tokenizerUrl, { mode: 'cors' })
+        .then(async (r) => (r.ok ? await r.text() : null))
+        .catch(() => null);
+      const [{ bytes }, tokText] = await Promise.all([
+        fetchUorlPackageFromUrl(preset.url, (p) => setHfProgress(p)),
+        tokPromise,
+      ]);
+      if (tokText) {
+        setCustomTokenizerJsonText(tokText);
+      }
+      await loadUorlBytes(bytes, preset.filename, {
+        openInChat: true,
+        tokenizerJson: tokText,
+        tokenizerLabel: `${preset.repoId}/tokenizer32k.json`,
       });
-      await loadUorlBytes(bytes, 'uor-r4-v9-simd128-ref.uor-lut');
     } catch (err) {
       setUorlError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHfDownloading(false);
+      setDownloadingPresetId(null);
     }
   };
 
@@ -436,12 +388,26 @@ export function ModelsView({
       const { bytes, resolvedUrl, fromCache } = await fetchUorlPackageFromUrl(hfUorlUrl, (p) =>
         setHfProgress(p)
       );
-      const label = resolvedUrl.split('/').pop() || 'huggingface.uor-lut';
-      await loadUorlBytes(bytes, `${label}${fromCache ? ' (cached)' : ''}`);
+      const label = resolvedUrl.split('/').pop() || 'huggingface.uorlh2';
+      await loadUorlBytes(bytes, `${label}${fromCache ? ' (cached)' : ''}`, { openInChat: false });
     } catch (err) {
       setUorlError(err instanceof Error ? err.message : String(err));
     } finally {
       setHfDownloading(false);
+    }
+  };
+
+  const handleUorLutFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      await loadUorlBytes(buf, file.name, { openInChat: false });
+    } catch (err) {
+      setUorlModel(null);
+      setUorlV9Bench(null);
+      setUorlError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -473,6 +439,26 @@ export function ModelsView({
     }
   };
 
+  const handleBootUorlV9WasmSimd = async () => {
+    setUorlError(null);
+    try {
+      const { bytes } = createDeterministicUorlV9Package({
+        numBlocks: 2,
+        dModel: 128,
+        numHeads: 4,
+        numExperts: 8,
+        expertInter: 64,
+        sharedInter: 64,
+        vocabSize: 256,
+        roDim: 64,
+        windowSlots: 32,
+      });
+      await loadUorlBytes(bytes, 'uor-r4-v9-simd128-ref.uor-lut');
+    } catch (err) {
+      setUorlError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleRunUorlLocalGenerate = async () => {
     if (latestNativeSession && !uorlV9Bench) {
       setUorlGeneratingLocal(true);
@@ -481,12 +467,7 @@ export function ModelsView({
         const res = await generateNativeUorlReply(
           latestNativeSession,
           uorlPrompt.trim() || 'The capital of France is',
-          {
-            maxNewTokens: 48,
-            repPenaltyQ8: uorlRepPenalty,
-            rawPrompt: true,
-            decodeBatchSize: workerDecodeBatchSize,
-          }
+          { maxNewTokens: 48, repPenaltyQ8: 48, rawPrompt: true }
         );
         setUorlGenResult({
           tokenIds: [],
@@ -503,15 +484,10 @@ export function ModelsView({
     }
     if (!uorlModel) return;
     const vocab = uorlModel.header.vocabSize;
-    let promptIds: number[];
-    if (uorlTokenizer) {
-      promptIds = encodeTextGreedyHfBpe(uorlTokenizer, uorlPrompt.trim() || 'The');
-    } else {
-      const rawBytes = new TextEncoder().encode(uorlPrompt.trim() || 'Hello');
-      promptIds = Array.from(rawBytes, (b) => b % vocab);
-    }
-    const res = generateWithUorlV2Model(uorlModel, promptIds, 48, uorlRepPenalty, uorlTokenizer);
-    setUorlGenResult(res);
+    const promptIds = uorlTokenizer
+      ? encodeTextGreedyHfBpe(uorlTokenizer, uorlPrompt.trim() || 'The')
+      : Array.from(new TextEncoder().encode(uorlPrompt.trim() || 'Hello'), (b) => b % vocab);
+    setUorlGenResult(generateWithUorlV2Model(uorlModel, promptIds, 48, 48, uorlTokenizer));
   };
 
   const handleRunNativeBenchmark = async () => {
@@ -519,8 +495,7 @@ export function ModelsView({
     setBenchmarkRunning(true);
     setUorlError(null);
     try {
-      const receipt = await runNativeUorlBenchmark(latestNativeSession, 64);
-      setBenchmarkReceipt(receipt);
+      setBenchmarkReceipt(await runNativeUorlBenchmark(latestNativeSession, 64));
     } catch (err) {
       setUorlError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -543,90 +518,15 @@ export function ModelsView({
     }
   };
 
-  const handleCacheCurrentToOpfs = async () => {
-    if (!latestNativeSession) return;
-    const raw = latestRawBytesRef.current ?? latestNativeSession.rawBytes;
-    if (!raw || raw.byteLength === 0) {
-      setOpfsStatusMsg('No transferable byte buffer on current session (already loaded from SSD or evicted).');
-      return;
-    }
-    setOpfsBusy(true);
-    setUorlError(null);
-    setOpfsStatusMsg('Chunking & hashing UOR-ADDR segments to OPFS SSD…');
-    try {
-      const saved = await savePackageToOpfs(raw, {
-        filename: latestNativeSession.filename,
-        version: latestNativeSession.version,
-        memMode: latestNativeSession.memMode,
-        archSummary: latestNativeSession.archSummary,
-        trained: latestNativeSession.trained,
-      });
-      // Release duplicate raw bytes ref on main thread now that SSD holds durable chunks
-      latestRawBytesRef.current = null;
-      const updatedSession: NativeUorlLoadedSession = {
-        ...latestNativeSession,
-        opfsPackageId: saved.id,
-        rawBytes: undefined,
-      };
-      setLatestNativeSession(updatedSession);
-      onNativeUorlLoaded?.(updatedSession, false);
-      await refreshOpfsCatalog();
-      const dedupText =
-        saved.dedupSavedBytes > 0
-          ? ` · ${(saved.dedupSavedBytes / (1024 * 1024)).toFixed(2)} MB deduped`
-          : '';
-      setOpfsStatusMsg(
-        `Cached ${saved.uniqueChunkCount} UOR-ADDR chunk(s) to SSD${dedupText}`
-      );
-    } catch (err) {
-      setUorlError(err instanceof Error ? err.message : String(err));
-      setOpfsStatusMsg(null);
-    } finally {
-      setOpfsBusy(false);
-    }
-  };
-
-  const handleLoadFromOpfs = async (pkg: OpfsStoredPackage) => {
-    setOpfsBusy(true);
-    setUorlError(null);
-    setOpfsStatusMsg(`Reading ${pkg.filename} (${pkg.uniqueChunkCount} UOR-ADDR chunks) in Worker…`);
-    try {
-      if (
-        pkg.packageKind === 'uor-tile-bank' ||
-        pkg.packageKind === 'uor-tile-bank-v2' ||
-        pkg.filename.toLowerCase().endsWith('.uort')
-      ) {
-        const res = await loadTileBankFromOpfsWithWorker(pkg.id);
-        await refreshOpfsCatalog();
-        setOpfsStatusMsg(
-          `Loaded ${pkg.filename} via OpfsChunkPager (${res.telemetry.opfsPager.hits} cache hits · ${res.tileBank.compression.dedupRatio.toFixed(1)}× dedup)`
-        );
-      } else {
-        const detailed = await loadNativeUorlFromOpfsWithWorker(pkg.id, {
-          fallbackTokenizer: uorlTokenizer,
-          customTokenizerJson: customTokenizerJsonText,
-        });
-        applyLoadedDetailedResult(detailed, pkg.filename, null);
-        await refreshOpfsCatalog();
-        setOpfsStatusMsg(`Loaded ${pkg.filename} straight from OPFS SSD`);
-      }
-    } catch (err) {
-      setUorlError(err instanceof Error ? err.message : String(err));
-      setOpfsStatusMsg(null);
-    } finally {
-      setOpfsBusy(false);
-    }
-  };
-
   const handleRunStage3CTileBankSelfTest = async () => {
     setOpfsBusy(true);
     setUorlError(null);
-    setOpfsStatusMsg('Verifying Stage 3C 8×8 UorAddrTileBank & OpfsChunkPager in Worker…');
+    setOpfsStatusMsg('Verifying Stage 3C 8×8 UorAddrTileBank & OpfsChunkPager…');
     try {
       const res = await runStage3CTileBankSelfTestInWorker(4096);
       await refreshOpfsCatalog();
       setOpfsStatusMsg(
-        `Verified ${res.tileBank.filename}: ${res.tileBank.compression.uniqueTiles}/${res.tileBank.compression.totalTileSlots} unique tiles (${res.tileBank.compression.dedupRatio.toFixed(1)}× dedup · ${res.tileBank.compression.effectiveBitsPerWeight.toFixed(2)} bpw) · ${res.telemetry.opfsPager.hits} pager hit(s)`
+        `Verified ${res.tileBank.filename}: ${res.tileBank.compression.uniqueTiles}/${res.tileBank.compression.totalTileSlots} unique tiles (${res.tileBank.compression.dedupRatio.toFixed(1)}× dedup · ${res.tileBank.compression.effectiveBitsPerWeight.toFixed(2)} bpw)`
       );
     } catch (err) {
       setUorlError(err instanceof Error ? err.message : String(err));
@@ -642,7 +542,7 @@ export function ModelsView({
       const res = await deleteOpfsPackage(pkgId);
       await refreshOpfsCatalog();
       if (res.deleted) {
-        setOpfsStatusMsg(`Removed package · reclaimed ${res.reclaimedChunks} unique chunk(s)`);
+        setOpfsStatusMsg(`Removed cached package · reclaimed ${res.reclaimedChunks} chunk(s)`);
       }
     } catch (err) {
       setUorlError(err instanceof Error ? err.message : String(err));
@@ -686,7 +586,11 @@ export function ModelsView({
     const files = Array.from(e.dataTransfer.files ?? []);
     for (const file of files) {
       const lowerName = file.name.toLowerCase();
-      if (lowerName.endsWith('.uor-lut') || lowerName.endsWith('.uort')) {
+      if (
+        lowerName.endsWith('.uorlh2') ||
+        lowerName.endsWith('.uor-lut') ||
+        lowerName.endsWith('.uort')
+      ) {
         void file
           .arrayBuffer()
           .then((buf) => loadUorlBytes(buf, file.name))
@@ -701,21 +605,19 @@ export function ModelsView({
     }
   };
 
-  const handleDownloadGemma4Script = () => {
-    const blob = new Blob([qatGemma4ScriptRaw], { type: 'text/x-python;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'qat_gemma4_uor_r4.py';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
+  const t7Preset = PREBUILT_UORLH2_MODELS[0];
+  const coderPreset = PREBUILT_UOR_R4_MODELS[0];
   const activeRepoId = status.config?.modelId ?? null;
-  const activeKernelLabel =
-    status.backend === 'webgpu-popcnt' ? 'WebGPU countOneBits' : 'WASM SIMD128 1024-bit';
+  const hopfActive = !harnessTarget || harnessTarget.kind === 'hopf-local';
+  const t7Loaded = Boolean(
+    latestNativeSession &&
+      (latestNativeSession.filename.includes('t7_tiled_int5') ||
+        latestNativeSession.filename.toLowerCase().endsWith('.uorlh2') ||
+        latestNativeSession.uorlh2Engine)
+  );
+  const t7Active = harnessTarget?.kind === 'native-uorl' && t7Loaded;
+  const coderLoaded = Boolean(status.loaded && coderPreset && activeRepoId === coderPreset.modelId);
+  const coderActive = harnessTarget?.kind === 'converted-local' && coderLoaded;
 
   return (
     <div className="bg-transparent px-6 py-7 md:px-10">
@@ -739,7 +641,7 @@ export function ModelsView({
           ref={uorLutInputRef}
           type="file"
           data-testid="uor-lut-file-input"
-          accept=".uor-lut,.uort,.uorlh2"
+          accept=".uorlh2,.uor-lut,.uort"
           className="hidden"
           onChange={handleUorLutFileChange}
         />
@@ -752,12 +654,14 @@ export function ModelsView({
           onChange={handleUorTokenizerFileChange}
         />
 
-        {/* Minimal Antigravity Header */}
+        {/* Minimal Header */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--studio-border-hairline)] pb-4">
-          <p className="text-xs text-[var(--studio-text-muted)]">
-            Native <span className="font-mono text-[var(--studio-text-secondary)]">.uor-lut</span> checkpoints, bridge{' '}
-            <span className="font-mono text-[var(--studio-text-secondary)]">.uor-r4.bin</span> weights, and decoding controls.
-          </p>
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-[var(--studio-text-primary)]">Models</h2>
+            <p className="text-xs text-[var(--studio-text-muted)]">
+              Three clean options ready to run locally in your browser.
+            </p>
+          </div>
           {status.loaded && status.config && (
             <div className="flex items-center gap-1.5 text-xs">
               <button
@@ -780,16 +684,15 @@ export function ModelsView({
           )}
         </div>
 
-        {/* Clean Segmented Sub-Tabs */}
+        {/* Clean 2-Tab Navigation */}
         <div
           role="tablist"
           aria-label="Models sections"
-          className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-1"
+          className="inline-flex items-center gap-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-1"
         >
           {(
             [
-              { id: 'native', label: 'Native (.uor-lut)' },
-              { id: 'bridge', label: 'Bridge (.uor-r4)' },
+              { id: 'models', label: 'Models' },
               { id: 'generation', label: 'Generation & Eval' },
             ] as const
           ).map((tab) => (
@@ -799,7 +702,7 @@ export function ModelsView({
               role="tab"
               aria-selected={sectionTab === tab.id}
               onClick={() => setSectionTab(tab.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 sectionTab === tab.id
                   ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
                   : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
@@ -810,16 +713,16 @@ export function ModelsView({
           ))}
         </div>
 
-        {/* Live Conversion Progress */}
+        {/* Live Download / Conversion Progress (for .uor-r4.bin) */}
         {isConverting && (
           <section
-            aria-label="Model conversion progress"
+            aria-label="Model download or conversion progress"
             className="space-y-2.5 rounded-xl border border-[var(--studio-accent-border)] bg-[var(--studio-bg-card)] p-4"
           >
             <div className="flex items-center justify-between gap-3 text-xs">
               <span className="flex min-w-0 items-center gap-2 font-medium text-[var(--studio-accent-text)]">
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                <span className="truncate">{progress?.message ?? 'Streaming & packing weights…'}</span>
+                <span className="truncate">{progress?.message ?? 'Downloading & packing weights…'}</span>
               </span>
               <div className="flex shrink-0 items-center gap-3">
                 <span className="font-mono tabular-nums text-[var(--studio-text-primary)]">
@@ -828,14 +731,14 @@ export function ModelsView({
                 <button
                   type="button"
                   onClick={onAbortConvert}
-                  aria-label="Cancel model conversion"
+                  aria-label="Cancel download"
                   className="cursor-pointer rounded p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
-            <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--studio-bg-recessed)]">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--studio-bg-recessed)]">
               <div
                 className="h-full bg-[var(--studio-accent)] transition-all duration-200"
                 style={{ width: `${Math.max(4, progress?.percent ?? 5)}%` }}
@@ -850,1290 +753,313 @@ export function ModelsView({
           </div>
         )}
 
-        {/* TAB 1: NATIVE .uor-lut */}
-        {sectionTab === 'native' && (
+        {uorlError && (
+          <div className="rounded-xl border border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-4 py-3 text-xs text-[var(--studio-danger-text)]">
+            {uorlError}
+          </div>
+        )}
+
+        {/* TAB 1: CURATED 3-MODEL SHELF */}
+        {sectionTab === 'models' && (
           <div className="space-y-5">
-            {/* Flagship 40-Layer Pure-Integer UORQ40 (OPFS + WASM SIMD128) */}
-            <section
-              data-testid="uorq40-frontier-section"
-              className="space-y-3 rounded-2xl border border-[var(--studio-accent-border)] bg-[var(--studio-bg-card)] p-5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Cpu className="h-4 w-4 text-[var(--studio-accent-text)]" />
-                  <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
-                    UORQ40 Flagship (40L Pure-Integer · WebGPU + WASM SIMD128)
-                  </h3>
-                  <span className="rounded-full bg-[var(--studio-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--studio-accent-text)]">
-                    P7-L1E · 21/30 Coding
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="uorq40-webgpu-selftest-btn"
-                    disabled={webGpuTesting}
-                    onClick={async () => {
-                      setWebGpuTesting(true);
-                      setWebGpuMicroStatus(null);
-                      try {
-                        const res = await runUorQ40WebGpuSelfTest();
-                        setWebGpuSelfTest(res);
-                        const mp = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('microParity') : null;
-                        if (mp && res.ok) {
-                          const mr = await fetch('./uorq40_micro_v3.bin');
-                          if (!mr.ok) throw new Error(`HTTP ${mr.status} fetching uorq40_micro_v3.bin`);
-                          const buf = new Uint8Array(await mr.arrayBuffer());
-                          const pRes = await runUorQ40MicroWebGpuParity(buf, [10, 17, 24, 31, 38, 45, 52, 59], 'ratpoly16');
-                          setWebGpuMicroStatus(
-                            `${pRes.hashHex === '0x093efec37767a8ea' && !pRes.validationError ? '4L_EXACT_MATCH' : '4L_MISMATCH'} hash=${pRes.hashHex} expect=0x093efec37767a8ea valErr=${pRes.validationError ?? 'none'} (${pRes.elapsedMs}ms)`
-                          );
-                        }
-                      } catch (err) {
-                        setWebGpuMicroStatus(`4L_ERR ${err instanceof Error ? err.message : String(err)}`);
-                      } finally {
-                        setWebGpuTesting(false);
-                      }
-                    }}
-                    className="flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 font-mono text-[10.5px] text-[var(--studio-text-secondary)] hover:border-[var(--studio-border-strong)] disabled:opacity-50"
-                  >
-                    <span>{webGpuTesting ? 'Testing WebGPU…' : 'Verify WebGPU'}</span>
-                  </button>
-                  {uorq40Loaded && (
-                    <span className="flex items-center gap-1 font-mono text-[11px] text-[var(--studio-success-text)]">
-                      <Check className="h-3.5 w-3.5" />
-                      <span>
-                        Loaded ({uorq40Loaded.backend === 'webgpu' ? 'WebGPU countOneBits' : 'WASM SIMD128'} · {uorq40Loaded.qsaMode})
-                      </span>
-                    </span>
-                  )}
-                </div>
-              </div>
-              {webGpuSelfTest && (
-                <div
-                  data-testid="uorq40-webgpu-selftest-result"
-                  className={`rounded-lg border px-3 py-1.5 font-mono text-[10.5px] ${
-                    webGpuSelfTest.ok
-                      ? 'border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
-                      : 'border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
-                  }`}
-                >
-                  {webGpuSelfTest.ok
-                    ? `PASS · ${webGpuSelfTest.adapterLabel} · zeroFloatWgsl=${webGpuSelfTest.zeroFloatWgsl} · maxAbsDiff=${webGpuSelfTest.maxAbsDiff} · ${webGpuSelfTest.kernelsVerified.length} families verified · ${webGpuSelfTest.elapsedMs}ms`
-                    : `FAIL · ${webGpuSelfTest.adapterLabel} · ${webGpuSelfTest.error ?? `maxAbsDiff=${webGpuSelfTest.maxAbsDiff}`}`}
-                  {webGpuMicroStatus ? ` · ${webGpuMicroStatus}` : ''}
-                </div>
-              )}
-
-              {PREBUILT_UORQ40_MODELS.map((m) => {
-                const isActive = uorq40Loaded?.modelId === m.id;
-                const cacheMatches = uorq40Cache?.modelId === m.id;
-                const pct =
-                  uorq40Progress && uorq40Progress.totalBytes > 0
-                    ? Math.min(100, Math.round((uorq40Progress.totalLoadedBytes / uorq40Progress.totalBytes) * 100))
-                    : 0;
-                return (
-                  <div
-                    key={m.id}
-                    data-testid={`uorq40-preset-${m.id}`}
-                    className="space-y-3 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-4"
-                  >
-                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-[var(--studio-text-primary)]">
-                            {m.label}
-                          </span>
-                          <span className="font-mono text-[11px] tabular-nums text-[var(--studio-accent-text)]">
-                            {m.totalSizeLabel} total · {m.hotBootLabel} hot boot
-                          </span>
-                        </div>
-                        <p className="text-xs text-[var(--studio-text-muted)]">{m.description}</p>
-                        <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] text-[var(--studio-text-muted)]">
-                          <a
-                            href={m.repoUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-[var(--studio-accent-text)] underline-offset-2 hover:underline"
-                          >
-                            {m.repoId}
-                          </a>
-                          {cacheMatches && uorq40Cache && uorq40Cache.supported && (
-                            <span>
-                              OPFS: {uorq40Cache.cachedFiles}/{uorq40Cache.totalFiles} shards (
-                              {(uorq40Cache.cachedBytes / 1e9).toFixed(2)} GB)
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        {uorq40Loading ? (
-                          <button
-                            type="button"
-                            onClick={() => onAbortUorQ40?.()}
-                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-3 py-1.5 text-xs font-medium text-[var(--studio-danger-text)] whitespace-nowrap"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                            <span>Cancel</span>
-                          </button>
-                        ) : isActive ? (
-                          <button
-                            type="button"
-                            onClick={() => onUnloadUorQ40?.()}
-                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] hover:border-[var(--studio-border-strong)] whitespace-nowrap"
-                          >
-                            <span>Unload</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            data-testid="uorq40-download-load-btn"
-                            onClick={() => onDownloadLoadUorQ40?.(m.manifestUrl)}
-                            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-cta-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 whitespace-nowrap"
-                          >
-                            <CloudDownload className="h-3.5 w-3.5" />
-                            <span>{cacheMatches && uorq40Cache?.complete ? 'Boot from OPFS' : 'Download & Load'}</span>
-                          </button>
-                        )}
-                        {cacheMatches && uorq40Cache && uorq40Cache.cachedFiles > 0 && !uorq40Loading && (
-                          <button
-                            type="button"
-                            onClick={() => onClearUorQ40Cache?.(m.id)}
-                            title="Delete OPFS shards"
-                            className="flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--studio-border)] px-2.5 py-1.5 text-xs text-[var(--studio-text-muted)] hover:border-[var(--studio-danger-border)] hover:text-[var(--studio-danger-text)]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {uorq40Loading && uorq40Progress && (
-                      <div className="space-y-1.5">
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--studio-bg-card)]">
-                          <div
-                            className="h-full bg-[var(--studio-accent)] transition-all duration-150"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums text-[var(--studio-text-secondary)]">
-                          <span>
-                            {uorq40Progress.phase === 'init'
-                              ? 'Initializing 40L WASM SIMD128 runtime…'
-                              : uorq40Progress.phase === 'manifest'
-                                ? 'Fetching manifest.uorq40.json…'
-                                : `${uorq40Progress.fromCache ? 'Cached' : 'Streaming'} ${uorq40Progress.currentFile} (${uorq40Progress.fileIndex}/${uorq40Progress.totalFiles})`}
-                          </span>
-                          <span>
-                            {(uorq40Progress.totalLoadedBytes / 1e9).toFixed(2)} /{' '}
-                            {(uorq40Progress.totalBytes / 1e9).toFixed(2)} GB ({pct}%)
-                            {uorq40Progress.mbPerSec > 0 ? ` · ${uorq40Progress.mbPerSec} MB/s` : ''}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    {uorq40Error && (
-                      <div className="rounded-lg border border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-3 py-2 font-mono text-xs text-[var(--studio-danger-text)]">
-                        {uorq40Error}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!customUorQ40Url.trim() || uorq40Loading) return;
-                  onDownloadLoadUorQ40?.(customUorQ40Url.trim());
-                }}
-                className="flex flex-col gap-2 sm:flex-row sm:items-center"
-              >
-                <input
-                  type="text"
-                  value={customUorQ40Url}
-                  onChange={(e) => setCustomUorQ40Url(e.target.value)}
-                  placeholder="Custom UORQ40 repo (owner/repo) or manifest.uorq40.json URL"
-                  className="min-w-0 flex-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 font-mono text-[11px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={Boolean(uorq40Loading) || !customUorQ40Url.trim()}
-                  className="shrink-0 cursor-pointer rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] hover:border-[var(--studio-border-strong)] disabled:opacity-45 whitespace-nowrap"
-                >
-                  Load Manifest
-                </button>
-              </form>
-            </section>
-
-            {/* Drop / Pick + HuggingFace Stream */}
-            <section className="space-y-4 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-5">
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={handleDrop}
-                className={`flex flex-col items-start justify-between gap-4 rounded-xl border border-dashed px-5 py-4 transition-colors sm:flex-row sm:items-center ${
-                  isDragging
-                    ? 'border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)]'
-                    : 'border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] hover:border-[var(--studio-border-strong)]'
+            <div className="grid grid-cols-1 gap-3.5">
+              {/* 1. Basic 4D Hopf (Built-in) */}
+              <section
+                data-testid="model-card-hopf"
+                className={`flex flex-col justify-between gap-4 rounded-2xl border bg-[var(--studio-bg-card)] p-5 sm:flex-row sm:items-center ${
+                  hopfActive
+                    ? 'border-[var(--studio-accent-border)]'
+                    : 'border-[var(--studio-border)]'
                 }`}
               >
-                <div className="flex items-center gap-3.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--studio-bg-card)] text-[var(--studio-accent-text)]">
-                    <Upload className="h-4 w-4" />
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
+                      Basic 4D Hopf
+                    </h3>
+                    <span className="rounded-full bg-[var(--studio-bg-recessed)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--studio-text-secondary)]">
+                      Built-in · 0 MB · Instant
+                    </span>
                   </div>
-                  <div>
-                    <div className="text-sm font-medium text-[var(--studio-text-primary)]">
-                      Load local <span className="font-mono text-[var(--studio-accent-text)]">.uor-lut</span> checkpoint
+                  <p className="text-xs text-[var(--studio-text-muted)]">
+                    Local pure-integer 4D Hopf / S³ reference manifold — zero download, always available for geometry &amp; routing checks.
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {hopfActive ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--studio-success-soft)] px-3 py-1 font-mono text-[11px] font-medium text-[var(--studio-success-text)]">
+                      <Check className="h-3.5 w-3.5" />
+                      <span>Active in Chat</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="use-hopf-btn"
+                      onClick={() => onSelectHarnessTarget?.({ kind: 'hopf-local' })}
+                      className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3.5 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] whitespace-nowrap"
+                    >
+                      Use in Chat
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              {/* 2. UOR-R4 T7 Pure-S³ (.uorlh2) */}
+              {t7Preset && (
+                <section
+                  data-testid="model-card-t7-uorlh2"
+                  className={`space-y-3 rounded-2xl border bg-[var(--studio-bg-card)] p-5 ${
+                    t7Active
+                      ? 'border-[var(--studio-accent-border)]'
+                      : 'border-[var(--studio-border)]'
+                  }`}
+                >
+                  <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
+                          {t7Preset.label}
+                        </h3>
+                        <span className="rounded-full bg-[var(--studio-accent-soft)] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[var(--studio-accent-text)]">
+                          Native Pure-S³ · {t7Preset.sizeLabel} · 0 FP
+                        </span>
+                        <span className="rounded-full bg-[var(--studio-warning-soft)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--studio-warning-text)]">
+                          Early Preview · 0/30 coding
+                        </span>
+                      </div>
+                      <div className="font-mono text-[11px] tabular-nums text-[var(--studio-text-secondary)]">
+                        {t7Preset.dramLabel} DRAM · {t7Preset.speedLabel} · Multi-Core WASM SIMD128
+                      </div>
+                      <p className="text-xs text-[var(--studio-text-muted)]">
+                        Pure-integer multi-tiered spherical harmonic checkpoint (200M-token Phase-A speed &amp; format proof — not yet coherent). Auto-loads <span className="font-mono">tokenizer32k.json</span>.
+                      </p>
+                      <a
+                        href={t7Preset.repoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--studio-accent-text)] hover:underline"
+                      >
+                        <span>Hugging Face ({t7Preset.repoId})</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
                     </div>
-                    <div className="mt-0.5 text-xs text-[var(--studio-text-muted)]">
-                      Supports v2–v10 trained checkpoints · bit-exact browser CPU &amp; WASM SIMD128 decode
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {t7Active ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--studio-success-soft)] px-3 py-1 font-mono text-[11px] font-medium text-[var(--studio-success-text)]">
+                          <Check className="h-3.5 w-3.5" />
+                          <span>Active in Chat</span>
+                        </span>
+                      ) : t7Loaded && latestNativeSession ? (
+                        <button
+                          type="button"
+                          onClick={() => onNativeUorlLoaded?.(latestNativeSession, true)}
+                          className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3.5 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] whitespace-nowrap"
+                        >
+                          Use in Chat
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid="download-t7-uorlh2-btn"
+                          disabled={hfDownloading || uorlLoading}
+                          onClick={() => void handleDownloadUorlh2Preset(t7Preset)}
+                          className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-cta-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {downloadingPresetId === t7Preset.id || uorlLoading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CloudDownload className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {downloadingPresetId === t7Preset.id
+                              ? 'Downloading…'
+                              : uorlLoading
+                                ? 'Loading…'
+                                : 'Download & Load'}
+                          </span>
+                        </button>
+                      )}
                     </div>
+                  </div>
+
+                  {downloadingPresetId === t7Preset.id && hfProgress && (
+                    <div className="space-y-1.5 border-t border-[var(--studio-border-hairline)] pt-3">
+                      <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-[var(--studio-text-secondary)]">
+                        <span>
+                          {hfProgress.fromCache
+                            ? `Loaded from browser cache (${(hfProgress.loadedBytes / (1024 * 1024)).toFixed(1)} MB)`
+                            : `${(hfProgress.loadedBytes / (1024 * 1024)).toFixed(1)} / ${(hfProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB · ${hfProgress.mbPerSec} MB/s`}
+                        </span>
+                        <span>{hfProgress.percent}%</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--studio-bg-recessed)]">
+                        <div
+                          className="h-full bg-[var(--studio-accent)] transition-all duration-150"
+                          style={{ width: `${Math.max(4, hfProgress.percent)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* 3. Qwen2.5-Coder-1.5B-Instruct (.uor-r4.bin) */}
+              {coderPreset && (
+                <section
+                  data-testid="model-card-qwen25-coder-15b"
+                  className={`flex flex-col justify-between gap-4 rounded-2xl border bg-[var(--studio-bg-card)] p-5 sm:flex-row sm:items-start ${
+                    coderActive
+                      ? 'border-[var(--studio-accent-border)]'
+                      : 'border-[var(--studio-border)]'
+                  }`}
+                >
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
+                        {coderPreset.label}
+                      </h3>
+                      <span className="rounded-full bg-[var(--studio-accent-soft)] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[var(--studio-accent-text)]">
+                        {coderPreset.precisionLabel} · {coderPreset.sizeLabel} · Coding
+                      </span>
+                    </div>
+                    <div className="font-mono text-[11px] text-[var(--studio-text-secondary)]">
+                      WebGPU / WASM SIMD128 · Offline IndexedDB Cache
+                    </div>
+                    <p className="text-xs text-[var(--studio-text-muted)]">
+                      Compiled bridge coding specialist for real chat, refactoring, and multi-step tool calls directly in the browser.
+                    </p>
+                    <a
+                      href={`https://huggingface.co/${coderPreset.repoId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--studio-accent-text)] hover:underline"
+                    >
+                      <span>Hugging Face ({coderPreset.repoId})</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {coderActive ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--studio-success-soft)] px-3 py-1 font-mono text-[11px] font-medium text-[var(--studio-success-text)]">
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Active in Chat</span>
+                      </span>
+                    ) : coderLoaded ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectHarnessTarget?.({ kind: 'converted-local' })}
+                        className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3.5 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] whitespace-nowrap"
+                      >
+                        Use in Chat
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`download-prebuilt-${coderPreset.id}`}
+                        disabled={isConverting}
+                        onClick={() => onImportBinaryUrl(coderPreset.url)}
+                        className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-cta-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <CloudDownload className="h-3.5 w-3.5" />
+                        <span>Download &amp; Load</span>
+                      </button>
+                    )}
+                  </div>
+                </section>
+              )}
+            </div>
+
+            {/* Active Native Session Quick Check (only shown when a native model is loaded) */}
+            {latestNativeSession && !uorlV9Bench && (
+              <section className="space-y-3 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-mono text-xs font-medium text-[var(--studio-text-primary)]">
+                      Loaded: {latestNativeSession.filename}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-[var(--studio-text-muted)]">
+                      {(latestNativeSession.fileBytes / (1024 * 1024)).toFixed(2)} MiB ·{' '}
+                      {latestNativeSession.wasmSimdEnabled ? 'WASM SIMD128' : 'Integer'} ·{' '}
+                      Tokenizer: {uorlTokenizerName ?? (latestNativeSession.tokenizer ? 'loaded' : 'byte fallback')}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => uorTokInputRef.current?.click()}
+                      className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-xs text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]"
+                    >
+                      Tokenizer .json
+                    </button>
+                    <button
+                      type="button"
+                      disabled={benchmarkRunning}
+                      onClick={() => void handleRunNativeBenchmark()}
+                      className="flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-xs text-[var(--studio-text-primary)] disabled:opacity-50"
+                    >
+                      {benchmarkRunning ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Cpu className="h-3 w-3 text-[var(--studio-accent-text)]" />
+                      )}
+                      <span>Benchmark</span>
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => uorLutInputRef.current?.click()}
-                  data-testid="load-trained-uor-lut"
-                  className="shrink-0 cursor-pointer rounded-lg bg-[var(--studio-cta-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 whitespace-nowrap"
-                >
-                  Choose .uor-lut
-                </button>
-              </div>
-
-              {/* Direct HuggingFace stream */}
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <div className="relative flex-1">
-                  <Link2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--studio-text-muted)]" />
+                {benchmarkReceipt && (
+                  <div className="rounded-lg bg-[var(--studio-bg-recessed)] px-3 py-2 font-mono text-[11px] tabular-nums text-[var(--studio-text-secondary)]">
+                    {benchmarkReceipt.decodeTokPerSec.toLocaleString()} tok/s decode ·{' '}
+                    {benchmarkReceipt.prefillTokPerSec.toLocaleString()} tok/s prefill ·{' '}
+                    {benchmarkReceipt.decodeMs.toFixed(1)} ms / {benchmarkReceipt.decodeTokens} tok ·{' '}
+                    {benchmarkReceipt.parityValid ? 'parity OK' : benchmarkReceipt.parityLabel}
+                  </div>
+                )}
+                <div className="flex flex-col gap-2 sm:flex-row">
                   <input
                     type="text"
-                    data-testid="hf-uorl-url-input"
-                    value={hfUorlUrl}
-                    onChange={(e) => setHfUorlUrl(e.target.value)}
-                    placeholder="hf://org/repo/model.uor-lut or direct HuggingFace URL"
-                    className="w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] py-2 pl-9 pr-3 font-mono text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
+                    value={uorlPrompt}
+                    onChange={(e) => setUorlPrompt(e.target.value)}
+                    placeholder="Quick raw prompt…"
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 font-mono text-xs text-[var(--studio-text-primary)]"
                   />
-                </div>
-                <button
-                  type="button"
-                  disabled={hfDownloading || !hfUorlUrl.trim()}
-                  onClick={handleFetchHfUorl}
-                  data-testid="stream-hf-uorl-btn"
-                  className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3.5 py-2 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-border-strong)] hover:bg-[var(--studio-bg-hover)] disabled:opacity-45 whitespace-nowrap"
-                >
-                  {hfDownloading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--studio-accent-text)]" />
-                  ) : (
-                    <CloudDownload className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
-                  )}
-                  <span>{hfDownloading ? 'Streaming…' : 'Stream URL'}</span>
-                </button>
-              </div>
-
-              {hfProgress && (
-                <div className="font-mono text-[11px] tabular-nums text-[var(--studio-text-secondary)]">
-                  {hfProgress.fromCache
-                    ? `Loaded from IndexedDB cache (${(hfProgress.loadedBytes / (1024 * 1024)).toFixed(2)} MB)`
-                    : `Downloading ${(hfProgress.loadedBytes / (1024 * 1024)).toFixed(2)} MB${hfProgress.totalBytes > 0 ? ` / ${(hfProgress.totalBytes / (1024 * 1024)).toFixed(2)} MB (${hfProgress.percent}%)` : ''} · ${hfProgress.mbPerSec} MB/s`}
-                </div>
-              )}
-
-              {uorlLoading && (
-                <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--studio-accent-text)]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Parsing &amp; verifying .uor-lut in dedicated WASM Worker…</span>
-                </div>
-              )}
-
-              {uorlError && (
-                <div className="rounded-lg border border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-3 py-2 font-mono text-xs text-[var(--studio-danger-text)]">
-                  {uorlError}
-                </div>
-              )}
-
-              {/* Loaded v9 Package Summary */}
-              {uorlV9Bench && latestNativeSession?.version === 9 && (
-                <div
-                  data-testid="uorlv9-simd-result"
-                  className="space-y-2.5 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-medium text-[var(--studio-text-primary)]">
-                      {uorlV9SourceLabel ?? latestNativeSession.filename} · UORL v9 ({uorlV9Bench.fileKb} KB ·{' '}
-                      {latestNativeSession.trained ? 'trained' : 'untrained prototype'})
-                    </span>
-                    <span className="font-mono text-[11px] text-[var(--studio-success-text)]">
-                      WASM SIMD128 ({uorlV9Bench.simdEnabled ? 'i8x16.popcnt' : 'SWAR'})
-                      {latestNativeSession.workerClient ? ' · Worker' : ''} · 0 Softmax
-                    </span>
-                  </div>
-                  <div className="font-mono text-xs tabular-nums text-[var(--studio-text-secondary)]">
-                    {uorlV9Bench.singleThreadTokensPerSec.toLocaleString()} tok/s ·{' '}
-                    {uorlV9Bench.elapsedMs} ms / {uorlV9Bench.tokensEvaluated} tok ·{' '}
-                    {uorlV9Bench.kernelBitplaneGopsPerSec} Gops/s · SHA-256:{' '}
-                    {uorlV9Integrity?.valid
-                      ? uorlV9Integrity.weightsPayloadSha256Computed.slice(0, 10)
-                      : 'verified'}
-                  </div>
-                  {onNativeUorlLoaded && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--studio-border-hairline)] pt-2.5">
-                      <span className="text-[11px] text-[var(--studio-text-muted)]">
-                        Registered in the chat model switcher.
-                      </span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={benchmarkRunning}
-                          onClick={handleRunNativeBenchmark}
-                          data-testid="run-native-uorl-benchmark"
-                          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50 whitespace-nowrap"
-                        >
-                          {benchmarkRunning ? (
-                            <Loader2 className="h-3 w-3 animate-spin text-[var(--studio-accent-text)]" />
-                          ) : (
-                            <Cpu className="h-3 w-3 text-[var(--studio-accent-text)]" />
-                          )}
-                          <span>{benchmarkRunning ? 'Benchmarking…' : 'Benchmark (64 tok)'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={stage15Running}
-                          onClick={handleRunStage15Verify}
-                          data-testid="run-stage15-verify"
-                          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--studio-accent-text)] transition-colors hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
-                        >
-                          {stage15Running ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <ShieldCheck className="h-3 w-3" />
-                          )}
-                          <span>{stage15Running ? 'Verifying…' : 'Stage 1.5 Verify'}</span>
-                        </button>
-                        {isOpfsSupported() && !latestNativeSession.opfsPackageId && (
-                          <button
-                            type="button"
-                            disabled={opfsBusy}
-                            onClick={handleCacheCurrentToOpfs}
-                            data-testid="cache-native-uorl-opfs"
-                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50 whitespace-nowrap"
-                          >
-                            <HardDrive className="h-3 w-3 text-[var(--studio-accent-text)]" />
-                            <span>Cache to SSD</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          data-testid="use-native-uorl-in-chat"
-                          onClick={() => onNativeUorlLoaded(latestNativeSession, true)}
-                          className="cursor-pointer rounded-lg bg-[var(--studio-cta-bg)] px-3 py-1 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 whitespace-nowrap"
-                        >
-                          Use in Live Chat →
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Loaded v2–v8 & v10 (including V11-F mode 10) Verification + Inline Local Decode */}
-              {uorlReport && (
-                <div
-                  data-testid="uor-lut-verification-result"
-                  className="space-y-3 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-medium text-[var(--studio-text-primary)]">
-                        {uorlReport.fileName} · UORL v{uorlReport.header.version}
-                        {latestNativeSession?.memMode !== undefined && latestNativeSession.memMode > 0
-                          ? ` · ${latestNativeSession.memMode === 10 ? 'V11-F M10' : `M${latestNativeSession.memMode}`}`
-                          : ''}{' '}
-                        ({uorlReport.fileMb} MB)
-                      </span>
-                      <span className="rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--studio-text-secondary)]">
-                        {latestNativeSession?.fullWasmEnabled
-                          ? 'Full WASM SIMD128'
-                          : latestNativeSession?.wasmSimdEnabled
-                            ? 'E8 WASM SIMD128'
-                            : 'Bit-Exact Integer'}
-                        {latestNativeSession?.workerClient ? ' · Worker' : ''}
-                      </span>
-                      {uorlReport.header.vocabSize >= 1024 && (
-                        <span className="rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--studio-text-secondary)]">
-                          {Math.round(uorlReport.header.vocabSize / 1024)}k vocab
-                        </span>
-                      )}
-                      {latestNativeSession?.v2Model?.csrReadout && (
-                        <span className="rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--studio-accent-ink)]">
-                          CSR top-{latestNativeSession.v2Model.csrReadout.topKCells}
-                        </span>
-                      )}
-                      {latestNativeSession?.v2Model?.mtp && (
-                        <span className="rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--studio-accent-ink)]">
-                          MTP γ={1 + latestNativeSession.v2Model.mtp.numHeads}
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      className={`font-mono text-[11px] ${
-                        uorlReport.parityMatchesGpuHeader
-                          ? 'text-[var(--studio-success-text)]'
-                          : 'text-[var(--studio-danger-text)]'
-                      }`}
-                    >
-                      {uorlReport.parityMatchesGpuHeader
-                        ? `GPU == Browser (${uorlReport.computedParityHex})`
-                        : `PARITY MISMATCH (${uorlReport.computedParityHex})`}
-                    </span>
-                  </div>
-                  <div className="font-mono text-xs tabular-nums text-[var(--studio-text-secondary)]">
-                    Step {uorlReport.header.trainSteps.toLocaleString()} · val BPB{' '}
-                    {uorlReport.header.valBpb.toFixed(3)} ·{' '}
-                    {uorlReport.browserCpuTokensPerSec.toLocaleString()} tok/s ·{' '}
-                    {uorlReport.header.numBlocks} blocks · d={uorlReport.header.dModel} ·{' '}
-                    {uorlReport.header.numExperts} experts
-                    {uorlTokenizerName ? ` · tok: ${uorlTokenizerName}` : ''}
-                  </div>
-                  {latestNativeSession && onNativeUorlLoaded && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--studio-border-hairline)] pt-2.5">
-                      <span className="text-[11px] text-[var(--studio-text-muted)]">
-                        {latestNativeSession.crossOriginIsolated
-                          ? 'Cross-Origin Isolated · SharedArrayBuffer ready'
-                          : 'Ready for live chat (bit-exact off-thread decode)'}
-                      </span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={benchmarkRunning}
-                          onClick={handleRunNativeBenchmark}
-                          data-testid="run-native-uorl-benchmark"
-                          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50 whitespace-nowrap"
-                        >
-                          {benchmarkRunning ? (
-                            <Loader2 className="h-3 w-3 animate-spin text-[var(--studio-accent-text)]" />
-                          ) : (
-                            <Cpu className="h-3 w-3 text-[var(--studio-accent-text)]" />
-                          )}
-                          <span>{benchmarkRunning ? 'Benchmarking…' : 'Benchmark (64 tok)'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={stage15Running}
-                          onClick={handleRunStage15Verify}
-                          data-testid="run-stage15-verify"
-                          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--studio-accent-text)] transition-colors hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
-                        >
-                          {stage15Running ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <ShieldCheck className="h-3 w-3" />
-                          )}
-                          <span>{stage15Running ? 'Verifying…' : 'Stage 1.5 Verify'}</span>
-                        </button>
-                        {isOpfsSupported() && !latestNativeSession.opfsPackageId && (
-                          <button
-                            type="button"
-                            disabled={opfsBusy}
-                            onClick={handleCacheCurrentToOpfs}
-                            data-testid="cache-native-uorl-opfs"
-                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50 whitespace-nowrap"
-                          >
-                            <HardDrive className="h-3 w-3 text-[var(--studio-accent-text)]" />
-                            <span>Cache to SSD</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          data-testid="use-native-uorl-in-chat"
-                          onClick={() =>
-                            onNativeUorlLoaded(
-                              {
-                                ...latestNativeSession,
-                                tokenizer: uorlTokenizer ?? latestNativeSession.tokenizer,
-                              },
-                              true
-                            )
-                          }
-                          className="cursor-pointer rounded-lg bg-[var(--studio-cta-bg)] px-3 py-1 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 whitespace-nowrap"
-                        >
-                          Use in Live Chat →
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {(uorlModel || (latestNativeSession && !uorlV9Bench)) && (
-                    <div className="space-y-2.5 border-t border-[var(--studio-border-hairline)] pt-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          id="uorl-prompt-input"
-                          type="text"
-                          value={uorlPrompt}
-                          onChange={(e) => setUorlPrompt(e.target.value)}
-                          placeholder="Quick 48-token decode test prompt…"
-                          className="min-w-[180px] flex-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
-                        />
-                        <select
-                          id="uorl-rep-penalty"
-                          value={uorlRepPenalty}
-                          onChange={(e) => setUorlRepPenalty(Number(e.target.value))}
-                          className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2 py-1.5 font-mono text-xs text-[var(--studio-text-primary)] focus:outline-none"
-                        >
-                          <option value={0}>Rep: Off</option>
-                          <option value={24}>Rep: 24</option>
-                          <option value={48}>Rep: 48</option>
-                          <option value={72}>Rep: 72</option>
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => uorTokInputRef.current?.click()}
-                          className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] whitespace-nowrap"
-                        >
-                          <Upload className="h-3 w-3 text-[var(--studio-accent-text)]" />
-                          <span>{uorlTokenizerName ? uorlTokenizerName : 'tokenizer.json'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={uorlGeneratingLocal}
-                          onClick={handleRunUorlLocalGenerate}
-                          data-testid="run-uor-lut-local-gen"
-                          className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
-                        >
-                          {uorlGeneratingLocal ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <Play className="h-3 w-3" />
-                          )}
-                          <span>{uorlGeneratingLocal ? 'Running…' : 'Generate'}</span>
-                        </button>
-                      </div>
-                      {uorlGenResult && (
-                        <div
-                          data-testid="uor-lut-gen-output"
-                          className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] p-3"
-                        >
-                          <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-[var(--studio-text-muted)]">
-                            <span>{uorlTokenizer ? 'Decoded output' : 'Token IDs'}</span>
-                            <span className="tabular-nums text-[var(--studio-success-text)]">
-                              {uorlGenResult.tokensPerSec.toLocaleString()} tok/s ·{' '}
-                              {uorlGenResult.elapsedMs} ms
-                            </span>
-                          </div>
-                          <div className="mt-1.5 whitespace-pre-wrap break-words font-mono text-xs text-[var(--studio-text-primary)]">
-                            {uorlGenResult.decodedText}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Honest In-Browser Benchmark & WO-04 Parity Receipt */}
-              {benchmarkReceipt && (
-                <div
-                  data-testid="native-uorl-benchmark-receipt"
-                  className="space-y-2 rounded-xl border border-[var(--studio-accent-border)] bg-[var(--studio-bg-recessed)] p-3.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 font-mono text-xs font-medium text-[var(--studio-text-primary)]">
-                      <span>Benchmark Receipt</span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] ${
-                          benchmarkReceipt.parityValid
-                            ? 'bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
-                            : 'bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
-                        }`}
-                      >
-                        {benchmarkReceipt.parityValid ? 'WO-04 PASS' : 'PARITY FAIL'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard
-                          ?.writeText(JSON.stringify(benchmarkReceipt, null, 2))
-                          .catch(() => {});
-                        setCopiedReceipt(true);
-                        setTimeout(() => setCopiedReceipt(false), 1800);
-                      }}
-                      className="flex cursor-pointer items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 font-mono text-[10px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]"
-                    >
-                      {copiedReceipt ? (
-                        <Check className="h-2.5 w-2.5 text-[var(--studio-success-text)]" />
-                      ) : (
-                        <Copy className="h-2.5 w-2.5" />
-                      )}
-                      <span>{copiedReceipt ? 'Copied' : 'Copy JSON'}</span>
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-4">
-                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                      <div className="text-[10px] text-[var(--studio-text-muted)]">Decode</div>
-                      <div className="font-semibold text-[var(--studio-success-text)]">
-                        {benchmarkReceipt.decodeTokPerSec.toLocaleString()} tok/s
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                      <div className="text-[10px] text-[var(--studio-text-muted)]">Prefill</div>
-                      <div className="font-semibold text-[var(--studio-text-primary)]">
-                        {benchmarkReceipt.prefillTokPerSec.toLocaleString()} tok/s
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                      <div className="text-[10px] text-[var(--studio-text-muted)]">Verify / Cold</div>
-                      <div className="font-semibold text-[var(--studio-text-primary)]">
-                        {benchmarkReceipt.coldVerifyMs} ms
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                      <div className="text-[10px] text-[var(--studio-text-muted)]">Runtime</div>
-                      <div className="truncate font-semibold text-[var(--studio-text-primary)]">
-                        {benchmarkReceipt.workerOffThread ? 'Worker' : 'Main'} ·{' '}
-                        {benchmarkReceipt.wasmSimdEnabled ? 'SIMD128' : 'Scalar'}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="font-mono text-[10px] text-[var(--studio-text-muted)]">
-                    {benchmarkReceipt.backend} · {benchmarkReceipt.parityLabel}
-                  </div>
-                </div>
-              )}
-
-              {/* Stage 1.5 Drop-In Checkpoint Verification Report */}
-              {stage15Report && (
-                <div
-                  data-testid="stage15-verification-report"
-                  className="space-y-2.5 rounded-xl border border-[var(--studio-accent-border)] bg-[var(--studio-bg-recessed)] p-3.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 font-mono text-xs font-medium text-[var(--studio-text-primary)]">
-                      <span>Stage 1.5 Checkpoint Report</span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] ${
-                          stage15Report.benchmark.parityValid
-                            ? 'bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
-                            : 'bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
-                        }`}
-                      >
-                        {stage15Report.benchmark.parityValid ? 'WO-04 PASS' : 'PARITY FAIL'}
-                      </span>
-                      <span className="rounded border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-1.5 py-0.5 text-[10px] text-[var(--studio-accent-text)]">
-                        {stage15Report.memMode === 10
-                          ? 'V11-F M10'
-                          : `M${stage15Report.memMode}`}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard
-                          ?.writeText(JSON.stringify(stage15Report, null, 2))
-                          .catch(() => {});
-                        setCopiedStage15(true);
-                        setTimeout(() => setCopiedStage15(false), 1800);
-                      }}
-                      className="flex cursor-pointer items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 font-mono text-[10px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]"
-                    >
-                      {copiedStage15 ? (
-                        <Check className="h-2.5 w-2.5 text-[var(--studio-success-text)]" />
-                      ) : (
-                        <Copy className="h-2.5 w-2.5" />
-                      )}
-                      <span>{copiedStage15 ? 'Copied' : 'Copy JSON'}</span>
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-4">
-                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                      <div className="text-[10px] text-[var(--studio-text-muted)]">Decode</div>
-                      <div className="font-semibold text-[var(--studio-success-text)]">
-                        {stage15Report.benchmark.decodeTokPerSec.toLocaleString()} tok/s
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                      <div className="text-[10px] text-[var(--studio-text-muted)]">Prefill</div>
-                      <div className="font-semibold text-[var(--studio-text-primary)]">
-                        {stage15Report.benchmark.prefillTokPerSec.toLocaleString()} tok/s
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                      <div className="text-[10px] text-[var(--studio-text-muted)]">Cold Verify</div>
-                      <div className="font-semibold text-[var(--studio-text-primary)]">
-                        {stage15Report.benchmark.coldVerifyMs} ms
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                      <div className="text-[10px] text-[var(--studio-text-muted)]">
-                        Recall ({stage15Report.recallNeedle})
-                      </div>
-                      <div
-                        className={`font-semibold ${
-                          stage15Report.recallMatched
-                            ? 'text-[var(--studio-success-text)]'
-                            : 'text-[var(--studio-warning-text)]'
-                        }`}
-                      >
-                        {stage15Report.recallMatched ? 'MATCH' : 'MISS'} · {stage15Report.recallTokPerSec} tok/s
-                      </div>
-                    </div>
-                  </div>
-
-                  {stage15Report.headBetaQ8.length > 0 && (
-                    <div className="rounded-lg border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-card)] px-2.5 py-2">
-                      <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] text-[var(--studio-text-muted)]">
-                        <span>Per-Head Write Gate (betaQ8 / 255)</span>
-                        {stage15Report.head7BetaQ8 !== null && (
-                          <span className="text-[var(--studio-accent-text)]">
-                            H7={stage15Report.head7BetaQ8}
-                          </span>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-8 gap-1.5 font-mono text-[10px] tabular-nums">
-                        {stage15Report.headBetaQ8.slice(0, 8).map((val, idx) => {
-                          const pct = Math.max(4, Math.min(100, Math.round((val / 255) * 100)));
-                          const isH7 = idx === 7;
-                          return (
-                            <div key={idx} className="space-y-1 text-center">
-                              <div className="flex h-7 items-end justify-center rounded bg-[var(--studio-bg-recessed)] p-0.5">
-                                <div
-                                  className={`w-full rounded-sm ${
-                                    isH7 ? 'bg-[var(--studio-accent)]' : 'bg-[var(--studio-success-text)]/70'
-                                  }`}
-                                  style={{ height: `${pct}%` }}
-                                />
-                              </div>
-                              <div
-                                className={
-                                  isH7
-                                    ? 'font-semibold text-[var(--studio-accent-text)]'
-                                    : 'text-[var(--studio-text-muted)]'
-                                }
-                              >
-                                H{idx}:{val}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 gap-2 font-mono text-[10.5px] sm:grid-cols-2">
-                    <div className="rounded-lg bg-[var(--studio-bg-input)] p-2">
-                      <div className="text-[10px] text-[var(--studio-text-muted)]">
-                        Prose ({stage15Report.proseTokPerSec} tok/s)
-                      </div>
-                      <div className="mt-1 truncate text-[var(--studio-text-primary)]">
-                        {stage15Report.proseReply || '(empty)'}
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-[var(--studio-bg-input)] p-2">
-                      <div className="text-[10px] text-[var(--studio-text-muted)]">Recall probe</div>
-                      <div className="mt-1 truncate text-[var(--studio-text-primary)]">
-                        {stage15Report.recallReply || '(empty)'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* OPFS UOR-ADDR Persistent SSD Store & Stage 3C Chunk Pager */}
-              {(() => {
-                const storedTilePackage = opfsPackages.find((p) => p.tileBankStats);
-                const effectiveTileStats =
-                  opfsTelemetry.activeTileBank?.compression ?? storedTilePackage?.tileBankStats ?? null;
-                const pager = opfsTelemetry.pager;
-                const formatCompactBytes = (bytes: number) => {
-                  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-                  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-                  return `${bytes} B`;
-                };
-                return (
-                  <div
-                    data-testid="opfs-ssd-cache-panel"
-                    className="space-y-2.5 rounded-xl border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-3.5 py-3"
+                  <button
+                    type="button"
+                    disabled={uorlGeneratingLocal}
+                    onClick={() => void handleRunUorlLocalGenerate()}
+                    className="shrink-0 cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] disabled:opacity-50"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-xs font-medium text-[var(--studio-text-primary)]">
-                        <HardDrive className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
-                        <span>Local SSD Cache &amp; Pager (OPFS · UOR-ADDR)</span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div
-                          className="inline-flex items-center gap-0.5 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-0.5 font-mono text-[10px]"
-                          title="Worker decode micro-batch size (4–8 tokens per round-trip)"
-                        >
-                          <span className="px-1.5 text-[var(--studio-text-muted)]">Batch</span>
-                          {([4, 6, 8] as const).map((sz) => (
-                            <button
-                              key={sz}
-                              type="button"
-                              onClick={() => handleChangeWorkerDecodeBatchSize(sz)}
-                              className={`cursor-pointer rounded px-1.5 py-0.5 transition-colors ${
-                                workerDecodeBatchSize === sz
-                                  ? 'bg-[var(--studio-cta-bg)] text-[var(--studio-cta-fg)]'
-                                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
-                              }`}
-                            >
-                              {sz}
-                            </button>
-                          ))}
-                        </div>
-                        <button
-                          type="button"
-                          disabled={opfsBusy}
-                          onClick={handleRunStage3CTileBankSelfTest}
-                          data-testid="run-stage3c-tile-selftest"
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-1 font-mono text-[10.5px] font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-45"
-                        >
-                          {opfsBusy ? (
-                            <Loader2 className="h-3 w-3 animate-spin text-[var(--studio-accent-text)]" />
-                          ) : (
-                            <Play className="h-3 w-3 text-[var(--studio-accent-text)]" />
-                          )}
-                          <span>Verify 8×8 Tile Bank</span>
-                        </button>
-                      </div>
+                    {uorlGeneratingLocal ? 'Running…' : 'Test Generate'}
+                  </button>
+                </div>
+                {uorlGenResult && (
+                  <div className="rounded-lg bg-[var(--studio-bg-recessed)] p-3 font-mono text-[11px] text-[var(--studio-text-secondary)]">
+                    <div className="mb-1 text-[var(--studio-accent-text)]">
+                      {uorlGenResult.tokensPerSec.toLocaleString()} tok/s · {uorlGenResult.elapsedMs} ms
                     </div>
-
-                    {/* Live OPFS Chunk Pager & UOR-ADDR Tile Deduplication Metrics */}
-                    <div
-                      data-testid="opfs-pager-stats"
-                      className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-4"
-                    >
-                      <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                        <div className="text-[10px] text-[var(--studio-text-muted)]">Pager Hits</div>
-                        <div className="font-semibold text-[var(--studio-text-primary)]">
-                          {pager.hits} / {pager.totalRequests}
-                        </div>
-                        <div className="text-[10px] text-[var(--studio-text-muted)]">
-                          {(pager.hitRate * 100).toFixed(0)}% hit · {pager.misses} miss
-                        </div>
-                      </div>
-                      <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                        <div className="text-[10px] text-[var(--studio-text-muted)]">Hot RAM</div>
-                        <div className="font-semibold text-[var(--studio-text-primary)]">
-                          {formatCompactBytes(pager.hotBytes)}
-                        </div>
-                        <div className="text-[10px] text-[var(--studio-text-muted)]">
-                          {pager.cachedChunks} chunk(s) · {pager.evictions} evict
-                        </div>
-                      </div>
-                      <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                        <div className="text-[10px] text-[var(--studio-text-muted)]">Cache vs Disk</div>
-                        <div className="font-semibold text-[var(--studio-text-primary)]">
-                          {formatCompactBytes(pager.bytesReadFromCache)}
-                        </div>
-                        <div className="text-[10px] text-[var(--studio-text-muted)]">
-                          {formatCompactBytes(pager.bytesReadFromDisk)} disk read
-                        </div>
-                      </div>
-                      <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                        <div className="text-[10px] text-[var(--studio-text-muted)]">UOR-ADDR 8×8</div>
-                        <div className="font-semibold text-[var(--studio-success-text)]">
-                          {effectiveTileStats
-                            ? `${effectiveTileStats.dedupRatio.toFixed(1)}× dedup`
-                            : 'Standby'}
-                        </div>
-                        <div className="text-[10px] text-[var(--studio-text-muted)]">
-                          {effectiveTileStats
-                            ? `${effectiveTileStats.uniqueTiles}/${effectiveTileStats.totalTileSlots} tiles · ${effectiveTileStats.effectiveBitsPerWeight.toFixed(2)} bpw`
-                            : 'Click Verify 8×8'}
-                        </div>
-                      </div>
+                    <div className="whitespace-pre-wrap break-words text-[var(--studio-text-primary)]">
+                      {uorlGenResult.decodedText || '(empty output)'}
                     </div>
-
-                    {/* Multi-Domain UORT v2, P4 Serving Metadata & Parallel WASM Pool */}
-                    {(() => {
-                      const v2m = opfsTelemetry.uortV2Manifest ?? null;
-                      const p4m = opfsTelemetry.p4ServingMeta ?? null;
-                      const pool = opfsTelemetry.parallelPool ?? null;
-                      const formatParams = (p: number) =>
-                        p >= 1e9 ? `${(p / 1e9).toFixed(1)}B` : p >= 1e6 ? `${(p / 1e6).toFixed(1)}M` : `${p}`;
-                      const formatGb = (bytes: number) => `${(bytes / (1024 ** 3)).toFixed(2)} GB`;
-                      return (
-                        <div
-                          data-testid="opfs-uort-v2-panel"
-                          className="grid grid-cols-1 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-3"
-                        >
-                          <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                            <div className="text-[10px] text-[var(--studio-text-muted)]">UORT v2 Domains</div>
-                            <div className="font-semibold text-[var(--studio-text-primary)]">
-                              {v2m ? `${v2m.domainsLoaded} / ${v2m.totalDomains} domains` : 'Standby'}
-                            </div>
-                            <div className="text-[10px] text-[var(--studio-text-muted)]">
-                              {v2m
-                                ? `${formatParams(v2m.addressableParams)} addr · ${formatGb(v2m.totalPackageBytes)} / ${formatGb(v2m.hotCoreBytes)} hot · ${v2m.effectiveBitsPerWeight.toFixed(2)} bpw`
-                                : 'No v2 manifest loaded'}
-                            </div>
-                          </div>
-                          <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                            <div className="text-[10px] text-[var(--studio-text-muted)]">P4 Readout / MTP</div>
-                            <div className="font-semibold text-[var(--studio-text-primary)]">
-                              {p4m
-                                ? `${p4m.vocabSize >= 1024 ? `${Math.round(p4m.vocabSize / 1024)}k` : p4m.vocabSize} · ${p4m.csrActive ? `CSR top-${p4m.csrTopK}` : 'Full vocab'}`
-                                : 'Standby'}
-                            </div>
-                            <div className="text-[10px] text-[var(--studio-text-muted)]">
-                              {p4m && p4m.mtpHeads > 0
-                                ? `MTP γ=${1 + p4m.mtpHeads}${p4m.mtpAcceptRate !== null ? ` · ${(p4m.mtpAcceptRate * 100).toFixed(0)}% acc` : ''}${p4m.mtpTokPerCycle !== null ? ` · ${p4m.mtpTokPerCycle.toFixed(2)} tok/cyc` : ''}`
-                                : 'No MTP heads active'}
-                            </div>
-                          </div>
-                          <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
-                            <div className="text-[10px] text-[var(--studio-text-muted)]">WASM Worker Pool</div>
-                            <div className="font-semibold text-[var(--studio-text-primary)]">
-                              {pool && pool.workersUsed > 0 ? `W=${pool.workersUsed} · ${pool.mode}` : 'Standby'}
-                            </div>
-                            <div className="text-[10px] text-[var(--studio-text-muted)]">
-                              {pool && pool.aggregateTokensPerSec !== null
-                                ? `${Math.round(pool.aggregateTokensPerSec).toLocaleString()} tok/s agg`
-                                : 'No pool measurement yet'}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
-                      <span>
-                        {isOpfsSupported()
-                          ? opfsStats
-                            ? `${opfsStats.packageCount} package(s) · ${(opfsStats.storedDiskBytes / (1024 * 1024)).toFixed(2)} MB on SSD${
-                                opfsStats.dedupSavedBytes > 0
-                                  ? ` · ${(opfsStats.dedupSavedBytes / (1024 * 1024)).toFixed(2)} MB deduped`
-                                  : ''
-                              }`
-                            : 'OPFS ready for chunked 4 MiB storage'
-                          : 'OPFS storage unavailable in this browser context'}
-                      </span>
-                      <span>
-                        {opfsTelemetry.totalDecodeBatches > 0
-                          ? `Worker batches: ${opfsTelemetry.totalBatchedTokens} tok / ${opfsTelemetry.totalDecodeBatches} batches`
-                          : `Micro-batch: ${workerDecodeBatchSize} tok`}
-                      </span>
-                    </div>
-
-                    {opfsStatusMsg && (
-                      <div className="font-mono text-[11px] text-[var(--studio-accent-text)]">
-                        {opfsStatusMsg}
-                      </div>
-                    )}
-
-                    {isOpfsSupported() &&
-                      (opfsPackages.length > 0 ? (
-                        <div className="space-y-1.5 pt-1">
-                          {opfsPackages.map((pkg) => (
-                            <div
-                              key={pkg.id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1.5"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 truncate font-mono text-[11px] font-medium text-[var(--studio-text-primary)]">
-                                  <span className="truncate">{pkg.filename}</span>
-                                  {(pkg.packageKind === 'uor-tile-bank' ||
-                                    pkg.packageKind === 'uor-tile-bank-v2') && (
-                                    <span className="shrink-0 rounded border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1 py-0.2 text-[9px] text-[var(--studio-accent-ink)]">
-                                      {pkg.packageKind === 'uor-tile-bank-v2'
-                                        ? 'UORT v2'
-                                        : 'UOR-ADDR 8×8'}
-                                    </span>
-                                  )}
-                                  {pkg.packageKind === 'uor-manifest-v2' && (
-                                    <span className="shrink-0 rounded border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1 py-0.2 text-[9px] text-[var(--studio-accent-ink)]">
-                                      MANIFEST v2
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
-                                  v{pkg.version}
-                                  {pkg.memMode !== undefined && pkg.memMode > 0
-                                    ? ` · M${pkg.memMode}`
-                                    : ''}{' '}
-                                  · {formatCompactBytes(pkg.totalBytes)} · {pkg.uniqueChunkCount} chunk(s)
-                                  {pkg.tileBankStats
-                                    ? ` · ${pkg.tileBankStats.dedupRatio.toFixed(1)}× dedup`
-                                    : ''}
-                                  {pkg.v2DomainMeta
-                                    ? ` · ${pkg.v2DomainMeta.domainName} (${pkg.v2DomainMeta.totalDomains} dom)`
-                                    : ''}
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={opfsBusy}
-                                  onClick={() => handleLoadFromOpfs(pkg)}
-                                  className="cursor-pointer rounded-md bg-[var(--studio-cta-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 disabled:opacity-45"
-                                >
-                                  Load
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={opfsBusy}
-                                  aria-label={`Delete ${pkg.filename} from SSD`}
-                                  onClick={() => handleDeleteFromOpfs(pkg.id)}
-                                  className="cursor-pointer rounded-md p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)] disabled:opacity-45"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="text-[11px] text-[var(--studio-text-muted)]">
-                          No checkpoints cached on SSD yet. Load a `.uor-lut`/`.uort` file or click
-                          “Verify 8×8 Tile Bank” to warm the OPFS chunk pager.
-                        </div>
-                      ))}
                   </div>
-                );
-              })()}
-            </section>
+                )}
+              </section>
+            )}
 
-            {/* Quiet Collapsible Advanced Tools */}
+            {/* Collapsible Custom Models, Local Files & Advanced Tools */}
             <details className="group rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
               <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-xs font-medium text-[var(--studio-text-secondary)] transition-colors hover:text-[var(--studio-text-primary)]">
                 <span className="flex items-center gap-2">
                   <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
-                  <span>Advanced tools · v9 WASM prototype · Gate 0 benchmark · source bundle</span>
+                  <span>Custom Models, Local Files &amp; Advanced Tools</span>
+                </span>
+                <span className="font-mono text-[10.5px] text-[var(--studio-text-muted)]">
+                  {webGpuInfo.status === 'ready' ? 'WebGPU ready' : 'CPU WASM'}
                 </span>
               </summary>
-              <div className="space-y-3 border-t border-[var(--studio-border-hairline)] px-4 py-3.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleBootUorlV9WasmSimd}
-                    data-testid="run-uorlv9-wasm-simd"
-                    className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] whitespace-nowrap"
-                  >
-                    <Play className="h-3 w-3 text-[var(--studio-accent-text)]" />
-                    <span>Run UORL v9 WASM SIMD128</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={runningGate0}
-                    onClick={handleRunGate0CpuBenchmark}
-                    data-testid="run-gate0-cpu-benchmark"
-                    className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50 whitespace-nowrap"
-                  >
-                    {runningGate0 ? (
-                      <Loader2 className="h-3 w-3 animate-spin text-[var(--studio-accent-text)]" />
-                    ) : (
-                      <Play className="h-3 w-3 text-[var(--studio-success)]" />
-                    )}
-                    <span>{runningGate0 ? 'Measuring…' : 'Gate 0 Multi-Core'}</span>
-                  </button>
-                  <a
-                    href={
-                      isStaticDeployment()
-                        ? 'https://github.com/casey-allard/R4/archive/refs/heads/main.tar.gz'
-                        : '/api/gate1/bundle.tar.gz'
-                    }
-                    download="uor-r4-native-v20-uorlv9.tar.gz"
-                    target={isStaticDeployment() ? '_blank' : undefined}
-                    rel={isStaticDeployment() ? 'noreferrer' : undefined}
-                    data-testid="download-gate1-bundle"
-                    className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] whitespace-nowrap"
-                  >
-                    <Download className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
-                    <span>uor-r4-native-v20.tar.gz</span>
-                  </a>
-                </div>
 
-                {gate0Reports.length > 0 && (
-                  <div
-                    data-testid="gate0-results"
-                    className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-                  >
-                    {gate0Reports.map((rep) => (
-                      <div
-                        key={rep.tierId}
-                        className="rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-3"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-mono text-xs font-medium text-[var(--studio-text-primary)]">
-                            {rep.label}
-                          </span>
-                          <span className="shrink-0 font-mono text-[11px] text-[var(--studio-success-text)]">
-                            {rep.speakerPhaseIsolationPassed ? 'U(1) OK' : 'FAIL'}
-                          </span>
-                        </div>
-                        <div className="mt-1 flex items-baseline gap-2 font-mono tabular-nums">
-                          <span className="text-base font-semibold text-[var(--studio-accent-text)]">
-                            {rep.multiCoreTokensPerSec.toLocaleString()} tok/s
-                          </span>
-                          <span className="text-[11px] text-[var(--studio-success-text)]">
-                            {rep.workerCount}T · {rep.multiCoreSpeedup}×
-                          </span>
-                        </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-[var(--studio-text-muted)]">
-                          1T {rep.tokensPerSec.toLocaleString()} tok/s · {rep.activeKbPerToken} KB/tok ·{' '}
-                          {rep.multiCoreParityPassed ? 'bit-exact' : 'mismatch'}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </details>
-          </div>
-        )}
-
-        {/* TAB 2: BRIDGE (.uor-r4) */}
-        {sectionTab === 'bridge' && (
-          <div className="space-y-6">
-            {/* Active Loaded Bridge Model */}
-            {!isConverting && status.loaded && status.config && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--studio-accent-border)] bg-[var(--studio-bg-card)] px-4 py-3.5">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-[var(--studio-text-primary)]">
-                    {status.config.modelId.split('/').pop()}
-                  </div>
-                  <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--studio-text-secondary)]">
-                    {(status.config.convertedBytes / 1048576).toFixed(1)} MB ·{' '}
-                    {status.config.numPlanes}-plane · {status.config.avgSnrDb.toFixed(1)} dB ·{' '}
-                    {activeKernelLabel}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={onToggleSpeculativeD11}
-                    aria-pressed={useSpeculativeD11}
-                    data-testid="toggle-d11-spec-full"
-                    className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors ${
-                      useSpeculativeD11
-                        ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
-                        : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
-                    }`}
-                  >
-                    {useSpeculativeD11 ? 'D11 Spec On' : 'Single-Token'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onToggleSparsemax}
-                    aria-pressed={useSparsemax}
-                    className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors ${
-                      useSparsemax
-                        ? 'bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
-                        : 'bg-[var(--studio-warning-soft)] text-[var(--studio-warning-text)]'
-                    }`}
-                  >
-                    {useSparsemax ? 'Tsallis-16' : 'Softmax A/B'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Hosted Pre-Converted Checkpoints */}
-            <section aria-label="Hosted pre-converted Hugging Face models" className="space-y-2.5">
-              <div className="text-xs font-medium text-[var(--studio-text-secondary)]">
-                Hosted Checkpoints (Hugging Face)
-              </div>
-              <div className="divide-y divide-[var(--studio-border-hairline)] rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
-                {PREBUILT_UOR_R4_MODELS.map((model) => {
-                  const isLoaded = activeRepoId === model.modelId;
-                  return (
-                    <div
-                      key={model.id}
-                      className="flex flex-col justify-between gap-3 px-4 py-3.5 sm:flex-row sm:items-center"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-[var(--studio-text-primary)]">
-                            {model.label}
-                          </span>
-                          <span className="font-mono text-[11px] tabular-nums text-[var(--studio-accent-text)]">
-                            {model.sizeLabel} · {model.precisionLabel}
-                          </span>
-                        </div>
-                        <p className="text-xs text-[var(--studio-text-muted)]">{model.description}</p>
-                      </div>
-                      <div className="shrink-0">
-                        {isLoaded ? (
-                          <span className="flex items-center gap-1.5 font-mono text-xs text-[var(--studio-success-text)]">
-                            <Check className="h-3.5 w-3.5" />
-                            <span>Active</span>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            data-testid={`download-prebuilt-${model.id}`}
-                            disabled={isConverting}
-                            onClick={() =>
-                              onImportBinaryUrl(model.url, {
-                                draftUrl: model.draftUrl,
-                                draftFilename: model.draftFilename,
-                              })
-                            }
-                            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-cta-bg)] px-3 py-1.5 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
-                          >
-                            <CloudDownload className="h-3.5 w-3.5" />
-                            <span>Load</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!customHfUrl.trim() || isConverting) return;
-                    onImportBinaryUrl(customHfUrl.trim());
-                  }}
-                  className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center"
-                >
-                  <div className="relative flex-1">
-                    <Link2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--studio-text-muted)]" />
-                    <input
-                      type="text"
-                      data-testid="hf-url-input"
-                      value={customHfUrl}
-                      onChange={(e) => setCustomHfUrl(e.target.value)}
-                      disabled={isConverting}
-                      placeholder="Custom public Hugging Face .uor-r4.bin URL…"
-                      className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] py-1.5 pl-8 pr-3 font-mono text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none disabled:opacity-50"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    data-testid="hf-url-load-btn"
-                    disabled={isConverting || !customHfUrl.trim()}
-                    className="shrink-0 cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-border-strong)] hover:bg-[var(--studio-bg-hover)] disabled:opacity-45 whitespace-nowrap"
-                  >
-                    Load URL
-                  </button>
-                </form>
-              </div>
-            </section>
-
-            {/* Local .uor-r4.bin + Optional D11 Draft */}
-            <section aria-label="Local checkpoint upload" className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--studio-text-secondary)]">
-                  Local .uor-r4.bin Checkpoint
-                </span>
-                <button
-                  type="button"
-                  onClick={handleDownloadGemma4Script}
-                  data-testid="download-gemma4-qat-btn"
-                  className="flex cursor-pointer items-center gap-1 text-[11px] text-[var(--studio-accent-text)] transition-colors hover:text-[var(--studio-text-primary)]"
-                >
-                  <Download className="h-3 w-3" />
-                  <span>qat_gemma4_uor_r4.py</span>
-                </button>
-              </div>
-
-              <div className="divide-y divide-[var(--studio-border-hairline)] rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
+              <div className="space-y-5 border-t border-[var(--studio-border-hairline)] p-4">
+                {/* Local file drop zone */}
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -2141,202 +1067,332 @@ export function ModelsView({
                   }}
                   onDragLeave={() => setIsDragging(false)}
                   onDrop={handleDrop}
-                  className={`flex flex-col items-start justify-between gap-3 px-4 py-4 transition-colors sm:flex-row sm:items-center ${
-                    isDragging ? 'bg-[var(--studio-accent-soft)]' : ''
+                  className={`flex flex-col items-start justify-between gap-3 rounded-xl border border-dashed px-4 py-3.5 transition-colors sm:flex-row sm:items-center ${
+                    isDragging
+                      ? 'border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)]'
+                      : 'border-[var(--studio-border)] bg-[var(--studio-bg-recessed)]'
                   }`}
                 >
-                  <div>
-                    <div className="text-xs font-medium text-[var(--studio-text-primary)]">
-                      Upload local <span className="font-mono text-[var(--studio-accent-text)]">.uor-r4.bin</span>
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
-                      Gemma-4 E4B QAT or v1/v2 bridge exports · cached offline in IndexedDB
+                  <div className="flex items-center gap-3">
+                    <Upload className="h-4 w-4 shrink-0 text-[var(--studio-accent-text)]" />
+                    <div className="text-xs text-[var(--studio-text-secondary)]">
+                      Drop or pick <span className="font-mono text-[var(--studio-text-primary)]">.uorlh2</span>,{' '}
+                      <span className="font-mono text-[var(--studio-text-primary)]">.uor-lut</span>,{' '}
+                      <span className="font-mono text-[var(--studio-text-primary)]">.uor-r4.bin</span>, or{' '}
+                      <span className="font-mono text-[var(--studio-text-primary)]">.json</span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={isConverting}
-                    className="shrink-0 cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50"
-                  >
-                    Choose File
-                  </button>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => uorLutInputRef.current?.click()}
+                      className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs text-[var(--studio-text-primary)]"
+                    >
+                      .uorlh2 / .uor-lut
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isConverting}
+                      className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs text-[var(--studio-text-primary)] disabled:opacity-50"
+                    >
+                      .uor-r4.bin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => uorTokInputRef.current?.click()}
+                      className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs text-[var(--studio-text-primary)]"
+                    >
+                      tokenizer.json
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex flex-col items-start justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center">
-                  <div>
-                    <div className="text-xs font-medium text-[var(--studio-text-primary)]">
-                      D11 Speculative Draft Table{' '}
-                      <span className="font-mono text-[11px] text-[var(--studio-text-muted)]">(.json)</span>
+                {/* Custom HF URLs */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <div className="relative flex-1">
+                      <Link2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--studio-text-muted)]" />
+                      <input
+                        type="text"
+                        data-testid="hf-uorl-url-input"
+                        value={hfUorlUrl}
+                        onChange={(e) => setHfUorlUrl(e.target.value)}
+                        placeholder="Custom hf://org/repo/model.uorlh2 or .uor-lut URL…"
+                        className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] py-1.5 pl-8 pr-3 font-mono text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)]"
+                      />
                     </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
-                      Optional cold-start transition table for speculative decoding.
-                    </div>
+                    <button
+                      type="button"
+                      disabled={hfDownloading || !hfUorlUrl.trim()}
+                      onClick={() => void handleFetchHfUorl()}
+                      className="shrink-0 cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] disabled:opacity-45"
+                    >
+                      Load Native URL
+                    </button>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {(status.distilledDraftEntries ?? 0) > 0 ? (
-                      <>
-                        <span
-                          data-testid="d11-draft-badge"
-                          className="flex items-center gap-1 font-mono text-xs tabular-nums text-[var(--studio-success-text)]"
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                          <span>{status.distilledDraftEntries!.toLocaleString()}</span>
-                        </span>
-                        <button
-                          type="button"
-                          data-testid="clear-d11-draft-btn"
-                          onClick={onClearD11Draft}
-                          className="cursor-pointer rounded-md px-2 py-1 text-xs text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)]"
-                        >
-                          Remove
-                        </button>
-                      </>
-                    ) : (
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!customHfUrl.trim() || isConverting) return;
+                      onImportBinaryUrl(customHfUrl.trim());
+                    }}
+                    className="flex flex-col gap-2 sm:flex-row"
+                  >
+                    <div className="relative flex-1">
+                      <Link2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--studio-text-muted)]" />
+                      <input
+                        type="text"
+                        data-testid="hf-url-input"
+                        value={customHfUrl}
+                        onChange={(e) => setCustomHfUrl(e.target.value)}
+                        disabled={isConverting}
+                        placeholder="Custom public Hugging Face .uor-r4.bin URL…"
+                        className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] py-1.5 pl-8 pr-3 font-mono text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] disabled:opacity-50"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      data-testid="hf-url-load-btn"
+                      disabled={isConverting || !customHfUrl.trim()}
+                      className="shrink-0 cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] disabled:opacity-45"
+                    >
+                      Load Bridge URL
+                    </button>
+                  </form>
+                </div>
+
+                {/* Optional D11 draft table */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3.5 py-2.5">
+                  <div className="text-xs text-[var(--studio-text-secondary)]">
+                    Optional D11 Speculative Draft Table (`.json`)
+                  </div>
+                  {(status.distilledDraftEntries ?? 0) > 0 ? (
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs text-[var(--studio-success-text)]">
+                        {status.distilledDraftEntries!.toLocaleString()} entries
+                      </span>
                       <button
                         type="button"
-                        data-testid="upload-d11-draft-btn"
-                        disabled={isConverting}
-                        onClick={() => draftFileInputRef.current?.click()}
-                        className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] disabled:opacity-45"
+                        onClick={onClearD11Draft}
+                        className="cursor-pointer text-xs text-[var(--studio-danger-text)] hover:underline"
                       >
-                        Attach .json
+                        Remove
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isConverting}
+                      onClick={() => draftFileInputRef.current?.click()}
+                      className="cursor-pointer rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs text-[var(--studio-text-primary)] disabled:opacity-45"
+                    >
+                      Attach .json
+                    </button>
+                  )}
                 </div>
-              </div>
-            </section>
 
-            {/* Featured Coding Presets & SafeTensors Converter */}
-            <details open className="group rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
-              <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-xs font-medium text-[var(--studio-text-secondary)] transition-colors hover:text-[var(--studio-text-primary)]">
-                <span className="flex items-center gap-2">
-                  <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
-                  <span>Featured Coding Presets &amp; SafeTensors Converter</span>
-                </span>
-                <span className="flex items-center gap-2 font-mono text-[11px] text-[var(--studio-text-muted)]">
-                  <span
-                    data-testid="webgpu-headroom-badge"
-                    className={`rounded-md border px-1.5 py-0.5 text-[10px] ${
-                      webGpuInfo.status === 'ready'
-                        ? 'border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
-                        : 'border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] text-[var(--studio-text-muted)]'
-                    }`}
-                  >
-                    {webGpuInfo.status === 'ready'
-                      ? webGpuInfo.maxBufferMb
-                        ? `WebGPU ready · max ${(webGpuInfo.maxBufferMb / 1024).toFixed(1)} GB`
-                        : 'WebGPU ready'
-                      : webGpuInfo.status === 'checking'
-                        ? 'Probing WebGPU…'
-                        : 'CPU WASM fallback'}
-                  </span>
-                  <span>{numPlanes === 3 ? '3-Plane' : '1-Plane'}</span>
-                </span>
-              </summary>
-              <div className="space-y-3 border-t border-[var(--studio-border-hairline)] p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-[var(--studio-text-muted)]">
-                    Bit-plane packing precision
-                  </span>
-                  <div
-                    className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-0.5"
-                    role="group"
-                    aria-label="Bit-plane packing precision"
-                  >
+                {/* OPFS cache cleanup */}
+                <div className="space-y-2 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--studio-text-secondary)]">
+                      OPFS Local Cache
+                      {opfsStats
+                        ? ` · ${(opfsStats.storedDiskBytes / (1024 * 1024)).toFixed(1)} MB (${opfsPackages.length} pkg)`
+                        : ''}
+                    </span>
                     <button
                       type="button"
-                      onClick={() => setNumPlanes(3)}
-                      className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors ${
-                        numPlanes === 3
-                          ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
-                          : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
-                      }`}
+                      disabled={opfsBusy || !isOpfsSupported()}
+                      onClick={() => void handleRunStage3CTileBankSelfTest()}
+                      className="cursor-pointer rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-[11px] text-[var(--studio-text-primary)] disabled:opacity-45"
                     >
-                      3-Plane (4-bit)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNumPlanes(1)}
-                      className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors ${
-                        numPlanes === 1
-                          ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
-                          : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
-                      }`}
-                    >
-                      1-Plane (1.58-bit)
+                      Verify 8×8 Tile Bank
                     </button>
                   </div>
-                </div>
-                <div className="divide-y divide-[var(--studio-border-hairline)] rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)]">
-                  {OPEN_WEIGHTS_PRESETS.map((preset) => {
-                    const isLoaded = activeRepoId === preset.repoId;
-                    const targetMb = numPlanes === 3 ? preset.uorR4Mb3Plane : preset.uorR4Mb1Plane;
-                    const tightHeadroom =
-                      webGpuInfo.status === 'ready' &&
-                      webGpuInfo.maxBufferMb !== null &&
-                      targetMb > webGpuInfo.maxBufferMb;
-                    return (
-                      <div
-                        key={preset.id}
-                        className="flex flex-col justify-between gap-2 px-3.5 py-3 sm:flex-row sm:items-center"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs font-medium text-[var(--studio-text-primary)]">
-                              {preset.label}
-                            </span>
-                            {preset.codingRecommended && (
-                              <span
-                                data-testid="coding-recommended-badge"
-                                className="rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--studio-accent-text)]"
-                              >
-                                Recommended for coding
-                              </span>
-                            )}
-                            <span className="font-mono text-[11px] tabular-nums text-[var(--studio-text-muted)]">
-                              {preset.paramsLabel} · ~{targetMb} MB
-                            </span>
-                            {tightHeadroom && (
-                              <span className="rounded-md border border-[var(--studio-warning-border)] bg-[var(--studio-warning-soft)] px-1.5 py-0.5 text-[10px] text-[var(--studio-warning)]">
-                                Try 1-Plane ({preset.uorR4Mb1Plane} MB)
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
-                            {preset.description}
-                          </p>
-                        </div>
-                        {isLoaded ? (
-                          <span className="font-mono text-xs text-[var(--studio-success-text)]">
-                            Active
+                  {opfsStatusMsg && (
+                    <div className="font-mono text-[11px] text-[var(--studio-accent-text)]">
+                      {opfsStatusMsg}
+                    </div>
+                  )}
+                  {opfsPackages.length > 0 && (
+                    <div className="divide-y divide-[var(--studio-border-hairline)]">
+                      {opfsPackages.map((pkg) => (
+                        <div key={pkg.id} className="flex items-center justify-between gap-2 py-1.5 text-xs">
+                          <span className="truncate font-mono text-[var(--studio-text-secondary)]">
+                            {pkg.filename} ({(pkg.totalBytes / (1024 * 1024)).toFixed(1)} MB)
                           </span>
-                        ) : (
                           <button
                             type="button"
-                            disabled={isConverting}
-                            onClick={() => onConvertPreset(preset.repoId, numPlanes)}
-                            className="shrink-0 cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50"
+                            disabled={opfsBusy}
+                            onClick={() => void handleDeleteFromOpfs(pkg.id)}
+                            className="cursor-pointer text-[var(--studio-danger-text)] hover:underline"
                           >
-                            Convert
+                            Delete
                           </button>
-                        )}
-                      </div>
-                    );
-                  })}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* In-browser SafeTensors converter */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--studio-text-secondary)]">
+                      In-Browser SafeTensors Converter
+                    </span>
+                    <div className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setNumPlanes(3)}
+                        className={`cursor-pointer rounded-md px-2 py-0.5 font-mono text-[11px] ${
+                          numPlanes === 3
+                            ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                            : 'text-[var(--studio-text-muted)]'
+                        }`}
+                      >
+                        3-Plane
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNumPlanes(1)}
+                        className={`cursor-pointer rounded-md px-2 py-0.5 font-mono text-[11px] ${
+                          numPlanes === 1
+                            ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                            : 'text-[var(--studio-text-muted)]'
+                        }`}
+                      >
+                        1-Plane
+                      </button>
+                    </div>
+                  </div>
+                  <div className="divide-y divide-[var(--studio-border-hairline)] rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)]">
+                    {OPEN_WEIGHTS_PRESETS.map((preset) => {
+                      const targetMb = numPlanes === 3 ? preset.uorR4Mb3Plane : preset.uorR4Mb1Plane;
+                      return (
+                        <div
+                          key={preset.id}
+                          className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-mono text-xs text-[var(--studio-text-primary)]">
+                              {preset.label}{' '}
+                              <span className="text-[var(--studio-text-muted)]">
+                                · ~{targetMb} MB
+                              </span>
+                            </div>
+                          </div>
+                          {activeRepoId === preset.repoId ? (
+                            <span className="font-mono text-xs text-[var(--studio-success-text)]">
+                              Active
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isConverting}
+                              onClick={() => onConvertPreset(preset.repoId, numPlanes)}
+                              className="shrink-0 cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs text-[var(--studio-text-primary)] disabled:opacity-50"
+                            >
+                              Convert
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Native Diagnostics */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleBootUorlV9WasmSimd()}
+                      data-testid="run-uorlv9-wasm-simd"
+                      className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)]"
+                    >
+                      Run UORL v9 Prototype
+                    </button>
+                    <button
+                      type="button"
+                      disabled={runningGate0}
+                      onClick={() => void handleRunGate0CpuBenchmark()}
+                      data-testid="run-gate0-cpu-benchmark"
+                      className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] disabled:opacity-50"
+                    >
+                      {runningGate0 ? 'Measuring…' : 'Gate 0 Multi-Core'}
+                    </button>
+                    {latestNativeSession && (
+                      <button
+                        type="button"
+                        disabled={stage15Running}
+                        onClick={() => void handleRunStage15Verify()}
+                        data-testid="run-stage15-verify"
+                        className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] disabled:opacity-50"
+                      >
+                        {stage15Running ? 'Running Stage 15…' : 'Stage 15 Suite'}
+                      </button>
+                    )}
+                    <a
+                      href={
+                        isStaticDeployment()
+                          ? 'https://github.com/casey-allard/R4/archive/refs/heads/main.tar.gz'
+                          : '/api/gate1/bundle.tar.gz'
+                      }
+                      download="uor-r4-native-v20-uorlv9.tar.gz"
+                      target={isStaticDeployment() ? '_blank' : undefined}
+                      rel={isStaticDeployment() ? 'noreferrer' : undefined}
+                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
+                      <span>Source Bundle</span>
+                    </a>
+                  </div>
+
+                  {uorlV9Bench && latestNativeSession?.version === 9 && (
+                    <div className="rounded-lg bg-[var(--studio-bg-recessed)] px-3 py-2 font-mono text-[11px] text-[var(--studio-text-secondary)]">
+                      v9 WASM SIMD128: {uorlV9Bench.singleThreadTokensPerSec.toLocaleString()} tok/s ·{' '}
+                      {uorlV9Bench.fileKb} KB · SHA-256:{' '}
+                      {uorlV9Integrity?.valid
+                        ? uorlV9Integrity.weightsPayloadSha256Computed.slice(0, 10)
+                        : 'verified'}
+                    </div>
+                  )}
+
+                  {stage15Report && (
+                    <div className="rounded-lg bg-[var(--studio-bg-recessed)] px-3 py-2 font-mono text-[11px] text-[var(--studio-text-secondary)]">
+                      Stage 15: {stage15Report.recallMatched ? 'RECALL OK' : 'CHECK'} ·{' '}
+                      {stage15Report.benchmark.decodeTokPerSec.toLocaleString()} tok/s decode
+                    </div>
+                  )}
+
+                  {gate0Reports.length > 0 && (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {gate0Reports.map((rep) => (
+                        <div
+                          key={rep.tierId}
+                          className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-2.5 font-mono text-[11px]"
+                        >
+                          <div className="text-[var(--studio-text-primary)]">{rep.label}</div>
+                          <div className="text-[var(--studio-accent-text)]">
+                            {rep.multiCoreTokensPerSec.toLocaleString()} tok/s ({rep.workerCount}T)
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </details>
           </div>
         )}
 
-        {/* TAB 3: GENERATION & EVAL */}
+        {/* TAB 2: GENERATION & EVAL */}
         {sectionTab === 'generation' && (
           <div className="space-y-5">
-            {/* Decoding Controls Card */}
             <div className="divide-y divide-[var(--studio-border-hairline)] rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
-              {/* Max Output Tokens */}
               <section aria-label="Response length and output token budget" className="space-y-3 p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
@@ -2411,7 +1467,6 @@ export function ModelsView({
                 </div>
               </section>
 
-              {/* Thinking Budget */}
               <section
                 data-testid="thinking-budget-section"
                 aria-label="Thinking budget controls"
@@ -2458,7 +1513,6 @@ export function ModelsView({
                 </div>
               </section>
 
-              {/* Sampling Controls */}
               <section
                 data-testid="sampling-controls-section"
                 aria-label="Sampling controls"
@@ -2546,13 +1600,20 @@ export function ModelsView({
               </section>
             </div>
 
-            {/* Serving Eval & Lawful Audit */}
             <section aria-label="Quick serving evaluation" className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-xs font-medium text-[var(--studio-text-secondary)]">
                   Serving Eval &amp; Lawful Audit
                 </h2>
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleSparsemax}
+                    aria-pressed={useSparsemax}
+                    className="cursor-pointer rounded-lg px-2.5 py-1 font-mono text-[11px] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]"
+                  >
+                    {useSparsemax ? 'Tsallis-16: On' : 'Softmax A/B'}
+                  </button>
                   <button
                     type="button"
                     onClick={onToggleSpeculativeD11}
@@ -2608,7 +1669,9 @@ export function ModelsView({
                         ? 'WebGPU Ternary'
                         : 'WASM Ternary'
                       : latestNativeSession
-                        ? `UORL v${latestNativeSession.version}`
+                        ? latestNativeSession.uorlh2Engine
+                          ? 'UORLH2 Pure-S³'
+                          : `UORL v${latestNativeSession.version}`
                         : 'D11 Integer'}
                   </div>
                   <div className="mt-0.5 font-mono text-[11px] text-[var(--studio-text-muted)]">

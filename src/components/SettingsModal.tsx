@@ -1720,6 +1720,8 @@ export function SettingsModal({
                   onAbortUorQ40={onAbortUorQ40}
                   onUnloadUorQ40={onUnloadUorQ40}
                   onClearUorQ40Cache={onClearUorQ40Cache}
+                  harnessTarget={harnessTarget}
+                  onSelectHarnessTarget={onSelectEndpointModel}
                 />
                 ) : (
                   <ApiHarnessView

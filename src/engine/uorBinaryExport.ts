@@ -221,34 +221,18 @@ export interface PrebuiltUorR4Model {
 
 export const PREBUILT_UOR_R4_MODELS: readonly PrebuiltUorR4Model[] = [
   {
-    id: 'caseyallard-gemma4-e4b-uor-r4-kl',
-    label: 'Gemma-4 E4B-IT (KL Recovery · Pre-Converted)',
-    repoId: 'caseyallard/gemma-4-E4B-it-uor-r4-kl',
-    modelId: 'google/gemma-4-E4B-it-uor-r4-kl-step800',
-    filename: 'gemma4-e4b-uor-r4-kl-recovery.uor-r4.bin',
-    url: 'https://huggingface.co/caseyallard/gemma-4-E4B-it-uor-r4-kl/resolve/main/gemma4-e4b-uor-r4-kl-recovery.uor-r4.bin',
-    draftUrl:
-      'https://huggingface.co/caseyallard/gemma-4-E4B-it-uor-r4-kl/resolve/main/gemma4-e4b-kl-d11-draft.json',
-    draftFilename: 'gemma4-e4b-kl-d11-draft.json',
-    sizeBytes: 2_818_639_632,
-    sizeLabel: '2.69 GB',
-    precisionLabel: '1-Plane 1.58-bit Z/256Z + Tsallis-16',
-    description:
-      'Flagship Gemma-4 E4B QAT + KL recovery checkpoint (CPU-offloaded PLE, <2 GB active GPU VRAM) — auto-loads the 7,772-transition D11 speculative draft table.',
-    recommended: true,
-  },
-  {
-    id: 'caseyallard-qwen25-15b-uor-r4',
-    label: 'Qwen2.5-1.5B-Instruct (Pre-Converted)',
-    repoId: 'caseyallard/Qwen2.5-1.5B-Instruct-uor-r4',
-    modelId: 'Qwen/Qwen2.5-1.5B-Instruct',
-    filename: 'Qwen_Qwen2.5-1.5B-Instruct.uor-r4.bin',
-    url: 'https://huggingface.co/caseyallard/Qwen2.5-1.5B-Instruct-uor-r4/resolve/main/Qwen_Qwen2.5-1.5B-Instruct.uor-r4.bin',
-    sizeBytes: 970_125_356,
+    id: 'caseyallard-qwen25-coder-15b-uor-r4',
+    label: 'Qwen2.5-Coder-1.5B-Instruct',
+    repoId: 'caseyallard/Qwen2.5-Coder-1.5B-Instruct-uor-r4',
+    modelId: 'Qwen/Qwen2.5-Coder-1.5B-Instruct',
+    filename: 'Qwen_Qwen2.5-Coder-1.5B-Instruct.uor-r4.bin',
+    url: 'https://huggingface.co/caseyallard/Qwen2.5-Coder-1.5B-Instruct-uor-r4/resolve/main/Qwen_Qwen2.5-Coder-1.5B-Instruct.uor-r4.bin',
+    sizeBytes: 970_125_364,
     sizeLabel: '925 MB',
     precisionLabel: '3-Plane Z/256Z (4-bit)',
     description:
-      'Direct download from public Hugging Face repo — skips the 3 GB SafeTensors conversion and streams straight into offline browser storage + WebGPU/WASM.',
+      'Compiled Qwen2.5-Coder-1.5B-Instruct in 3-Plane Z/256Z (4-bit) — streams directly from Hugging Face into offline browser storage + WebGPU/WASM.',
+    recommended: true,
   },
 ];
 

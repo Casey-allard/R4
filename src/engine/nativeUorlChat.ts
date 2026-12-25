@@ -277,7 +277,13 @@ export async function runInProcessNativeUorlGenerate(
       let batchTokenCount = 0;
       const bLimit = useBatchedDecode ? decodeBatchSize : 1;
       for (let b = 0; b < bLimit && step < maxNewTokens; b++, step++) {
-        if (opts.signal?.aborted || nextTok === 0 || nextTok === 2) {
+        if (
+          opts.signal?.aborted ||
+          nextTok === 0 ||
+          nextTok === 2 ||
+          nextTok === 32764 ||
+          nextTok === 32765
+        ) {
           stopped = true;
           break;
         }
