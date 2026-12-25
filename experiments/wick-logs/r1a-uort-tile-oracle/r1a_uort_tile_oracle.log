@@ -1,0 +1,59 @@
+=== GATE R1-A: ONE-PASS UOR-ADDR 8x8 Cl+(0,6) CANONICAL TILE ORACLE ===
+[cfg] model_dir=/mnt/nvme2tb/claude/uor-native/runs/p7-l1e-close-gap/e5_polish512_step256
+[cfg] bank=/mnt/nvme2tb/claude/uor-native/runs/tg0-transfer/tg0b2_q40_native_bank.bin
+[cfg] K_CODE=65536 N_SYM=64 km_iters=16
+[data] val_seqs=13 valid_tokens=4424
+[qat] loaded PLE_HYBRID_SIGN1 n_rows=160003584 n_hot=10300000 has_vq1b=1
+[qat] loaded 40L model: trainable_params=259 total_moe_scales=62914560 (251.7 MB)
+[capture val] 4424 tokens x 3 layers (L08,L33,L38) in 11.9s
+[sample] extracting 196608 canonical tiles from L08, L33, L38 (256 exp each)...
+[sample] done in 0.5s
+  [kmeans CL06  ] iter  1/16 avg_cos=0.70033 (0.1s)
+  [kmeans CL06  ] iter  8/16 avg_cos=0.79053 (0.5s)
+  [kmeans CL06  ] iter 16/16 avg_cos=0.79053 (1.0s)
+  [kmeans NULL  ] iter  1/16 avg_cos=0.67223 (0.1s)
+  [kmeans NULL  ] iter  8/16 avg_cos=0.77093 (0.5s)
+  [kmeans NULL  ] iter 16/16 avg_cos=0.77093 (0.9s)
+
+=== RATE-DISTORTION COMPARISON (val n=4424, REAL Qwen4-35B post-hc_ffn_norm) ===
+
+--- L08 (BW16 0.781 bpw) ---
+Arm                          | W_SNR_dB | top-8 (cos/R2raw/R2a)    | top-1 (cos/R2raw/R2a)   
+------------------------------------------------------------------------------------------------
+CONTROL (Verbatim TG0-B2)    |    99.99 | +0.9999 / +0.9999 / +0.9999 | +0.7101 / -3.2148 / +0.5042
+Arm 1-Null (0.378b g=0)      |     0.06 | +0.1753 / -0.2809 / +0.0307 | +0.1259 / -3.1442 / +0.0158
+  [INT-CHECK L08 E0] pure-int Cl+(0,6) 8x8 matvec GPU==CPU mism=0/512
+Arm 1: 1-pass Cl06 (0.378b)  |     0.50 | +0.2233 / -0.2224 / +0.0499 | +0.1583 / -3.1539 / +0.0251
+Arm 2: Base+50%Sp (0.203b)   |     0.22 | +0.0847 / -0.0394 / +0.0072 | +0.0591 / -0.5036 / +0.0035
+Arm 3: 2-pass Cl06 (0.753b)  |     1.07 | +0.3848 / -0.5432 / +0.1481 | +0.2721 / -8.5507 / +0.0740
+
+--- L33 (E8 1.031 bpw) ---
+Arm                          | W_SNR_dB | top-8 (cos/R2raw/R2a)    | top-1 (cos/R2raw/R2a)   
+------------------------------------------------------------------------------------------------
+CONTROL (Verbatim TG0-B2)    |    99.99 | +1.0000 / +0.9999 / +0.9999 | +0.7432 / -2.7568 / +0.5523
+Arm 1-Null (0.378b g=0)      |    -0.08 | +0.1522 / -0.6100 / +0.0232 | +0.1155 / -5.1403 / +0.0133
+Arm 1: 1-pass Cl06 (0.378b)  |     0.35 | +0.1974 / -0.5339 / +0.0390 | +0.1490 / -5.0749 / +0.0222
+Arm 2: Base+50%Sp (0.203b)   |     0.21 | +0.0640 / -0.0299 / +0.0041 | +0.0447 / -0.3222 / +0.0020
+Arm 3: 2-pass Cl06 (0.753b)  |     1.18 | +0.3512 / -0.7133 / +0.1233 | +0.2631 / -8.7048 / +0.0692
+
+--- L38 (E8 1.031 bpw) ---
+Arm                          | W_SNR_dB | top-8 (cos/R2raw/R2a)    | top-1 (cos/R2raw/R2a)   
+------------------------------------------------------------------------------------------------
+CONTROL (Verbatim TG0-B2)    |    99.99 | +1.0000 / +0.9999 / +0.9999 | +0.7112 / -3.2256 / +0.5058
+Arm 1-Null (0.378b g=0)      |    -0.13 | +0.1568 / -0.5988 / +0.0246 | +0.1116 / -5.5918 / +0.0125
+  [INT-CHECK L38 E0] pure-int Cl+(0,6) 8x8 matvec GPU==CPU mism=0/512
+Arm 1: 1-pass Cl06 (0.378b)  |     0.31 | +0.2055 / -0.5394 / +0.0422 | +0.1452 / -5.7849 / +0.0211
+Arm 2: Base+50%Sp (0.203b)   |     0.20 | +0.0815 / -0.0225 / +0.0066 | +0.0516 / -0.3695 / +0.0027
+Arm 3: 2-pass Cl06 (0.753b)  |     1.13 | +0.3560 / -0.7258 / +0.1267 | +0.2493 / -9.8995 / +0.0622
+
+--- EXACT LAW 0 SERVE BUDGET TABLE (R4-v1 .uort v2, Engram OFF) ---
+Fixed components: Emb(2P)=32.06 MiB (1.00 KiB/tok) | PQ_M128+2P=10.64 MiB (32.25 KiB/tok)
+                  Core(1P)=30.20 MiB (L3-hot, 0 KiB) | Codebook(65536x8x8 INT8)=4.00 MiB (L3-hot, 0 KiB)
+Arm                              |   KiB/exp |  8L (6.44B) | 16L (12.9B) | 40L (32.2B) | 8L S=1 KiB/t
+TG0-B2 BW16 (ref, 0.781 bpw)     |    300.00 |   676.9 MiB |  1276.9 MiB |  3076.9 MiB |   445.75 KiB
+Arm 1: 1-pass Cl06 (0.378 bpw)   |    144.75 |   366.4 MiB |   655.9 MiB |  1524.4 MiB |   232.28 KiB
+Arm 2: Base+50%Sp (0.203 bpw)    |     78.75 |   234.4 MiB |   391.9 MiB |   864.4 MiB |   141.53 KiB
+Arm 3: 2-pass Cl06 (0.753 bpw)   |    288.75 |   654.4 MiB |  1231.9 MiB |  2964.4 MiB |   430.28 KiB
+Note: Arm 2 (Base+50%Sp) also adds 1 shared W_base expert/layer (~0.75 MiB/L).
+
+=== R1A_ORACLE_DONE (elapsed=72.1s) ===
