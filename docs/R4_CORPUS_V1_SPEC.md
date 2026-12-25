@@ -56,3 +56,14 @@ At **every** training milestone (**`50M` → `250M` → `1B` → `2B–5B`**), t
 
 - `uord_multilang` (`11.88M` tokens): `34%` Python, `22%` Rust, `22%` JS/TS, `22%` Cosmopedia — useful ONLY for architecture smoke tests (Stage-1A Wigner-D vs null ablation); **retired from `≥ 50M` runs** due to `4×` looping and zero reasoning, tool-use, chat, or long-context recall data.
 - `corpus_p5_clean` (`656M` tokens): `46.3%` general web/textbook prose (`fineweb-edu` `29.1%` + `cosmopedia-v2` `17.2%`), `28.5%` `deepseek_clean_chat`, `25.2%` standalone code (`opencode` `18.4%` + `magicoder` `6.8%`), `0.00%` `teacher_seed` (`12K` tok) — lacks tool-calling, diffs/debugging, verified `<think>` math/logic, and long-context state tracking.
+
+---
+
+## 6. `R4-Corpus-v2` Build, Second Audit & `R4-Corpus-v3` Re-Weighting (2026-12-25)
+
+- **Built (`scripts/lane2/build_r4_corpus_v2.mjs`, zero Python):** `50,000,000` exact tokens (`sha256=adaeadb4ca760b89894ebde9756706226483eeca92ed15c6473849ba24ac5c41`), **`post_write_leaks=0`**, **`wraps=0` on ALL 6 pillars**; distilled via `Qwen4-35B-A3B` (`98` shards, `49,999,872` tok, `aligned=88.11%`, `host_fb=0`, `teacher_nll=1.6804`, `teacher_top1=69.85%`, `tgt_in_top16=95.10%`).
+  - Applied all 5 Stage-1 audit fixes: `code` (`30%`, `50/50` bare/chat), `reason` (`20%`, stem-deduped `MetaMathQA` + `cot_alpaca_gpt4`), `agent` (`15%`, strict `JSON.parse` `<tool_call>`), `chat` (`15%`, cleaned `OpenHermes-2.5`), `stem` (`15%`, pure `CamelAI` + `Platypus`, **zero unfiltered fallback**), `recall` (`5%`, `12` templates, `5` KV/state formats, `180–1,536`-tok allowed / `350–1,200`-tok target).
+- **Second Recurring 6-Pillar Audit (Stage-2A `R4-v2`, `68.05 MiB`, `123.25 KiB/tok`, median `d2P = 2.5225`):**
+  - `recall`: `0.8027` (`-68.2%`, live `recall_512` still `hit=false` at `972` tok) | `stem`: `1.9325` (`-23.4%`, fixed from Stage-1 `4.2970`!) | `code`: `2.4146` (`-4.3%`) | `agent`: `2.6304` (`+4.3%`) | **`reason`: `3.2252` (`+27.9% FLAG`)** | **`chat`: `3.5185` (`+39.5% FLAG`)**.
+- **`R4-Corpus-v3` Re-Weighting Decision (before `250M → 2B–5B` scale-up):**
+  - Raise **`Chat` (`15% → 20%`)** and **`Reason` (`20% → 25%`)** (cleaner multi-turn chat + verified math/logic CoT); trim **`STEM` (`15% → 10%`)** (already at `1.9325`); keep **`Code` `30%`** (`50/50` bare/chat), **`Agent` `10%`** (enforce exact schema + tool-name adherence), **`Recall` `5%`** (exact-copy reinforcement for `V11-F 64×64`).
