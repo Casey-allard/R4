@@ -67,3 +67,13 @@ At **every** training milestone (**`50M` → `250M` → `1B` → `2B–5B`**), t
   - `recall`: `0.8027` (`-68.2%`, live `recall_512` still `hit=false` at `972` tok) | `stem`: `1.9325` (`-23.4%`, fixed from Stage-1 `4.2970`!) | `code`: `2.4146` (`-4.3%`) | `agent`: `2.6304` (`+4.3%`) | **`reason`: `3.2252` (`+27.9% FLAG`)** | **`chat`: `3.5185` (`+39.5% FLAG`)**.
 - **`R4-Corpus-v3` Re-Weighting Decision (before `250M → 2B–5B` scale-up):**
   - Raise **`Chat` (`15% → 20%`)** and **`Reason` (`20% → 25%`)** (cleaner multi-turn chat + verified math/logic CoT); trim **`STEM` (`15% → 10%`)** (already at `1.9325`); keep **`Code` `30%`** (`50/50` bare/chat), **`Agent` `10%`** (enforce exact schema + tool-name adherence), **`Recall` `5%`** (exact-copy reinforcement for `V11-F 64×64`).
+
+---
+
+## 7. `R4-Corpus-v3` Build, Third Audit & `R4-Corpus-v4` Re-Weighting (2026-12-26)
+
+- **Built (`scripts/lane2/build_r4_corpus_v3.mjs`, zero Python):** `104,000,000` exact tokens (`sha256=c83f51468c2ebfe584d36e59a4c8d2ff6cd3cd8ea85fd1492d983ce94f55ff74`), **`post_write_leaks=0`**, **`wraps=0` on ALL 6 pillars** (`121,460` MetaMathQA duplicate stems dropped, `25,737` `agent` invalid drops incl. 4-check strict `<tool_call>` validator). Distilled via `Qwen4-35B-A3B` (`196` shards, `99,999,744` tok, `5h 44m 42.0s`, `4,835.1 r4_tok/s`, `host_fb=0`, `aligned=88.70%`, `teacher_nll=1.6180`, `teacher_top1=71.42%`, `tgt_in_top16=95.21%`).
+- **Third Recurring 6-Pillar Audit (Stage-2B `R4-v2B`, `89.43 MiB`, `123.25 KiB/tok`, `v3` median `d2P = 2.0480`):**
+  - `recall`: `0.7990` (`-61.0%`, live `recall_512` still `hit=false` @ `972` tok) | `stem`: `1.8731` (`-8.5%`) | `code`: `1.9581` (`-4.4%`, `code_bare` solved `sum_even` logic!) | `agent`: `2.1380` (`+4.4%`, live prompt drifted to `<|user|>`) | **`chat`: `2.4099` (`+17.7% OK` — FLAG eliminated!)** | **`reason`: `2.7568` (`+34.6% FLAG`)**.
+- **`R4-Corpus-v4` Re-Weighting Decision (Stage-2C):**
+  - Raise **`Reason` (`25% → 30%`)** (diverse verified algorithmic/logic CoT beyond MetaMathQA) and **`Agent` (`10% → 15%`)** (reinforce short-prompt `<tool_call>...</tool_call>` closure); keep **`Code` `30%`** (heavy Rust/JS alongside Python), **`Chat` `15%`**, **`STEM` `5%`**, **`Recall` `5%`** (`768–1024`-tok exact-copy distance).
