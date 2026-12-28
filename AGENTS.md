@@ -64,6 +64,8 @@ Delegate specialized work cleanly rather than mixing concerns:
 
 Follow the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) and the architecture lock. After a handoff or context reset, reconcile the latest user direction, goal, current evidence and open work before acting. The latest experiment cannot set the roadmap.
 
+**Whole-system decisions.** Apply this rule to every change and every agent brief. A local loss cannot retire a mechanism. Trace what depends on the change and weigh downstream gains, regressions, uncertainty and resource costs against the product goal. Separate a provisional checkpoint choice from a claim of architectural advantage. If the tradeoff remains unresolved, preserve the alternative and record what evidence would change the decision. Reuse existing evidence. Only Casey can retire a pillar.
+
 **Outcome.** A geometric model in WebStudio inspects a problem, edits a file, runs an authorized test, repairs a failure, incorporates a correction and stops naturally. Compare independent outcomes with the pinned Qwen reference.
 
 1. **Learn the complete behavior.** Coordinate harmonic attention, phase, 2I routing, expert weights, recurrent state, vocabulary admission and ranking. Require both sides of a matched task through EOS on one packed model using its own outputs. Separate internal learning from strict independent acceptance.
