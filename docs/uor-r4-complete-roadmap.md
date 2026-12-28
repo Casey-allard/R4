@@ -1,5 +1,7 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Earlier status labels below are historical.
+
 > **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.
 
 This roadmap aligns our native work on `wick`, [docs/v11-next-steps-spec.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/docs/v11-next-steps-spec.md), and the master engineering plan in [docs/claude-handoff/r4-plan/plan.html](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/docs/claude-handoff/r4-plan/plan.html) into one continuous path toward **frontier / near-Neon capability, `500B–1T` effective addressable parameters in `< 5 GB` (`< 1 GB` instant hot-core boot), `10,000+ tok/s` browser-native serving (`< 4 GB` active browser RAM), and `≤ 1-day` RTX 4090 training (Phase 2)**.

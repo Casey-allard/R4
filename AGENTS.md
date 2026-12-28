@@ -59,3 +59,16 @@ Delegate specialized work cleanly rather than mixing concerns:
 - **`r4-wick-kernel-engineer`**: Owns `uor-r4-native/` & `experiments/` exclusively on `wick` (`ssh wick`), RTX 4090 `bmma`/`INT8` Tensor Cores, `S³` 9-class LUT, `2I×2I` MoE, `UOR-ADDR` QAT, chunkwise scan, Lean R&D Gates, and auto-reverts.
 - **`r4-browser-serving-engineer`**: Owns `src/` and `scripts/lane2/`, `WO-04` bit-exact browser parity, `WASM SIMD128` (`i8x16.popcnt`/`relaxed_swizzle`) & WebGPU `countOneBits` `Z/256Z` kernels, OPFS `< 4 GB` streaming, `.uort` tile banks, and clean Studio UX.
 - **`r4-verifier-auditor`**: Independent verifier (Operating Rule 14: *"No agent certifies its own milestone"*). Audits receipts/logs, Anti-Proxy compliance, planted-defect catches, and `GPU == CPU == Browser` parity.
+
+## Research priorities and resumption
+
+Follow the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) and the architecture lock. After a handoff or context reset, reconcile the latest user direction, goal, current evidence and open work before acting. The latest experiment cannot set the roadmap.
+
+**Outcome.** A geometric model in WebStudio inspects a problem, edits a file, runs an authorized test, repairs a failure, incorporates a correction and stops naturally. Compare independent outcomes with the pinned Qwen reference.
+
+1. **Learn the complete behavior.** Coordinate harmonic attention, phase, 2I routing, expert weights, recurrent state, vocabulary admission and ranking. Require both sides of a matched task through EOS on one packed model using its own outputs. Separate internal learning from strict independent acceptance.
+2. **Develop harmonic expert weights in parallel.** Distinguish attention, routing and learned operators. Verify quaternion orientation, phase and Tile4 reconstruction against original and permuted controls at matched cost. Preserve the six pillars and one-pass tiling goal.
+3. **Build recovery alongside learning.** Before scaling, compare an interrupted continuation across a shard boundary with an uninterrupted one. Include optimizer state, data order and packed outputs. Establish what existing supervision can teach before replacing data.
+4. **Qualify and then optimize.** Distinguish representability, learnability, delivery and generalization. Verify the same changed image on native, M1 WASM SIMD128 and WebStudio. Keep independent tasks outside selection. Measure useful speed and cost after correct behavior.
+
+Assign distinct components in parallel. Keep migration separate. Reuse settled evidence. Skip any check whose outcomes imply the same action. Implement the correction when identified. A failed proxy cannot retire geometry. Preserve compute, data, review and release limits.
