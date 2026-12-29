@@ -236,3 +236,62 @@ test('UORT v2 multi-domain package kinds and P4/pool telemetry publish/subscribe
   resetOpfsRuntimeTelemetryForTests();
   assert.equal(getLatestOpfsRuntimeTelemetry().uortV2Manifest, null);
 });
+
+test('a valid UOR address in the wrong slot fails before copying or advancing the range', async () => {
+  const backend = createMemoryOpfsBackend();
+  const bytes = makeDeterministicBytes(1024 + 17, 31);
+  const saved = await savePackageToOpfs(bytes, {
+    filename: 'partial-tail.uor-lut', version: 10, chunkSizeBytes: 1024,
+  }, { backend });
+  const pager = new OpfsChunkPager({ backend, maxHotBytes: 2048 });
+  const swapped = { ...saved, chunkHashes: [...saved.chunkHashes].reverse() };
+
+  // Both chunks are genuine and the total byte count still matches.
+  await assert.rejects(pager.readPackageRange(swapped, 0, 1), /Chunk 0 has 17 bytes, expected 1024/);
+  await assert.rejects(pager.readPackageRange(swapped, 1024, 1), /Chunk 1 has 1024 bytes, expected 17/);
+  await assert.rejects(pager.readFullPackage(swapped, { verifyFullSha256: false }), /Chunk 0 has/);
+  await backend.writeIndex({ schemaVersion: 1, packages: [swapped] });
+  await assert.rejects(loadPackageBytesFromOpfs(saved.id, { backend, verifyHashes: false }), /Chunk 0 has/);
+  assert.deepEqual(await pager.readPackageRange(saved, 1020, 21), bytes.slice(1020));
+  assert.deepEqual(await pager.readPackageRange(saved, bytes.length, 0), new Uint8Array());
+});
+
+test('reject malformed package dimensions before allocating or reading', async () => {
+  const backend = createMemoryOpfsBackend();
+  const bytes = makeDeterministicBytes(1025, 32);
+  const meta = { filename: 'layout.uor-lut', version: 10, chunkSizeBytes: 1024 };
+  await assert.rejects(savePackageToOpfs(bytes, { ...meta, chunkSizeBytes: 1024.5 }, { backend }), /chunk size/);
+  const pkg = await savePackageToOpfs(bytes, meta, { backend });
+  const pager = new OpfsChunkPager({ backend });
+  for (const value of [NaN, Infinity, 0.5, -1, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(pager.readPackageRange(pkg, value, 0), /out of bounds/);
+    await assert.rejects(pager.readPackageRange(pkg, 0, value), /out of bounds/);
+    await assert.rejects(pager.readFullPackage({ ...pkg, totalBytes: value }), /Invalid chunk layout/);
+  }
+  await assert.rejects(pager.readPackageRange({ ...pkg, chunkSizeBytes: 0 }, 0, 1), /Invalid chunk layout/);
+  await assert.rejects(pager.readFullPackage({ ...pkg, chunkHashes: [] }), /Invalid chunk layout/);
+  assert.equal(pager.getStats().totalRequests, 0);
+});
+
+test('verified cache bytes and pending package reads are isolated from caller mutations', async () => {
+  const backend = createMemoryOpfsBackend();
+  const bytes = makeDeterministicBytes(2048, 33);
+  const pkg = await savePackageToOpfs(bytes, {
+    filename: 'snapshot.uor-lut', version: 10, chunkSizeBytes: 1024,
+  }, { backend });
+  const pager = new OpfsChunkPager({ backend, maxHotBytes: 2048 });
+  const first = await pager.getChunk(pkg.chunkHashes[0]);
+  first.fill(0);
+  assert.deepEqual(await pager.getChunk(pkg.chunkHashes[0]), bytes.slice(0, 1024));
+
+  const mutable = { ...pkg, chunkHashes: [...pkg.chunkHashes] };
+  const range = pager.readPackageRange(mutable, 1017, 24);
+  const full = pager.readFullPackage(mutable);
+  mutable.chunkHashes[1] = mutable.chunkHashes[0];
+  mutable.chunkSizeBytes = 512;
+  mutable.totalBytes = 0;
+  mutable.packageSha256 = '';
+  assert.deepEqual(await range, bytes.slice(1017, 1041));
+  assert.deepEqual(await full, bytes);
+  assert.equal(pager.getStats().hotBytes, 2048);
+});

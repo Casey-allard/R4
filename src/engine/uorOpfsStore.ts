@@ -350,6 +350,26 @@ function getBackend(backend?: OpfsBackendAdapter): OpfsBackendAdapter {
   return defaultBackend;
 }
 
+function verifyChunkLayout(pkg: OpfsStoredPackage): void {
+  const { totalBytes, chunkSizeBytes, chunkHashes } = pkg;
+  if (
+    !Number.isSafeInteger(totalBytes) || totalBytes < 0 ||
+    !Number.isSafeInteger(chunkSizeBytes) || chunkSizeBytes <= 0 ||
+    chunkHashes.length !== Math.max(1, Math.ceil(totalBytes / chunkSizeBytes))
+  ) {
+    throw new Error('Invalid chunk layout for ' + pkg.filename);
+  }
+}
+
+// An address identifies bytes, but only the manifest supplies their position.
+// A valid final chunk from another package can be too short for this slot.
+function verifyChunkLength(pkg: OpfsStoredPackage, index: number, chunk: Uint8Array): void {
+  const expected = Math.min(pkg.chunkSizeBytes, pkg.totalBytes - index * pkg.chunkSizeBytes);
+  if (chunk.byteLength !== expected) {
+    throw new Error(`Chunk ${index} has ${chunk.byteLength} bytes, expected ${expected} for ${pkg.filename}`);
+  }
+}
+
 export async function savePackageToOpfs(
   rawBytes: ArrayBuffer | Uint8Array,
   meta: OpfsPackageMeta,
@@ -360,6 +380,9 @@ export async function savePackageToOpfs(
 ): Promise<OpfsStoredPackage> {
   const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
   const backend = getBackend(opts?.backend);
+  if (meta.chunkSizeBytes !== undefined && !Number.isSafeInteger(meta.chunkSizeBytes)) {
+    throw new Error('Invalid OPFS chunk size');
+  }
   const chunkSizeBytes = Math.max(
     1024,
     Math.min(16 * 1024 * 1024, meta.chunkSizeBytes ?? DEFAULT_UOR_OPFS_CHUNK_BYTES)
@@ -441,11 +464,13 @@ export async function loadPackageBytesFromOpfs(
 ): Promise<{ pkg: OpfsStoredPackage; bytes: Uint8Array; pagerStats?: OpfsChunkPagerStats }> {
   const adapter = getBackend(opts?.backend);
   const index = await adapter.readIndex();
-  const pkg = index.packages.find((p) => p.id === id);
-  if (!pkg) {
-    throw new Error(`OPFS package not found: ${id}`);
+  const entry = index.packages.find((p) => p.id === id);
+  if (!entry) {
+    throw new Error('OPFS package not found: ' + id);
   }
 
+  const pkg = { ...entry, chunkHashes: entry.chunkHashes.slice() };
+  verifyChunkLayout(pkg);
   const verify = opts?.verifyHashes ?? true;
   let out: Uint8Array;
   let pagerStats: OpfsChunkPagerStats | undefined;
@@ -463,6 +488,7 @@ export async function loadPackageBytesFromOpfs(
       if (!chunk) {
         throw new Error(`Missing UOR-ADDR chunk ${formatUorAddr(hash)} for ${pkg.filename}`);
       }
+      verifyChunkLength(pkg, i, chunk);
       if (verify) {
         const actualHash = sha256HexSyncV10(chunk);
         if (actualHash !== hash) {
@@ -650,6 +676,11 @@ export class OpfsChunkPager {
   }
 
   async getChunk(hash: string): Promise<Uint8Array> {
+    // External callers own their result. Package readers only copy from the cache.
+    return Uint8Array.from(await this.readCachedChunk(hash));
+  }
+
+  private async readCachedChunk(hash: string): Promise<Uint8Array> {
     const cached = this.cache.get(hash);
     if (cached) {
       // Refresh LRU position
@@ -664,12 +695,13 @@ export class OpfsChunkPager {
     if (!loaded) {
       throw new Error(`Missing UOR-ADDR chunk ${formatUorAddr(hash)}`);
     }
-    if (this.verifyHashes && sha256HexSyncV10(loaded) !== hash) {
+    const owned = Uint8Array.from(loaded);
+    if (this.verifyHashes && sha256HexSyncV10(owned) !== hash) {
       throw new Error(`UOR-ADDR integrity mismatch for chunk ${formatUorAddr(hash)}`);
     }
-    this.bytesReadFromDisk += loaded.byteLength;
-    this.putHot(hash, loaded);
-    return loaded;
+    this.bytesReadFromDisk += owned.byteLength;
+    this.putHot(hash, owned);
+    return owned;
   }
 
   /** Streams and verifies an entire chunked OPFS package through the LRU hot-RAM cache. */
@@ -677,10 +709,13 @@ export class OpfsChunkPager {
     pkg: OpfsStoredPackage,
     opts?: { verifyFullSha256?: boolean }
   ): Promise<Uint8Array> {
+    pkg = { ...pkg, chunkHashes: pkg.chunkHashes.slice() };
+    verifyChunkLayout(pkg);
     const out = new Uint8Array(pkg.totalBytes);
     let offset = 0;
     for (let i = 0; i < pkg.chunkHashes.length; i++) {
-      const chunk = await this.getChunk(pkg.chunkHashes[i]);
+      const chunk = await this.readCachedChunk(pkg.chunkHashes[i]);
+      verifyChunkLength(pkg, i, chunk);
       if (offset + chunk.byteLength > out.byteLength) {
         throw new Error(`Chunk ${i} exceeds declared package byte size (${pkg.totalBytes}).`);
       }
@@ -707,11 +742,20 @@ export class OpfsChunkPager {
     byteOffset: number,
     byteLength: number
   ): Promise<Uint8Array> {
-    if (byteOffset < 0 || byteLength < 0 || byteOffset + byteLength > pkg.totalBytes) {
+    pkg = { ...pkg };
+    verifyChunkLayout(pkg);
+    if (
+      !Number.isSafeInteger(byteOffset) || !Number.isSafeInteger(byteLength) ||
+      byteOffset < 0 || byteLength < 0 || byteLength > pkg.totalBytes - byteOffset
+    ) {
       throw new Error(
         `Range [${byteOffset}, ${byteOffset + byteLength}) out of bounds for ${pkg.totalBytes} B`
       );
     }
+    // Pin only the requested addresses across awaits, even for a large bank.
+    const first = Math.floor(byteOffset / pkg.chunkSizeBytes);
+    const end = Math.ceil((byteOffset + byteLength) / pkg.chunkSizeBytes);
+    const addresses = pkg.chunkHashes.slice(first, end);
     const out = new Uint8Array(byteLength);
     let remaining = byteLength;
     let cursor = byteOffset;
@@ -720,11 +764,12 @@ export class OpfsChunkPager {
     while (remaining > 0) {
       const chunkIdx = Math.floor(cursor / pkg.chunkSizeBytes);
       const inChunkOffset = cursor - chunkIdx * pkg.chunkSizeBytes;
-      const chunkHash = pkg.chunkHashes[chunkIdx];
+      const chunkHash = addresses[chunkIdx - first];
       if (!chunkHash) {
         throw new Error(`Invalid chunk index ${chunkIdx} for ${pkg.filename}`);
       }
-      const chunk = await this.getChunk(chunkHash);
+      const chunk = await this.readCachedChunk(chunkHash);
+      verifyChunkLength(pkg, chunkIdx, chunk);
       const take = Math.min(remaining, chunk.byteLength - inChunkOffset);
       out.set(chunk.subarray(inChunkOffset, inChunkOffset + take), outPos);
       outPos += take;
