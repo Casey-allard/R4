@@ -64,6 +64,8 @@ Delegate specialized work cleanly rather than mixing concerns:
 
 Follow the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) and the architecture lock. After a handoff or context reset, reconcile the latest user direction, goal, current evidence and open work before acting. The latest experiment cannot set the roadmap.
 
+**When something fails, first ask how to fix it.** Verify that the test could detect success. Trace the earliest broken dependency, repair it when the evidence supports a fix, and check the affected behavior and its downstream consequences. If the cause is unknown, identify the evidence that would distinguish repairs. Keep negative conclusions specific to what failed. Avoid replaying unchanged failures.
+
 **Whole-system decisions.** Apply this rule to every change and every agent brief. A local loss cannot retire a mechanism. Trace what depends on the change and weigh downstream gains, regressions, uncertainty and resource costs against the product goal. Separate a provisional checkpoint choice from a claim of architectural advantage. If the tradeoff remains unresolved, preserve the alternative and record what evidence would change the decision. Reuse existing evidence. Only Casey can retire a pillar.
 
 **Outcome.** A geometric model in WebStudio inspects a problem, edits a file, runs an authorized test, repairs a failure, incorporates a correction and stops naturally. Compare independent outcomes with the pinned Qwen reference.
