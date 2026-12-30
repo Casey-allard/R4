@@ -14,6 +14,7 @@ pub mod p3_csr_distill;
 pub mod p3c_mtp_rlvr;
 pub mod prime_router;
 pub mod q40;
+pub mod qwen_transfer;
 pub mod s3_harmonics;
 pub mod stage2c;
 pub mod stage3;

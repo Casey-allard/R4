@@ -1,5 +1,20 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen conversion progress · 30 December 2026
+
+The [offline Rust adapter](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer.rs)
+accepts four separate streams after each group of four Qwen layers. It pairs
+ordinary token pieces at exact byte boundaries. The native upper path can
+use a completed eight-token chunk only from the next position. Callers
+provide the synchronized tensors and verify tokenizer and role provenance.
+
+**Scope** · The adapter covers one ordinary span from a reset. It rejects
+incomplete or out-of-order exits, decorated node names, malformed tensors
+and mismatched bytes. It supplies candidate correspondences for offline
+conversion. The next step is to fit signed harmonic operators on the native
+states reached after earlier packed changes. Weight transfer, behavior on
+generated histories and browser performance remain open.
+
 Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Start with repair after a failure. Apply the whole-system decision rule even to small changes. Earlier status labels below are historical.
 
 > **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.
