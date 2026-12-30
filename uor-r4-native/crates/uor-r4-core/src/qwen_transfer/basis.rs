@@ -5,22 +5,30 @@
 
 use super::CHANNELS;
 
+pub(super) fn signs() -> [i8; CHANNELS] {
+    let mut state = 0x5157_454e_3451_2048u64;
+    std::array::from_fn(|_| {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        if (z ^ (z >> 31)) & 1 == 0 {
+            -1
+        } else {
+            1
+        }
+    })
+}
+
 /// Return H diag(signs) x / sqrt(2048) in natural Walsh order. Keep all
 /// coordinates, including DC. This does not fit a scale or normalize x.
 pub fn to_bundle(x: &[f64]) -> Result<Vec<f64>, &'static str> {
     if x.len() != CHANNELS {
         return Err("expected one donor channel vector");
     }
-    let mut state = 0x5157_454e_3451_2048u64;
     let mut y = x.to_vec();
-    for v in &mut y {
-        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        if (z ^ (z >> 31)) & 1 == 0 {
-            *v = -*v;
-        }
+    for (v, s) in y.iter_mut().zip(signs()) {
+        *v *= f64::from(s);
     }
     let mut width = 1;
     while width < CHANNELS {

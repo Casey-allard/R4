@@ -36,6 +36,21 @@ and Q/K/V projections to a supplied carrier. This checks the effect of
 rounding. The bound does not extend to those projections or to answer quality.
 The frame linking donor and native operators still needs independent evidence.
 
+### Paired shared expert · 30 December 2026
+
+The [offline shared expert](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/shared.rs)
+keeps the channel gate, UP row and DOWN column together. It applies the
+independent scalar gate to the shared branch. The integer reference moves
+between the original signed Walsh coordinates and the donor frame outside
+the nonlinear step. The [replacement calculation](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/replace.rs)
+can separate the incumbent shared contribution from an archived expert sum
+and substitute a new contribution before clipping, preserving the routed sum.
+
+This reference is for weight conversion. It retains the original block scales
+to distinguish a transfer error from later compression loss. It has no serving
+hook. Transferring a single branch leaves the recurrent layers, four-stream
+injection, gains, joint placement and ordinary-client behavior to be verified.
+
 Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Start with repair after a failure. Apply the whole-system decision rule even to small changes. Earlier status labels below are historical.
 
 > **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.

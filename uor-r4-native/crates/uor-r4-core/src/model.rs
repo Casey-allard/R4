@@ -1843,7 +1843,7 @@ pub fn forward_backbone_with<E: RoutedExperts>(
 
 /// Register-hoisted, bounds-check-free bit-exact 3-plane INT4 up-projection + ReLU (Q6 scale).
 #[inline]
-fn matvec_int4_relu_q6(
+pub(crate) fn matvec_int4_relu_q6(
     mat: &TernaryBitPlaneMatrix,
     act_pos: &[u64],
     act_neg: &[u64],
@@ -2043,7 +2043,7 @@ pub(crate) fn matvec_int4_q8_clamped(
 /// Register-hoisted, bounds-check-free bit-exact 3-plane UINT4 down-projection + accumulate.
 /// When `w_q15 == 0`, adds unweighted shared-expert output; otherwise weights by `(scaled * w_q15) >> 15`.
 #[inline]
-fn matvec_uint4_accum(
+pub(crate) fn matvec_uint4_accum(
     mat: &TernaryBitPlaneMatrix,
     act_pos: &[u64],
     w_q15: i64,
