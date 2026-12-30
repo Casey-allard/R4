@@ -11,9 +11,12 @@
 //! establish that the native model has room to represent these transitions.
 
 mod basis;
+pub mod consumer;
 mod grid;
 pub mod mixer;
+mod reach;
 pub use basis::to_bundle;
+pub use reach::{reachable, Reachable};
 pub use grid::{align, Site};
 
 pub const CHANNELS: usize = 2048;

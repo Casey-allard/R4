@@ -23,6 +23,19 @@ discard information the residual streams carry forward. The conversion
 does not establish a fit to the trained integer model, behavior on generated
 histories or browser performance.
 
+### Native expert boundary · 30 December 2026
+
+The [offline projection](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/reach.rs)
+computes a bound on how closely an expert exit can align with a proposed
+direction before rounding. It accounts for the combined shared and routed
+output. Each coordinate can move independently in this calculation. Real
+weights have to produce the changes together across inputs and routes.
+The [consumer](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/consumer.rs)
+applies the next full-rate block's integer normalization, activation encoding
+and Q/K/V projections to a supplied carrier. This checks the effect of
+rounding. The bound does not extend to those projections or to answer quality.
+The frame linking donor and native operators still needs independent evidence.
+
 Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Start with repair after a failure. Apply the whole-system decision rule even to small changes. Earlier status labels below are historical.
 
 > **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.
