@@ -8,12 +8,20 @@ ordinary token pieces at exact byte boundaries. The native upper path can
 use a completed eight-token chunk only from the next position. Callers
 provide the synchronized tensors and verify tokenizer and role provenance.
 
-**Scope** · The adapter covers one ordinary span from a reset. It rejects
-incomplete or out-of-order exits, decorated node names, malformed tensors
-and mismatched bytes. It supplies candidate correspondences for offline
-conversion. The next step is to fit signed harmonic operators on the native
-states reached after earlier packed changes. Weight transfer, behavior on
-generated histories and browser performance remain open.
+The [offline mixer](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/mixer.rs)
+uses the learned read at the start of the next group, or the output mixer
+after layer 39. It keeps the four later injection factors separate from the
+read. The [basis change](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/basis.rs)
+maps both the read and the rows that consume it into the original signed
+Walsh coordinates. This preserves their inner products before quantization.
+
+**Scope** · One ordinary span from a reset, with the original four streams
+retained. The mixer uses dequantized weights and FP64 arithmetic offline.
+The next step is to match downstream effects to reachable signed harmonic
+updates using the native states after earlier packed changes. A read can
+discard information the residual streams carry forward. The conversion
+does not establish a fit to the trained integer model, behavior on generated
+histories or browser performance.
 
 Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Start with repair after a failure. Apply the whole-system decision rule even to small changes. Earlier status labels below are historical.
 

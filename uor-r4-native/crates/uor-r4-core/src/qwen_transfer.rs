@@ -10,7 +10,10 @@
 //! A completed capture supplies candidate training correspondences. It cannot
 //! establish that the native model has room to represent these transitions.
 
+mod basis;
 mod grid;
+pub mod mixer;
+pub use basis::to_bundle;
 pub use grid::{align, Site};
 
 pub const CHANNELS: usize = 2048;
