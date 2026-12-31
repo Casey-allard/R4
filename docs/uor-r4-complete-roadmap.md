@@ -79,6 +79,26 @@ The input-dependent expert products and the subsequent routing decisions
 therefore remain important to transfer quality. This intermediate format
 has no browser or model dispatch.
 
+### Coupled expert weight conversion · 31 December 2026
+
+For a signed Walsh DOWN reader that takes Q12 products, shifts by 18
+and emits Q16, the inverse scale is 2²² / 2,048 = 2,048. The converter
+includes a direct parity-sum test with positive and negative activations
+to verify these units independently of its fast Walsh transform.
+
+The [offline row encoder](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/feedback.rs)
+uses correlations between active channels when packing DOWN. A gate and UP
+product can put several channels in play at once. An error in one signed
+row then changes the best choice for a correlated row. The converter works
+in reverse channel order for a lower Cholesky factor and measures both
+encodings against the original solved weights. It retains independent
+rounding when feedback fails to reduce that weighted error.
+
+The caller supplies the calibration factor, solved rows and a quantizer
+that reconstructs the actual packed values. This step can reuse the same
+storage layout. Its local error criterion does not predict changes in later
+expert choices or establish the quality of a generated answer.
+
 Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Start with repair after a failure. Apply the whole-system decision rule even to small changes. Earlier status labels below are historical.
 
 > **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.
