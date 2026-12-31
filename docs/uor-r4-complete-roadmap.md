@@ -134,6 +134,14 @@ coordinate correspondence, the effect of integer packing or the ability
 to produce the correct edit. Verify changed weights through live routing
 and compare against exchanged and unrelated histories before adoption.
 
+### Coupled physical expert placement · 31 December 2026
+
+The offline converter now includes a [route fit](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/coupled.rs), [slot encoder](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/physical.rs), and [matrix placement](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/placement.rs). They take post-rotation codes from six co-active 2I pairs and scales, then solve a sample-space ridge system using caller-provided targets that include signed paired residuals and mean protection. From that solution, the encoder selects B4 column signs and a permutation with exact integer truncation before fixed group gain, and placement puts the resulting 17-bit words back into an independent copy of the physical 64-wide DOWN matrix.
+
+Repeated keys add in the linear approximation. Native computation rounds each route separately. The encoder minimizes diagonal-weighted error within each slot. Correlations across columns and rounding can reverse predicted gains. Groups with zero gain stay fixed. A proposal that would erase every slot of a positive-gain group leaves that group unchanged.
+
+The caller still needs to establish donor correspondence, reroute after packing and verify recovery, browser parity and complete edits, tests, repairs and corrections through EOS.
+
 Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Start with repair after a failure. Apply the whole-system decision rule even to small changes. Earlier status labels below are historical.
 
 > **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.

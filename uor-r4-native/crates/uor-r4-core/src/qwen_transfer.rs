@@ -13,10 +13,13 @@
 mod basis;
 pub mod carrier;
 pub mod consumer;
+pub mod coupled;
 pub mod feedback;
 mod grid;
 pub mod mixer;
 pub mod paired;
+pub mod physical;
+pub mod placement;
 mod reach;
 pub mod replace;
 pub mod routed;
