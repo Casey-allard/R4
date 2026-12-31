@@ -66,6 +66,7 @@ fn read(p: &Projection, index: usize) -> &[i32] {
 
 /// One fit over both role boundaries. Memory grows quadratically with the
 /// number of independent weight directions and is constant in prompt count.
+#[derive(Clone)]
 pub struct PairedFit {
     width: usize,
     seen: [bool; 2],
@@ -263,6 +264,8 @@ pub mod action;
 pub mod axes;
 #[path = "constrained.rs"]
 mod constrained;
+#[path = "linked.rs"]
+pub mod linked;
 pub use constrained::{DonorFit, DonorTarget, JointFit};
 
 #[cfg(test)]

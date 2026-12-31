@@ -6,6 +6,7 @@
 use super::{Site, CHANNELS, STREAMS, WORDS};
 
 mod differential;
+pub mod effect;
 
 const HIDDEN: usize = 256;
 const HEAD: usize = 9;

@@ -1,5 +1,22 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen transfer · Weight effects across a history · 31 December 2026
+
+The [native reader](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/history.rs)
+starts with empty memory for each input. It applies the supplied model's
+first block to every token, including those before either decision. The
+next block's integer query, key and value projections therefore reflect
+earlier writes made by that model.
+
+For the corresponding donor inputs, the [mixer](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/mixer/effect.rs)
+separates the learned gate contribution from a uniform gate.
+The [incoming projection](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/incoming.rs)
+uses the next recurrent block's actual weights before temporal filtering.
+The [joint fit](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/linked.rs)
+can use the original response or a neutral or reversed control for both
+decisions. The caller must establish a shared causal boundary, orientation
+and units. These offline operations stop before the rest of the model.
+
 ### Qwen transfer · Signed changes across two decisions · 31 December 2026
 
 The [offline converter](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/paired.rs)
