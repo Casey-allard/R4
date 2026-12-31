@@ -1,5 +1,21 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen transfer · Separate upstream changes from mixer effects · 31 December 2026
+
+The [offline receiving-layer reader](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/receiving.rs)
+applies the same receiving weights to two upstream trajectories. Each
+tokenizer supplies its own last content position and final assistant
+control. Within each history the reader subtracts the reference response
+before combining changes across prior events and subsequent requests.
+This preserves a signal that can disappear when only the mixer weights
+change at fixed input.
+
+The reader retains the original projection, the neutral mixer control,
+signed preactivations and injection gains. A transfer target requires
+independently aligned directions and units. It reports how much donor
+energy those directions capture and how much native movement lies outside
+them. This offline calculation leaves model weights and inference unchanged.
+
 ### Qwen transfer · Expert ranking and phase weighting · 31 December 2026
 
 The [offline integer operators](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/geometric.rs)

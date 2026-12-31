@@ -262,6 +262,8 @@ impl System {
 pub mod action;
 #[path = "axes.rs"]
 pub mod axes;
+#[path = "receiving.rs"]
+pub mod receiving;
 #[path = "constrained.rs"]
 mod constrained;
 #[path = "linked.rs"]
