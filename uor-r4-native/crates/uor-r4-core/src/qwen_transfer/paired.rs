@@ -257,6 +257,10 @@ impl System {
     }
 }
 
+#[path = "action.rs"]
+pub mod action;
+#[path = "axes.rs"]
+pub mod axes;
 #[path = "constrained.rs"]
 mod constrained;
 pub use constrained::{DonorFit, DonorTarget, JointFit};

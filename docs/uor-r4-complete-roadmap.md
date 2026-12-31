@@ -1,5 +1,22 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen transfer · Signed changes across two decisions · 31 December 2026
+
+The [offline converter](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/paired.rs)
+can fit the effect of two related decisions together. For example, an
+earlier repair can change what a later request to reuse that edit means.
+The [weight fit](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/action.rs)
+uses all four combinations of the decisions. It includes the four
+individual differences, their interaction and the original levels.
+
+The caller supplies matched [reference directions](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/axes.rs)
+in donor and native coordinates, with independently established signs
+and units. The target retains the original native component outside
+the matched span. The solver constrains aggregate errors across both
+roles and the query, key and value projections. Each signed change
+still needs verification after integer packing and routing. This
+method adds no serving path.
+
 ### Qwen transfer · Input derivatives · 31 December 2026
 
 The offline [Mixer](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/mixer.rs)
