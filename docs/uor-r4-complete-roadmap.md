@@ -1,5 +1,22 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen transfer · Current-key writes and separate reads · 31 December 2026
+
+The [offline recurrent step](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/recurrence.rs)
+keeps the last three input rows and a separate memory for each value head.
+It filters four taps, predicts with the current normalized key, writes the
+correction and reads with an independently normalized query. Two value
+heads can share the same address without sharing their stored values.
+
+The distinction matters on the first token. A write along an empty
+previous key contributes zero for any scalar gate. A current key can
+write immediately. Other parts of the model also process that token.
+
+This is one operator for weight conversion. Fitting the complete ordered
+group into the native model still requires the intervening projections,
+stream updates, attention and routed experts. Model behavior, package
+size, memory traffic, speed and cross-device agreement remain open.
+
 ### Qwen transfer · Weight effects across a history · 31 December 2026
 
 The [native reader](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/history.rs)

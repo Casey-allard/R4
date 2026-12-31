@@ -23,6 +23,7 @@ pub mod mixer;
 pub mod paired;
 pub mod physical;
 pub mod placement;
+pub mod recurrence;
 mod reach;
 pub mod replace;
 pub mod routed;
