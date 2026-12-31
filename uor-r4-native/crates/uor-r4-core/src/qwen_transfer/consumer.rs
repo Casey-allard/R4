@@ -162,6 +162,41 @@ mod tests {
     }
 
     #[test]
+    fn exchanging_fixed_donor_targets_reverses_shared_weight() {
+        use super::super::paired::{Boundary, DonorFit, DonorTarget};
+        let mut b = block();
+        for matrix in [&mut b.w_attn_q, &mut b.w_attn_k, &mut b.w_attn_v] {
+            matrix.pos_bits[0] = 1;
+            matrix.row_scale_q15[0] = 256;
+        }
+        let read: Vec<_> = (0..CHANNELS)
+            .map(|i| if i % 2 == 0 { 7. } else { 3. })
+            .collect();
+        let reverse: Vec<_> = read.iter().map(|x| -*x).collect();
+        let a = DonorTarget::from_read(&read).unwrap();
+        let b_target = DonorTarget::from_read(&reverse).unwrap();
+        let z = vec![0; CHANNELS];
+        let parent = [&z[..], &z[..]];
+        let ordered = [&a.carrier[..], &b_target.carrier[..]];
+        let common = [ordered[0]; 2];
+        let raw = [&read[..], &reverse[..]];
+        for (target, sign) in [(raw, 1.), ([raw[1], raw[0]], -1.)] {
+            let mut fit = DonorFit::new(2).unwrap();
+            for role in [Boundary::User, Boundary::Assistant] {
+                let t = fit
+                    .add(&b, role, parent, target, &[ordered, common])
+                    .unwrap();
+                assert_eq!(t[0].mean, 5. * sign);
+            }
+            let s = fit.solve(6., 1.).unwrap();
+            assert!((s.weights[0] - sign * 0.5).abs() < 1e-12);
+            assert_eq!(s.weights[1], 0.);
+            assert!(s.gains.iter().all(|g| *g > 0.));
+            assert!(s.gap < 1e-10);
+        }
+    }
+
+    #[test]
     fn reject_malformed_before_projection() {
         let mut b = block();
         let mut h = vec![0; CHANNELS];

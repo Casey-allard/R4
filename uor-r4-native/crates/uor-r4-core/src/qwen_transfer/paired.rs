@@ -1,9 +1,10 @@
 //! Offline fit of shared weight directions measured at the first native consumer.
 //!
 //! A pair is two different histories at the same role and causal boundary.
-//! Supply both carriers *after* the expert and residual clamps. Each direction
-//! must be one fixed signed perturbation of the same parent weights across
-//! all histories. The target is a feasible exit pair in the native frame.
+//! Supply parent and perturbed carriers after the expert and residual clamps.
+//! Each direction is one fixed signed perturbation across all histories.
+//! A fixed donor target in the native frame may be outside the current
+//! expert's reachable set.
 //! No per-prompt coefficients or activations are retained.
 
 use super::consumer::{consume, Projection};
@@ -136,16 +137,7 @@ impl PairedFit {
         Ok(())
     }
 
-    /// Fit paired differences with equal weight per role and Q/K/V family.
-    /// Each family is normalized by its starting squared error. Absolute
-    /// levels constrain the step but cannot buy improvement in the objective.
-    ///
-    /// The result is one signed coefficient per supplied weight direction.
-    /// The caller sets a positive ridge and an L1 radius in perturbation units
-    /// based on the valid local range. None means no useful step found along
-    /// the fitted ray. Secants predict changes only locally. Repack, reroute
-    /// and recompute the actual integer responses before accepting any step.
-    pub fn solve(&self, ridge: f64, radius: f64) -> Result<Option<Vec<f64>>, &'static str> {
+    fn system(&self, ridge: f64, radius: f64) -> Result<System, &'static str> {
         if self.seen != [true, true] {
             return Err("missing calibration boundary");
         }
@@ -166,7 +158,7 @@ impl PairedFit {
                 *a += b / m.energy;
             }
         }
-        // Factor the lower triangle and solve both triangular systems.
+        // Lower Cholesky factor of the regularized paired objective.
         for i in 0..n {
             l[i * n + i] += ridge;
             for j in 0..=i {
@@ -179,17 +171,22 @@ impl PairedFit {
                 }
                 l[i * n + j] = if i == j { v.sqrt() } else { v / l[j * n + j] };
             }
-            for k in 0..i {
-                w[i] -= l[i * n + k] * w[k];
-            }
-            w[i] /= l[i * n + i];
         }
-        for i in (0..n).rev() {
-            for k in i + 1..n {
-                w[i] -= l[k * n + i] * w[k];
-            }
-            w[i] /= l[i * n + i];
-        }
+        Ok(System { l, b: w })
+    }
+
+    /// Fit paired differences with equal weight per role and Q/K/V family.
+    /// Each family is normalized by its starting squared error. Absolute
+    /// levels constrain the step but cannot buy improvement in the objective.
+    ///
+    /// The result is one signed coefficient per supplied weight direction.
+    /// The caller sets a positive ridge and an L1 radius in perturbation units
+    /// based on the valid local range. None means no useful step found along
+    /// the fitted ray. Secants predict changes only locally. Repack, reroute
+    /// and recompute the actual integer responses before accepting any step.
+    pub fn solve(&self, ridge: f64, radius: f64) -> Result<Option<Vec<f64>>, &'static str> {
+        let system = self.system(ridge, radius)?;
+        let mut w = system.inverse(&system.b)?;
         let norm = w.iter().map(|v| v.abs()).sum::<f64>();
         if !norm.is_finite() {
             return Err("nonfinite response coefficients");
@@ -231,6 +228,38 @@ impl PairedFit {
         Ok(gain.then_some(w))
     }
 }
+
+struct System {
+    l: Vec<f64>,
+    b: Vec<f64>,
+}
+
+impl System {
+    fn inverse(&self, rhs: &[f64]) -> Result<Vec<f64>, &'static str> {
+        let mut w = rhs.to_vec();
+        let n = w.len();
+        for i in 0..n {
+            for k in 0..i {
+                w[i] -= self.l[i * n + k] * w[k];
+            }
+            w[i] /= self.l[i * n + i];
+        }
+        for i in (0..n).rev() {
+            for k in i + 1..n {
+                w[i] -= self.l[k * n + i] * w[k];
+            }
+            w[i] /= self.l[i * n + i];
+        }
+        if !w.iter().all(|x| x.is_finite()) {
+            return Err("nonfinite response coefficients");
+        }
+        Ok(w)
+    }
+}
+
+#[path = "constrained.rs"]
+mod constrained;
+pub use constrained::{DonorFit, DonorTarget, JointFit};
 
 #[cfg(test)]
 mod tests {

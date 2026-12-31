@@ -115,6 +115,25 @@ The fit uses a local linear approximation. Packing, routing and rounding
 can change its predictions. The packed result still needs a full native
 check and independent behavioral qualification. This adds no serving path.
 
+### Joint weight conversion · 31 December 2026
+
+When a change moves the state entering the experts, use a fixed donor
+target for that step. The [offline converter](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/constrained.rs)
+centers the learned mixer read in the supplied frame, retains its offset
+and gain, and gives the next integer consumer a common Q8 comparison scale.
+An expert-only reachability bound still applies conditional on a given
+pre-expert state. It cannot define the target for choosing that state.
+
+The joint fit can change the relative contributions of the supplied weight
+directions when the pooled ridge direction would harm a protected response.
+It limits predicted error for the paired differences and absolute levels
+of Q, K and V at both boundaries. It reports a feasible gain and remaining
+optimization gap for this local quadratic model. A zero gain with a large
+gap leaves the search unresolved. Even a small gap cannot establish the
+coordinate correspondence, the effect of integer packing or the ability
+to produce the correct edit. Verify changed weights through live routing
+and compare against exchanged and unrelated histories before adoption.
+
 Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Start with repair after a failure. Apply the whole-system decision rule even to small changes. Earlier status labels below are historical.
 
 > **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.
