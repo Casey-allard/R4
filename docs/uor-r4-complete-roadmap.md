@@ -1,5 +1,19 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen transfer · Signed phase and retained values · 31 December 2026
+
+The [offline phase window](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/phase.rs)
+keeps each projected key, its radial scale and its values together.
+Several queries can read the same history. At each lag the clock rotates
+the key's paired coordinates and leaves the fixed coordinates unchanged.
+The sign of the rotation matters when the two directions differ. Rounding
+and the source head's scale are explicit.
+
+The window reports signed scores and associated values. The caller
+supplies the weighting rule. This separates the transfer calculation
+from the native model's learned harmonic weights. The component does
+not activate a new model or establish browser performance.
+
 ### Qwen transfer · Per-layer token history · 31 December 2026
 
 The [offline reader](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/per_layer.rs) gathers
