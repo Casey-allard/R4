@@ -15,6 +15,7 @@ pub mod carrier;
 pub mod consumer;
 pub mod coupled;
 pub mod feedback;
+pub mod geometric;
 mod grid;
 pub mod history;
 pub mod hopf;

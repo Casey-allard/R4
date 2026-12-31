@@ -1,5 +1,18 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen transfer · Expert ranking and phase weighting · 31 December 2026
+
+The [offline integer operators](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/geometric.rs)
+resolve expert scores in descending order of their upper bounds. A row
+can be skipped once its best possible score and tie position cannot
+displace a winner. Correctness requires valid bounds for every row.
+Overlapping bounds can still require all the original scores.
+
+Selected affinities use a centered quadratic rule with a truncated Q15
+normalization. A separate integer simplex projection weights the signed
+phase history and mixes its values. Neither rule guarantees the original
+model's behavior. The transfer library leaves the serving path unchanged.
+
 ### Qwen transfer · Signed phase and retained values · 31 December 2026
 
 The [offline phase window](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/phase.rs)
