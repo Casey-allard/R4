@@ -17,6 +17,7 @@ mod grid;
 pub mod mixer;
 mod reach;
 pub mod replace;
+pub mod routed;
 pub mod shared;
 pub use basis::to_bundle;
 pub use reach::{reachable, Reachable};

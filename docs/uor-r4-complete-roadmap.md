@@ -63,6 +63,22 @@ factor of two applied once. The conversion must carry the updated streams
 into the next learned read. These offline arithmetic primitives leave the
 native model and browser runtime unchanged.
 
+### Signed routed correction · 31 December 2026
+
+The [offline correction](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/routed.rs)
+retains the complete gated expert product. It mixes each group of four
+signed output coordinates with a learned matrix and adds a signed direction
+for each selected expert, weighted by that expert's original routing mass.
+Both contributions share one rounding step. Apply this operation to the
+routed sum before adding the shared branch or scattering into the carrier.
+
+The converter accepts externally fitted coefficients. Holding the route
+masses fixed cancels the added directions in a difference between histories
+before rounding. Rounding the two totals can still change the last bit.
+The input-dependent expert products and the subsequent routing decisions
+therefore remain important to transfer quality. This intermediate format
+has no browser or model dispatch.
+
 Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Start with repair after a failure. Apply the whole-system decision rule even to small changes. Earlier status labels below are historical.
 
 > **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.
