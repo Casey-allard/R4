@@ -1,5 +1,20 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen transfer · Hopf phase and gain · 31 December 2026
+
+The [offline address encoder](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/hopf.rs)
+keeps the radial scale separate from the two complex coordinates of a
+quaternion. A common left phase preserves the Hopf base before rounding.
+It changes which coefficients survive ternary packing. The converter
+restores signed Q26 coefficients with a fixed integer inverse before
+temporal mixing. A wider scale range uses the same number of bytes.
+
+The caller must preserve the phase index with the packed rows and account
+for both read accuracy and the effect of a key on later writes. This is
+an offline weight format. The deployed reader is unchanged. Conversion
+tests establish the arithmetic only. Native, browser and complete coding
+behavior still require verification on the same packed model.
+
 ### Qwen conversion progress · 30 December 2026
 
 The [offline Rust adapter](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer.rs)

@@ -16,6 +16,7 @@ pub mod consumer;
 pub mod coupled;
 pub mod feedback;
 mod grid;
+pub mod hopf;
 pub mod mixer;
 pub mod paired;
 pub mod physical;
