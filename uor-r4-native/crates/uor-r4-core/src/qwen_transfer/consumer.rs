@@ -128,6 +128,40 @@ mod tests {
     }
 
     #[test]
+    fn fit_uses_real_codes_and_removes_a_shared_response() {
+        use super::super::paired::{Boundary, PairedFit};
+        let mut b = block();
+        for matrix in [&mut b.w_attn_q, &mut b.w_attn_k, &mut b.w_attn_v] {
+            matrix.pos_bits[0] = 1;
+            matrix.row_scale_q15[0] = 256;
+        }
+        let a: Vec<_> = (0..CHANNELS)
+            .map(|i| if i % 2 == 0 { 256 } else { -256 })
+            .collect();
+        let z = vec![0; CHANNELS];
+        let parent = [&z[..], &z[..]];
+        let goal = [&a[..], &z[..]];
+        let common = [&a[..], &a[..]];
+        let mut fit = PairedFit::new(2).unwrap();
+        assert!(fit
+            .add(&b, Boundary::User, parent, goal, &[goal, [&a, &z[1..]]])
+            .is_err());
+        fit.add(&b, Boundary::Assistant, parent, goal, &[goal, common])
+            .unwrap();
+        assert!(fit.solve(6., 1.).is_err());
+        fit.add(&b, Boundary::User, parent, goal, &[goal, common])
+            .unwrap();
+        let coefficients = fit.solve(6., 1.).unwrap().unwrap();
+        assert!((coefficients[0] - 0.5).abs() < 1e-12);
+        assert_eq!(coefficients[1], 0.);
+        let mut only = PairedFit::new(1).unwrap();
+        for boundary in [Boundary::User, Boundary::Assistant] {
+            only.add(&b, boundary, parent, goal, &[common]).unwrap();
+        }
+        assert!(only.solve(1., 1.).unwrap().is_none());
+    }
+
+    #[test]
     fn reject_malformed_before_projection() {
         let mut b = block();
         let mut h = vec![0; CHANNELS];

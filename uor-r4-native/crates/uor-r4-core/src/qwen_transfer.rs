@@ -16,6 +16,7 @@ pub mod consumer;
 pub mod feedback;
 mod grid;
 pub mod mixer;
+pub mod paired;
 mod reach;
 pub mod replace;
 pub mod routed;

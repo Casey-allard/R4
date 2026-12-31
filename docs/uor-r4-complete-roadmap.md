@@ -99,6 +99,22 @@ that reconstructs the actual packed values. This step can reuse the same
 storage layout. Its local error criterion does not predict changes in later
 expert choices or establish the quality of a generated answer.
 
+### Fitting changes between requests · 31 December 2026
+
+The [offline paired solver](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/paired.rs)
+fits a single combination of weight changes across requests. Its inputs
+are pairs of native carriers after both clamps. Each proposed change uses
+the same weights for both histories. The solver measures how that change
+affects the difference between the next block's integer Q, K and V signals.
+A shift common to both requests earns no credit for preserving their
+distinction. Absolute responses can limit the proposed step.
+
+The caller supplies each candidate direction, a feasible target in native
+coordinates and calibration pairs at the user and assistant boundaries.
+The fit uses a local linear approximation. Packing, routing and rounding
+can change its predictions. The packed result still needs a full native
+check and independent behavioral qualification. This adds no serving path.
+
 Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Start with repair after a failure. Apply the whole-system decision rule even to small changes. Earlier status labels below are historical.
 
 > **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.
