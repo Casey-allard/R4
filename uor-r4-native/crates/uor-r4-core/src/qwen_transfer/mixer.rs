@@ -5,6 +5,8 @@
 
 use super::{Site, CHANNELS, STREAMS, WORDS};
 
+mod differential;
+
 const HIDDEN: usize = 256;
 const HEAD: usize = 9;
 

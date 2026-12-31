@@ -1,5 +1,18 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen transfer · Input derivatives · 31 December 2026
+
+The offline [Mixer](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/mixer.rs)
+reads four streams through RMS normalization, learned gain, a SiLU
+projection and a gated average. Its [input derivatives](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/mixer/differential.rs)
+let the converter estimate how a change in those streams affects the read
+and the four injection multipliers. The final head has no injection.
+
+`pushforward` applies the input Jacobian and `pullback` applies its
+transpose. Both operate in FP64 at the supplied FP32 inputs without
+materializing the full matrix or differentiating storage rounding.
+Serving is unchanged.
+
 ### Qwen transfer · Hopf phase and gain · 31 December 2026
 
 The [offline address encoder](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/hopf.rs)
