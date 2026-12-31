@@ -197,10 +197,36 @@ impl<'a> Shared<'a> {
         for (v, &sign) in x.iter_mut().zip(&signs) {
             *v = normalize(*v << 20, units)? * i64::from(sign);
         }
+        let mut out = self.apply(&x)?;
+        for (v, sign) in out.iter_mut().zip(signs) {
+            *v = v
+                .checked_mul(i64::from(sign))
+                .ok_or("shared sign overflow")?;
+        }
+        had(&mut out)?;
+        for v in &mut out {
+            *v = normalize(*v, 16)?;
+        }
+        Ok(out)
+    }
+    /// Evaluate a donor FFN mixer read directly in its physical coordinates.
+    /// The result is already scalar-gated. Add it to the routed response
+    /// before applying the four stream injections. Both sides are Q20.
+    pub fn from_donor_q20(&self, mixed: &[i32]) -> R<Vec<i32>> {
+        if mixed.len() != D {
+            return Err("invalid donor mixer width");
+        }
+        let x: Vec<_> = mixed.iter().copied().map(i64::from).collect();
+        self.apply(&x)?
+            .into_iter()
+            .map(|v| i32::try_from(v).map_err(|_| "shared Q20 output overflow"))
+            .collect()
+    }
+    fn apply(&self, x: &[i64]) -> R<Vec<i64>> {
         let scalar = rounded(
             self.branch
                 .chunks_exact(4)
-                .zip(&x)
+                .zip(x)
                 .map(|(w, &v)| i128::from(word(w)) * i128::from(v))
                 .sum(),
             24,
@@ -210,8 +236,8 @@ impl<'a> Shared<'a> {
         let mut hidden = [0i64; H];
         for (j, h) in hidden.iter_mut().enumerate() {
             let span = j * row_bytes..(j + 1) * row_bytes;
-            let g = linear(&self.gate[span.clone()], &x)?;
-            let u = linear(&self.up[span], &x)?;
+            let g = linear(&self.gate[span.clone()], x)?;
+            let u = linear(&self.up[span], x)?;
             let product = i128::from(g) * i128::from(u);
             *h = rounded(
                 product
@@ -221,13 +247,9 @@ impl<'a> Shared<'a> {
             )?;
         }
         let mut out = Vec::with_capacity(D);
-        for (row, s) in self.down.chunks_exact(H / WIDTH * TILE).zip(signs) {
+        for row in self.down.chunks_exact(H / WIDTH * TILE) {
             let value = linear(row, &hidden)?;
-            out.push(rounded(i128::from(value) * i128::from(factor), 30)? * i64::from(s));
-        }
-        had(&mut out)?;
-        for v in &mut out {
-            *v = normalize(*v, 16)?;
+            out.push(rounded(i128::from(value) * i128::from(factor), 30)?);
         }
         Ok(out)
     }
@@ -252,6 +274,19 @@ mod tests {
         down[out + 2 + 11] = 1;
         let record = compile(&branch, &gate, &up, &down).unwrap();
         let op = Shared::open(&record).unwrap();
+        // Only one physical output. A Walsh transform here would spread
+        // this contribution across every stream coordinate.
+        assert!(op.from_donor_q20(&[0; D - 1]).is_err());
+        for sign in [-1, 1] {
+            let mut x = [0; D];
+            x[0] = sign * (32 << 20);
+            let actual = op.from_donor_q20(&x).unwrap();
+            let mut expected = vec![0; D];
+            let z = f64::from(sign);
+            expected[1] = (-2097152.0 / ((1. + z.exp()) * (1. + (-z).exp()))).round() as i32;
+            assert!((actual[1] - expected[1]).abs() <= 1);
+            assert!(actual.iter().enumerate().all(|(i, &v)| i == 1 || v == 0));
+        }
         let y = op.from_codes(&[3; D]).unwrap();
         assert_eq!(y, op.from_normed(&[256; D]).unwrap());
         let a = (D as f64).sqrt() / 32.;

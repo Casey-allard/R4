@@ -51,6 +51,18 @@ to distinguish a transfer error from later compression loss. It has no serving
 hook. Transferring a single branch leaves the recurrent layers, four-stream
 injection, gains, joint placement and ordinary-client behavior to be verified.
 
+### Four-stream transfer · 31 December 2026
+
+The [shared expert](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/shared.rs)
+now accepts a donor mixer read directly in Q20. This avoids an extra Walsh
+rotation and a change of units between layers. The result already includes
+the scalar gate. Add the routed response in the same units before using the
+[four-stream scatter](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/carrier.rs).
+Each attention or expert update uses its own four coefficients, with the
+factor of two applied once. The conversion must carry the updated streams
+into the next learned read. These offline arithmetic primitives leave the
+native model and browser runtime unchanged.
+
 Use the [active plan](https://github.com/UOR-Foundation/uor-r4/blob/main/PLAN.md) for work order and [research priorities](../AGENTS.md#research-priorities-and-resumption) for the model, geometric weights and recovery work. Start with repair after a failure. Apply the whole-system decision rule even to small changes. Earlier status labels below are historical.
 
 > **Status Separation Rule (Operating Rules 1–4 & Anti-Proxy Law):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Archived Proxy-Only Attempt (Pillar Active)**, or **Planned (Requires Receipt Before Locking)**. No agent may declare any North Star pillar closed or ruled out based on a proxy variant, and no planned target is claimed as measured until a receipt-backed ablation passes.

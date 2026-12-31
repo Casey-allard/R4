@@ -11,6 +11,7 @@
 //! establish that the native model has room to represent these transitions.
 
 mod basis;
+pub mod carrier;
 pub mod consumer;
 mod grid;
 pub mod mixer;
