@@ -1,5 +1,17 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen transfer · Preserve decisions across vocabulary widths · 31 December 2026
+
+The [offline readout targets](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/cutoff.rs) keep the learned
+partition fixed when moving from eight vocabulary cells to two. Train the
+home cell to enter the first two and the desired token to beat every rival
+it would meet in the first eight. A missed cell still supplies a conditional
+ranking target. The observed prediction stays unchanged. Count the actual
+rows at each width and reject empty selections that trigger a dense scan.
+This adds no donor call to decoding. Shared-state comparisons leave
+free-running retention, accepted draft throughput and measured memory
+traffic open.
+
 ### Qwen transfer · Separate upstream changes from mixer effects · 31 December 2026
 
 The [offline receiving-layer reader](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/receiving.rs)
