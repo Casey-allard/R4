@@ -1,5 +1,20 @@
 # UOR-R4 Complete Architecture & Scaling Roadmap
 
+### Qwen transfer · Per-layer token history · 31 December 2026
+
+The [offline reader](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/per_layer.rs) gathers
+eight bigram and eight trigram rows from caller-supplied packed weights.
+It keeps the current token and up to two predecessors in order. A boundary
+token sees its own context, then cuts that context for subsequent tokens.
+Only equality with the configured boundary ID has this effect.
+
+The reader decodes each row to signed Q20 using integer arithmetic.
+History advances only after the entire gather succeeds. This supports
+retrying a failed read without shifting the next token's context. The
+caller still owns table storage, sequence boundaries and source identity.
+This is an offline transfer component. Model quality, browser delivery
+and the cost of storing and reading the full table remain open.
+
 ### Qwen transfer · Current-key writes and separate reads · 31 December 2026
 
 The [offline recurrent step](../uor-r4-native/crates/uor-r4-core/src/qwen_transfer/recurrence.rs)
